@@ -3247,6 +3247,34 @@ export async function refundPetWalletBeforeDelete(userId, petOrId, options = {})
 // =========================================================================
 // STATE QUERIES FOR STATSCOMPILER, /PET HUB, /BUFF, /JOB, /EXPLORER, /LINHMACH
 // =========================================================================
+export function formatAllowanceModeVi(mode = 'off') {
+  const key = String(mode || 'off').trim().toLowerCase();
+  if (key === 'max') return 'Tối đa';
+  if (key === 'cp') return 'Vừa đủ';
+  if (key === 'min') return 'Tối thiểu';
+  return 'Tắt';
+}
+
+export async function getSettledActivePetDiscontentState(userId, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) {
+    return getActivePetDiscontentState(uid, options);
+  }
+  if (!supabase && !memQuanliStore.pets.has(uid) && !memQuanliStore.users.has(uid)) {
+    return null;
+  }
+  const now = options.now instanceof Date ? options.now : new Date();
+  const run = async () => {
+    if (!options.skipSettle) {
+      await settleActivePetShoppingAndDiscontent(uid, { now, skipLock: true }).catch((err) => {
+        console.error('[Quanli] lazy settle in /pet failed:', err?.message || err);
+      });
+    }
+    return getActivePetDiscontentState(uid, { now });
+  };
+  return options.skipLock ? run() : withQuanliLock(uid, run);
+}
+
 export async function getActivePetDiscontentState(userId, options = {}) {
   const uid = sanitizeUserId(userId);
   if (!uid) {
@@ -3550,7 +3578,7 @@ export async function getQuanliHub(userId, options = {}) {
   const activeLines = activeState.hasPet
     ? [
         `• **Pet Chính:** ${petEmoji(activeState.pet.pet_type, em('su_pet_paw'), { isEvolved: Boolean(activeState.pet.is_evolved), isHonNguyen: activeIsHn })} **${activeState.pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\`${activeState.penaltyPct > 0 ? ` *(Phạt -${activeState.penaltyPct}%)*` : ''}`,
-        `${indent1} Ví Bé: **${activeState.walletLt.toLocaleString('vi-VN')} LT** • Quỹ Khóa V2.0: **${activeState.lockedWalletLt.toLocaleString('vi-VN')} LT** • Mức ngày: \`${activeState.budget.min.toLocaleString('vi-VN')}–${activeState.budget.max.toLocaleString('vi-VN')} LT\``,
+        `${indent1} Ví Bé: **${activeState.walletLt.toLocaleString('vi-VN')} LT** • Quỹ Khóa V2.0: **${activeState.lockedWalletLt.toLocaleString('vi-VN')} LT** • Mức ngày: \`${activeState.budget.min.toLocaleString('vi-VN')}–${activeState.budget.max.toLocaleString('vi-VN')} LT\` • Tự động: **${formatAllowanceModeVi(activeState.autoAllowanceMode)}**`,
       ]
     : ['• *Chưa chọn Linh Thú Chính (`/active`).*'];
 
@@ -4991,7 +5019,7 @@ export async function togglePetAllowance(userId, mode = 'off', petId = null, opt
       pet_id: pet.pet_id,
       auto_allowance_mode: cleanMode,
       auto_allowance_daily: dailyVal,
-      message: `${em('pet_wallet_pouch', em('su_linhthach'))} Đã đặt Tự Động Cấp Ví Tiêu Vặt cho **${pet.pet_name}**: \`${cleanMode.toUpperCase()}\` (${dailyVal > 0 ? `${dailyVal.toLocaleString('vi-VN')} LT/ngày` : 'Tắt'}).`,
+      message: `${em('pet_wallet_pouch', em('su_linhthach'))} Đã đặt Tự Động Cấp Ví Tiêu Vặt cho **${pet.pet_name}**: **${formatAllowanceModeVi(cleanMode)}** (${dailyVal > 0 ? `${dailyVal.toLocaleString('vi-VN')} LT/ngày` : 'Tắt'}).`,
     };
   });
 }

@@ -35,7 +35,7 @@ import {
   buildHubResponsePayload,
   maybeUnlockBondFrameForPet,
 } from './petBondService.js';
-import { getActivePetDiscontentState } from './quanliService.js';
+import { getSettledActivePetDiscontentState, __isQuanliTestMode } from './quanliService.js';
 
 export const PET_CHAT_HISTORY_MAX_ROWS = 10; // 5 lượt hỏi + 5 lượt đáp
 
@@ -203,7 +203,9 @@ export async function preparePetAiChat(userId, rawUserMessage = '', opts = {}) {
     const [, interactBonus, quanliState] = await Promise.all([
       appendChatTurns(cleanId, pet.pet_id, userMessage, fallbackDialogue.formatted, 'sample', now),
       maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }),
-      getActivePetDiscontentState(cleanId, { now }).catch(() => null),
+      (!db && !__isQuanliTestMode())
+        ? Promise.resolve(null)
+        : getSettledActivePetDiscontentState(cleanId, { now, skipLock: false }).catch(() => null),
     ]);
     const hub = buildHubResponsePayload({
       user,
@@ -410,7 +412,9 @@ export async function savePetAiChatReply(userId, payload = {}, opts = {}) {
     const [history, interactBonus, quanliState] = await Promise.all([
       appendChatTurns(cleanId, pet.pet_id, userMessage, rawReply, usedAi ? 'ai' : 'sample', now),
       maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }),
-      getActivePetDiscontentState(cleanId, { now }).catch(() => null),
+      (!db && !__isQuanliTestMode())
+        ? Promise.resolve(null)
+        : getSettledActivePetDiscontentState(cleanId, { now, skipLock: true }).catch(() => null),
     ]);
     const hub = buildHubResponsePayload({
       user,

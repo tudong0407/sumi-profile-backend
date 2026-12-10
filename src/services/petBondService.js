@@ -42,6 +42,8 @@ import { pickPetInteractionDialogue, ARCHETYPE_STYLE_PROMPTS } from '../data/v18
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import {
   getActivePetDiscontentState,
+  getSettledActivePetDiscontentState,
+  formatAllowanceModeVi,
   computeDiscontentPenaltyPct,
   resolveEffectiveDiscontent,
   __isQuanliTestMode,
@@ -615,10 +617,11 @@ export function buildHubResponsePayload({
       const pPct = computeDiscontentPenaltyPct(qRawD, pet, uLvl, qFrozen);
       const wLt = Number(quanliState?.walletLt ?? pet.wallet_lt ?? 0);
       const lLt = Number(quanliState?.lockedWalletLt ?? 0);
-      const aMode = String(pet.auto_allowance_mode || 'off').toUpperCase();
+      const aModeKey = quanliState?.autoAllowanceMode ?? pet.auto_allowance_mode ?? 'off';
+      const aModeLabel = formatAllowanceModeVi(aModeKey);
       return [
         `\u00A0\u00A0↳ Độ Khó Chịu: **${rD.effectiveDiscontent}%** *(${qFrozen ? 'Đang đóng băng' : pPct >= 100 ? 'Đình Công — chặn chiến đấu' : pPct > 0 ? `Phạt -${pPct}% Lực Chiến` : 'Tâm trạng tốt'})*`,
-        `\u00A0\u00A0↳ Ví Bé: **${wLt.toLocaleString('vi-VN')} LT**${lLt > 0 ? ` • Quỹ Khóa V2.0: **${lLt.toLocaleString('vi-VN')} LT**` : ''} • Tự động: **${aMode}**`,
+        `\u00A0\u00A0↳ Ví Bé (**${pet.pet_name}**): **${wLt.toLocaleString('vi-VN')} LT** • Quỹ Khóa V2.0: **${lLt.toLocaleString('vi-VN')} LT** • Tự động: **${aModeLabel}**`,
       ];
     })(),
     farmLine,
@@ -709,7 +712,8 @@ export function buildHubResponsePayload({
       penalty_pct: computeDiscontentPenaltyPct(qState?.rawDiscontent ?? pet.discontent ?? 0, pet, user?.level || 1, Boolean(qState?.isFrozen)),
       wallet_lt: Number(qState?.walletLt ?? pet.wallet_lt ?? 0),
       locked_wallet_lt: Number(qState?.lockedWalletLt ?? 0),
-      auto_allowance_mode: pet.auto_allowance_mode || 'off',
+      auto_allowance_mode: qState?.autoAllowanceMode ?? pet.auto_allowance_mode ?? 'off',
+      auto_allowance_label: formatAllowanceModeVi(qState?.autoAllowanceMode ?? pet.auto_allowance_mode ?? 'off'),
     },
   };
   return resPayload;
@@ -744,7 +748,14 @@ export async function getPetBondHub(userId, opts = {}) {
     maxTier: computeBondTierState(pet).maxTier,
   });
 
-  const quanliState = await getActivePetDiscontentState(cleanId, { now }).catch(() => null);
+  const quanliState = (!supabase && !__isQuanliTestMode())
+    ? null
+    : await getSettledActivePetDiscontentState(cleanId, { now, skipLock: false }).catch(() => null);
+  if (quanliState?.hasPet && quanliState.pet && Number(quanliState.pet.pet_id) === Number(pet.pet_id)) {
+    pet.wallet_lt = quanliState.walletLt;
+    pet.discontent = quanliState.rawDiscontent ?? pet.discontent;
+    pet.auto_allowance_mode = quanliState.autoAllowanceMode ?? pet.auto_allowance_mode;
+  }
   return buildHubResponsePayload({
     user,
     pet,
@@ -870,7 +881,14 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
       seed: opts.seed !== undefined ? opts.seed : `${cleanId}:${now.getTime()}`,
     });
 
-    const quanliState = await getActivePetDiscontentState(cleanId, { now }).catch(() => null);
+    const quanliState = (!supabase && !__isQuanliTestMode())
+      ? null
+      : await getSettledActivePetDiscontentState(cleanId, { now, skipLock: true }).catch(() => null);
+    if (quanliState?.hasPet && quanliState.pet && Number(quanliState.pet.pet_id) === Number(pet.pet_id)) {
+      pet.wallet_lt = quanliState.walletLt;
+      pet.discontent = quanliState.rawDiscontent ?? pet.discontent;
+      pet.auto_allowance_mode = quanliState.autoAllowanceMode ?? pet.auto_allowance_mode;
+    }
     return buildHubResponsePayload({
       user,
       pet,
@@ -1042,7 +1060,14 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
     const giftEm = em(gift.emoji_key, em('bond_gift_box'));
     const bannerText = `${giftEm} Đã tặng **${actualQty}× ${gift.name}**: **+${gainedPoints.toLocaleString('vi-VN')} Thiện Cảm**${tierUpTxt}`;
 
-    const quanliState = await getActivePetDiscontentState(cleanId, { now }).catch(() => null);
+    const quanliState = (!supabase && !__isQuanliTestMode())
+      ? null
+      : await getSettledActivePetDiscontentState(cleanId, { now, skipLock: true }).catch(() => null);
+    if (quanliState?.hasPet && quanliState.pet && Number(quanliState.pet.pet_id) === Number(pet.pet_id)) {
+      pet.wallet_lt = quanliState.walletLt;
+      pet.discontent = quanliState.rawDiscontent ?? pet.discontent;
+      pet.auto_allowance_mode = quanliState.autoAllowanceMode ?? pet.auto_allowance_mode;
+    }
     const res = buildHubResponsePayload({
       user,
       pet,

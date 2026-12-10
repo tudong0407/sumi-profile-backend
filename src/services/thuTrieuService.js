@@ -594,7 +594,7 @@ function ensureEggNestForPet(row, activePet, rng = Math.random) {
 
 async function fetchUserAndPetsContext(db, uid) {
   const [{ data: userRow, error: uErr }, { data: pets, error: pErr }, expRes] = await Promise.all([
-    db.from('users').select('user_id, username, level, linh_thach, active_pet_id').eq('user_id', uid).maybeSingle(),
+    db.from('users').select('user_id, username, level, linh_thach').eq('user_id', uid).maybeSingle(),
     db.from('user_pets').select('*').eq('user_id', uid).order('pet_id', { ascending: true }),
     Promise.resolve()
       .then(() => db.from('explorer_expeditions').select('pet_id, status').eq('user_id', uid))
@@ -604,13 +604,7 @@ async function fetchUserAndPetsContext(db, uid) {
   if (pErr) throw new Error(pErr.message || 'PETS_READ_FAILED');
 
   const petList = Array.isArray(pets) ? pets : [];
-  let activePet = null;
-  if (userRow?.active_pet_id !== null && userRow?.active_pet_id !== undefined) {
-    activePet = petList.find((p) => String(p.pet_id) === String(userRow.active_pet_id)) || null;
-  }
-  if (!activePet) {
-    activePet = petList.find((p) => Boolean(p.is_active)) || null;
-  }
+  const activePet = petList.find((p) => Boolean(p.is_active)) || null;
 
   const activeExplorerPetIds = new Set(
     (expRes?.data || [])
@@ -933,13 +927,14 @@ export async function completeMinigameTurn({
   // Step 1: Zero/commit minigame row FIRST before crediting any LT or items!
   const saveRes = await persistMinigameRow(db, nextRow, nowIso);
   if (!saveRes.ok) {
+    console.error('[ThuTrieu] persistMinigameRow failed:', saveRes.error);
     return {
       ok: false,
       errorRes: thuTrieuError(
         500,
         'MINIGAME_SAVE_FAILED',
         `${uiEm('ui_warn')} LỖI LƯU TRẠNG THÁI THÚ TRIỀU`,
-        `• **Hệ Thống Tạm Gián Đoạn:** Chưa thể ghi nhận kết quả lượt chơi (${saveRes.error}). Toàn bộ trạng thái được giữ nguyên!`,
+        '• **Hệ Thống Tạm Gián Đoạn:** Chưa thể ghi nhận kết quả lượt chơi lúc này. Toàn bộ trạng thái được giữ nguyên, đạo hữu vui lòng thử lại sau giây lát!',
       ),
     };
   }
@@ -951,6 +946,7 @@ export async function completeMinigameTurn({
     try {
       ltRes = await adjustUserLinhThachAtomic(uid, safeLt, { client: db });
     } catch (err) {
+      console.error('[ThuTrieu] adjustUserLinhThachAtomic failed:', err?.message || err);
       await db.from('user_pet_minigames').upsert(prevRowSnapshot, { onConflict: 'user_id' });
       return {
         ok: false,
@@ -958,7 +954,7 @@ export async function completeMinigameTurn({
           500,
           'MINIGAME_LT_CREDIT_FAILED',
           `${uiEm('ui_warn')} LỖI CỘNG THƯỞNG LINH THẠCH`,
-          `• **Đã Hoàn Tác An Toàn:** Gặp lỗi khi chuyển Linh Thạch (${err?.message || 'RPC_ERROR'}), phiên chơi của bạn đã được khôi phục nguyên vẹn!`,
+          '• **Đã Hoàn Tác An Toàn:** Gặp lỗi kết nối khi chuyển Linh Thạch, phiên chơi của bạn đã được khôi phục nguyên vẹn!',
         ),
       };
     }
@@ -1758,7 +1754,13 @@ export async function getThuTrieuLeaderboard(userId = null, opts = {}) {
   ]);
 
   if (topRes?.error) {
-    return thuTrieuError(500, 'LEADERBOARD_QUERY_FAILED', `${uiEm('ui_warn')} LỖI BẢNG XẾP HẠNG`, topRes.error.message);
+    console.error('[ThuTrieu] getThuTrieuLeaderboard query error:', topRes.error);
+    return thuTrieuError(
+      500,
+      'LEADERBOARD_QUERY_FAILED',
+      `${uiEm('ui_warn')} LỖI BẢNG XẾP HẠNG`,
+      'Hệ thống dữ liệu tạm gián đoạn, chưa thể tải Bảng Xếp Hạng Thú Triều lúc này. Đạo hữu vui lòng thử lại sau giây lát!',
+    );
   }
 
   const rawRows = Array.isArray(topRes?.data) ? topRes.data : [];

@@ -656,7 +656,7 @@ const SAFE_FALLBACK_DUNGEON_BANNER = `${ASSET_CDN_BASE_URL}/v1_9/banner_dungeon_
 const SAFE_FALLBACK_STONES_IMAGE = 'https://api.thodong.com/assets/stones/stone_c1.webp?v=1.6';
 
 const PUBLIC_DB_ERROR_REPLACEMENT = 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!';
-const INTERNAL_DB_ERROR_PATTERNS_RE = /(?:violates foreign key|duplicate key value|insert or update on table|update or delete on table|relation\s+"[^"]*"\s+does not exist|column\s+"[^"]*"\s+does not exist|syntax error at or near|PGRST\d+|invalid input syntax|Pet insert failed:|UniqueForge insert failed:|Failed to insert|ReferenceError:)/i;
+const INTERNAL_DB_ERROR_PATTERNS_RE = /(?:violates foreign key|duplicate key value|insert or update on table|update or delete on table|relation\s+(?:"[^"]+"|[\w.]+)\s+does not exist|column\s+(?:"[^"]+"|[\w.]+)\s+(?:of relation\s+(?:"[^"]+"|[\w.]+)\s+)?does not exist|function\s+[\w."()]+\s+does not exist|operator does not exist|null value in column|value too long for type|syntax error at or near|PGRST\d+|invalid input syntax|Pet insert failed:|UniqueForge insert failed:|Failed to insert|ReferenceError:)/i;
 
 export function sanitizePublicErrorMessage(raw) {
   if (typeof raw !== 'string') return raw;
@@ -4417,20 +4417,36 @@ app.post('/api/quest/tower500-claim', requireBackendApiKey, requireUpdateAck, as
 // ĐÀI QUAY TRẤN & CỨU CỰC TRẤN BẢO 3 DẠNG (SuMi Ver 2.6 Expansion)
 // =========================================================================
 function sendBotGhostCompatibleJson(req, res, result, defaultTitle = {}) {
-  const safeRes = result && typeof result === 'object' ? result : { success: false, status: 500, message: 'Lỗi không xác định.' };
+  const safeRes = result && typeof result === 'object' ? { ...result } : { success: false, status: 500, message: 'Lỗi không xác định.' };
+  sanitizePayloadErrorFieldsInPlace(safeRes);
   const isOk = Boolean(safeRes.success);
+  const safeDesc = sanitizePublicErrorMessage(safeRes.description || safeRes.message || '');
+  const safeMsg = sanitizePublicErrorMessage(safeRes.message || safeRes.description || '');
   const enriched = {
     ...safeRes,
     update_required: String(safeRes.update_required || 'false'),
     needs_update_ack: String(safeRes.needs_update_ack || 'false'),
-    title: safeRes.title || (isOk ? (defaultTitle.ok || `${em('su_realm_star')} THAO TÁC THÀNH CÔNG`) : (defaultTitle.err || `${uiEm('ui_warn')} THAO TÁC CHƯA THÀNH CÔNG`)),
-    description: safeRes.description || safeRes.message || '',
+    title: sanitizePublicErrorMessage(safeRes.title || (isOk ? (defaultTitle.ok || `${em('su_realm_star')} THAO TÁC THÀNH CÔNG`) : (defaultTitle.err || `${uiEm('ui_warn')} THAO TÁC CHƯA THÀNH CÔNG`))),
+    description: safeDesc,
+    message: safeMsg || safeDesc,
     color: safeRes.color || (isOk ? (defaultTitle.okColor || '#f59e0b') : '#ef4444'),
   };
+  sanitizePayloadErrorFieldsInPlace(enriched);
   const rawStatus = Number(safeRes.status || 200);
   const isBg = String(req.query?.bg || '') === '1';
   const httpStatus = isBg && rawStatus >= 400 && rawStatus < 500 ? 200 : rawStatus;
   return res.status(httpStatus).json(enriched);
+}
+
+function sendBotGhostCatchError(req, res, errorCode, err, errTitle = `${uiEm('ui_warn')} LỖI HỆ THỐNG`) {
+  const safeMessage = sanitizePublicErrorMessage(String(err?.message || '')) || PUBLIC_DB_ERROR_REPLACEMENT;
+  return sendBotGhostCompatibleJson(req, res, {
+    success: false,
+    status: 500,
+    error: errorCode,
+    message: safeMessage,
+    description: safeMessage,
+  }, { err: errTitle });
 }
 
 app.get('/api/signature-gacha/hub/:userId', requireUpdateAck, async (req, res) => {
@@ -4442,7 +4458,7 @@ app.get('/api/signature-gacha/hub/:userId', requireUpdateAck, async (req, res) =
     });
   } catch (err) {
     console.error('[Server] /api/signature-gacha/hub error:', err);
-    return res.status(500).json({ success: false, error: 'SIGNATURE_HUB_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'SIGNATURE_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐÀI QUAY TRẤN`);
   }
 });
 
@@ -4461,7 +4477,7 @@ app.post('/api/signature-gacha/buy-tickets', requireBackendApiKey, requireUpdate
     });
   } catch (err) {
     console.error('[Server] /api/signature-gacha/buy-tickets error:', err);
-    return res.status(500).json({ success: false, error: 'SIGNATURE_BUY_TICKETS_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'SIGNATURE_BUY_TICKETS_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ ĐỔI VÉ CẦU TRẤN`);
   }
 });
 
@@ -4478,7 +4494,7 @@ app.post('/api/signature-gacha/wishlist', requireBackendApiKey, requireUpdateAck
     });
   } catch (err) {
     console.error('[Server] /api/signature-gacha/wishlist error:', err);
-    return res.status(500).json({ success: false, error: 'SIGNATURE_WISHLIST_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'SIGNATURE_WISHLIST_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ CHỌN PET TÂM NGUYỆN`);
   }
 });
 
@@ -4497,7 +4513,7 @@ app.post('/api/signature-gacha/roll', requireBackendApiKey, requireUpdateAck, as
     });
   } catch (err) {
     console.error('[Server] /api/signature-gacha/roll error:', err);
-    return res.status(500).json({ success: false, error: 'SIGNATURE_ROLL_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'SIGNATURE_ROLL_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ QUAY ĐÀI QUAY TRẤN`);
   }
 });
 
@@ -4514,7 +4530,7 @@ app.post('/api/signature-relic/awaken', requireBackendApiKey, requireUpdateAck, 
     });
   } catch (err) {
     console.error('[Server] /api/signature-relic/awaken error:', err);
-    return res.status(500).json({ success: false, error: 'SIGNATURE_AWAKEN_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'SIGNATURE_AWAKEN_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ THỨC TỈNH TRẤN BẢO`);
   }
 });
 
@@ -4527,7 +4543,7 @@ app.get('/api/signature-relic/catalog', async (req, res) => {
     return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/signature-relic/catalog error:', err);
-    return res.status(500).json({ success: false, error: 'SIGNATURE_CATALOG_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'SIGNATURE_CATALOG_FAILED', err);
   }
 });
 
@@ -4543,7 +4559,7 @@ app.get('/api/phap-tuong/hub/:userId', requireUpdateAck, async (req, res) => {
     });
   } catch (err) {
     console.error('[Server] /api/phap-tuong/hub error:', err);
-    return res.status(500).json({ success: false, error: 'PHAP_TUONG_HUB_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'PHAP_TUONG_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ BẢNG PHÁP TƯỚNG`);
   }
 });
 
@@ -4561,7 +4577,7 @@ app.post('/api/phap-tuong/accrue', requireBackendApiKey, requireUpdateAck, async
     });
   } catch (err) {
     console.error('[Server] /api/phap-tuong/accrue error:', err);
-    return res.status(500).json({ success: false, error: 'PHAP_TUONG_ACCRUE_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'PHAP_TUONG_ACCRUE_FAILED', err, `${uiEm('ui_warn')} CHƯA ĐỦ ĐIỀU KIỆN TÍCH LŨY LINH NGUYÊN`);
   }
 });
 
@@ -4580,7 +4596,7 @@ app.post('/api/phap-tuong/synthesize', requireBackendApiKey, requireUpdateAck, a
     });
   } catch (err) {
     console.error('[Server] /api/phap-tuong/synthesize error:', err);
-    return res.status(500).json({ success: false, error: 'PHAP_TUONG_SYNTHESIZE_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'PHAP_TUONG_SYNTHESIZE_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ TINH LUYỆN LINH NGUYÊN`);
   }
 });
 
@@ -4598,7 +4614,7 @@ app.post('/api/phap-tuong/awaken', requireBackendApiKey, requireUpdateAck, async
     });
   } catch (err) {
     console.error('[Server] /api/phap-tuong/awaken error:', err);
-    return res.status(500).json({ success: false, error: 'PHAP_TUONG_AWAKEN_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'PHAP_TUONG_AWAKEN_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ THỨC TỈNH PHÁP TƯỚNG`);
   }
 });
 
@@ -4618,7 +4634,7 @@ app.post('/api/phap-tuong/upgrade', requireBackendApiKey, requireUpdateAck, asyn
     });
   } catch (err) {
     console.error('[Server] /api/phap-tuong/upgrade error:', err);
-    return res.status(500).json({ success: false, error: 'PHAP_TUONG_UPGRADE_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'PHAP_TUONG_UPGRADE_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ CƯỜNG HÓA PHÁP TƯỚNG`);
   }
 });
 
@@ -4635,7 +4651,7 @@ app.post('/api/phap-tuong/promote-tier', requireBackendApiKey, requireUpdateAck,
     });
   } catch (err) {
     console.error('[Server] /api/phap-tuong/promote-tier error:', err);
-    return res.status(500).json({ success: false, error: 'PHAP_TUONG_PROMOTE_TIER_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'PHAP_TUONG_PROMOTE_TIER_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ THĂNG BẬC PHÁP TƯỚNG`);
   }
 });
 
@@ -4659,7 +4675,7 @@ app.post('/api/phap-tuong/ascend-thai-so', requireBackendApiKey, requireUpdateAc
     });
   } catch (err) {
     console.error('[Server] /api/phap-tuong/ascend-thai-so error:', err);
-    return res.status(500).json({ success: false, error: 'PHAP_TUONG_ASCEND_THAI_SO_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'PHAP_TUONG_ASCEND_THAI_SO_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ THĂNG HOA THÁI SƠ`);
   }
 });
 
@@ -4672,7 +4688,7 @@ app.get('/api/dongphu/catalog', (_req, res) => {
     return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/dongphu/catalog error:', err);
-    return res.status(500).json({ success: false, error: 'DONG_PHU_CATALOG_FAILED', message: err.message });
+    return sendBotGhostCatchError(_req, res, 'DONG_PHU_CATALOG_FAILED', err);
   }
 });
 
@@ -4686,7 +4702,7 @@ app.get('/api/dongphu/hub/:userId', requireUpdateAck, async (req, res) => {
     });
   } catch (err) {
     console.error('[Server] /api/dongphu/hub error:', err);
-    return res.status(500).json({ success: false, error: 'DONG_PHU_HUB_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'DONG_PHU_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐỘNG PHỦ TIÊN KHÍ`);
   }
 });
 
@@ -4704,7 +4720,7 @@ app.post('/api/dongphu/rent', requireBackendApiKey, requireUpdateAck, async (req
     });
   } catch (err) {
     console.error('[Server] /api/dongphu/rent error:', err);
-    return res.status(500).json({ success: false, error: 'DONG_PHU_RENT_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'DONG_PHU_RENT_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ THUÊ ĐỘNG PHỦ`);
   }
 });
 
@@ -4727,7 +4743,7 @@ app.post('/api/dongphu/switch', requireBackendApiKey, requireUpdateAck, async (r
     });
   } catch (err) {
     console.error('[Server] /api/dongphu/switch error:', err);
-    return res.status(500).json({ success: false, error: 'DONG_PHU_SWITCH_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'DONG_PHU_SWITCH_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ CHUYỂN ĐỔI ĐỘNG PHỦ`);
   }
 });
 
@@ -4743,7 +4759,7 @@ app.post('/api/dongphu/harvest', requireBackendApiKey, requireUpdateAck, async (
     });
   } catch (err) {
     console.error('[Server] /api/dongphu/harvest error:', err);
-    return res.status(500).json({ success: false, error: 'DONG_PHU_HARVEST_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'DONG_PHU_HARVEST_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ THU HOẠCH TỤ BẢO BỒN`);
   }
 });
 
@@ -4760,7 +4776,7 @@ app.post('/api/dongphu/use-potion', requireBackendApiKey, requireUpdateAck, asyn
     });
   } catch (err) {
     console.error('[Server] /api/dongphu/use-potion error:', err);
-    return res.status(500).json({ success: false, error: 'DONG_PHU_USE_POTION_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'DONG_PHU_USE_POTION_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ SỬ DỤNG LINH DƯỢC`);
   }
 });
 
@@ -4777,7 +4793,7 @@ app.post('/api/dongphu/assist', requireBackendApiKey, requireUpdateAck, async (r
     });
   } catch (err) {
     console.error('[Server] /api/dongphu/assist error:', err);
-    return res.status(500).json({ success: false, error: 'DONG_PHU_ASSIST_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'DONG_PHU_ASSIST_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ TRUYỀN CÔNG ĐỒNG ĐẠO`);
   }
 });
 
@@ -4796,7 +4812,7 @@ app.post('/api/dongphu/vent-minigame', requireBackendApiKey, async (req, res) =>
     });
   } catch (err) {
     console.error('[Server] /api/dongphu/vent-minigame error:', err);
-    return res.status(500).json({ success: false, error: 'DONG_PHU_VENT_MINIGAME_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'DONG_PHU_VENT_MINIGAME_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ TỊNH HÓA TRỌC KHÍ`);
   }
 });
 
@@ -4810,7 +4826,7 @@ app.post('/api/dongphu/voice-event', requireBackendApiKey, async (req, res) => {
     });
   } catch (err) {
     console.error('[Server] /api/dongphu/voice-event error:', err);
-    return res.status(500).json({ success: false, error: 'DONG_PHU_VOICE_EVENT_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'DONG_PHU_VOICE_EVENT_FAILED', err, `${uiEm('ui_warn')} TỪ CHỐI VÀO ĐỘNG PHỦ`);
   }
 });
 
@@ -4827,7 +4843,7 @@ app.post('/api/dongphu/tick', requireBackendApiKey, async (req, res) => {
     });
   } catch (err) {
     console.error('[Server] /api/dongphu/tick error:', err);
-    return res.status(500).json({ success: false, error: 'DONG_PHU_TICK_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'DONG_PHU_TICK_FAILED', err, `${uiEm('ui_warn')} LỖI CHU KỲ ĐỘNG PHỦ`);
   }
 });
 
@@ -4841,7 +4857,7 @@ app.post('/api/dongphu/reconcile', requireBackendApiKey, async (req, res) => {
     });
   } catch (err) {
     console.error('[Server] /api/dongphu/reconcile error:', err);
-    return res.status(500).json({ success: false, error: 'DONG_PHU_RECONCILE_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'DONG_PHU_RECONCILE_FAILED', err, `${uiEm('ui_warn')} LỖI ĐỐI SOÁT ĐỘNG PHỦ`);
   }
 });
 
@@ -4854,7 +4870,7 @@ app.get('/api/thutrieu/catalog', (_req, res) => {
     return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/thutrieu/catalog error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_CATALOG_FAILED', message: err.message });
+    return sendBotGhostCatchError(_req, res, 'THU_TRIEU_CATALOG_FAILED', err);
   }
 });
 
@@ -4869,7 +4885,7 @@ app.get('/api/thutrieu/hub/:userId', requireUpdateAck, async (req, res) => {
     });
   } catch (err) {
     console.error('[Server] /api/thutrieu/hub error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_HUB_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'THU_TRIEU_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐÀI THÚ TRIỀU`);
   }
 });
 
@@ -4885,7 +4901,7 @@ app.post('/api/thutrieu/hub', requireBackendApiKey, requireUpdateAck, async (req
     });
   } catch (err) {
     console.error('[Server] /api/thutrieu/hub POST error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_HUB_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'THU_TRIEU_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐÀI THÚ TRIỀU`);
   }
 });
 
@@ -4900,7 +4916,7 @@ app.get('/api/thutrieu/leaderboard', requireUpdateAck, async (req, res) => {
     });
   } catch (err) {
     console.error('[Server] /api/thutrieu/leaderboard error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_LEADERBOARD_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'THU_TRIEU_LEADERBOARD_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ TẢI BẢNG XẾP HẠNG`);
   }
 });
 
@@ -4915,7 +4931,7 @@ app.get('/api/thutrieu/leaderboard/:userId', requireUpdateAck, async (req, res) 
     });
   } catch (err) {
     console.error('[Server] /api/thutrieu/leaderboard/:userId error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_LEADERBOARD_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'THU_TRIEU_LEADERBOARD_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ TẢI BẢNG XẾP HẠNG`);
   }
 });
 
@@ -4931,7 +4947,7 @@ app.post('/api/thutrieu/wave/start', requireBackendApiKey, requireUpdateAck, asy
     });
   } catch (err) {
     console.error('[Server] /api/thutrieu/wave/start error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_WAVE_START_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'THU_TRIEU_WAVE_START_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ KHAI CHIẾN THÚ TRIỀU`);
   }
 });
 
@@ -4948,7 +4964,7 @@ app.post('/api/thutrieu/wave/act', requireBackendApiKey, requireUpdateAck, async
     });
   } catch (err) {
     console.error('[Server] /api/thutrieu/wave/act error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_WAVE_ACT_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'THU_TRIEU_WAVE_ACT_FAILED', err, `${uiEm('ui_warn')} THAO TÁC THÚ TRIỀU CHƯA THÀNH CÔNG`);
   }
 });
 
@@ -4965,7 +4981,7 @@ app.post('/api/thutrieu/egg/care', requireBackendApiKey, requireUpdateAck, async
     });
   } catch (err) {
     console.error('[Server] /api/thutrieu/egg/care error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_EGG_CARE_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'THU_TRIEU_EGG_CARE_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ CHĂM SÓC LINH ĐẢN`);
   }
 });
 
@@ -4981,7 +4997,7 @@ app.post('/api/thutrieu/vandu/start', requireBackendApiKey, requireUpdateAck, as
     });
   } catch (err) {
     console.error('[Server] /api/thutrieu/vandu/start error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_VANDU_START_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'THU_TRIEU_VANDU_START_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ KHỞI HÀNH VÂN DU`);
   }
 });
 
@@ -4998,7 +5014,7 @@ const handleVanDuChooseRoute = async (req, res) => {
     });
   } catch (err) {
     console.error('[Server] /api/thutrieu/vandu/choose error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_VANDU_CHOOSE_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'THU_TRIEU_VANDU_CHOOSE_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ CHỌN HƯỚNG VÂN DU`);
   }
 };
 app.post('/api/thutrieu/vandu/choose', requireBackendApiKey, requireUpdateAck, handleVanDuChooseRoute);
@@ -5016,7 +5032,7 @@ app.post('/api/thutrieu/hodao/start', requireBackendApiKey, requireUpdateAck, as
     });
   } catch (err) {
     console.error('[Server] /api/thutrieu/hodao/start error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_HODAO_START_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'THU_TRIEU_HODAO_START_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ TRẤN MẠCH HỘ ĐẠO`);
   }
 });
 
@@ -5032,7 +5048,7 @@ const handleHoDaoHarvestRoute = async (req, res) => {
     });
   } catch (err) {
     console.error('[Server] /api/thutrieu/hodao/harvest error:', err);
-    return res.status(500).json({ success: false, error: 'THU_TRIEU_HODAO_HARVEST_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'THU_TRIEU_HODAO_HARVEST_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ THU HOẠCH HỘ ĐẠO`);
   }
 };
 app.post('/api/thutrieu/hodao/harvest', requireBackendApiKey, requireUpdateAck, handleHoDaoHarvestRoute);

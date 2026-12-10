@@ -117,6 +117,33 @@ function assertEmbedGuardrails(text, label) {
  * explorer_expeditions, explorer_ui_selections, user_loadouts, user_team_tower,
  * user_shop_staff, user_pet_phap_tuong, user_linh_nguyen_ledger, user_quests.
  */
+const LIVE_USERS_COLUMNS = new Set([
+  'user_id', 'username', 'discriminator', 'avatar_url', 'exp', 'level', 'linh_thach',
+  'avatar_frame', 'background_url', 'bio', 'custom_title', 'max_role_slots',
+  'marry_user_id', 'marry_username', 'marry_date', 'clan_id', 'streak', 'last_daily',
+  'created_at', 'updated_at', 'last_chat_exp_at', 'voice_joined_at', 'total_voice_minutes',
+  'marry_ring_id', 'highest_rewarded_level', 'highest_level_claimed', 'last_seen_update_version',
+  'farm_slots_unlocked', 'farm_essence', 'autosell_config', 'gacha_pity', 'active_loadout_slot',
+  'red_gold_crystals', 'weekly_tt_converted', 'weekly_tt_week_key', 'farm_auto_until',
+  'farm_growth_med_active', 'farm_yield_starch_active', 'abs_enchant_charm_runs',
+  'pending_mythic_selectors', 'incense_date', 'incense_luck_pct', 'bet_chips', 'bet_win_streak',
+  'bet_weekly_profit', 'bet_weekly_key', 'autofarm_enabled', 'autofarm_seed_id', 'autofarm_egg_id',
+  'bet_daily_won_chips', 'bet_daily_won_date', 'unique_forge_next_at', 'alchemy_fish_pearl_active',
+  'signature_tickets', 'signature_pity', 'signature_wishlist_pet', 'signature_fate_points',
+]);
+
+function validateUsersSelectColumns(cols) {
+  if (!cols || String(cols).trim() === '*') return null;
+  for (const raw of String(cols).split(',')) {
+    const col = raw.trim().split(/\s+/)[0].replace(/^"|"$/g, '');
+    if (!col || col === '*') continue;
+    if (!LIVE_USERS_COLUMNS.has(col)) {
+      return { message: `column users.${col} does not exist` };
+    }
+  }
+  return null;
+}
+
 function createThuTrieuMockDb(seed = {}) {
   const state = {
     users: new Map((seed.users || []).map((u) => [String(u.user_id), { level: 30, linh_thach: 0, red_gold_crystals: 0, ...u }])),
@@ -201,6 +228,7 @@ function createThuTrieuMockDb(seed = {}) {
     let op = 'select';
     let payload = null;
     let limitNum = null;
+    let selectError = null;
     const orderSpecs = [];
 
     const matches = (row) => row && predicates.every((fn) => fn(row));
@@ -300,6 +328,9 @@ function createThuTrieuMockDb(seed = {}) {
     };
 
     const execute = () => {
+      if (selectError) {
+        return { data: null, error: selectError };
+      }
       if (op === 'upsert' || op === 'insert') {
         const list = Array.isArray(payload) ? payload : [payload];
         const out = list.map((item) => writeRow(item));
@@ -363,7 +394,13 @@ function createThuTrieuMockDb(seed = {}) {
     };
 
     const builder = {
-      select() { return builder; },
+      select(cols = '*') {
+        if (table === 'users') {
+          const err = validateUsersSelectColumns(cols);
+          if (err) selectError = err;
+        }
+        return builder;
+      },
       upsert(data) { op = 'upsert'; payload = data; return builder; },
       insert(data) { op = 'insert'; payload = data; return builder; },
       update(data) { op = 'update'; payload = data; return builder; },
@@ -458,7 +495,7 @@ test('1. Shared 10/day UTC+7 Quota, Immediate 90m Cooldown from Start, Active Pe
   // 2026-12-09 15:00 UTC = 2026-12-09 22:00 UTC+7
   const baseMs = Date.UTC(2026, 11, 9, 15, 0, 0);
   const mockDb = createThuTrieuMockDb({
-    users: [{ user_id: uid, username: 'QuotaTester', linh_thach: 5000, active_pet_id: null }],
+    users: [{ user_id: uid, username: 'QuotaTester', linh_thach: 5000 }],
     user_pets: [],
   });
   __setSupabaseMockForThuTrieu(mockDb);
@@ -488,7 +525,6 @@ test('1. Shared 10/day UTC+7 Quota, Immediate 90m Cooldown from Start, Active Pe
     affection_points: 10,
   };
   mockDb.state.user_pets.push(pet);
-  mockDb.state.users.get(uid).active_pet_id = 101;
 
   const expRes = await startWaveSurvival(uid, { now: new Date(baseMs) });
   assert.equal(expRes.success, false);
@@ -633,7 +669,7 @@ test('2. Review Focus #4: getLockedThuTrieuPetId blocks /explorer start, /disman
   };
 
   const mockDb = createThuTrieuMockDb({
-    users: [{ user_id: uid, username: 'LockGuardTester', linh_thach: 50000, red_gold_crystals: 200, active_pet_id: 201 }],
+    users: [{ user_id: uid, username: 'LockGuardTester', linh_thach: 50000, red_gold_crystals: 200 }],
     user_pets: [pet201, pet202, pet203],
     user_inventory: [
       { user_id: uid, item_id: 'food_survival_pill', quantity: 5 },
@@ -678,7 +714,6 @@ test('2. Review Focus #4: getLockedThuTrieuPetId blocks /explorer start, /disman
   // Even if user switches active pet to #202 afterwards, #201 MUST remain locked by locked_pet_id!
   pet201.is_active = false;
   pet202.is_active = true;
-  mockDb.state.users.get(uid).active_pet_id = 202;
 
   // 2a. /explorer startExpedition with draft_pet_id=201 -> rejects PET_BUSY_THUTRIEU (and consumes 0 food!)
   const expStart = await startExpedition(uid, { mapId: 'map_01_truc_lam', durationHours: 2, foodId: 'food_survival_pill', now: new Date(nowMs) });
@@ -732,9 +767,9 @@ test('3. Mode 1 Wave Survival: Lv.1 Common clears W5 & W10, INSUFFICIENT_RAGE gu
 
   const mockDb = createThuTrieuMockDb({
     users: [
-      { user_id: newbieUid, username: 'NewbieCommon', level: 1, linh_thach: 1000, active_pet_id: 301 },
-      { user_id: apexUid, username: 'ApexHonNguyen', level: 100, linh_thach: 10000, active_pet_id: 302 },
-      { user_id: oldWeekUid, username: 'StaleWeekHero', level: 80, linh_thach: 5000, active_pet_id: 303 },
+      { user_id: newbieUid, username: 'NewbieCommon', level: 1, linh_thach: 1000 },
+      { user_id: apexUid, username: 'ApexHonNguyen', level: 100, linh_thach: 10000 },
+      { user_id: oldWeekUid, username: 'StaleWeekHero', level: 80, linh_thach: 5000 },
     ],
     user_pets: [
       {
@@ -1002,7 +1037,7 @@ test('4. Mode 2 Egg Hatchery: 5/5 Hatch, +70 LT Pref Bonus, 25% Apex +2 Step, 16
   const uid = '963000000000000041';
   let curMs = Date.UTC(2026, 11, 10, 1, 0, 0);
   const mockDb = createThuTrieuMockDb({
-    users: [{ user_id: uid, username: 'EggMaster', linh_thach: 0, active_pet_id: 401 }],
+    users: [{ user_id: uid, username: 'EggMaster', linh_thach: 0 }],
     user_pets: [{
       pet_id: 401,
       user_id: uid,
@@ -1155,7 +1190,7 @@ test('5. Mode 3 Van Du Tam Bao: 3-Step Encounters, Species / Female Elf / Fuyumi
   const uid = '963000000000000051';
   const nowMs = Date.UTC(2026, 11, 10, 8, 0, 0);
   const mockDb = createThuTrieuMockDb({
-    users: [{ user_id: uid, username: 'ElfWanderer', linh_thach: 2000, active_pet_id: 501 }],
+    users: [{ user_id: uid, username: 'ElfWanderer', linh_thach: 2000 }],
     user_pets: [{
       pet_id: 501,
       user_id: uid,
@@ -1231,7 +1266,7 @@ test('6. Mode 4 Ho Dao 25m Guard & Payout, Zero-Before-Credit Rollback Safety & 
   const uid = '963000000000000061';
   const nowMs = Date.UTC(2026, 11, 10, 10, 0, 0);
   const mockDb = createThuTrieuMockDb({
-    users: [{ user_id: uid, username: 'HoDaoGuardian', linh_thach: 3000, active_pet_id: 601 }],
+    users: [{ user_id: uid, username: 'HoDaoGuardian', linh_thach: 3000 }],
     user_pets: [{
       pet_id: 601,
       user_id: uid,
@@ -1484,7 +1519,7 @@ test('7. [Fix Round 1] Fail-closed getLockedThuTrieuPetId on DB errors, /tienhoa
   }];
 
   const mockDb = createThuTrieuMockDb({
-    users: [{ user_id: uid, username: 'FixRound1Tester', linh_thach: 100000, red_gold_crystals: 200, active_pet_id: 701 }],
+    users: [{ user_id: uid, username: 'FixRound1Tester', linh_thach: 100000, red_gold_crystals: 200 }],
     user_pets: [pet701, pet702, pet703],
     user_pet_items: spareItems19,
     user_inventory: [
@@ -1529,7 +1564,6 @@ test('7. [Fix Round 1] Fail-closed getLockedThuTrieuPetId on DB errors, /tienhoa
   const dbPet703 = mockDb.state.user_pets.find((p) => p.pet_id === 703);
   dbPet701.is_active = false;
   dbPet702.is_active = true;
-  mockDb.state.users.get(uid).active_pet_id = 702;
 
   // 7a. [Finding #2] /tienhoa Tab 5 (`uniqueForgeService`):
   // With 19 spare Mythic items + locked Pet #701 (and #703 excluded temporarily to isolate 19+1=20):
@@ -1635,7 +1669,7 @@ test('7. [Fix Round 1] Fail-closed getLockedThuTrieuPetId on DB errors, /tienhoa
     status: 'ready',
     discontent: 0,
   };
-  mockDb.state.users.set(chaosUid, { user_id: chaosUid, username: 'ChaosEggUser', linh_thach: 5000, active_pet_id: 777 });
+  mockDb.state.users.set(chaosUid, { user_id: chaosUid, username: 'ChaosEggUser', linh_thach: 5000 });
   mockDb.state.user_pets.push(chaosPet, firePet);
 
   // First Hub view at 0/5 with rng=0.0 -> rolls 'Kim' and persists it
@@ -1653,14 +1687,12 @@ test('7. [Fix Round 1] Fail-closed getLockedThuTrieuPetId on DB errors, /tienhoa
   // Switch activePet at 0/5 to firePet (#778, 'Hỏa') -> Hub rebinds and persists 'Hỏa'; switch back to #777 with rng=0.0 -> rebinds 'Kim'
   chaosPet.is_active = false;
   firePet.is_active = true;
-  mockDb.state.users.get(chaosUid).active_pet_id = 778;
   const hubSwitched = await getThuTrieuHub(chaosUid, { now: new Date(nowMs + 2000), rng: () => 0.99 });
   assert.equal(hubSwitched.egg.egg_element, 'Hỏa');
   assert.equal(mockDb.state.user_pet_minigames.get(chaosUid).active_run_json.egg_nest.egg_element, 'Hỏa');
 
   firePet.is_active = false;
   chaosPet.is_active = true;
-  mockDb.state.users.get(chaosUid).active_pet_id = 777;
   const hubBackToChaos = await getThuTrieuHub(chaosUid, { now: new Date(nowMs + 3000), rng: () => 0.0 });
   assert.equal(hubBackToChaos.egg.egg_element, 'Kim');
   const finalPref = hubBackToChaos.egg.egg_pref_action;
@@ -1683,7 +1715,7 @@ test('8. [I5] Post-credit side-effect fault injection in completeMinigameTurn pr
   const uid = '963000000000008801';
   const now0 = new Date('2026-12-10T09:00:00.000Z');
   const mockDb = createThuTrieuMockDb({
-    users: [{ user_id: uid, username: 'PostCreditFaultUser', linh_thach: 1000, active_pet_id: 881 }],
+    users: [{ user_id: uid, username: 'PostCreditFaultUser', linh_thach: 1000 }],
     user_pets: [
       {
         pet_id: 881,
@@ -1777,4 +1809,79 @@ test('8. [I5] Post-credit side-effect fault injection in completeMinigameTurn pr
   assert.equal(retreatRes.pet_synergy.failed, true);
   assert.equal(retreatRes.dong_phu_synergy, null);
   assertEmbedGuardrails(retreatRes.description, 'I5 post-credit fault fallback embed');
+});
+
+test('9. Strict live users schema guard (zero users.active_pet_id) & SQL error sanitization on /api/thutrieu/hub?bg=1', async (t) => {
+  let server = null;
+  t.after(async () => {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    __setSupabaseMockForThuTrieu(undefined);
+    __setSupabaseMockForDongPhu(undefined);
+    __resetThuTrieuTestStore();
+    __resetDongPhuTestStore();
+    __resetUpdateGateTestStore();
+    clearUpdateGateCache();
+  });
+
+  const uid = '963000000000009901';
+  const mockDb = createThuTrieuMockDb({
+    users: [{ user_id: uid, username: 'StrictSchemaUser', level: 43, linh_thach: 259525 }],
+    user_pets: [{
+      pet_id: 4346,
+      user_id: uid,
+      pet_type: 'thai_am_ngoc_tho_tien',
+      pet_name: 'Thái Âm Ngọc Thố Tiên (Chân Thần)',
+      element: 'Thủy',
+      level: 80,
+      star: 10,
+      is_active: true,
+      is_evolved: true,
+      status: 'ready',
+      discontent: 0,
+      affection_points: 12000,
+      affection_tier: 10,
+    }],
+  });
+  __setSupabaseMockForThuTrieu(mockDb);
+  __setSupabaseMockForDongPhu(mockDb);
+  __resetUpdateGateTestStore({ [uid]: 'v2.6' });
+  markUserAckedInCache(uid, 'v2.6');
+
+  server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  // 9a. Normal hub request succeeds with strict LIVE_USERS_COLUMNS validation
+  const okRes = await fetch(`${baseUrl}/api/thutrieu/hub/${uid}?bg=1`);
+  const okJson = await okRes.json();
+  assert.equal(okRes.status, 200);
+  assert.equal(okJson.success, true);
+  assert.match(okJson.description, /Thái Âm Ngọc Thố Tiên/);
+  assertEmbedGuardrails(okJson.description, 'strictUsersHub:desc');
+
+  // 9b. Simulated raw PostgreSQL column error MUST be sanitized and NEVER leak to Discord embeds
+  const brokenDb = {
+    from() {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        order() { return this; },
+        async maybeSingle() {
+          return { data: null, error: { message: 'column users.active_pet_id does not exist' } };
+        },
+        then(resolve) {
+          return Promise.resolve({ data: null, error: { message: 'column users.active_pet_id does not exist' } }).then(resolve);
+        },
+      };
+    },
+  };
+  __setSupabaseMockForThuTrieu(brokenDb);
+
+  const errRes = await fetch(`${baseUrl}/api/thutrieu/hub/${uid}?bg=1`);
+  const errJson = await errRes.json();
+  assert.equal(errJson.success, false);
+  assert.ok(!/active_pet_id|column users/i.test(String(errJson.message || '')), `Raw SQL leaked in message: ${errJson.message}`);
+  assert.ok(!/active_pet_id|column users/i.test(String(errJson.description || '')), `Raw SQL leaked in description: ${errJson.description}`);
+  assert.match(String(errJson.message || ''), /Hệ thống dữ liệu đang đồng bộ/i);
 });

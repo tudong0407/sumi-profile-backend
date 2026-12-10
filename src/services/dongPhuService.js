@@ -584,18 +584,20 @@ async function persistProfile(db, profile, nowIso) {
 }
 
 async function fetchActivePetForUser(db, uid) {
-  const [{ data: userRow }, { data: pets }] = await Promise.all([
-    db.from('users').select('user_id, username, linh_thach, active_pet_id').eq('user_id', uid).maybeSingle(),
+  const [{ data: userRow, error: uErr }, { data: pets, error: pErr }] = await Promise.all([
+    db.from('users').select('user_id, username, linh_thach').eq('user_id', uid).maybeSingle(),
     db.from('user_pets').select('*').eq('user_id', uid).order('pet_id', { ascending: true }),
   ]);
+  if (uErr) {
+    console.error('[DongPhu] fetchActivePetForUser users query error:', uErr);
+    throw new Error(uErr.message || 'USER_READ_FAILED');
+  }
+  if (pErr) {
+    console.error('[DongPhu] fetchActivePetForUser pets query error:', pErr);
+    throw new Error(pErr.message || 'PETS_READ_FAILED');
+  }
   const list = Array.isArray(pets) ? pets : [];
-  let activePet = null;
-  if (userRow?.active_pet_id !== undefined && userRow?.active_pet_id !== null) {
-    activePet = list.find((p) => String(p.pet_id) === String(userRow.active_pet_id)) || null;
-  }
-  if (!activePet) {
-    activePet = list.find((p) => Boolean(p.is_active)) || null;
-  }
+  const activePet = list.find((p) => Boolean(p.is_active)) || null;
   return { userRow: userRow || null, activePet, allPets: list };
 }
 
@@ -2564,11 +2566,12 @@ export async function processDongPhuTick({ now: rawNow, limit = 8, supabase: dbO
     .not('active_chamber_id', 'is', null);
 
   if (error) {
+    console.error('[DongPhu] processDongPhuTick query error:', error);
     return {
       success: false,
       status: 500,
       error: 'TICK_QUERY_FAILED',
-      message: error.message,
+      message: 'Hệ thống dữ liệu Động Phủ tạm gián đoạn, sẽ tự động thử lại ở chu kỳ kế tiếp.',
       has_task: false,
       tasks: [],
     };

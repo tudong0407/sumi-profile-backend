@@ -118,6 +118,33 @@ function assertEmbedGuardrails(text, label) {
  * In-memory PostgREST + RPC mock covering users, user_pets, user_inventory,
  * user_dong_phu_profiles, user_dong_phu_rentals, and user_pet_minigames.
  */
+const LIVE_USERS_COLUMNS = new Set([
+  'user_id', 'username', 'discriminator', 'avatar_url', 'exp', 'level', 'linh_thach',
+  'avatar_frame', 'background_url', 'bio', 'custom_title', 'max_role_slots',
+  'marry_user_id', 'marry_username', 'marry_date', 'clan_id', 'streak', 'last_daily',
+  'created_at', 'updated_at', 'last_chat_exp_at', 'voice_joined_at', 'total_voice_minutes',
+  'marry_ring_id', 'highest_rewarded_level', 'highest_level_claimed', 'last_seen_update_version',
+  'farm_slots_unlocked', 'farm_essence', 'autosell_config', 'gacha_pity', 'active_loadout_slot',
+  'red_gold_crystals', 'weekly_tt_converted', 'weekly_tt_week_key', 'farm_auto_until',
+  'farm_growth_med_active', 'farm_yield_starch_active', 'abs_enchant_charm_runs',
+  'pending_mythic_selectors', 'incense_date', 'incense_luck_pct', 'bet_chips', 'bet_win_streak',
+  'bet_weekly_profit', 'bet_weekly_key', 'autofarm_enabled', 'autofarm_seed_id', 'autofarm_egg_id',
+  'bet_daily_won_chips', 'bet_daily_won_date', 'unique_forge_next_at', 'alchemy_fish_pearl_active',
+  'signature_tickets', 'signature_pity', 'signature_wishlist_pet', 'signature_fate_points',
+]);
+
+function validateUsersSelectColumns(cols) {
+  if (!cols || String(cols).trim() === '*') return null;
+  for (const raw of String(cols).split(',')) {
+    const col = raw.trim().split(/\s+/)[0].replace(/^"|"$/g, '');
+    if (!col || col === '*') continue;
+    if (!LIVE_USERS_COLUMNS.has(col)) {
+      return { message: `column users.${col} does not exist` };
+    }
+  }
+  return null;
+}
+
 function createDongPhuMockDb(seed = {}) {
   const state = {
     users: new Map((seed.users || []).map((u) => [String(u.user_id), { ...u }])),
@@ -162,6 +189,7 @@ function createDongPhuMockDb(seed = {}) {
     let op = 'select';
     let payload = null;
     let limitNum = null;
+    let selectError = null;
     const orderSpecs = [];
 
     const matches = (row) => row && predicates.every((fn) => fn(row));
@@ -253,6 +281,9 @@ function createDongPhuMockDb(seed = {}) {
     };
 
     const exec = async (singleMode = null) => {
+      if (selectError) {
+        return { data: null, error: selectError };
+      }
       if (op === 'insert' || op === 'upsert') {
         const list = Array.isArray(payload) ? payload : [payload];
         const written = list.map((item) => writeRow(item));
@@ -291,7 +322,13 @@ function createDongPhuMockDb(seed = {}) {
     };
 
     const builder = {
-      select() { return builder; },
+      select(cols = '*') {
+        if (table === 'users') {
+          const err = validateUsersSelectColumns(cols);
+          if (err) selectError = err;
+        }
+        return builder;
+      },
       eq(col, val) {
         predicates.push((r) => String(r[col] ?? '') === String(val ?? ''));
         return builder;
