@@ -740,7 +740,11 @@ export async function uploadVaultEmojisViaBotGhostCdp(
     forceReplace = false,
   } = {},
 ) {
-  const tabsRes = await fetch('http://127.0.0.1:9222/json/list');
+  const [verRes, tabsRes] = await Promise.all([
+    fetch('http://127.0.0.1:9222/json/version'),
+    fetch('http://127.0.0.1:9222/json/list'),
+  ]);
+  const ver = await verRes.json().catch(() => ({}));
   const tabs = await tabsRes.json();
   const bgTab = (tabs || []).find((t) => t?.type === 'page' && String(t?.url || '').includes('botghost.com'));
   if (!bgTab?.webSocketDebuggerUrl) {
@@ -760,38 +764,42 @@ export async function uploadVaultEmojisViaBotGhostCdp(
     });
   });
 
-  let nextMsgId = 1;
-  const cdpEval = (expression, timeoutMs = 30000) =>
-    new Promise((res, rej) => {
-      const id = nextMsgId++;
-      const timer = setTimeout(() => {
+  const cookieHeader = await new Promise((res, rej) => {
+    const timer = setTimeout(() => rej(new Error('CDP Network.getCookies timeout')), 10000);
+    const onMsg = (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString());
+        if (msg.id !== 1) return;
+        clearTimeout(timer);
         ws.off('message', onMsg);
-        rej(new Error(`CDP timeout (${timeoutMs}ms)`));
-      }, timeoutMs);
-      const onMsg = (raw) => {
-        try {
-          const msg = JSON.parse(raw.toString());
-          if (msg.id !== id) return;
-          clearTimeout(timer);
-          ws.off('message', onMsg);
-          if (msg.error || msg.result?.exceptionDetails) {
-            rej(new Error(JSON.stringify(msg.error || msg.result.exceptionDetails)));
-          } else {
-            res(msg.result?.result?.value);
-          }
-        } catch {
-          // ignore non-json frames
+        if (msg.error) {
+          rej(new Error(JSON.stringify(msg.error)));
+        } else {
+          const cookies = Array.isArray(msg.result?.cookies) ? msg.result.cookies : [];
+          res(cookies.map((c) => `${c.name}=${c.value}`).join('; '));
         }
-      };
-      ws.on('message', onMsg);
-      ws.send(
-        JSON.stringify({
-          id,
-          method: 'Runtime.evaluate',
-          params: { expression, awaitPromise: true, returnByValue: true },
-        }),
-      );
-    });
+      } catch {
+        // ignore non-json frames
+      }
+    };
+    ws.on('message', onMsg);
+    ws.send(
+      JSON.stringify({
+        id: 1,
+        method: 'Network.getCookies',
+        params: { urls: ['https://dashboard.botghost.com'] },
+      }),
+    );
+  });
+  const userAgent = String(ver?.['User-Agent'] || 'Mozilla/5.0');
+  try {
+    ws.close();
+  } catch {
+    // ignore close errors
+  }
+  if (!cookieHeader) {
+    throw new Error('BotGhost session cookies not found via Edge CDP Network.getCookies');
+  }
 
   const discordProxy = async (method, apiPath, bodyObj = null, { allow404 = false, allowCapacityError = false } = {}) => {
     const headers = [{ key: 'Authorization', value: 'Bot {TOKEN_SECRET}' }];
@@ -819,26 +827,27 @@ export async function uploadVaultEmojisViaBotGhostCdp(
     let lastErr = null;
     for (let attempt = 0; attempt <= EMOJI_MAX_RETRIES; attempt += 1) {
       try {
-        const out = await cdpEval(
-          `(async () => {
-            const r = await fetch('/api/dashboard/test_api_action', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: ${JSON.stringify(payload)},
-              signal: AbortSignal.timeout(24000)
-            });
-            const retryAfterHeader = r.headers.get('retry-after');
-            const j = await r.json().catch(() => ({}));
-            return {
-              httpStatus: r.status,
-              retryAfterHeader,
-              apiStatus: j?.api_data?.status ?? null,
-              response: j?.api_data?.response ?? null,
-              rawError: j?.error ?? null
-            };
-          })()`,
-          30000,
-        );
+        const r = await fetch('https://dashboard.botghost.com/api/dashboard/test_api_action', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: cookieHeader,
+            Origin: 'https://dashboard.botghost.com',
+            Referer: 'https://dashboard.botghost.com/dashboard/customcommands',
+            'User-Agent': userAgent,
+          },
+          body: payload,
+          signal: AbortSignal.timeout(24000),
+        });
+        const retryAfterHeader = r.headers.get('retry-after');
+        const j = await r.json().catch(() => ({}));
+        const out = {
+          httpStatus: r.status,
+          retryAfterHeader,
+          apiStatus: j?.api_data?.status ?? null,
+          response: j?.api_data?.response ?? null,
+          rawError: j?.error ?? null,
+        };
 
         if (out?.httpStatus === 429 || out?.apiStatus === 429) {
           const bodyRetry = Number(out?.response?.retry_after || 0);

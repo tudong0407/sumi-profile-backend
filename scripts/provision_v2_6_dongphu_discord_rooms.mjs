@@ -241,15 +241,7 @@ export async function applyDongPhuDiscordProvision(plan, opts = {}) {
       }
       throw new Error(`Exceeded Discord API retry budget on ${method} ${url}`);
     };
-  } else {
-    let evalFn = cdpEvalFn;
-    if (!evalFn) {
-      const { default: WebSocket } = await import('ws');
-      const { cdpEval } = await import('./ga_builder_lib.mjs');
-      if (!globalThis.WebSocket) globalThis.WebSocket = WebSocket;
-      evalFn = cdpEval;
-    }
-
+  } else if (cdpEvalFn) {
     const botProbeExpr = `(() => {
       const rootEl = document.getElementById('root') || document.body;
       const rk = rootEl && Object.keys(rootEl).find((k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
@@ -272,7 +264,7 @@ export async function applyDongPhuDiscordProvision(plan, opts = {}) {
     })()`;
 
     // Strictly 2-argument call signature: cdpEval(expr, timeoutMs)
-    const botInfo = await evalFn(botProbeExpr, cdpTimeoutMs);
+    const botInfo = await cdpEvalFn(botProbeExpr, cdpTimeoutMs);
     if (!botInfo?.ready || !botInfo?.botId) {
       throw new Error(
         `BotGhost Redux store not hydrated on open dashboard tab: ${JSON.stringify(botInfo)}`,
@@ -307,7 +299,161 @@ export async function applyDongPhuDiscordProvision(plan, opts = {}) {
         })()`;
 
         // Strictly 2-argument call signature: cdpEval(expr, timeoutMs)
-        const out = await evalFn(proxyExpr, cdpTimeoutMs);
+        const out = await cdpEvalFn(proxyExpr, cdpTimeoutMs);
+
+        if (out?.apiStatus === 429 || out?.httpStatus === 429) {
+          const retryAfterSec = Number(out?.response?.retry_after || 1.5);
+          const waitMs = Math.ceil((retryAfterSec + 0.4) * 1000);
+          await sleepFn(waitMs);
+          continue;
+        }
+
+        if (
+          !out ||
+          out.httpStatus >= 400 ||
+          (out.apiStatus !== null && out.apiStatus >= 400)
+        ) {
+          throw new Error(
+            `BotGhost Discord proxy error on ${method} ${url}: http=${out?.httpStatus} api=${out?.apiStatus} resp=${JSON.stringify(out?.response ?? out?.rawError)}`,
+          );
+        }
+        return out.response;
+      }
+      throw new Error(`Exceeded BotGhost Discord proxy retry budget on ${method} ${url}`);
+    };
+  } else {
+    const { default: WebSocket } = await import('ws');
+    const [verRes, tabsRes] = await Promise.all([
+      fetchImpl('http://127.0.0.1:9222/json/version'),
+      fetchImpl('http://127.0.0.1:9222/json/list'),
+    ]);
+    const ver = await verRes.json().catch(() => ({}));
+    const tabs = await tabsRes.json();
+    const bgTab = (tabs || []).find(
+      (t) => t?.type === 'page' && String(t?.url || '').includes('botghost.com'),
+    );
+    if (!bgTab?.webSocketDebuggerUrl) {
+      throw new Error('BotGhost tab not found on Edge CDP 127.0.0.1:9222');
+    }
+
+    const botProbeExpr = `(() => {
+      const rootEl = document.getElementById('root') || document.body;
+      const rk = rootEl && Object.keys(rootEl).find((k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+      if (!rk) return { ready: false, botId: null, url: location.href };
+      const q = [rootEl[rk]];
+      const seen = new Set();
+      while (q.length) {
+        const n = q.shift();
+        if (!n || seen.has(n)) continue;
+        seen.add(n);
+        const store = n.memoizedProps?.store || (typeof n.stateNode?.getState === 'function' ? n.stateNode : null);
+        if (store && typeof store.getState === 'function') {
+          const botId = store.getState()?.data?.bot?.id || null;
+          return { ready: Boolean(botId), botId: botId ? String(botId) : null, url: location.href };
+        }
+        if (n.child) q.push(n.child);
+        if (n.sibling) q.push(n.sibling);
+      }
+      return { ready: false, botId: null, url: location.href };
+    })()`;
+
+    const ws = new WebSocket(bgTab.webSocketDebuggerUrl);
+    await new Promise((res, rej) => {
+      const timer = setTimeout(() => rej(new Error('CDP WS connect timeout')), 10000);
+      ws.on('open', () => {
+        clearTimeout(timer);
+        res();
+      });
+      ws.on('error', (err) => {
+        clearTimeout(timer);
+        rej(err);
+      });
+    });
+
+    const cdpCall = (id, method, params = {}) =>
+      new Promise((res, rej) => {
+        const timer = setTimeout(() => {
+          ws.off('message', onMsg);
+          rej(new Error(`CDP ${method} timeout`));
+        }, Math.min(15000, cdpTimeoutMs));
+        const onMsg = (raw) => {
+          try {
+            const m = JSON.parse(raw.toString());
+            if (m.id !== id) return;
+            clearTimeout(timer);
+            ws.off('message', onMsg);
+            if (m.error) rej(new Error(JSON.stringify(m.error)));
+            else res(m.result);
+          } catch {
+            // ignore non-json frames
+          }
+        };
+        ws.on('message', onMsg);
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+
+    let botInfo = null;
+    let cookieHeader = '';
+    try {
+      const evalRes = await cdpCall(1, 'Runtime.evaluate', {
+        expression: botProbeExpr,
+        awaitPromise: false,
+        returnByValue: true,
+      });
+      botInfo = evalRes?.result?.value || null;
+      const ckRes = await cdpCall(2, 'Network.getCookies', {
+        urls: ['https://dashboard.botghost.com'],
+      });
+      const cookies = Array.isArray(ckRes?.cookies) ? ckRes.cookies : [];
+      cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+    } finally {
+      try {
+        ws.close();
+      } catch {
+        // ignore close errors
+      }
+    }
+
+    if (!botInfo?.ready || !botInfo?.botId) {
+      throw new Error(
+        `BotGhost Redux store not hydrated on open dashboard tab: ${JSON.stringify(botInfo)}`,
+      );
+    }
+    if (!cookieHeader) {
+      throw new Error('BotGhost session cookies not found via Edge CDP Network.getCookies');
+    }
+    const botId = String(botInfo.botId);
+    const userAgent = String(ver?.['User-Agent'] || 'Mozilla/5.0');
+
+    discordReq = async (method, url, body = null) => {
+      const proxyPayload = buildBotGhostTestApiActionPayload({
+        botId,
+        method,
+        url,
+        body,
+      });
+      const serializedBody = JSON.stringify(proxyPayload);
+
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const r = await fetchImpl('https://dashboard.botghost.com/api/dashboard/test_api_action', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: cookieHeader,
+            Origin: 'https://dashboard.botghost.com',
+            Referer: 'https://dashboard.botghost.com/dashboard/customcommands',
+            'User-Agent': userAgent,
+          },
+          body: serializedBody,
+          signal: AbortSignal.timeout(25000),
+        });
+        const j = await r.json().catch(() => ({}));
+        const out = {
+          httpStatus: r.status,
+          apiStatus: j?.api_data?.status ?? null,
+          response: j?.api_data?.response ?? null,
+          rawError: j?.error ?? null,
+        };
 
         if (out?.apiStatus === 429 || out?.httpStatus === 429) {
           const retryAfterSec = Number(out?.response?.retry_after || 1.5);

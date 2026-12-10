@@ -2458,6 +2458,83 @@ async function ensureBotGhostTabOpen() {
   if (!bg) {
     throw new Error('Could not find or open BotGhost tab on Edge CDP 127.0.0.1:9222');
   }
+
+  // Wake minimized Edge window & Sleeping Tabs so Blink macrotask queue & cb.save() fetch run unthrottled
+  try {
+    const { default: WebSocket } = await import('ws');
+    const cdpOneShot = (wsUrl, calls) =>
+      new Promise((resolve) => {
+        if (!wsUrl) return resolve();
+        const ws = new WebSocket(wsUrl);
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          try {
+            ws.close();
+          } catch {}
+          resolve();
+        };
+        const timer = setTimeout(finish, 4000);
+        ws.on('error', () => {
+          clearTimeout(timer);
+          finish();
+        });
+        ws.on('open', async () => {
+          try {
+            let nextId = 1;
+            const send = (method, params = {}) =>
+              new Promise((res) => {
+                const id = nextId++;
+                const t = setTimeout(() => {
+                  ws.off('message', onMsg);
+                  res(null);
+                }, 1500);
+                const onMsg = (raw) => {
+                  try {
+                    const m = JSON.parse(raw.toString());
+                    if (m.id !== id) return;
+                    clearTimeout(t);
+                    ws.off('message', onMsg);
+                    res(m.result || null);
+                  } catch {}
+                };
+                ws.on('message', onMsg);
+                ws.send(JSON.stringify({ id, method, params }));
+              });
+            await calls(send);
+          } catch {}
+          clearTimeout(timer);
+          finish();
+        });
+      });
+
+    const verRes = await fetch('http://127.0.0.1:9222/json/version', {
+      signal: AbortSignal.timeout(3000),
+    }).catch(() => null);
+    const ver = verRes && verRes.ok ? await verRes.json().catch(() => null) : null;
+    if (ver?.webSocketDebuggerUrl && bg.id) {
+      await cdpOneShot(ver.webSocketDebuggerUrl, async (send) => {
+        const win = await send('Browser.getWindowForTarget', { targetId: bg.id });
+        if (win?.windowId && win?.bounds?.windowState === 'minimized') {
+          await send('Browser.setWindowBounds', {
+            windowId: win.windowId,
+            bounds: { windowState: 'normal' },
+          });
+        }
+      });
+    }
+    if (bg.webSocketDebuggerUrl) {
+      await cdpOneShot(bg.webSocketDebuggerUrl, async (send) => {
+        await send('Page.bringToFront');
+        await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+        await send('Page.setWebLifecycleState', { state: 'active' });
+      });
+    }
+  } catch {
+    // Non-fatal wake-up guard
+  }
+
   return bg;
 }
 

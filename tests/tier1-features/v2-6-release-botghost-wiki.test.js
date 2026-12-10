@@ -368,6 +368,9 @@ test('Discord 8-Room Provisioner: exact Guild, Category, 8 Voice Rooms, and v1.4
 
   const tmpCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-prov-c1-'));
   try {
+    const beforeRepoTracked = JSON.parse(
+      fs.readFileSync(provMod.DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH, 'utf8'),
+    );
     const customConfigOut = path.join(tmpCfgDir, 'dong_phu_channels.json');
     const customArchiveOut = path.join(tmpCfgDir, 'rooms_archive.json');
     await provMod.applyDongPhuDiscordProvision(plan, {
@@ -388,15 +391,11 @@ test('Discord 8-Room Provisioner: exact Guild, Category, 8 Voice Rooms, and v1.4
     assert.equal(writtenTracked.channels.length, 8);
     assert.equal(fs.existsSync(customArchiveOut), true);
 
-    // Ensure repo's tracked src/config/dong_phu_channels.json remained completely clean!
+    // Ensure repo's tracked src/config/dong_phu_channels.json was not mutated!
     const repoTracked = JSON.parse(
       fs.readFileSync(provMod.DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH, 'utf8'),
     );
-    assert.deepEqual(repoTracked, {
-      guild_id: '1026096141273661450',
-      category_id: null,
-      channel_map: {},
-    });
+    assert.deepEqual(repoTracked, beforeRepoTracked);
   } finally {
     fs.rmSync(tmpCfgDir, { recursive: true, force: true });
   }

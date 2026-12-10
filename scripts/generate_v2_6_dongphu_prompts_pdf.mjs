@@ -462,7 +462,7 @@ export function buildV26ArtPromptManifest({ generatedAt = new Date().toISOString
 
 export function validateV26ArtPromptManifest(
   manifest,
-  { customEmojisPath = CUSTOM_EMOJIS_PATH, allowExistingVaultEmojis = false } = {},
+  { customEmojisPath = CUSTOM_EMOJIS_PATH, allowExistingVaultEmojis = true } = {},
 ) {
   const items = Array.isArray(manifest?.items) ? manifest.items : [];
   if (items.length !== 36) {
@@ -934,7 +934,7 @@ export async function renderHtmlToPdfBuffer(htmlContent) {
 
 export async function exportV26ArtPromptPack({
   outputPaths = V26_PROMPT_PACK_OUTPUT_PATHS,
-  allowExistingVaultEmojis = false,
+  allowExistingVaultEmojis = true,
   silent = false,
 } = {}) {
   const manifest = buildV26ArtPromptManifest();

@@ -104,7 +104,12 @@ test('1. 36-entry Ver 2.6 Master Art Prompt Manifest matches V26_PLACEHOLDER_EMO
     assert.match(item.uid, /^[a-z0-9_]{2,32}$/, `Invalid uid format: ${item.uid}`);
     assert.match(item.emoji_key, /^[a-z0-9_]{2,32}$/, `Invalid emoji_key format: ${item.emoji_key}`);
     assert.ok(item.emoji_key.length <= 32, `emoji_key > 32 chars: ${item.emoji_key}`);
-    assert.equal(Object.hasOwn(customEmojis, item.uid), false, `Collision in custom_emojis.json for ${item.uid}`);
+    if (Object.hasOwn(customEmojis, item.uid)) {
+      assert.ok(
+        EXPECTED_VAULT_GUILD_IDS.includes(String(customEmojis[item.uid]?.guild_id || '')),
+        `Non-Vault collision in custom_emojis.json for ${item.uid}`,
+      );
+    }
     assert.equal(item.placeholder_fallback_emoji, V26_PLACEHOLDER_EMOJI_FALLBACKS[item.uid]);
     assert.ok(typeof item.prompt_en === 'string' && item.prompt_en.length >= 220, `Prompt too short for ${item.uid}`);
     assert.ok(typeof item.negative_lock === 'string' && item.negative_lock.length >= 80, `Negative lock too short for ${item.uid}`);

@@ -1,5 +1,64 @@
 {
   "guild_id": "1026096141273661450",
-  "category_id": null,
-  "channel_map": {}
+  "category_id": "1580508614588899408",
+  "channel_map": {
+    "dp_1_thanh_van": "1580508625594490951",
+    "dp_2_than_nong": "1580508636554330195",
+    "dp_3_tu_tieu": "1580508659039993918",
+    "dp_4_luu_ly": "1580508676546887681",
+    "dp_5_xich_diem": "1580508687737561209",
+    "dp_6_huyen_bang": "1580508697887641632",
+    "dp_7_u_minh": "1580508709782687765",
+    "dp_8_thai_hu": "1580508719844954283"
+  },
+  "channels": [
+    {
+      "chamber_id": "dp_1_thanh_van",
+      "channel_id": "1580508625594490951",
+      "name": "⸤🌱⸣・thanh-vân-linh-tuyền",
+      "parent_id": "1580508614588899408"
+    },
+    {
+      "chamber_id": "dp_2_than_nong",
+      "channel_id": "1580508636554330195",
+      "name": "⸤🌾⸣・thần-nông-bách-thảo",
+      "parent_id": "1580508614588899408"
+    },
+    {
+      "chamber_id": "dp_3_tu_tieu",
+      "channel_id": "1580508659039993918",
+      "name": "⸤⚡⸣・tử-tiêu-lôi-trì",
+      "parent_id": "1580508614588899408"
+    },
+    {
+      "chamber_id": "dp_4_luu_ly",
+      "channel_id": "1580508676546887681",
+      "name": "⸤✨⸣・lưu-ly-tinh-hà",
+      "parent_id": "1580508614588899408"
+    },
+    {
+      "chamber_id": "dp_5_xich_diem",
+      "channel_id": "1580508687737561209",
+      "name": "⸤🔥⸣・xích-diễm-đan-động",
+      "parent_id": "1580508614588899408"
+    },
+    {
+      "chamber_id": "dp_6_huyen_bang",
+      "channel_id": "1580508697887641632",
+      "name": "⸤❄️⸣・huyền-băng-trấn-tháp",
+      "parent_id": "1580508614588899408"
+    },
+    {
+      "chamber_id": "dp_7_u_minh",
+      "channel_id": "1580508709782687765",
+      "name": "⸤🌙⸣・u-minh-huyết-nguyệt",
+      "parent_id": "1580508614588899408"
+    },
+    {
+      "chamber_id": "dp_8_thai_hu",
+      "channel_id": "1580508719844954283",
+      "name": "⸤🌌⸣・thái-hư-hỗn-độn",
+      "parent_id": "1580508614588899408"
+    }
+  ]
 }

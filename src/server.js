@@ -5836,12 +5836,14 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
       return { stdout: String(stdout || '').trim(), stderr: String(stderr || '').trim() };
     };
     const v26 = await runScript('migrate_v2_6_expansion.mjs');
+    const v26DongPhu = await runScript('migrate_v2_6_dongphu_thutrieu.mjs');
     const triggers = await runScript('migrate_v2_2_sync_triggers.mjs');
     return res.status(200).json({
       ok: true,
       success: true,
       nodeRole,
       migrateV26: v26.stdout,
+      migrateV26DongPhu: v26DongPhu.stdout,
       syncTriggers: triggers.stdout,
     });
   } catch (err) {
@@ -7324,6 +7326,126 @@ app.post('/api/ai/reset-memory', requireBackendApiKey, async (req, res) => {
   }
 });
 
+async function ensureLocalV26SchemaAndBackfill() {
+  if (process.env.RENDER || process.env.VERCEL || process.env.NODE_ENV === 'test') return;
+  const nodeRole = String(process.env.NODE_ROLE || '').trim().toLowerCase();
+  const localPgUrl = String(process.env.LOCAL_PG_URL || '').trim();
+  if ((nodeRole !== 'legacy' && nodeRole !== 'tuf') || !localPgUrl) return;
+
+  let pgClient = null;
+  try {
+    const { default: pg } = await import('pg');
+    pgClient = new pg.Client({ connectionString: localPgUrl });
+    await pgClient.connect();
+    const checkRes = await pgClient.query(`SELECT to_regclass('public.user_dong_phu_profiles') AS reg;`);
+    if (checkRes.rows?.[0]?.reg) {
+      return;
+    }
+
+    console.log(`[BootV26Migrate] Missing public.user_dong_phu_profiles on node=${nodeRole} — running Ver 2.6 DDL & trigger migration...`);
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const execFileAsync = promisify(execFile);
+    const runScript = async (scriptName) => {
+      await execFileAsync(
+        process.execPath,
+        [path.join(PROJECT_ROOT, 'scripts', scriptName), '--target', nodeRole, '--apply'],
+        { cwd: PROJECT_ROOT, timeout: 90_000, windowsHide: true },
+      );
+    };
+    await runScript('migrate_v2_6_dongphu_thutrieu.mjs');
+    await runScript('migrate_v2_2_sync_triggers.mjs');
+    console.log(`[BootV26Migrate] DDL & sync triggers applied on node=${nodeRole}.`);
+
+    const supabaseKey = String(process.env.SUPABASE_KEY || '').trim();
+    if (nodeRole === 'legacy' && supabaseKey) {
+      const { getDbNodeUrlMap } = await import('./config/supabase.js');
+      const urlMap = getDbNodeUrlMap() || {};
+      const peerUrls = [];
+      for (const peerName of ['tuf', 'supa']) {
+        const val = urlMap[peerName];
+        if (Array.isArray(val)) peerUrls.push(...val.filter(Boolean));
+        else if (typeof val === 'string' && val.trim()) peerUrls.push(val.trim());
+      }
+      const tablesToBackfill = ['user_dong_phu_profiles', 'user_dong_phu_rentals', 'user_pet_minigames'];
+      let pulledByTable = null;
+      for (const baseUrl of peerUrls) {
+        try {
+          const cleanBase = baseUrl.replace(/\/+$/, '');
+          const tmp = {};
+          let allOk = true;
+          for (const tbl of tablesToBackfill) {
+            const resp = await fetch(`${cleanBase}/rest/v1/${tbl}?select=*&limit=10000`, {
+              method: 'GET',
+              headers: {
+                apikey: supabaseKey,
+                Authorization: `Bearer ${supabaseKey}`,
+                Accept: 'application/json',
+              },
+              signal: AbortSignal.timeout(10_000),
+            });
+            if (!resp.ok) {
+              allOk = false;
+              break;
+            }
+            const rows = await resp.json();
+            tmp[tbl] = Array.isArray(rows) ? rows : [];
+          }
+          if (allOk) {
+            pulledByTable = tmp;
+            break;
+          }
+        } catch {
+          // Try next peer URL
+        }
+      }
+
+      if (pulledByTable) {
+        const changes = [];
+        let maxRentalId = 0;
+        let seq = 1;
+        for (const tbl of tablesToBackfill) {
+          for (const row of pulledByTable[tbl] || []) {
+            if (tbl === 'user_dong_phu_rentals') {
+              const idNum = Number(row?.id || 0);
+              if (Number.isFinite(idNum) && idNum > maxRentalId) maxRentalId = idNum;
+              changes.push({
+                seq: seq++,
+                table_name: tbl,
+                op: 'I',
+                pk_json: { id: row.id },
+                row_json: row,
+              });
+            } else {
+              changes.push({
+                seq: seq++,
+                table_name: tbl,
+                op: 'I',
+                pk_json: { user_id: row.user_id },
+                row_json: row,
+              });
+            }
+          }
+        }
+        if (changes.length > 0) {
+          const sequences = maxRentalId > 0 ? { user_dong_phu_rentals_id_seq: maxRentalId } : {};
+          await pgClient.query(
+            `SELECT public.rpc_sumi_sync_apply($1::jsonb, $2::jsonb, '[]'::jsonb, false, 'tuf');`,
+            [JSON.stringify(changes), JSON.stringify(sequences)],
+          );
+          console.log(`[BootV26Migrate] Backfilled ${changes.length} Ver 2.6 row(s) onto legacy (maxRentalId=${maxRentalId}).`);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[BootV26Migrate] Self-healing Ver 2.6 migration warning:', err?.message || String(err));
+  } finally {
+    if (pgClient) {
+      await pgClient.end().catch(() => {});
+    }
+  }
+}
+
 const isMain = (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) || process.env.pm_id !== undefined;
 if (isMain) {
   const server = app.listen(PORT, () => {
@@ -7332,7 +7454,7 @@ if (isMain) {
     console.log(`  -> Health check: http://localhost:${PORT}/health`);
     console.log(`  -> Fuyumi Profile Card (${CANVAS_RENDER_DEFAULTS.profile.width}x${CANVAS_RENDER_DEFAULTS.profile.height}): http://localhost:${PORT}/api/profile/757091869183311872`);
     console.log(`====================================================`);
-    setTimeout(() => {
+    setTimeout(async () => {
       warmRuntimeConfigCache().catch((err) => {
         console.warn('[RuntimeConfig] Boot warm error:', err.message);
       });
@@ -7342,6 +7464,7 @@ if (isMain) {
       cleanupExpiredBattleLogs({ force: true }).catch(() => null);
       startAutoSyncPoller({ repoRoot: PROJECT_ROOT });
       if (!process.env.VERCEL && process.env.DISABLE_BG_SYNC !== '1' && process.env.NODE_ENV !== 'test') {
+        await ensureLocalV26SchemaAndBackfill();
         startDbControlStatePoller();
         startBetEpochPrewarmer();
         if (String(process.env.DISABLE_BACKEND_SYNC_LOOPS || '').trim() === '1') {

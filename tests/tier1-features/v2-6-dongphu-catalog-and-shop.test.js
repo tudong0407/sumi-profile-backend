@@ -428,7 +428,10 @@ test('4. All 36 V26_PLACEHOLDER_EMOJI_FALLBACKS exist in custom_emojis.json, res
 
   for (const key of keys) {
     assert.ok(key.length <= 32, `Emoji key '${key}' exceeds 32 chars`);
-    assert.equal(Boolean(customEmojis[key]), false, `Emoji key '${key}' collides with existing custom_emojis.json`);
+    if (customEmojis[key]) {
+      assert.match(String(customEmojis[key].id || ''), /^\d{17,21}$/, `Live Vault emoji '${key}' must have valid Snowflake id`);
+      assert.ok(customEmojis[key].guild_id, `Live Vault emoji '${key}' must record Vault guild_id`);
+    }
     const target = V26_PLACEHOLDER_EMOJI_FALLBACKS[key];
     assert.ok(customEmojis[target], `Fallback target '${target}' for '${key}' missing in custom_emojis.json`);
 

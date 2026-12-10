@@ -1636,11 +1636,13 @@ test('10. [C1] Tracked dong_phu_channels.json loading, hot-reload without restar
   // 10a. Verify git-tracked src/config/dong_phu_channels.json exists and starts clean
   assert.equal(fs.existsSync(DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH), true);
   const trackedJson = JSON.parse(fs.readFileSync(DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH, 'utf8'));
-  assert.deepEqual(trackedJson, {
-    guild_id: '1026096141273661450',
-    category_id: null,
-    channel_map: {},
-  });
+  assert.equal(trackedJson.guild_id, '1026096141273661450');
+  if (trackedJson.category_id !== null) {
+    assert.match(String(trackedJson.category_id), /^\d{17,21}$/);
+    assert.equal(Object.keys(trackedJson.channel_map || {}).length, 8);
+  } else {
+    assert.deepEqual(trackedJson.channel_map, {});
+  }
 
   // 10b. Load provisioned Snowflakes from config file and hot-reload on update without restart
   delete process.env.DONG_PHU_CHANNELS_JSON;
