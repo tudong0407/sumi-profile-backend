@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import {
   getBootGitSha,
   getValidSyncTokens,
   verifySyncToken,
   performSelfUpdate,
+  healTrackedSrcDrift,
   __resetBootGitShaCacheForTests,
 } from '../../src/services/autoSyncService.js';
 
@@ -78,4 +83,53 @@ test('performSelfUpdate fast-forwards and triggers npm install only when package
   assert.equal(res.after_sha, '2222222');
   assert.equal(res.deps_installed, true);
   assert.equal(npmRan, 1);
+});
+
+test('healTrackedSrcDrift & performSelfUpdate restore drifted src/ file even when marked assume-unchanged', async (t) => {
+  const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-autosync-'));
+  const bareDir = path.join(baseDir, 'origin.git');
+  const workDir = path.join(baseDir, 'work');
+  t.after(() => {
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  });
+
+  const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
+  fs.mkdirSync(bareDir, { recursive: true });
+  fs.mkdirSync(workDir, { recursive: true });
+  git(bareDir, ['init', '--bare', '-b', 'main']);
+  git(workDir, ['init', '-b', 'main']);
+  git(workDir, ['config', 'user.email', 'test@sumi.local']);
+  git(workDir, ['config', 'user.name', 'SuMi Test']);
+  git(workDir, ['remote', 'add', 'origin', bareDir]);
+
+  const samplePath = path.join(workDir, 'src', 'sample.js');
+  fs.mkdirSync(path.dirname(samplePath), { recursive: true });
+  fs.writeFileSync(samplePath, "export const v = 'new';\n", 'utf8');
+  git(workDir, ['add', 'src/sample.js']);
+  git(workDir, ['commit', '-m', 'init']);
+  git(workDir, ['push', '-u', 'origin', 'main']);
+
+  const headSha = git(workDir, ['rev-parse', 'HEAD']).slice(0, 7);
+
+  // Corrupt on-disk file to stale version AND hide it from git status via --assume-unchanged
+  fs.writeFileSync(samplePath, "export const v = 'old';\n", 'utf8');
+  git(workDir, ['update-index', '--assume-unchanged', 'src/sample.js']);
+
+  // Direct heal check + full performSelfUpdate check
+  const res = await performSelfUpdate({
+    repoRoot: workDir,
+    branch: 'main',
+    reason: 'test-heal',
+    scheduleExit: false,
+    bootSha: headSha,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.updated, true);
+  assert.deepEqual(res.healed_files, ['src/sample.js']);
+  assert.equal(fs.readFileSync(samplePath, 'utf8').replace(/\r\n/g, '\n'), "export const v = 'new';\n");
+
+  // Second run must be a clean no-op
+  const second = await healTrackedSrcDrift(workDir, 'HEAD');
+  assert.deepEqual(second, []);
 });

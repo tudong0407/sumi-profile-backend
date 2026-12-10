@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -101,6 +101,119 @@ export function __resetBootGitShaCacheForTests() {
   cachedBootSha = null;
 }
 
+const TRACKED_TEXT_SRC_EXT_RE = /\.(?:js|mjs|cjs|json|sql|css|html)$/i;
+
+function readGitBlobsBatch(repoRoot, blobShas, timeout = GIT_TIMEOUT_MS) {
+  if (!Array.isArray(blobShas) || blobShas.length === 0) return Promise.resolve(new Map());
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', ['-c', 'safe.directory=*', '-C', repoRoot, 'cat-file', '--batch'], {
+      windowsHide: true,
+    });
+    const chunks = [];
+    const errChunks = [];
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { child.kill(); } catch {}
+      reject(new Error('GIT_CAT_FILE_TIMEOUT'));
+    }, timeout);
+
+    child.stdout.on('data', (c) => chunks.push(c));
+    child.stderr.on('data', (c) => errChunks.push(c));
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code !== 0) {
+        return reject(new Error(Buffer.concat(errChunks).toString('utf8').trim() || `git cat-file exited ${code}`));
+      }
+      const out = Buffer.concat(chunks);
+      const map = new Map();
+      let offset = 0;
+      while (offset < out.length) {
+        const nl = out.indexOf(0x0a, offset);
+        if (nl === -1) break;
+        const header = out.subarray(offset, nl).toString('utf8').trim();
+        offset = nl + 1;
+        if (!header) continue;
+        const parts = header.split(' ');
+        if (parts.length >= 3 && parts[1] === 'blob') {
+          const sha = parts[0];
+          const size = Number(parts[2]);
+          if (Number.isFinite(size) && size >= 0 && offset + size <= out.length) {
+            map.set(sha, out.subarray(offset, offset + size));
+            offset += size + 1; // trailing LF after each object
+          } else {
+            break;
+          }
+        }
+      }
+      resolve(map);
+    });
+
+    child.stdin.write(`${blobShas.join('\n')}\n`);
+    child.stdin.end();
+  });
+}
+
+/**
+ * Compare actual on-disk bytes of tracked text code files under `src/` against Git tree blobs
+ * (bypassing stat-cache, --assume-unchanged, --skip-worktree, or partial Windows unlink failures)
+ * and atomically restore any drifted file to match `targetRef`.
+ */
+export async function healTrackedSrcDrift(repoRoot = DEFAULT_REPO_ROOT, targetRef = 'HEAD') {
+  const { stdout } = await execFileAsync(
+    'git',
+    ['-c', 'safe.directory=*', '-C', repoRoot, 'ls-tree', '-r', targetRef, '--', 'src'],
+    { timeout: GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: 10 * 1024 * 1024 },
+  );
+  const entries = [];
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    if (!line) continue;
+    const tabIdx = line.indexOf('\t');
+    if (tabIdx === -1) continue;
+    const meta = line.slice(0, tabIdx).trim().split(/\s+/);
+    const relPath = line.slice(tabIdx + 1).trim();
+    if (meta.length >= 3 && meta[1] === 'blob' && TRACKED_TEXT_SRC_EXT_RE.test(relPath)) {
+      entries.push({ sha: meta[2], relPath });
+    }
+  }
+  if (entries.length === 0) return [];
+
+  const uniqueShas = [...new Set(entries.map((e) => e.sha))];
+  const blobMap = await readGitBlobsBatch(repoRoot, uniqueShas);
+  const healedFiles = [];
+
+  for (const { sha, relPath } of entries) {
+    const blobBuf = blobMap.get(sha);
+    if (!blobBuf) continue;
+    const fullPath = path.join(repoRoot, relPath);
+    const expectedLf = blobBuf.toString('utf8').replace(/\r\n/g, '\n');
+    let diskLf = null;
+    try {
+      if (fs.existsSync(fullPath)) {
+        diskLf = fs.readFileSync(fullPath, 'utf8').replace(/\r\n/g, '\n');
+      }
+    } catch {
+      diskLf = null;
+    }
+    if (diskLf !== expectedLf) {
+      await runGit(['update-index', '--no-skip-worktree', '--no-assume-unchanged', '--', relPath], repoRoot).catch(() => {});
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(fullPath, blobBuf);
+      healedFiles.push(relPath);
+    }
+  }
+  return healedFiles;
+}
+
 /**
  * Pull latest fast-forward commits from origin/main cleanly and schedule process restart when updated.
  */
@@ -113,6 +226,7 @@ export async function performSelfUpdate({
   runner = runGit,
   npmInstaller = null,
   bootSha = getBootGitSha(repoRoot),
+  healWorktree = (runner === runGit),
 } = {}) {
   if (syncInFlight) {
     return {
@@ -130,25 +244,38 @@ export async function performSelfUpdate({
 
     const staleProcess = Boolean(bootSha && bootSha !== 'unknown' && remoteFull.slice(0, 7) !== bootSha);
     if (beforeFull === remoteFull) {
-      if (staleProcess && scheduleExit) {
-        console.log(`[AutoSync] Stale boot SHA (${reason}) ${bootSha} -> ${remoteFull.slice(0, 7)}; restarting process in ${exitDelayMs}ms...`);
+      const healedFiles = healWorktree
+        ? await healTrackedSrcDrift(repoRoot, `origin/${branch}`)
+        : [];
+      const needsRestart = staleProcess || healedFiles.length > 0;
+      if (needsRestart && scheduleExit) {
+        console.log(`[AutoSync] Restarting (${reason}) stale=${staleProcess} healed=${healedFiles.length}; exiting in ${exitDelayMs}ms...`);
         setTimeout(() => process.exit(0), exitDelayMs).unref();
       }
       return {
         ok: true,
-        updated: staleProcess,
+        updated: needsRestart,
         reason,
         before_sha: staleProcess ? bootSha : beforeFull.slice(0, 7),
         after_sha: remoteFull.slice(0, 7),
-        restarting: Boolean(staleProcess && scheduleExit),
-        message: staleProcess
-          ? `Code đã ở ${remoteFull.slice(0, 7)} (process cũ ${bootSha}), đang tự khởi động lại...`
-          : 'Đã ở commit mới nhất trên main.',
+        healed_files: healedFiles,
+        restarting: Boolean(needsRestart && scheduleExit),
+        message: healedFiles.length > 0
+          ? `Đã tự vá ${healedFiles.length} file src/ lệch bản (${healedFiles.join(', ')}) tại ${remoteFull.slice(0, 7)}${scheduleExit ? ', đang tự khởi động lại...' : '.'}`
+          : staleProcess
+            ? `Code đã ở ${remoteFull.slice(0, 7)} (process cũ ${bootSha}), đang tự khởi động lại...`
+            : 'Đã ở commit mới nhất trên main.',
       };
     }
 
+    if (healWorktree) {
+      await healTrackedSrcDrift(repoRoot, 'HEAD').catch(() => []);
+    }
     await runner(['pull', '--ff-only', 'origin', branch], repoRoot);
     const { stdout: afterFull } = await runner(['rev-parse', 'HEAD'], repoRoot);
+    const healedAfter = healWorktree
+      ? await healTrackedSrcDrift(repoRoot, 'HEAD')
+      : [];
 
     let depsInstalled = false;
     if (afterFull !== beforeFull) {
@@ -174,9 +301,9 @@ export async function performSelfUpdate({
       }
     }
 
-    const updated = afterFull !== beforeFull;
+    const updated = afterFull !== beforeFull || healedAfter.length > 0;
     if (updated && scheduleExit) {
-      console.log(`[AutoSync] Updated (${reason}) ${beforeFull.slice(0, 7)} -> ${afterFull.slice(0, 7)}; restarting process in ${exitDelayMs}ms...`);
+      console.log(`[AutoSync] Updated (${reason}) ${beforeFull.slice(0, 7)} -> ${afterFull.slice(0, 7)} (healed=${healedAfter.length}); restarting process in ${exitDelayMs}ms...`);
       setTimeout(() => process.exit(0), exitDelayMs).unref();
     }
 
@@ -187,6 +314,7 @@ export async function performSelfUpdate({
       before_sha: beforeFull.slice(0, 7),
       after_sha: afterFull.slice(0, 7),
       deps_installed: depsInstalled,
+      healed_files: healedAfter,
       restarting: Boolean(updated && scheduleExit),
       message: updated
         ? `Đã cập nhật ${beforeFull.slice(0, 7)} -> ${afterFull.slice(0, 7)}${scheduleExit ? ' và đang tự khởi động lại...' : ''}`
