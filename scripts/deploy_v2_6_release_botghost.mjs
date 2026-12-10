@@ -2002,7 +2002,7 @@ export function buildDongPhuV26CustomEvents(channelIds = DEFAULT_PLACEHOLDER_CHA
     );
     gb.link(gateApi, gateHas.condId);
 
-    const loop = gb.loopCount('dpt_loop', '8', { x: -180, y: 560, timeout: '30' });
+    const loop = gb.loopCount('dpt_loop', '8', { x: -180, y: 560, timeout: '1000' });
     gb.link(gateHas.yes, loop.loopId);
 
     const wait2s = waitSec(gb, 'dpt_wait_2s', '2', { x: 40, y: 740 });
