@@ -7329,8 +7329,17 @@ app.post('/api/ai/reset-memory', requireBackendApiKey, async (req, res) => {
 async function ensureLocalV26SchemaAndBackfill() {
   if (process.env.RENDER || process.env.VERCEL || process.env.NODE_ENV === 'test') return;
   const nodeRole = String(process.env.NODE_ROLE || '').trim().toLowerCase();
-  const localPgUrl = String(process.env.LOCAL_PG_URL || '').trim();
-  if ((nodeRole !== 'legacy' && nodeRole !== 'tuf') || !localPgUrl) return;
+  if (nodeRole !== 'legacy' && nodeRole !== 'tuf') return;
+  const rawDbUrl = String(process.env.DATABASE_URL || '').trim();
+  const explicitNodePgUrl =
+    nodeRole === 'legacy'
+      ? String(process.env.LOCAL_LEGACY_PG_URL || '').trim()
+      : String(process.env.LOCAL_TUF_PG_URL || '').trim();
+  const localPgUrl =
+    explicitNodePgUrl ||
+    String(process.env.LOCAL_PG_URL || '').trim() ||
+    (rawDbUrl && !/supabase\.(co|com)/i.test(rawDbUrl) ? rawDbUrl : '') ||
+    'postgresql://postgres@127.0.0.1:5432/sumi';
 
   let pgClient = null;
   try {
@@ -7362,8 +7371,8 @@ async function ensureLocalV26SchemaAndBackfill() {
       const { getDbNodeUrlMap } = await import('./config/supabase.js');
       const urlMap = getDbNodeUrlMap() || {};
       const peerUrls = [];
-      for (const peerName of ['tuf', 'supa']) {
-        const val = urlMap[peerName];
+      for (const peerKey of ['DB_URL_TUF', 'DB_URL_TUF_FALLBACK', 'DB_URL_SUPA', 'tuf', 'supa']) {
+        const val = urlMap[peerKey];
         if (Array.isArray(val)) peerUrls.push(...val.filter(Boolean));
         else if (typeof val === 'string' && val.trim()) peerUrls.push(val.trim());
       }
