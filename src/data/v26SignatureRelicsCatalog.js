@@ -90,17 +90,17 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Cửu Vĩ Thiên Hồ Sáng Thế Thần Ngọc »',
     soulName: '« Cửu Vĩ Hồng Mông Vạn Pháp Đế Hồn »',
     wSkill: 'Hồng Mông Tru Tiên Đế Trảm',
-    wDesc: 'Kế thừa & thăng hoa Tru Tiên: xuyên 75% khiên, khóa Khiên & Bất Tử đầu trận, xuyên 58% DEF & bỏ qua 22% giảm ST địch.',
+    wDesc: 'Kế thừa & thăng hoa Tru Tiên: xuyên 75% khiên, khóa Khiên & Bất Tử đầu trận, xuyên 58% DEF, bỏ qua 22% giảm ST địch & Crit cộng 24% ATK ST chuẩn.',
     wHax: { defPiercePct: 0.58, shieldPiercePct: 0.75, ignoreEnemyDmgRedPct: 0.22, critBonusTrueAtkPct: 0.24 },
     wUlt: { name: 'Tru Tiên Hồng Mông Cửu Kiếm', atkRatio: 2.35, trueAtkRatio: 0.65, defPierce: 0.72, shieldPierce: 0.75, stripBuffCount: 2 },
     wGen: { name: 'Đế Kiếm Khai Nguyên Luật', kind: 'sovereign_tru_tien_law', dmgMult: 0.26, trueAtkPct: 0.28, desc: 'Trục Vũ Khí: Mọi đòn công khắc ấn Tru Tiên Đế Luật, gia tăng +26% sát thương thực chiến & bồi thêm 28% ATK sát thương chuẩn xuyên mọi tầng giáp.' },
     gSkill: 'Thiên Hồ Sáng Thế Bất Hoại',
-    gDesc: 'Đầu trận tạo khiên 115% HP, giảm 34% sát thương nhận vào, kháng 36% sát thương chuẩn & chặn kết liễu tức thì.',
+    gDesc: 'Đầu trận tạo khiên 115% HP (giảm thêm 24% ST khi còn khiên), giảm 34% sát thương nhận vào, kháng 36% sát thương chuẩn & chặn kết liễu tức thì.',
     gHax: { startShieldPct: 1.15, dmgRedPct: 0.34, trueDmgResistPct: 0.36, executeBlock: true, shieldActiveDmgRedPct: 0.24 },
     gUlt: { name: 'Sáng Thế Cửu Vĩ Thánh Thuẫn', shieldPct: 0.55, healPct: 0.26, cleanseAll: true, trueDmgResistBuffPct: 0.25, trueDmgResistBuffTurns: 2 },
     gGen: { name: 'Thần Ngọc Vạn Kiếp Thủ Hộ', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.20, turnShieldPct: 0.14, desc: 'Trục Bảo Ngọc: Dựng kết giới Thiên Hồ Sáng Thế giảm 20% mọi sát thương dội vào & tự tái tạo 14% MaxHP khiên mỗi hiệp.' },
     sSkill: 'Hồng Mông Vạn Pháp Quy Tông',
-    sDesc: 'Miễn nhiễm khống chế toàn diện, hồi 14% HP/hiệp, thanh tẩy 1 debuff & tăng +16% tốc độ vĩnh viễn.',
+    sDesc: 'Miễn nhiễm khống chế toàn diện, hồi 14% HP/hiệp, thanh tẩy 1 debuff, 35% Mị Hoặc & tăng +16% tốc độ vĩnh viễn.',
     sHax: { ccImmuneAll: true, turnHealPct: 0.14, turnCleanse: 1, permanentSpdBonusPct: 0.16, charmPct: 0.35 },
     sUlt: { name: 'Vạn Pháp Hồng Mông Đạo Luật', atkBuffPct: 0.25, spdBuffPct: 0.22, atkBuffTurns: 2, spdBuffTurns: 2, addLinhMach: 2, healPct: 0.20 },
     sGen: { name: 'Đế Hồn Khai Vực Tuần Hoàn', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.12, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Cứ 2 hiệp tự sinh +1 Linh Mạch, tăng +12% nhịp SPD và rút ngắn hồi chiêu Tuyệt Kỹ của Cửu Vĩ Hồng Hồ.' },
@@ -118,7 +118,7 @@ const SIGNATURE_OWNER_SPECS = [
     wUlt: { name: 'Cửu Vĩ Mị Đạo Loạn Thiên', atkRatio: 1.95, trueAtkRatio: 0.35, enemyDmgDebuffPct: 0.24, enemyDmgDebuffTurns: 2 },
     wGen: { name: 'Mị Đạo Đoạt Lực Phán Quyết', kind: 'chaos_charm_execute', dmgMult: 0.20, stealAtkPct: 0.08, desc: 'Trục Vũ Khí: Đòn đánh của Hồng Mông Cửu Vĩ Tiên rút 8% ATK địch thành công kích bản thân & tăng +20% sát thương lên mục tiêu bị giảm ATK.' },
     gSkill: 'Mị Ấn Hộ Tâm Đạo Ngọc',
-    gDesc: 'Đầu trận nhận khiên 92% HP, giảm 28% sát thương khi còn khiên & hấp thụ 30% sát thương thành khiên.',
+    gDesc: 'Đầu trận nhận khiên 92% HP, giảm 28% sát thương khi còn khiên, hấp thụ 30% sát thương thành khiên & +24% Kháng ST Chuẩn.',
     gHax: { startShieldPct: 0.92, shieldActiveDmgRedPct: 0.28, absorbDmgAsShieldPct: 0.30, trueDmgResistPct: 0.24 },
     gUlt: { name: 'Đạo Tổ Mị Ấn Thần Bình', shieldPct: 0.44, cleanseAll: true, defBuffPct: 0.22, defBuffTurns: 2 },
     gGen: { name: 'Đạo Ngọc Phản Mị Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.16, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Tái lập 10% MaxHP khiên Mị Ấn mỗi hiệp & cắt 16% sát thương xuyên khiên từ đối thủ.' },
@@ -159,7 +159,7 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Niết Bàn Phượng Tâm Hỏa Phách »',
     soulName: '« Tẫn Diệm Phượng Hoàng Thánh Hồn »',
     wSkill: 'Tẫn Diệm Phần Thiên Thương',
-    wDesc: 'Thiêu đốt 11% HP tối đa (xuyên khiên), xuyên 52% DEF & tăng +25% sát thương lên mục tiêu có khiên.',
+    wDesc: 'Thiêu đốt 11% HP tối đa (xuyên 70% Khiên), xuyên 52% DEF & tăng +25% sát thương lên mục tiêu có khiên.',
     wHax: { burnOnHitPct: 0.11, burnIgnoresShield: true, defPiercePct: 0.52, antiShieldDmgBonusPct: 0.25 },
     wUlt: { name: 'Phượng Linh Cửu Diệm Xuyên Vân', atkRatio: 1.98, burnPct: 0.12, trueAtkRatio: 0.36 },
     wGen: { name: 'Tẫn Diệm Phần Hồn Luật', kind: 'burn_detonate_law', dmgMult: 0.22, burnBonusPct: 0.05, desc: 'Trục Vũ Khí: Mọi đòn công kích nổ thêm 5% MaxHP hỏa sát chuẩn lên mục tiêu đang Thiêu Đốt & tăng +22% sát thương Hỏa.' },
@@ -169,7 +169,7 @@ const SIGNATURE_OWNER_SPECS = [
     gUlt: { name: 'Niết Bàn Phượng Vũ Tái Sinh', healPct: 0.30, shieldPct: 0.38, cleanseAll: true },
     gGen: { name: 'Hỏa Phách Bất Diệt Chân Thân', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.16, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Bao phủ Hỏa Phách giảm 16% sát thương & tái tạo 10% MaxHP khiên Niết Bàn mỗi hiệp.' },
     sSkill: 'Tẫn Diệm Phượng Hoàng Thánh Ý',
-    sDesc: 'Đốt 9% HP địch mỗi đòn, tăng +18% Crit & hồi 10% HP mỗi hiệp.',
+    sDesc: 'Đốt 9% HP địch mỗi đòn (xuyên 70% Khiên), tăng +18% Crit & hồi 10% HP mỗi hiệp.',
     sHax: { burnOnHitPct: 0.09, burnIgnoresShield: true, flatCritPct: 0.18, turnHealPct: 0.10 },
     sUlt: { name: 'Thánh Hồn Phượng Hỏa Khai Vực', addLinhMach: 2, atkBuffPct: 0.24, atkBuffTurns: 2, burnPct: 0.10 },
     sGen: { name: 'Phượng Hỏa Niết Bàn Chu Kỳ', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.10, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Hỏa mạch tuần hoàn sinh +1 Linh Mạch mỗi 2 hiệp và đẩy nhanh chu kỳ Niết Bàn.' },
@@ -182,12 +182,12 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Bạch Đế Kiếm Ý Kim Hổ Ấn »',
     soulName: '« Bạch Đế Canh Kim Hổ Tôn Hồn »',
     wSkill: 'Hổ Nha Phá Giáp Đoạn Thuẫn',
-    wDesc: 'Xuyên 56% DEF, xuyên 52% khiên chắn & tăng +30% sát thương bạo kích.',
+    wDesc: 'Xuyên 56% DEF, xuyên 52% khiên chắn, tăng +16% Crit & +30% sát thương bạo kích.',
     wHax: { defPiercePct: 0.56, shieldPiercePct: 0.52, critDmgBonusPct: 0.30, flatCritPct: 0.16 },
     wUlt: { name: 'Bạch Đế Nhất Kiếm Trảm Cửu Tiêu', atkRatio: 2.15, defPierce: 0.65, shieldPierce: 0.58 },
     wGen: { name: 'Canh Kim Kiếm Ý Phá Luật', kind: 'crit_pierce_law', dmgMult: 0.24, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Đòn bạo kích của Bạch Đế Kiếm Hổ Quân cộng thêm 20% ATK sát thương chuẩn & +24% uy lực trảm phá.' },
     gSkill: 'Kim Hổ Ấn Trấn Giáp',
-    gDesc: 'Đầu trận tạo khiên 88% HP; khi còn khiên tăng +22% ATK & giảm 26% sát thương vật lý.',
+    gDesc: 'Đầu trận tạo khiên 88% HP (Khiên giảm 42% ST Vật Lý); khi còn khiên tăng +22% ATK & giảm 26% sát thương.',
     gHax: { startShieldPct: 0.88, shieldActiveAtkBonusPct: 0.22, shieldActiveDmgRedPct: 0.26, shieldMitigateType: 'phys', shieldMitigatePct: 0.42 },
     gUlt: { name: 'Kim Hổ Kiếm Thuẫn Bất Phá', shieldPct: 0.42, atkBuffPct: 0.20, atkBuffTurns: 2 },
     gGen: { name: 'Kiếm Ý Kim Cương Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.17, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Kim Hổ Ấn giảm 17% sát thương trực diện & tạo 10% MaxHP khiên kiếm khí mỗi hiệp.' },
@@ -215,7 +215,7 @@ const SIGNATURE_OWNER_SPECS = [
     gUlt: { name: 'Băng Tâm Hải Long Hộ Chủ', shieldPct: 0.48, cleanseAll: true, defBuffPct: 0.24, defBuffTurns: 2 },
     gGen: { name: 'Long Châu Băng Giáp Hộ Hải', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.18, turnShieldPct: 0.12, desc: 'Trục Bảo Ngọc: Mỗi hiệp sinh 12% MaxHP khiên Băng Tâm & cắt 18% sát thương dồn.' },
     sSkill: 'Thái Sơ Long Đế Thanh Tẩy',
-    sDesc: 'Mỗi hiệp thanh tẩy 1 debuff, hồi 11% HP & tăng +25% độ dày khiên.',
+    sDesc: 'Mỗi hiệp thanh tẩy 1 debuff, hồi 11% HP, tăng +25% độ dày khiên & +70% Kháng Khống Chế.',
     sHax: { turnCleanse: 1, turnHealPct: 0.11, shieldBonusPct: 0.25, ccResistPct: 0.70 },
     sUlt: { name: 'Long Đế Khai Hải Triều Sinh', addLinhMach: 2, healPct: 0.24, shieldPct: 0.30 },
     sGen: { name: 'Thương Hải Triều Tịch Chu Kỳ', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.10, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Hải triều cấp +1 Linh Mạch mỗi 2 hiệp và duy trì nhịp thanh tẩy liên tục.' },
@@ -228,12 +228,12 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Tử Tiêu Tật Điện Lôi Linh Châu »',
     soulName: '« Tử Tiêu Lôi Hồ Thiên Tôn Hồn »',
     wSkill: 'Cửu Thiên Lôi Nha Song Trảm',
-    wDesc: '36% tung thêm đòn sét 75% ATK xuyên 55% khiên, tăng +26% sát thương lên khiên & 30% Choáng.',
-    wHax: { extraStrike: { chance: 0.36, atkRatio: 0.75, shieldPierce: 0.55, label: 'Tử Tiêu Song Lôi' }, antiShieldDmgBonusPct: 0.26, ccProc: { chance: 0.30, kind: 'stun', skill: 'Lôi Nha Chấn Hồn' } },
+    wDesc: '36% tung thêm đòn sét 75% ATK xuyên 52% khiên, tăng +26% sát thương lên khiên & 30% Choáng.',
+    wHax: { extraStrike: { chance: 0.36, atkRatio: 0.75, shieldPierce: 0.52, label: 'Tử Tiêu Song Lôi' }, antiShieldDmgBonusPct: 0.26, ccProc: { chance: 0.30, kind: 'stun', skill: 'Lôi Nha Chấn Hồn' } },
     wUlt: { name: 'Cửu Thiên Lôi Đao Phá Không', atkRatio: 2.02, stunChance: 0.50, shieldPierce: 0.60 },
     wGen: { name: 'Lôi Nha Tật Sát Luật', kind: 'speed_lightning_law', dmgMult: 0.22, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Khi SPD cao hơn đối thủ, Tử Tiêu Lôi Hồ Quân gây thêm +22% sát thương & 20% ATK lôi sát chuẩn.' },
     gSkill: 'Tật Điện Lôi Linh Hộ Thuẫn',
-    gDesc: 'Đầu trận tạo khiên 84% HP, 32% phản choáng kẻ đánh & tăng +20% né tránh.',
+    gDesc: 'Đầu trận tạo khiên 84% HP (Khiên giảm 40% ST Kỹ Năng), 32% phản choáng kẻ đánh & tăng +20% né tránh.',
     gHax: { startShieldPct: 0.84, reflectStunChance: 0.32, dodgePct: 0.20, shieldMitigateType: 'skill', shieldMitigatePct: 0.40 },
     gUlt: { name: 'Lôi Linh Tật Ảnh Bích Lũy', shieldPct: 0.40, guaranteeDodgeNextHit: true, spdBuffPct: 0.24, spdBuffTurns: 2 },
     gGen: { name: 'Tật Điện Tĩnh Lôi Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.16, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Tái sinh 10% MaxHP khiên Lôi Linh mỗi hiệp & giảm 16% sát thương nhận vào.' },
@@ -251,12 +251,12 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Vạn Hoa Tịnh Thế Thánh Lộc Ngọc »',
     soulName: '« Vạn Sinh Thánh Lộc Thế Giới Hồn »',
     wSkill: 'Anh Hoa Sinh Mệnh Trượng',
-    wDesc: 'Hút 28% sát thương thành HP, thanh tẩy 1 debuff mỗi hiệp & tăng +26% hiệu quả hồi máu.',
+    wDesc: 'Hút 28% sát thương thành HP, xuyên 44% DEF, thanh tẩy 1 debuff mỗi hiệp & tăng +26% hiệu quả hồi máu.',
     wHax: { lifestealPct: 0.28, turnCleanse: 1, healBonusPct: 0.26, defPiercePct: 0.44 },
     wUlt: { name: 'Thế Giới Thụ Vạn Hoa Phán', atkRatio: 1.82, healPct: 0.30, cleanseAll: true },
     wGen: { name: 'Anh Hoa Tịnh Hóa Trảm Luật', kind: 'verdant_vitality_law', dmgMult: 0.20, trueAtkPct: 0.18, desc: 'Trục Vũ Khí: Khi HP trên 60%, đòn đánh của Vạn Hoa Linh Lộc Cơ cộng thêm +20% sát thương & 18% ATK Mộc sát chuẩn.' },
     gSkill: 'Vạn Hoa Tịnh Thế Bất Diệt Ngọc',
-    gDesc: 'Hồi 14% HP mỗi hiệp, kháng 52% DoT, khiên chống DoT 55% & giảm 28% sát thương.',
+    gDesc: 'Hồi 14% HP mỗi hiệp, kháng 52% DoT, Khiên Chống DoT (-50% hao Khiên) & giảm 28% sát thương.',
     gHax: { turnHealPct: 0.14, dotResistPct: 0.52, dotShieldResistPct: 0.55, dmgRedPct: 0.28 },
     gUlt: { name: 'Thánh Lộc Vạn Sinh Kết Giới', healPct: 0.36, shieldPct: 0.38, cleanseAll: true },
     gGen: { name: 'Thánh Lộc Trường Sinh Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.17, turnHealPct: 0.09, desc: 'Trục Bảo Ngọc: Mỗi hiệp hồi thêm 9% MaxHP & cắt 17% sát thương dồn vào Vạn Hoa Linh Lộc Cơ.' },
@@ -274,12 +274,12 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Thái Âm Nguyệt Hoa Lưu Ly Kính »',
     soulName: '« Thái Âm Ngọc Thố Nguyệt Linh Hồn »',
     wSkill: 'Thực Nguyệt Luân Chuyển Trảm',
-    wDesc: 'Tăng +24% né tránh, khi né phản kích 95% ATK xuyên 60% DEF & tăng +10% ATK (tối đa 4 tầng).',
-    wHax: { dodgePct: 0.24, dodgeCounterAtkRatio: 0.95, dodgeCounterDefPierce: 0.60, dodgeCounterLabel: 'Thực Nguyệt Phản Luân', onDodgeAtkBuffPct: 0.10, onDodgeAtkBuffMax: 0.40 },
+    wDesc: 'Tăng +24% né tránh, khi né phản kích 95% ATK xuyên 56% DEF & tăng +10% ATK (tối đa 4 tầng).',
+    wHax: { dodgePct: 0.24, dodgeCounterAtkRatio: 0.95, dodgeCounterDefPierce: 0.56, dodgeCounterLabel: 'Thực Nguyệt Phản Luân', onDodgeAtkBuffPct: 0.10, onDodgeAtkBuffMax: 0.40 },
     wUlt: { name: 'Thực Nguyệt Thời Không Đoạn Luân', atkRatio: 1.98, guaranteeDodgeNextHit: true, trueAtkRatio: 0.34 },
     wGen: { name: 'Thời Không Nguyệt Luân Luật', kind: 'lunar_evasion_law', dmgMult: 0.22, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Sau mỗi lần né tránh thành công, đòn tiếp theo của Thái Âm Ngọc Thố Tiên tăng +22% uy lực & 20% ATK Quang sát chuẩn.' },
     gSkill: 'Nguyệt Hoa Lưu Ly Phản Kính',
-    gDesc: 'Giảm 32% sát thương nhận vào, phản 55% sát thương & tăng +22% né tránh.',
+    gDesc: 'Giảm 32% sát thương nhận vào, phản 55% sát thương (xuyên 30% Khiên), +22% Kháng ST Chuẩn & tăng +22% né tránh.',
     gHax: { dmgRedPct: 0.32, reflectPct: 0.55, dodgePct: 0.22, trueDmgResistPct: 0.22 },
     gUlt: { name: 'Lưu Ly Nguyệt Kính Thánh Màn', shieldPct: 0.42, dodgeBuffPct: 0.28, dodgeBuffTurns: 2 },
     gGen: { name: 'Lưu Ly Nguyệt Ảnh Thủ Hộ', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.17, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Ánh trăng Lưu Ly giảm 17% sát thương trực tiếp & bồi 10% MaxHP khiên mỗi hiệp.' },
@@ -297,8 +297,8 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Tinh Ảnh Ảo Mộng Hư Không Kính »',
     soulName: '« Tinh Hà Nguyệt Miêu Hư Ảo Hồn »',
     wSkill: 'Hư Vô Kính Nhận Đoạn Không',
-    wDesc: 'Xuyên 54% DEF, bỏ qua 50% né tránh khi bạo kích & 34% tung thêm nhát chém Hư Không 68% ATK.',
-    wHax: { defPiercePct: 0.54, critDodgeIgnorePct: 0.50, extraStrike: { chance: 0.34, atkRatio: 0.68, defPierce: 0.60, label: 'Hư Vô Kính Nhận' } },
+    wDesc: 'Xuyên 54% DEF, bỏ qua 50% né tránh khi bạo kích & 34% tung thêm nhát chém Hư Không 68% ATK xuyên 56% DEF.',
+    wHax: { defPiercePct: 0.54, critDodgeIgnorePct: 0.50, extraStrike: { chance: 0.34, atkRatio: 0.68, defPierce: 0.56, label: 'Hư Vô Kính Nhận' } },
     wUlt: { name: 'Kính Nhận Toái Tinh Hà', atkRatio: 2.02, trueAtkRatio: 0.38, defPierce: 0.62 },
     wGen: { name: 'Kính Nhận Phản Chiếu Luật', kind: 'void_mirror_law', dmgMult: 0.22, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Mọi đòn công xuyên không của Tinh Hà Nguyệt Miêu Cơ tăng +22% sát thương & bồi 20% ATK Hư Không chuẩn.' },
     gSkill: 'Tinh Ảnh Hư Không Phản Kính',
@@ -343,12 +343,12 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Bạch Hạc Kiếm Ảnh Ngân Vũ Bội »',
     soulName: '« Linh Tiêu Ngân Hạc Kiếm Linh Hồn »',
     wSkill: 'Thái Bạch Hạc Vũ Phản Kiếm',
-    wDesc: 'Tăng +24% né tránh, phản kích 100% ATK xuyên 75% DEF khi né & tăng +16% Crit.',
-    wHax: { dodgePct: 0.24, dodgeCounterAtkRatio: 1.0, dodgeCounterDefPierce: 0.75, dodgeCounterLabel: 'Thái Bạch Hạc Phản', flatCritPct: 0.16 },
+    wDesc: 'Tăng +24% né tránh, phản kích 100% ATK xuyên 58% DEF khi né & tăng +16% Crit.',
+    wHax: { dodgePct: 0.24, dodgeCounterAtkRatio: 1.0, dodgeCounterDefPierce: 0.58, dodgeCounterLabel: 'Thái Bạch Hạc Phản', flatCritPct: 0.16 },
     wUlt: { name: 'Thái Bạch Ngân Vũ Kiếm Vũ', atkRatio: 2.04, defPierce: 0.62, guaranteeDodgeNextHit: true },
     wGen: { name: 'Ngân Hạc Kiếm Vũ Phản Luật', kind: 'crane_counter_law', dmgMult: 0.22, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Mọi kiếm ảnh phản kích và công kích của Ngân Hạc Cơ tăng +22% sát thương & 20% ATK Kim sát chuẩn.' },
     gSkill: 'Ngân Vũ Bội Khinh Thân Hộ',
-    gDesc: 'Khi né hồi 14% HP, tăng +22% né tránh & đầu trận tạo khiên 80% HP.',
+    gDesc: 'Khi né hồi 14% HP, tăng +22% né tránh, +30% Kháng Bạo & đầu trận tạo khiên 80% HP.',
     gHax: { onDodgeHealPct: 0.14, dodgePct: 0.22, startShieldPct: 0.80, critResistPct: 0.30 },
     gUlt: { name: 'Bạch Hạc Ngân Vũ Tịnh Thuẫn', shieldPct: 0.42, healPct: 0.24, dodgeBuffPct: 0.26, dodgeBuffTurns: 2 },
     gGen: { name: 'Ngân Vũ Lưu Quang Thủ Hộ', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.16, turnHealPct: 0.07, desc: 'Trục Bảo Ngọc: Ngân Vũ Bội giảm 16% sát thương & hồi 7% MaxHP mỗi hiệp.' },
@@ -366,12 +366,12 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Tuyết Nhận Đoạt Mệnh Hàn Tinh Ngọc »',
     soulName: '« Hàn Kim Tuyết Báo Phá Không Hồn »',
     wSkill: 'Tuyết Báo Phá Không Sát Trảo',
-    wDesc: 'Xuyên 56% DEF, khi Crit xuyên 52% khiên & tăng +32% sát thương bạo kích.',
+    wDesc: 'Xuyên 56% DEF, khi Crit xuyên 52% khiên, tăng +18% Crit & +32% sát thương bạo kích.',
     wHax: { defPiercePct: 0.56, critShieldPiercePct: 0.52, critDmgBonusPct: 0.32, flatCritPct: 0.18 },
     wUlt: { name: 'Hàn Kim Tuyết Trảo Đoạn Hồn', atkRatio: 2.12, defPierce: 0.65, shieldPierce: 0.62 },
     wGen: { name: 'Tuyết Nhận Phá Giáp Luật', kind: 'crit_pierce_law', dmgMult: 0.23, trueAtkPct: 0.22, desc: 'Trục Vũ Khí: Đòn bạo kích của Hàn Kim Tuyết Báo Cơ gây thêm +23% sát thương & 22% ATK sát thương chuẩn.' },
     gSkill: 'Hàn Tinh Ngọc Tật Ảnh Hộ',
-    gDesc: 'Đầu trận tạo khiên 82% HP, giảm 26% sát thương & 28% phản đóng băng kẻ đánh.',
+    gDesc: 'Đầu trận tạo khiên 82% HP, giảm 26% sát thương, giảm 35% ST Bạo & 28% phản đóng băng kẻ đánh.',
     gHax: { startShieldPct: 0.82, dmgRedPct: 0.26, reflectFreezeChance: 0.28, critDmgRedPct: 0.35 },
     gUlt: { name: 'Hàn Tinh Tuyết Bích Hộ Thể', shieldPct: 0.42, freezeChance: 0.45, defBuffPct: 0.22, defBuffTurns: 2 },
     gGen: { name: 'Hàn Tinh Băng Kim Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.16, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Giảm 16% sát thương trực diện & tạo 10% MaxHP khiên Hàn Kim mỗi hiệp.' },
@@ -389,12 +389,12 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Vạn Độc Khổng Tước Linh Nhãn Ngọc »',
     soulName: '« Lục Ảnh Khổng Tước Đế Cơ Hồn »',
     wSkill: 'Vạn Độc Khổng Tước Phiến',
-    wDesc: 'Tẩm kịch độc 10% HP tối đa (xuyên khiên), giảm 52% hồi máu địch & chuyển 40% sát thương độc thành khiên.',
+    wDesc: 'Tẩm kịch độc 10% HP tối đa (xuyên 70% Khiên), giảm 52% hồi máu địch & chuyển 40% sát thương độc thành khiên.',
     wHax: { poisonPct: 0.10, poisonIgnoresShield: true, healRedOnHitPct: 0.52, healReductionTurns: 2, poisonToShieldPct: 0.40 },
     wUlt: { name: 'Khổng Tước Vạn Độc Tán Thiên', atkRatio: 1.88, poisonPct: 0.11, enemyDmgDebuffPct: 0.22, enemyDmgDebuffTurns: 2 },
     wGen: { name: 'Vạn Độc Thực Mệnh Luật', kind: 'venom_corrode_law', dmgMult: 0.21, venomTruePct: 0.06, desc: 'Trục Vũ Khí: Mục tiêu trúng Độc chịu thêm +21% sát thương & nổ thêm 6% MaxHP độc sát chuẩn mỗi đòn.' },
     gSkill: 'Khổng Tước Linh Nhãn Giải Độc',
-    gDesc: 'Kháng 55% DoT, khiên chống DoT 55%, giảm 28% sát thương & đầu trận tạo khiên 84% HP.',
+    gDesc: 'Kháng 55% DoT, Khiên Chống DoT (-50% hao Khiên), giảm 28% sát thương & đầu trận tạo khiên 84% HP.',
     gHax: { dotResistPct: 0.55, dotShieldResistPct: 0.55, dmgRedPct: 0.28, startShieldPct: 0.84 },
     gUlt: { name: 'Linh Nhãn Bích Độc Hộ Thuẫn', shieldPct: 0.44, healPct: 0.24, cleanseAll: true },
     gGen: { name: 'Linh Nhãn Vạn Độc Bất Xâm', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.17, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Linh Nhãn Ngọc giảm 17% sát thương & tái lập 10% MaxHP khiên mỗi hiệp.' },
@@ -422,7 +422,7 @@ const SIGNATURE_OWNER_SPECS = [
     gUlt: { name: 'Chiếu Hồn Đào Hoa Thánh Bình', healPct: 0.36, shieldPct: 0.36, cleanseAll: true },
     gGen: { name: 'Vĩnh Hằng Đào Ấn Thủ Hộ', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.16, turnHealPct: 0.08, desc: 'Trục Bảo Ngọc: Mỗi hiệp hồi 8% MaxHP từ cánh đào & cắt 16% sát thương nhận vào.' },
     sSkill: 'Đào Linh Thánh Mẫu Mộng Vực',
-    sDesc: 'Miễn nhiễm khống chế cơ bản, 35% Mị Hoặc & hồi 12% HP/hiệp.',
+    sDesc: 'Miễn nhiễm khống chế cơ bản, 35% Mị Hoặc, hồi 12% HP/hiệp & +22% Hiệu quả Hồi.',
     sHax: { ccImmuneBasic: true, charmPct: 0.35, turnHealPct: 0.12, healBonusPct: 0.22 },
     sUlt: { name: 'Thánh Mẫu Đào Nguyên Khai Vực', addLinhMach: 2, healPct: 0.26, cleanseAll: true },
     sGen: { name: 'Đào Nguyên Vĩnh Xuân Chu Kỳ', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.10, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Đào Nguyên cấp +1 Linh Mạch mỗi 2 hiệp & tăng +10% nhịp SPD.' },
@@ -435,7 +435,7 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Cẩm Lý Độ Nhân Quả Liên Châu »',
     soulName: '« Hồng Liên Cẩm Lý Long Môn Hồn »',
     wSkill: 'Hồng Liên Tán Nhân Quả Phản',
-    wDesc: '40% phản ngược debuff về kẻ đánh, phản 52% sát thương & xuyên 46% DEF.',
+    wDesc: '40% phản ngược debuff về kẻ đánh, phản 52% sát thương (xuyên 30% Khiên) & xuyên 46% DEF.',
     wHax: { debuffReflectChance: 0.40, reflectPct: 0.52, defPiercePct: 0.46 },
     wUlt: { name: 'Hồng Liên Long Môn Nhân Quả Trảm', atkRatio: 1.92, reflectAllDebuffs: true, trueAtkRatio: 0.34 },
     wGen: { name: 'Long Môn Nhân Quả Phán Luật', kind: 'karma_echo_law', dmgMult: 0.21, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Mọi đòn phản nhân quả của Hồng Liên Cẩm Lý Tiên tăng +21% sát thương & 20% ATK Thủy sát chuẩn.' },
@@ -445,7 +445,7 @@ const SIGNATURE_OWNER_SPECS = [
     gUlt: { name: 'Nhân Quả Hồng Liên Thánh Thuẫn', shieldPct: 0.44, healPct: 0.28, shieldReflectPct: 0.35, shieldReflectTurns: 2 },
     gGen: { name: 'Liên Châu Nhân Quả Hộ Thân', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.18, turnHealPct: 0.08, desc: 'Trục Bảo Ngọc: Liên Châu cắt 18% sát thương & tự hồi 8% MaxHP mỗi hiệp.' },
     sSkill: 'Cẩm Lý Long Môn Khí Vận',
-    sDesc: 'Thanh tẩy 1 debuff mỗi hiệp, 35% phản ngược debuff & hồi 12% HP mỗi 2 hiệp.',
+    sDesc: 'Thanh tẩy 1 debuff mỗi hiệp, 35% phản ngược debuff, hồi 16% HP mỗi 2 hiệp & +65% Kháng Khống Chế.',
     sHax: { turnCleanse: 1, debuffReflectChance: 0.35, turnHealInterval: 2, turnHealPct: 0.16, ccResistPct: 0.65 },
     sUlt: { name: 'Long Môn Cẩm Lý Vận Mệnh Vực', addLinhMach: 2, healPct: 0.24, cleanseAll: true },
     sGen: { name: 'Cẩm Lý Khí Vận Tuần Hoàn', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.10, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Khí vận Long Môn sinh +1 Linh Mạch mỗi 2 hiệp & tăng +10% nhịp SPD.' },
@@ -481,17 +481,17 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Thái Dương Chân Hỏa Kim Ô Ấn »',
     soulName: '« Phù Tang Kim Ô Thập Nhật Hồn »',
     wSkill: 'Thập Nhật Kim Ô Xuyên Thiên Tiễn',
-    wDesc: 'Xuyên 58% DEF, thiêu đốt 12% HP tối đa (xuyên khiên) & tăng +18% Crit.',
+    wDesc: 'Xuyên 58% DEF, thiêu đốt 12% HP tối đa (xuyên 70% Khiên) & tăng +18% Crit.',
     wHax: { defPiercePct: 0.58, burnOnHitPct: 0.12, burnIgnoresShield: true, flatCritPct: 0.18 },
     wUlt: { name: 'Phù Tang Thập Nhật Phần Khung', atkRatio: 2.12, defPierce: 0.65, burnPct: 0.12 },
     wGen: { name: 'Thập Nhật Chân Hỏa Luật', kind: 'burn_detonate_law', dmgMult: 0.23, burnBonusPct: 0.05, desc: 'Trục Vũ Khí: Mũi tên Thái Dương nổ thêm 5% MaxHP chân hỏa chuẩn lên địch đang cháy & tăng +23% sát thương.' },
     gSkill: 'Thái Dương Kim Ô Chân Hỏa Ấn',
-    gDesc: 'Kháng 52% DoT, khiên chống DoT 55%, đầu trận khiên 86% HP & phản đốt 8% HP.',
+    gDesc: 'Kháng 52% DoT, Khiên Chống DoT (-50% hao Khiên), đầu trận khiên 86% HP & phản đốt 8% HP.',
     gHax: { dotResistPct: 0.52, dotShieldResistPct: 0.55, startShieldPct: 0.86, reflectBurnPct: 0.08 },
     gUlt: { name: 'Kim Ô Nhật Luân Hộ Thể', shieldPct: 0.44, atkBuffPct: 0.22, atkBuffTurns: 2, cleanseAll: true },
     gGen: { name: 'Kim Ô Nhật Viêm Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.16, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Nhật Luân giảm 16% sát thương & tái lập 10% MaxHP khiên chân hỏa mỗi hiệp.' },
     sSkill: 'Phù Tang Thập Nhật Dương Hồn',
-    sDesc: 'Đốt 10% HP mỗi đòn, bỏ qua 20% giảm ST địch & tích +7% ATK/hiệp (tối đa 5 tầng).',
+    sDesc: 'Đốt 10% HP mỗi đòn (xuyên 70% Khiên), bỏ qua 20% giảm ST địch & tích +7% ATK/hiệp (tối đa 5 tầng).',
     sHax: { burnOnHitPct: 0.10, burnIgnoresShield: true, ignoreEnemyDmgRedPct: 0.20, atkStackPct: 0.07, atkStackMax: 5 },
     sUlt: { name: 'Thập Nhật Kim Ô Khai Dương Vực', addLinhMach: 2, atkBuffPct: 0.26, atkBuffTurns: 2, burnPct: 0.10 },
     sGen: { name: 'Phù Tang Nhật Mạch Tuần Hoàn', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.11, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Dương mạch Phù Tang nạp +1 Linh Mạch mỗi 2 hiệp & tăng +11% SPD.' },
@@ -509,12 +509,12 @@ const SIGNATURE_OWNER_SPECS = [
     wUlt: { name: 'Huỳnh Hỏa Tinh Diệm Liên Bạo', atkRatio: 2.14, trueAtkRatio: 0.38, burnPct: 0.10 },
     wGen: { name: 'Huỳnh Hỏa Bạo Kích Phán Luật', kind: 'crit_pierce_law', dmgMult: 0.24, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Mọi đòn bạo kích Tinh Diệm tăng +24% uy lực & cộng thêm 20% ATK hỏa sát chuẩn.' },
     gSkill: 'Tinh Đăng Bạo Liệt Hộ Châu',
-    gDesc: 'Đầu trận khiên 84% HP, khi khiên còn tăng +22% ATK & phản đốt 8% HP.',
+    gDesc: 'Đầu trận khiên 84% HP, khi khiên còn tăng +22% ATK, giảm 24% ST & phản đốt 8% HP.',
     gHax: { startShieldPct: 0.84, shieldActiveAtkBonusPct: 0.22, reflectBurnPct: 0.08, dmgRedPct: 0.24 },
     gUlt: { name: 'Tinh Đăng Huỳnh Quang Bích', shieldPct: 0.42, atkBuffPct: 0.24, atkBuffTurns: 2 },
     gGen: { name: 'Tinh Đăng Tinh Hỏa Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.16, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Tinh Đăng giảm 16% sát thương & tái tạo 10% MaxHP khiên mỗi hiệp.' },
     sSkill: 'Huỳnh Hỏa Thánh Cơ Bạo Mạch',
-    sDesc: 'Đòn Crit cộng thêm 24% ATK sát thương chuẩn, tăng +18% Crit & đốt 8% HP.',
+    sDesc: 'Đòn Crit cộng thêm 24% ATK sát thương chuẩn, tăng +18% Crit & đốt 8% HP (xuyên 70% Khiên).',
     sHax: { critBonusTrueAtkPct: 0.24, flatCritPct: 0.18, burnOnHitPct: 0.08, burnIgnoresShield: true },
     sUlt: { name: 'Thánh Cơ Tinh Diệm Tụ Mạch', addLinhMach: 2, atkBuffPct: 0.25, atkBuffTurns: 2, spdBuffPct: 0.18, spdBuffTurns: 2 },
     sGen: { name: 'Xích Tiêu Tinh Mạch Chu Kỳ', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.12, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Tinh Diệm cấp +1 Linh Mạch mỗi 2 hiệp & tăng +12% nhịp SPD.' },
@@ -527,7 +527,7 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Ngọc Quy Bất Động Địa Mạch Bội »',
     soulName: '« Hậu Thổ Bất Động Huyền Quy Hồn »',
     wSkill: 'Cửu Trấn Huyền Quy Trọng Thuẫn',
-    wDesc: 'Chuyển 34% DEF thành ATK, phản 55% sát thương & giảm 26% sát thương nhận vào.',
+    wDesc: 'Chuyển 34% DEF thành ATK, phản 55% sát thương (xuyên 30% Khiên) & giảm 26% sát thương nhận vào.',
     wHax: { defToAtkPct: 0.34, reflectPct: 0.55, dmgRedPct: 0.26 },
     wUlt: { name: 'Hậu Thổ Cửu Trấn Chấn Địa', atkRatio: 1.90, shieldPct: 0.44, shieldReflectPct: 0.38, shieldReflectTurns: 2 },
     wGen: { name: 'Cửu Trấn Địa Giáp Phản Luật', kind: 'earth_juggernaut_law', dmgMult: 0.20, defScaleTruePct: 0.38, desc: 'Trục Vũ Khí: Biến 38% DEF của Cửu Trấn Ngọc Quy Cơ thành sát thương chuẩn cộng thêm & tăng +20% uy lực phản chấn.' },
@@ -550,12 +550,12 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Đôn Hoàng Cửu Sắc Lưu Ly Bội »',
     soulName: '« Đôn Hoàng Cửu Sắc Thần Dương Hồn »',
     wSkill: 'Cửu Thải Phi Thiên Hấp Công',
-    wDesc: 'Tăng +24% né tránh, mỗi lần né cướp 14% ATK địch (tối đa 3 tầng) & phản 50% sát thương.',
+    wDesc: 'Tăng +24% né tránh, mỗi lần né cướp 14% ATK địch (tối đa 3 tầng) & phản 50% sát thương (xuyên 30% Khiên).',
     wHax: { dodgePct: 0.24, onDodgeStealAtkPct: 0.14, onDodgeStealMaxStacks: 3, onDodgeStealTurns: 3, reflectPct: 0.50 },
     wUlt: { name: 'Đôn Hoàng Cửu Thải Phi Thiên Vũ', atkRatio: 1.94, stealAtkDefPct: 0.14, dodgeBuffPct: 0.26, dodgeBuffTurns: 2 },
     wGen: { name: 'Phi Thiên Cửu Sắc Phản Luật', kind: 'lunar_evasion_law', dmgMult: 0.21, trueAtkPct: 0.19, desc: 'Trục Vũ Khí: Dải lụa Phi Thiên tăng +21% sát thương & bồi 19% ATK Thổ sát chuẩn sau khi né tránh.' },
     gSkill: 'Cửu Sắc Lưu Ly Huyễn Giáp',
-    gDesc: 'Phản 58% sát thương, tăng +22% né tránh, giảm 28% sát thương & đầu trận khiên 84% HP.',
+    gDesc: 'Phản 58% sát thương (xuyên 30% Khiên), tăng +22% né tránh, giảm 28% sát thương & đầu trận khiên 84% HP.',
     gHax: { reflectPct: 0.58, dodgePct: 0.22, dmgRedPct: 0.28, startShieldPct: 0.84 },
     gUlt: { name: 'Lưu Ly Cửu Sắc Huyễn Bình', shieldPct: 0.44, shieldReflectPct: 0.36, shieldReflectTurns: 2, guaranteeDodgeNextHit: true },
     gGen: { name: 'Đôn Hoàng Lưu Ly Thủ Hộ', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.17, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Lưu Ly Bội cắt 17% sát thương & tái tạo 10% MaxHP khiên mỗi hiệp.' },
@@ -578,7 +578,7 @@ const SIGNATURE_OWNER_SPECS = [
     wUlt: { name: 'Kinh Lôi Chớp Ảnh Tam Liên Trảm', atkRatio: 2.08, spdBuffPct: 0.22, spdBuffTurns: 2, trueAtkRatio: 0.34 },
     wGen: { name: 'Chớp Ảnh Siêu Tốc Trảm Luật', kind: 'speed_lightning_law', dmgMult: 0.23, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Kinh Lôi Tử Yến Cơ dẫn trước SPD nhận +23% sát thương & 20% ATK lôi sát chuẩn.' },
     gSkill: 'Tử Điện Lôi Dực Khinh Giáp',
-    gDesc: 'Tăng +24% né tránh, 30% phản choáng kẻ đánh & đầu trận khiên 80% HP.',
+    gDesc: 'Tăng +24% né tránh, 30% phản choáng kẻ đánh, +28% Kháng Bạo & đầu trận khiên 80% HP.',
     gHax: { dodgePct: 0.24, reflectStunChance: 0.30, startShieldPct: 0.80, critResistPct: 0.28 },
     gUlt: { name: 'Lôi Dực Chớp Ảnh Hộ Thân', shieldPct: 0.40, guaranteeDodgeNextHit: true, dodgeBuffPct: 0.24, dodgeBuffTurns: 2 },
     gGen: { name: 'Lôi Dực Huyễn Ảnh Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.16, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Giảm 16% sát thương trực diện & tạo 10% MaxHP khiên lôi điện mỗi hiệp.' },
@@ -606,7 +606,7 @@ const SIGNATURE_OWNER_SPECS = [
     gUlt: { name: 'Kim Thiền Phạm Âm Thánh Chung', shieldPct: 0.44, cleanseAll: true, trueDmgResistBuffPct: 0.22, trueDmgResistBuffTurns: 2 },
     gGen: { name: 'Kim Thiền Chung Hộ Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.17, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Chuông Kim Thiền giảm 17% sát thương & tái lập 10% MaxHP khiên mỗi hiệp.' },
     sSkill: 'Kim Thiền Lôi Đình Định Hồn',
-    sDesc: 'Đầu trận khóa HAX địch 1 hiệp, xuyên 48% DEF & tăng +16% Crit.',
+    sDesc: 'Đầu trận khóa HAX địch 1 hiệp, xóa 1 buff địch mỗi 2 hiệp, xuyên 48% DEF & tăng +16% Crit.',
     sHax: { startHaxLockTurns: 1, defPiercePct: 0.48, flatCritPct: 0.16, stripEnemyBuffInterval: 2 },
     sUlt: { name: 'Lôi Đình Phạm Chung Khai Vực', addLinhMach: 2, atkBuffPct: 0.22, atkBuffTurns: 2, stunChance: 0.40 },
     sGen: { name: 'Thiên Âm Lôi Mạch Cộng Hưởng', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.11, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Tiếng chuông Thiên Âm sinh +1 Linh Mạch mỗi 2 hiệp & tăng +11% SPD.' },
@@ -619,7 +619,7 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Thánh Quang Ngọc Vũ Bạch Nga Châu »',
     soulName: '« Dao Trì Bạch Nga Tịnh Thế Hồn »',
     wSkill: 'Bạch Nga Thánh Cầm Tịnh Hóa',
-    wDesc: 'Thanh tẩy 1 debuff mỗi hiệp, xóa 1 buff địch mỗi 2 hiệp & hồi 12% HP/hiệp.',
+    wDesc: 'Thanh tẩy 1 debuff mỗi hiệp, xóa 1 buff địch mỗi 2 hiệp, hồi 12% HP/hiệp & cộng thêm 18% ATK ST chuẩn.',
     wHax: { turnCleanse: 1, stripEnemyBuffInterval: 2, turnHealPct: 0.12, bonusTrueAtkPct: 0.18 },
     wUlt: { name: 'Dao Trì Thánh Cầm Tịnh Thế Khúc', atkRatio: 1.88, healPct: 0.30, cleanseAll: true, stripBuffCount: 2 },
     wGen: { name: 'Thánh Cầm Tịnh Quang Phán Luật', kind: 'verdant_vitality_law', dmgMult: 0.20, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Âm luật Dao Trì tăng +20% sát thương & 20% ATK Quang sát chuẩn khi Bạch Nga Cơ còn trên 60% HP.' },
@@ -642,7 +642,7 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Thất Thải Mộng Kính Thần Điệp Ngọc »',
     soulName: '« Thiên Quang Lăng Kính Thần Điệp Hồn »',
     wSkill: 'Thất Thải Lăng Kính Huyễn Quang',
-    wDesc: '24% mù lòa bị động, 32% ru ngủ đối thủ & tăng +16% độ chính xác.',
+    wDesc: '24% mù lòa bị động, 32% ru ngủ đối thủ, xuyên 46% DEF & tăng +16% độ chính xác.',
     wHax: { passiveBlindChance: 0.24, ccProc: { chance: 0.32, kind: 'sleep', skill: 'Thất Thải Mộng Điệp' }, flatAccuracyBonus: 0.16, defPiercePct: 0.46 },
     wUlt: { name: 'Thất Thải Lăng Kính Huyễn Giới', atkRatio: 1.94, blindTurns: 2, trueAtkRatio: 0.34 },
     wGen: { name: 'Lăng Kính Khúc Xạ Phán Luật', kind: 'prism_illusion_law', dmgMult: 0.21, trueAtkPct: 0.19, desc: 'Trục Vũ Khí: Ánh sáng khúc xạ tăng +21% sát thương & 19% ATK Quang sát chuẩn xuyên né tránh.' },
@@ -665,12 +665,12 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Ngân Xà Phệ Độc Huyết Tinh Ngọc »',
     soulName: '« Tuyệt Dạ Ngân Xà Ma Đế Hồn »',
     wSkill: 'Băng Độc Ngân Xà Phá Giáp',
-    wDesc: 'Tẩm kịch độc 11% HP (xuyên khiên), mỗi đòn phá 14% DEF (tối đa 56%) & hút 28% máu.',
+    wDesc: 'Tẩm kịch độc 11% HP (xuyên 70% Khiên), mỗi đòn phá 14% DEF (tối đa 56%) & hút 28% máu.',
     wHax: { poisonPct: 0.11, poisonIgnoresShield: true, defDebuffPerHitPct: 0.14, defDebuffMaxTotal: 0.56, lifestealPct: 0.28 },
     wUlt: { name: 'Ngân Xà Tuyệt Dạ Độc Nhận Trảm', atkRatio: 2.02, poisonPct: 0.12, lifestealUltPct: 0.35 },
     wGen: { name: 'Ngân Xà Thực Giáp Độc Luật', kind: 'venom_corrode_law', dmgMult: 0.22, venomTruePct: 0.06, desc: 'Trục Vũ Khí: Mục tiêu trúng Độc chịu thêm +22% sát thương & 6% MaxHP độc sát chuẩn mỗi đòn.' },
     gSkill: 'Huyết Tinh Ngân Xà Phệ Độc',
-    gDesc: 'Chuyển 42% sát thương độc thành khiên, kháng 50% DoT & giảm 28% sát thương nhận vào.',
+    gDesc: 'Đầu trận khiên 82% HP, chuyển 42% sát thương độc thành khiên, kháng 50% DoT & giảm 28% sát thương nhận vào.',
     gHax: { poisonToShieldPct: 0.42, dotResistPct: 0.50, dmgRedPct: 0.28, startShieldPct: 0.82 },
     gUlt: { name: 'Huyết Tinh Ngân Xà Hộ Giáp', shieldPct: 0.42, healPct: 0.26, defBuffPct: 0.22, defBuffTurns: 2 },
     gGen: { name: 'Ngân Xà Huyết Ngọc Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.17, turnHealPct: 0.07, desc: 'Trục Bảo Ngọc: Huyết Tinh Ngọc giảm 17% sát thương & hồi 7% MaxHP mỗi hiệp.' },
@@ -734,17 +734,17 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Lưu Ly Tinh Kính Nhật Thực Ngọc »',
     soulName: '« Lưu Ly Tinh Nga Nhật Thực Hồn »',
     wSkill: 'Nhật Thực Song Kính Phản Đao',
-    wDesc: 'Tăng +24% né tránh, khi né tăng +12% ATK (tối đa 4 tầng) & phản 54% sát thương.',
+    wDesc: 'Tăng +24% né tránh, khi né tăng +12% ATK (tối đa 4 tầng) & phản 54% sát thương (xuyên 30% Khiên).',
     wHax: { dodgePct: 0.24, onDodgeAtkBuffPct: 0.12, onDodgeAtkBuffMax: 0.48, reflectPct: 0.54 },
     wUlt: { name: 'Lưu Ly Nhật Thực Song Kính Trảm', atkRatio: 2.02, dodgeBuffPct: 0.25, dodgeBuffTurns: 2, trueAtkRatio: 0.36 },
     wGen: { name: 'Tinh Kính Nhật Thực Phản Luật', kind: 'void_mirror_law', dmgMult: 0.22, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Song Kính Đao khuếch đại +22% sát thương & 20% ATK Hư Không chuẩn sau mỗi pha phản chiếu.' },
     gSkill: 'Tinh Kính Nhật Thực Hộ Ngọc',
-    gDesc: 'Phản 56% sát thương, 38% phản ngược debuff & đầu trận nhận khiên 84% HP.',
+    gDesc: 'Phản 56% sát thương (xuyên 30% Khiên), 38% phản ngược debuff, +20% Né tránh & đầu trận nhận khiên 84% HP.',
     gHax: { reflectPct: 0.56, debuffReflectChance: 0.38, startShieldPct: 0.84, dodgePct: 0.20 },
     gUlt: { name: 'Nhật Thực Lưu Ly Phản Kính', shieldPct: 0.44, reflectAllDebuffs: true, shieldReflectPct: 0.36, shieldReflectTurns: 2 },
     gGen: { name: 'Lưu Ly Nhật Thực Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.17, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Tinh Kính giảm 17% sát thương & tái lập 10% MaxHP khiên mỗi hiệp.' },
     sSkill: 'Tinh Nga Nhật Thực Ảo Hồn',
-    sDesc: '22% mù lòa bị động, tăng +15% SPD vĩnh viễn & hồi 10% HP/hiệp.',
+    sDesc: '22% mù lòa bị động, +16% Né tránh, tăng +15% SPD vĩnh viễn & hồi 10% HP/hiệp.',
     sHax: { passiveBlindChance: 0.22, permanentSpdBonusPct: 0.15, turnHealPct: 0.10, dodgePct: 0.16 },
     sUlt: { name: 'Nhật Thực Tinh Nga Khai Vực', addLinhMach: 2, blindTurns: 1, spdBuffPct: 0.22, spdBuffTurns: 2 },
     sGen: { name: 'Lưu Ly Tinh Thực Chu Kỳ', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.12, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Nhật Thực Tinh Nga sinh +1 Linh Mạch mỗi 2 hiệp & tăng +12% SPD.' },
@@ -757,7 +757,7 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Song Diễm Long Phượng Hỗn Độn Châu »',
     soulName: '« Cửu Thiên Long Phượng Song Diệm Hồn »',
     wSkill: 'Long Phượng Song Diễm Trảm',
-    wDesc: 'Xuyên 54% DEF, thiêu đốt 11% HP (xuyên khiên) & 35% tung thêm kiếm khí Song Diễm 72% ATK.',
+    wDesc: 'Xuyên 54% DEF, thiêu đốt 11% HP (xuyên 70% Khiên) & 35% tung thêm kiếm khí Song Diễm 72% ATK xuyên 55% DEF.',
     wHax: { defPiercePct: 0.54, burnOnHitPct: 0.11, burnIgnoresShield: true, extraStrike: { chance: 0.35, atkRatio: 0.72, defPierce: 0.55, label: 'Long Phượng Song Diễm' } },
     wUlt: { name: 'Cửu Thiên Long Phượng Hợp Bích Trảm', atkRatio: 2.12, burnPct: 0.12, trueAtkRatio: 0.38 },
     wGen: { name: 'Song Diễm Long Phượng Luật', kind: 'burn_detonate_law', dmgMult: 0.23, burnBonusPct: 0.05, desc: 'Trục Vũ Khí: Song kiếm Long Phượng nổ thêm 5% MaxHP Hỗn Độn hỏa chuẩn & +23% sát thương lên địch đang cháy.' },
@@ -767,7 +767,7 @@ const SIGNATURE_OWNER_SPECS = [
     gUlt: { name: 'Song Diễm Hỗn Độn Thần Thuẫn', shieldPct: 0.46, healPct: 0.28, cleanseAll: true },
     gGen: { name: 'Long Phượng Hỗn Độn Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.17, turnShieldPct: 0.11, desc: 'Trục Bảo Ngọc: Hỗn Độn Châu giảm 17% sát thương & tạo 11% MaxHP khiên Song Diễm mỗi hiệp.' },
     sSkill: 'Long Phượng Song Diệm Thánh Hồn',
-    sDesc: 'Tích +8% ATK mỗi hiệp (tối đa 5 tầng), hồi 11% HP/hiệp & đốt 9% HP.',
+    sDesc: 'Tích +8% ATK mỗi hiệp (tối đa 5 tầng), hồi 11% HP/hiệp & đốt 9% HP (xuyên 70% Khiên).',
     sHax: { atkStackPct: 0.08, atkStackMax: 5, turnHealPct: 0.11, burnOnHitPct: 0.09, burnIgnoresShield: true },
     sUlt: { name: 'Cửu Thiên Long Phượng Khai Hỗn Vực', addLinhMach: 2, atkBuffPct: 0.26, atkBuffTurns: 2, healPct: 0.22 },
     sGen: { name: 'Long Phượng Hỗn Mạch Tuần Hoàn', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.11, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Long Phượng giao hòa sinh +1 Linh Mạch mỗi 2 hiệp & rút ngắn hồi chiêu.' },
@@ -780,7 +780,7 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Hồng Mông Đạo Đài Khai Nguyên Liên Ngọc »',
     soulName: '« Hồng Mông Đạo Liên Khai Nguyên Hồn »',
     wSkill: 'Khai Nguyên Đạo Liên Bảo Trượng',
-    wDesc: 'Xóa 1 buff địch mỗi 2 hiệp, bỏ qua 22% giảm ST địch & cộng thêm 22% ATK sát thương chuẩn.',
+    wDesc: 'Xóa 1 buff địch mỗi 2 hiệp, xuyên 50% DEF, bỏ qua 22% giảm ST địch & cộng thêm 22% ATK sát thương chuẩn.',
     wHax: { stripEnemyBuffInterval: 2, ignoreEnemyDmgRedPct: 0.22, bonusTrueAtkPct: 0.22, defPiercePct: 0.50 },
     wUlt: { name: 'Khai Nguyên Thanh Liên Phán Thế', atkRatio: 2.02, stripBuffCount: 2, trueAtkRatio: 0.40 },
     wGen: { name: 'Đạo Liên Khai Nguyên Phán Luật', kind: 'chaos_charm_execute', dmgMult: 0.22, stealAtkPct: 0.08, desc: 'Trục Vũ Khí: Đạo Liên Trượng rút 8% ATK địch & khuếch đại +22% sát thương Khai Nguyên.' },
@@ -790,7 +790,7 @@ const SIGNATURE_OWNER_SPECS = [
     gUlt: { name: 'Hồng Mông Đạo Đài Cửu Phẩm Thuẫn', shieldPct: 0.52, healPct: 0.26, cleanseAll: true },
     gGen: { name: 'Đạo Đài Liên Hoa Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.18, turnShieldPct: 0.12, desc: 'Trục Bảo Ngọc: Đạo Đài cắt 18% sát thương & tái lập 12% MaxHP khiên Thanh Liên mỗi hiệp.' },
     sSkill: 'Đạo Liên Khai Nguyên Hỗn Hồn',
-    sDesc: 'Thanh tẩy 1 debuff mỗi hiệp, hồi 12% HP/hiệp & chống kết liễu tức thì.',
+    sDesc: 'Thanh tẩy 1 debuff mỗi hiệp, hồi 12% HP/hiệp, giảm 24% ST & chống kết liễu tức thì.',
     sHax: { turnCleanse: 1, turnHealPct: 0.12, executeBlock: true, dmgRedPct: 0.24 },
     sUlt: { name: 'Hồng Mông Đạo Liên Khai Thiên Vực', addLinhMach: 2, shieldPct: 0.36, healPct: 0.24 },
     sGen: { name: 'Khai Nguyên Đạo Mạch Bất Tận', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.10, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Đạo Liên sinh +1 Linh Mạch mỗi 2 hiệp & ổn định chu kỳ Thần Kỹ.' },
@@ -803,17 +803,17 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Bằng Dực Liệt Không Kim Vũ Ấn »',
     soulName: '« Kim Sí Đại Bằng Cửu Thiên Hồn »',
     wSkill: 'Liệt Không Chiến Kích Xuyên Mây',
-    wDesc: 'Xuyên 56% DEF, bỏ qua 55% né tránh của mục tiêu & tăng +18% SPD vĩnh viễn.',
+    wDesc: 'Xuyên 56% DEF, bỏ qua 55% né tránh của mục tiêu, tăng +16% Crit & +18% SPD vĩnh viễn.',
     wHax: { defPiercePct: 0.56, dodgeIgnorePct: 0.55, permanentSpdBonusPct: 0.18, flatCritPct: 0.16 },
     wUlt: { name: 'Đại Bằng Liệt Không Cửu Vạn Lý', atkRatio: 2.12, defPierce: 0.64, trueAtkRatio: 0.36 },
     wGen: { name: 'Đại Bằng Liệt Không Trảm Luật', kind: 'speed_lightning_law', dmgMult: 0.23, trueAtkPct: 0.21, desc: 'Trục Vũ Khí: Khi dẫn tốc SPD, Kim Sí Đại Bằng Cơ gây thêm +23% sát thương & 21% ATK Kim sát chuẩn xuyên né.' },
     gSkill: 'Bằng Dực Kim Vũ Bất Phá Ấn',
-    gDesc: 'Tăng +24% né tránh, đầu trận khiên 84% HP & giảm 26% sát thương.',
+    gDesc: 'Tăng +24% né tránh, đầu trận khiên 84% HP (Khiên giảm 40% ST Vật Lý) & giảm 26% sát thương.',
     gHax: { dodgePct: 0.24, startShieldPct: 0.84, dmgRedPct: 0.26, shieldMitigateType: 'phys', shieldMitigatePct: 0.40 },
     gUlt: { name: 'Kim Vũ Bằng Dực Hộ Không', shieldPct: 0.42, guaranteeDodgeNextHit: true, spdBuffPct: 0.24, spdBuffTurns: 2 },
     gGen: { name: 'Kim Vũ Liệt Phong Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.16, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Bằng Dực Ấn giảm 16% sát thương & tạo 10% MaxHP khiên Kim Vũ mỗi hiệp.' },
     sSkill: 'Kim Sí Đại Bằng Cửu Thiên Tốc',
-    sDesc: 'Luôn tiên công, tăng +18% SPD vĩnh viễn & 34% tung thêm đòn Kim Dực 72% ATK.',
+    sDesc: 'Luôn tiên công, tăng +18% SPD vĩnh viễn & 34% tung thêm đòn Kim Dực 72% ATK xuyên 55% DEF.',
     sHax: { firstStrike: true, permanentSpdBonusPct: 0.18, extraStrike: { chance: 0.34, atkRatio: 0.72, defPierce: 0.55, label: 'Kim Dực Liệt Phong' } },
     sUlt: { name: 'Cửu Thiên Bằng Hồn Tụ Vực', addLinhMach: 2, spdBuffPct: 0.26, spdBuffTurns: 2, atkBuffPct: 0.22, atkBuffTurns: 2 },
     sGen: { name: 'Cửu Thiên Phong Mạch Chu Kỳ', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.14, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Tăng +14% nhịp SPD Cửu Thiên & nạp +1 Linh Mạch mỗi 2 hiệp.' },
@@ -826,17 +826,17 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Bạch Trạch Thông Thiên Vạn Vật Ngọc »',
     soulName: '« Thái Ất Bạch Trạch Thánh Thú Hồn »',
     wSkill: 'Đồ Giám Ngọc Quyển Phá Giải',
-    wDesc: 'Xóa 1 buff địch mỗi 2 hiệp, thanh tẩy 1 debuff mỗi hiệp & tăng +24% hiệu quả hồi máu.',
+    wDesc: 'Xóa 1 buff địch mỗi 2 hiệp, xuyên 48% DEF, thanh tẩy 1 debuff mỗi hiệp & tăng +24% hiệu quả hồi máu.',
     wHax: { stripEnemyBuffInterval: 2, turnCleanse: 1, healBonusPct: 0.24, defPiercePct: 0.48 },
     wUlt: { name: 'Bạch Trạch Đồ Giám Phán Vạn Vật', atkRatio: 1.90, stripBuffCount: 2, healPct: 0.28, cleanseAll: true },
     wGen: { name: 'Đồ Giám Giải Luật Phán Quyết', kind: 'verdant_vitality_law', dmgMult: 0.21, trueAtkPct: 0.19, desc: 'Trục Vũ Khí: Giải mã điểm yếu địch tăng +21% sát thương & 19% ATK Mộc sát chuẩn.' },
     gSkill: 'Thông Thiên Vạn Vật Hộ Ngọc',
-    gDesc: 'Hồi 14% HP mỗi hiệp, kháng 52% DoT, khiên chống DoT 55% & kháng 30% sát thương chuẩn.',
+    gDesc: 'Hồi 14% HP mỗi hiệp, kháng 52% DoT, Khiên Chống DoT (-50% hao Khiên) & kháng 30% sát thương chuẩn.',
     gHax: { turnHealPct: 0.14, dotResistPct: 0.52, dotShieldResistPct: 0.55, trueDmgResistPct: 0.30 },
     gUlt: { name: 'Vạn Vật Tịnh Hóa Bạch Trạch Bình', shieldPct: 0.44, healPct: 0.34, trueDmgResistBuffPct: 0.22, trueDmgResistBuffTurns: 2 },
     gGen: { name: 'Bạch Trạch Thông Thiên Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.18, turnHealPct: 0.08, desc: 'Trục Bảo Ngọc: Vạn Vật Ngọc cắt 18% sát thương & hồi 8% MaxHP mỗi hiệp.' },
     sSkill: 'Thái Ất Bạch Trạch Tiên Dược Hồn',
-    sDesc: 'Miễn nhiễm khống chế cơ bản, hồi 16% HP mỗi 2 hiệp & tăng +26% hiệu quả hồi phục.',
+    sDesc: 'Miễn nhiễm khống chế cơ bản, thanh tẩy 1 debuff mỗi hiệp, hồi 16% HP mỗi 2 hiệp & tăng +26% hiệu quả hồi phục.',
     sHax: { ccImmuneBasic: true, turnHealInterval: 2, turnHealPct: 0.16, healBonusPct: 0.26, turnCleanse: 1 },
     sUlt: { name: 'Thánh Thú Bạch Trạch Tụ Dược Vực', addLinhMach: 2, healPct: 0.30, defBuffPct: 0.22, defBuffTurns: 2 },
     sGen: { name: 'Thái Ất Linh Mạch Tuần Hoàn', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.10, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Đồ Giám cấp +1 Linh Mạch mỗi 2 hiệp & tăng +10% nhịp SPD.' },
@@ -882,7 +882,7 @@ const SIGNATURE_OWNER_SPECS = [
     gUlt: { name: 'Thiên Sư Dung Nham Hộ Thuẫn', shieldPct: 0.44, atkBuffPct: 0.26, atkBuffTurns: 2 },
     gGen: { name: 'Dung Nham Sư Vương Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.16, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Hỏa Châu giảm 16% sát thương & tái tạo 10% MaxHP khiên dung nham mỗi hiệp.' },
     sSkill: 'Thiên Sư Bạo Diệm Sư Hống',
-    sDesc: 'Đốt 10% HP mỗi đòn, địch dưới 45% HP chịu +25% ST & đòn Crit cộng 22% ATK chuẩn.',
+    sDesc: 'Đốt 10% HP mỗi đòn (xuyên 70% Khiên), địch dưới 45% HP chịu +25% ST & đòn Crit cộng 22% ATK chuẩn.',
     sHax: { burnOnHitPct: 0.10, burnIgnoresShield: true, lowEnemyHpThreshold: 0.45, lowEnemyHpBonusDmgPct: 0.25, critBonusTrueAtkPct: 0.22 },
     sUlt: { name: 'Xích Viêm Sư Hống Khai Hỏa Vực', addLinhMach: 2, atkBuffPct: 0.28, atkBuffTurns: 2, burnPct: 0.10 },
     sGen: { name: 'Thiên Sư Diệm Mạch Tuần Hoàn', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.11, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Diệm mạch Sư Vương sinh +1 Linh Mạch mỗi 2 hiệp & tăng +11% nhịp SPD.' },
@@ -900,12 +900,12 @@ const SIGNATURE_OWNER_SPECS = [
     wUlt: { name: 'Hoàng Sa Loan Đao Phong Bạo Trảm', atkRatio: 2.02, spdDebuffPct: 0.28, trueAtkRatio: 0.34 },
     wGen: { name: 'Lưu Sa Phong Bạo Trảm Luật', kind: 'lunar_evasion_law', dmgMult: 0.22, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Mục tiêu bị bão cát làm chậm chịu thêm +22% sát thương & 20% ATK Thổ sát chuẩn.' },
     gSkill: 'Thời Sa Bảo Ngọc Ảo Ảnh',
-    gDesc: 'Tăng +24% né tránh, đầu trận khiên 86% HP & khi né hồi 12% HP.',
+    gDesc: 'Tăng +24% né tránh, đầu trận khiên 86% HP, giảm 26% ST & khi né hồi 12% HP.',
     gHax: { dodgePct: 0.24, startShieldPct: 0.86, onDodgeHealPct: 0.12, dmgRedPct: 0.26 },
     gUlt: { name: 'Thời Sa Lưu Kim Hộ Màn', shieldPct: 0.44, dodgeBuffPct: 0.26, dodgeBuffTurns: 2, guaranteeDodgeNextHit: true },
     gGen: { name: 'Thời Sa Ảo Bộ Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.17, turnShieldPct: 0.10, desc: 'Trục Bảo Ngọc: Thời Sa Ngọc giảm 17% sát thương & tạo 10% MaxHP khiên cát vàng mỗi hiệp.' },
     sSkill: 'Linh Miêu Sa Mạc Thời Sa Hồn',
-    sDesc: 'Đầu trận cướp 28% SPD địch, tăng +16% SPD vĩnh viễn & phản kích 85% ATK khi né.',
+    sDesc: 'Đầu trận cướp 28% SPD địch, tăng +16% SPD vĩnh viễn & phản kích 85% ATK xuyên 50% DEF khi né.',
     sHax: { startSpdStealPct: 0.28, permanentSpdBonusPct: 0.16, dodgeCounterAtkRatio: 0.85, dodgeCounterDefPierce: 0.50, dodgeCounterLabel: 'Lưu Sa Miêu Phản' },
     sUlt: { name: 'Sa Mạc Miêu Hồn Khai Thời Vực', addLinhMach: 2, spdBuffPct: 0.25, spdBuffTurns: 2, atkBuffPct: 0.20, atkBuffTurns: 2 },
     sGen: { name: 'Hoàng Sa Thời Mạch Chu Kỳ', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.13, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Cát thời gian sinh +1 Linh Mạch mỗi 2 hiệp & tăng +13% SPD.' },
@@ -919,12 +919,12 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Vĩnh Dạ Huyết Khế Đọa Lạc Hồng Ngọc »',
     soulName: '« Vĩnh Dạ Huyết Tinh Nữ Vương Hồn »',
     wSkill: 'Huyết Kinh Hồng Gai Tẩm Nguyền',
-    wDesc: 'Tẩm huyết độc 11% HP (xuyên khiên), giảm 55% hồi máu địch & hút 34% sát thương thành HP.',
+    wDesc: 'Tẩm huyết độc 11% HP (xuyên 70% Khiên), giảm 55% hồi máu địch & hút 34% sát thương thành HP.',
     wHax: { poisonPct: 0.11, poisonIgnoresShield: true, healRedOnHitPct: 0.55, healReductionTurns: 3, lifestealPct: 0.34 },
     wUlt: { name: 'Vĩnh Dạ Huyết Kinh Trường Khế', atkRatio: 1.55, poisonPct: 0.12, lifestealUltPct: 0.45, sustainedAura: { label: 'Vĩnh Dạ Huyết Kinh Khế', durationTurns: 3, siphonDotPct: 0.06, siphonToHealRatio: 0.65, siphonToShieldRatio: 0.35 } },
     wGen: { name: 'Huyết Kinh Đọa Lạc Luật', kind: 'elf_sustained_siphon_law', dmgMult: 0.20, siphonPct: 0.05, desc: 'Trục Vũ Khí: Mỗi đòn của Nữ Vương Huyết Tinh hút thêm 5% MaxHP địch thành máu/khiên duy trì & tăng +20% sát thương lên mục tiêu trúng Huyết Nguyền.' },
     gSkill: 'Huyết Khế Đọa Lạc Hồng Giáp',
-    gDesc: 'Chuyển 44% sát thương độc thành khiên, giảm 30% sát thương & khi HP dưới 40% hồi khẩn 42% HP.',
+    gDesc: 'Chuyển 44% sát thương độc thành khiên, giảm 30% sát thương & khi HP dưới 40% hồi khẩn 42% HP (+22% DEF).',
     gHax: { poisonToShieldPct: 0.44, dmgRedPct: 0.30, emergencyHealPct: 0.42, emergencyThreshold: 0.40, emergencyDefBonusPct: 0.22 },
     gUlt: { name: 'Huyết Khế Hồng Ngọc Thánh Kết', shieldPct: 0.46, healPct: 0.30, trueDmgResistBuffPct: 0.22, trueDmgResistBuffTurns: 2 },
     gGen: { name: 'Hồng Ngọc Huyết Khế Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.18, turnHealPct: 0.08, desc: 'Trục Bảo Ngọc: Huyết Khế giảm 18% sát thương dồn & tự hồi 8% MaxHP mỗi hiệp.' },
@@ -942,7 +942,7 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Đoạn Tuyệt Thời Không Liệt Kính Châu »',
     soulName: '« Hư Vô Đoạn Tuyệt Tinh Linh Hồn »',
     wSkill: 'Tinh Kính Phá Giới Đoạn Thuẫn',
-    wDesc: 'Chuyển 30% SPD thành ATK, xuyên 44% DEF, hút 26% máu, cứ 2 hiệp cướp 40% khiên & mỗi đòn giảm 14% SPD địch (tối đa 42%).',
+    wDesc: 'Chuyển 30% SPD thành ATK, xuyên 44% DEF, hút 26% máu, xóa 1 buff & cướp 40% khiên mỗi 2 hiệp, mỗi đòn giảm 14% SPD địch (tối đa 42%).',
     wHax: { spdToAtkPct: 0.30, defPiercePct: 0.44, lifestealPct: 0.26, stealShieldEvery2TurnsPct: 0.40, spdDebuffOnHitPct: 0.14, spdDebuffMaxTotal: 0.42, spdDebuffTurns: 3, stripEnemyBuffInterval: 2 },
     wUlt: { name: 'Tinh Kính Phá Giới Đoạn Tuyệt', atkRatio: 1.58, stripBuffCount: 2, sustainedAura: { label: 'Đoạn Tuyệt Phá Giới', durationTurns: 3, shieldErodePct: 0.28, stripBuffPerTurn: 1 } },
     wGen: { name: 'Phá Giới Đoạn Tuyệt Luật', kind: 'void_erode_law', dmgMult: 0.21, shieldErodePct: 0.20, spdScaleTruePct: 0.32, desc: 'Trục Vũ Khí: Biến 32% SPD thành sát thương Hư Không chuẩn, ăn mòn 20% khiên trước đòn đánh & tăng +21% uy lực.' },
@@ -965,7 +965,7 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Tử Lôi Phán Quyết Ngục Tỏa Bảo Ngọc »',
     soulName: '« Tử Ngục Lôi Đình Tinh Linh Đế Hồn »',
     wSkill: 'Thiên Lôi Trường Mâu Hình Phạt',
-    wDesc: 'Mỗi đòn phá 14% DEF (tối đa 56%), thiêu đốt 11% HP (xuyên khiên) & xuyên 52% DEF.',
+    wDesc: 'Mỗi đòn phá 14% DEF (tối đa 56%), thiêu đốt 11% HP (xuyên 70% Khiên) & xuyên 52% DEF.',
     wHax: { defDebuffPerHitPct: 0.14, defDebuffMaxTotal: 0.56, burnOnHitPct: 0.11, burnIgnoresShield: true, defPiercePct: 0.52 },
     wUlt: { name: 'Tử Ngục Thiên Lôi Trường Hình', atkRatio: 1.62, burnPct: 0.11, sustainedAura: { label: 'Tử Ngục Lôi Hình', durationTurns: 3, shockDotPct: 0.06, spdSlowPct: 0.15 } },
     wGen: { name: 'Thiên Lôi Ngục Hình Phán Luật', kind: 'thunder_verdict_law', dmgMult: 0.22, trueAtkPct: 0.21, desc: 'Trục Vũ Khí: Ấn Lôi Hình tích tụ giúp mỗi đòn Trường Mâu tăng +22% sát thương & 21% ATK Lôi sát chuẩn.' },
@@ -988,7 +988,7 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Nhật Thực Đọa Quang Thiên Quan Châu »',
     soulName: '« Thái Thực Đọa Quang Tinh Linh Hoàng Hồn »',
     wSkill: 'Nhật Thực Thánh Thương Thẩm Phán',
-    wDesc: 'Chuyển 34% DEF thành ATK, thiêu đốt 10% HP (xuyên khiên) & bỏ qua 22% giảm ST địch.',
+    wDesc: 'Chuyển 34% DEF thành ATK, thiêu đốt 10% HP (xuyên 70% Khiên) & bỏ qua 22% giảm ST địch.',
     wHax: { defToAtkPct: 0.34, burnOnHitPct: 0.10, burnIgnoresShield: true, ignoreEnemyDmgRedPct: 0.22 },
     wUlt: { name: 'Nhật Thực Đọa Quang Trường Phán', atkRatio: 1.56, shieldPct: 0.38, sustainedAura: { label: 'Ấn Thẩm Phán Nhật Thực', durationTurns: 3, judgmentDotPct: 0.06, defShieldPerTurnMult: 0.55 } },
     wGen: { name: 'Nhật Thực Đọa Quang Phán Luật', kind: 'earth_juggernaut_law', dmgMult: 0.21, defScaleTruePct: 0.36, desc: 'Trục Vũ Khí: Biến 36% DEF của Nữ Hoàng Đọa Quang thành sát thương thẩm phán chuẩn & tăng +21% uy lực.' },
@@ -998,7 +998,7 @@ const SIGNATURE_OWNER_SPECS = [
     gUlt: { name: 'Thiên Quan Nhật Thực Tuyệt Thuẫn', shieldPct: 0.52, defBuffPct: 0.26, defBuffTurns: 2, trueDmgResistBuffPct: 0.24, trueDmgResistBuffTurns: 2 },
     gGen: { name: 'Thiên Quan Nhật Thực Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.18, turnShieldPct: 0.12, desc: 'Trục Bảo Ngọc: Thiên Quan Châu cắt 18% sát thương & tạo 12% MaxHP khiên Nhật Thực mỗi hiệp.' },
     sSkill: 'Thái Thực Đọa Quang Hoàng Hồn',
-    sDesc: 'Tăng +18% DEF vĩnh viễn, thanh tẩy 1 debuff mỗi hiệp & hồi 11% HP/hiệp.',
+    sDesc: 'Tăng +18% DEF vĩnh viễn, thanh tẩy 1 debuff mỗi hiệp, hồi 11% HP/hiệp & +24% Độ dày khiên.',
     sHax: { permanentDefBonusPct: 0.18, turnCleanse: 1, turnHealPct: 0.11, shieldBonusPct: 0.24 },
     sUlt: { name: 'Đọa Quang Hoàng Hồn Khai Thánh Vực', addLinhMach: 2, shieldPct: 0.40, sustainedAura: { label: 'Thiên Quan Duy Trì', durationTurns: 3, defShieldPerTurnMult: 0.45, linhMachPerTurn: 1 } },
     sGen: { name: 'Thái Thực Quang Mạch Tuần Hoàn', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.10, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Nhật Thực sinh +1 Linh Mạch mỗi 2 hiệp & duy trì mạch giáp không ngừng.' },
@@ -1011,7 +1011,7 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Bỉ Ngạn Dẫn Hồn Hoàng Tuyền Bảo Ngọc »',
     soulName: '« Hoàng Tuyền Bỉ Ngạn Luân Hồi Nữ Tổ Hồn »',
     wSkill: 'Luân Hồi Linh Tích Trượng Sương',
-    wDesc: 'Kịch độc leo thang (6%→12% HP, xuyên khiên), giảm 50% hồi máu địch & hút 28% máu.',
+    wDesc: 'Kịch độc leo thang (6%→12% HP, xuyên 70% Khiên), giảm 50% hồi máu địch & hút 28% máu.',
     wHax: { poisonScaling: { base: 0.06, step: 0.02, max: 0.12 }, poisonIgnoresShield: true, enemyHealRedPct: 0.50, lifestealPct: 0.28 },
     wUlt: { name: 'Hoàng Tuyền Bỉ Ngạn Luân Hồi Sương', atkRatio: 1.58, poisonPct: 0.11, sustainedAura: { label: 'Sương Hoàng Tuyền Bỉ Ngạn', durationTurns: 3, mistDotPct: 0.06, healPerTurnPct: 0.08 } },
     wGen: { name: 'Bỉ Ngạn Vong Xuyên Luật', kind: 'venom_corrode_law', dmgMult: 0.22, venomTruePct: 0.06, desc: 'Trục Vũ Khí: Sương Bỉ Ngạn khắc ăn mòn 6% MaxHP chuẩn & tăng +22% sát thương lên mục tiêu dính kịch độc.' },
@@ -1021,7 +1021,7 @@ const SIGNATURE_OWNER_SPECS = [
     gUlt: { name: 'Hoàng Tuyền Dẫn Hồn Trường Sinh', healPct: 0.34, shieldPct: 0.44, cleanseAll: true },
     gGen: { name: 'Hoàng Tuyền Luân Hồi Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.18, turnHealPct: 0.08, desc: 'Trục Bảo Ngọc: Bảo Ngọc Bỉ Ngạn giảm 18% sát thương & hồi 8% MaxHP mỗi hiệp.' },
     sSkill: 'Hoàng Tuyền Nữ Tổ Luân Hồi Hồn',
-    sDesc: 'Hồi 16% HP mỗi 2 hiệp, thanh tẩy 1 debuff mỗi hiệp & tăng +24% hiệu quả hồi phục.',
+    sDesc: 'Hồi 16% HP mỗi 2 hiệp, thanh tẩy 1 debuff mỗi hiệp, +48% Kháng DoT & tăng +24% hiệu quả hồi phục.',
     sHax: { turnHealInterval: 2, turnHealPct: 0.16, turnCleanse: 1, healBonusPct: 0.24, dotResistPct: 0.48 },
     sUlt: { name: 'Nữ Tổ Bỉ Ngạn Khai Vong Xuyên Vực', addLinhMach: 2, healPct: 0.28, sustainedAura: { label: 'Vong Xuyên Tuần Hoàn', durationTurns: 3, mistDotPct: 0.05, linhMachPerTurn: 1 } },
     sGen: { name: 'Vong Xuyên Luân Hồi Chu Kỳ', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.11, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Vong Xuyên cấp +1 Linh Mạch mỗi 2 hiệp & thúc đẩy chu kỳ Luân Hồi.' },
@@ -1069,32 +1069,71 @@ function buildRelicBaseStats(slot, idx, isExcl) {
   };
 }
 
-function scaleHaxEntryForStage(baseHax, stage, isTruTien = false) {
+const STAGE_HAX_FIELD_CAPS = Object.freeze({
+  reflectPct: 0.65,
+  dotResistPct: 0.55,
+  ccResistPct: 0.85,
+  startSpdStealPct: 0.32,
+  absorbDmgAsShieldPct: 0.40,
+  dmgDealtToShieldPct: 0.40,
+  shieldExplodePct: 0.40,
+  shieldBonusPct: 0.45,
+  shieldMitigatePct: 0.50,
+  burnOnHitPct: 0.14,
+  poisonPct: 0.22,
+  poisonToShieldPct: 0.60,
+  turnHealPct: 0.22,
+  healBonusPct: 0.50,
+  lifestealPct: 0.65,
+  charmPct: 0.60,
+  debuffReflectChance: 0.60,
+  executeChance: 0.65,
+  ignoreEnemyDmgRedPct: 0.65,
+  dmgRedPct: 0.65,
+  trueDmgResistPct: 0.65,
+  dodgePct: 0.55,
+  spdLeadDodgeMaxPct: 0.55,
+  dotShieldResistPct: 0.65,
+});
+
+function scaleHaxEntryForStage(baseHax, stage, isTruTien = false, isOffOwner = false) {
   if (!baseHax || typeof baseHax !== 'object') return {};
-  const mult = stage >= 3 ? 1.18 : stage === 2 ? 1.09 : 1.0;
-  const maxDefPierce = 0.58;
-  const maxShieldPierce = isTruTien ? 0.75 : 0.52;
+  const mult = isOffOwner ? 1.0 : (stage >= 3 ? 1.18 : stage === 2 ? 1.09 : 1.0);
+  const maxDefPierce = isOffOwner ? 0.52 : 0.58;
+  const maxShieldPierce = isTruTien ? 0.75 : (isOffOwner ? 0.46 : 0.52);
+  const maxReflect = isOffOwner ? 0.58 : STAGE_HAX_FIELD_CAPS.reflectPct;
   const out = {};
   for (const [k, v] of Object.entries(baseHax)) {
     if (typeof v === 'number') {
       if (k.endsWith('Turns') || k.endsWith('Interval') || k.endsWith('Max') || k.endsWith('Stacks') || k === 'turnCleanse' || k === 'lowEnemyHpThreshold' || k === 'emergencyThreshold' || k === 'dodgeCapBonus') {
         out[k] = v;
       } else if (k === 'spdToAtkPct' || k === 'defToAtkPct') {
-        out[k] = mult === 1.0 ? v : Math.min(0.65, Number((v * mult).toFixed(4)));
-      } else if (k === 'defPiercePct' || k === 'critDefPiercePct') {
+        out[k] = mult === 1.0 ? Math.min(0.65, v) : Math.min(0.65, Number((v * mult).toFixed(4)));
+      } else if (k === 'defPiercePct' || k === 'critDefPiercePct' || k === 'dodgeCounterDefPierce') {
         out[k] = Math.min(maxDefPierce, Number((v * mult).toFixed(4)));
       } else if (k === 'shieldPiercePct' || k === 'critShieldPiercePct') {
         out[k] = Math.min(maxShieldPierce, Number((v * mult).toFixed(4)));
-      } else if (k === 'dmgRedPct' || k === 'trueDmgResistPct' || k === 'reflectPct' || k === 'dodgePct' || k === 'spdLeadDodgeMaxPct' || k === 'dotResistPct' || k === 'dotShieldResistPct' || k === 'ccResistPct') {
-        out[k] = mult === 1.0 ? v : Math.min(0.85, Number((v * mult).toFixed(4)));
+      } else if (k === 'reflectPct') {
+        out[k] = Math.min(maxReflect, Number((v * mult).toFixed(4)));
+      } else if (STAGE_HAX_FIELD_CAPS[k] !== undefined) {
+        out[k] = Math.min(STAGE_HAX_FIELD_CAPS[k], Number((v * mult).toFixed(4)));
       } else {
         out[k] = mult === 1.0 ? v : Number((v * mult).toFixed(4));
       }
     } else if (v && typeof v === 'object') {
       out[k] = { ...v };
-      if (mult !== 1.0) {
-        if (typeof out[k].atkRatio === 'number') out[k].atkRatio = Number((out[k].atkRatio * mult).toFixed(3));
-        if (typeof out[k].chance === 'number') out[k].chance = Math.min(0.65, Number((out[k].chance * mult).toFixed(3)));
+      if (typeof out[k].atkRatio === 'number' && mult !== 1.0) {
+        out[k].atkRatio = Number((out[k].atkRatio * mult).toFixed(3));
+      }
+      if (typeof out[k].chance === 'number') {
+        const chanceCap = k === 'ccProc' ? 0.55 : 0.60;
+        out[k].chance = Math.min(chanceCap, Number((out[k].chance * mult).toFixed(3)));
+      }
+      if (typeof out[k].defPierce === 'number') {
+        out[k].defPierce = Math.min(maxDefPierce, Number((out[k].defPierce * mult).toFixed(4)));
+      }
+      if (typeof out[k].shieldPierce === 'number') {
+        out[k].shieldPierce = Math.min(maxShieldPierce, Number((out[k].shieldPierce * mult).toFixed(4)));
       }
     } else {
       out[k] = v;
@@ -1210,6 +1249,7 @@ function buildRelicUltimateDef(itemId, slot, ownerSpec, rawUlt, stage) {
 export const V26_SIGNATURE_RELICS = [];
 export const V26_SIGNATURE_EQUIP_HAX = {};
 export const V26_SIGNATURE_STAGE_HAX = {};
+export const V26_SIGNATURE_OFF_OWNER_HAX = {};
 export const V26_SIGNATURE_ULTIMATES = {};
 export const V26_SIGNATURE_GENESIS = {};
 export const V26_SIGNATURE_BY_PET = {};
@@ -1305,11 +1345,12 @@ SIGNATURE_OWNER_SPECS.forEach((spec, idx) => {
     V26_SIGNATURE_RELICS.push(itemObj);
     V26_SIGNATURE_BY_PET[spec.pet][r.slot] = itemObj;
     const isTruTienSig = r.item_id === 'sig_weapon_cuu_vi_hong_ho';
-    V26_SIGNATURE_EQUIP_HAX[r.item_id] = scaleHaxEntryForStage(r.hax, 1, isTruTienSig);
+    V26_SIGNATURE_EQUIP_HAX[r.item_id] = scaleHaxEntryForStage(r.hax, 1, isTruTienSig, false);
+    V26_SIGNATURE_OFF_OWNER_HAX[r.item_id] = isExcl ? null : scaleHaxEntryForStage(r.hax, 1, isTruTienSig, true);
     V26_SIGNATURE_STAGE_HAX[r.item_id] = {
-      1: scaleHaxEntryForStage(r.hax, 1, isTruTienSig),
-      2: scaleHaxEntryForStage(r.hax, 2, isTruTienSig),
-      3: scaleHaxEntryForStage(r.hax, 3, isTruTienSig),
+      1: scaleHaxEntryForStage(r.hax, 1, isTruTienSig, false),
+      2: scaleHaxEntryForStage(r.hax, 2, isTruTienSig, false),
+      3: scaleHaxEntryForStage(r.hax, 3, isTruTienSig, false),
     };
     V26_SIGNATURE_ULTIMATES[r.item_id] = { 2: ultS2, 3: ultS3 };
     V26_SIGNATURE_GENESIS[r.item_id] = genesisMeta;
@@ -1395,7 +1436,7 @@ export function getSignatureRelicHaxForStage(itemOrId, stage = 1, isOffOwner = f
   const byStage = V26_SIGNATURE_STAGE_HAX[id];
   if (!byStage) return null;
   if (isOffOwner && meta?.is_exclusive_fuyumi) return null;
-  if (isOffOwner) return byStage[1] || null;
+  if (isOffOwner) return V26_SIGNATURE_OFF_OWNER_HAX[id] || byStage[1] || null;
   return byStage[normalizeSignatureStage(stage)] || byStage[1] || null;
 }
 

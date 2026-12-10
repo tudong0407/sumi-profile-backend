@@ -132,7 +132,7 @@ const KEMO_SPECS = [
     stat_mult: { atk: 1.35, def: 1.36, spd: 1.36, hp: 1.38 },
     hn_mult: { atk: 1.43, def: 1.45, spd: 1.45 },
     hax_skill: 'Đào Hoa Chiếu Hồn',
-    hax_description: '32% Mê Hoặc (50% mất lượt/đánh hụt), thanh tẩy 1 debuff mỗi 2 hiệp & +20% Hiệu quả Hồi Máu.',
+    hax_description: '32% Mị Hoặc khiến địch tự đánh bản thân, thanh tẩy 1 debuff mỗi 2 hiệp & +20% Hiệu quả Hồi Máu.',
     hax: {
       label: 'Đào Hoa Chiếu Hồn',
       charmPct: 0.32,
@@ -310,7 +310,7 @@ const KEMO_SPECS = [
     stat_mult: { atk: 1.35, def: 1.36, spd: 1.38, hp: 1.36 },
     hn_mult: { atk: 1.43, def: 1.45, spd: 1.47 },
     hax_skill: 'Cửu Sắc Huyễn Ảnh',
-    hax_description: '+22% Né tránh, phản 24% sát thương trực tiếp nhận vào & né đòn cướp 8% ATK địch (tối đa 4 tầng).',
+    hax_description: '+22% Né tránh, phản 24% sát thương trực tiếp nhận vào (xuyên 30% Khiên) & né đòn cướp 8% ATK địch (tối đa 4 tầng).',
     hax: {
       label: 'Cửu Sắc Huyễn Ảnh',
       dodgePct: 0.22,
@@ -549,7 +549,7 @@ const KEMO_SPECS = [
     stat_mult: { atk: 1.36, def: 1.35, spd: 1.38, hp: 1.35 },
     hn_mult: { atk: 1.44, def: 1.44, spd: 1.48 },
     hax_skill: 'Lưu Ly Tinh Kính',
-    hax_description: '+22% Né tránh, khi né tăng +9% ATK (tối đa +36% ATK) & phản 22% ST nhận vào.',
+    hax_description: '+22% Né tránh, khi né tăng +9% ATK (tối đa +36% ATK) & phản 22% ST nhận vào (xuyên 30% Khiên).',
     hax: {
       label: 'Lưu Ly Tinh Kính',
       dodgePct: 0.22,
@@ -614,7 +614,6 @@ const KEMO_SPECS = [
       label: 'Hồng Mông Đạo Đài',
       startShieldPct: 0.28,
       stunImmuneTurns: 2,
-      cheatDeathHpPct: 0.01,
       cheatDeathMinHp1ImmortalTurns: 1,
     },
     ult: {
@@ -821,7 +820,7 @@ const BEAST_UNIQUE_SPECS = [
     stats: [584, 518, 532, 3620, 17], // raw 3852, +50 = 3902
     stat_mult: { atk: 1.33, def: 1.30, spd: 1.31, hp: 1.31 },
     hax_skill: 'Tam Túc Kim Diễm',
-    hax_description: 'Đòn đánh Thiêu Đốt 5.5% MaxHP (bị Khiên chặn) & hồi sinh 1 lần với 28% HP.',
+    hax_description: 'Đòn đánh Thiêu Đốt 5.5% MaxHP (bị Khiên chặn) & hồi sinh 1 lần với 28% HP + 14% Khiên.',
     hax: { label: 'Tam Túc Kim Diễm', burnOnHitPct: 0.055, burnIgnoresShield: false, reviveHpPct: 0.28, reviveShieldPct: 0.14 },
     ult: {
       id: 'ult_thai_duong_tam_tuc_o_de',
@@ -880,7 +879,7 @@ const BEAST_UNIQUE_SPECS = [
     stats: [534, 626, 496, 4220, 15], // raw 3846, +50 = 3896
     stat_mult: { atk: 1.30, def: 1.34, spd: 1.28, hp: 1.34 },
     hax_skill: 'Trấn Nhạc Cự Chưởng',
-    hax_description: 'Chuyển 32% DEF thành ATK, +24% Kháng ST Chuẩn & phản 18% ST nhận vào.',
+    hax_description: 'Chuyển 32% DEF thành ATK, +24% Kháng ST Chuẩn & phản 18% ST nhận vào (xuyên 30% Khiên).',
     hax: { label: 'Trấn Nhạc Cự Chưởng', defToAtkPct: 0.32, trueDmgResistPct: 0.24, reflectPct: 0.18 },
     ult: {
       id: 'ult_hau_tho_tran_nhac_hung',
@@ -1135,7 +1134,7 @@ const BEAST_UNIQUE_SPECS = [
     stats: [574, 518, 548, 3660, 17], // raw 3854, +50 = 3904
     stat_mult: { atk: 1.32, def: 1.30, spd: 1.33, hp: 1.31 },
     hax_skill: 'Thiên Tinh Đảo Ảnh',
-    hax_description: '+18% Né tránh, phản 18% ST & 30% phản ngược debuff về địch.',
+    hax_description: '+18% Né tránh, phản 18% ST (xuyên 30% Khiên) & 30% phản ngược debuff về địch.',
     hax: { label: 'Thiên Tinh Đảo Ảnh', dodgePct: 0.18, reflectPct: 0.18, debuffReflectChance: 0.30 },
     ult: {
       id: 'ult_hu_vo_thien_tinh_ho',
@@ -1195,7 +1194,7 @@ const BEAST_UNIQUE_SPECS = [
     stat_mult: { atk: 1.31, def: 1.34, spd: 1.29, hp: 1.34 },
     hax_skill: 'Thái Cổ Phá Thiên Quyền',
     hax_description: 'Sinh tồn tối thiểu 1 HP (1h Bất Tử), mỗi 3 hiệp hồi 15% MaxHP & ST khi HP < 45% tăng 28%.',
-    hax: { label: 'Thái Cổ Phá Thiên Quyền', cheatDeathHpPct: 0.01, cheatDeathMinHp1ImmortalTurns: 1, turnHealInterval: 3, turnHealPct: 0.15, lowHpThreshold: 0.45, lowHpBonusDmgPct: 0.28 },
+    hax: { label: 'Thái Cổ Phá Thiên Quyền', cheatDeathMinHp1ImmortalTurns: 1, turnHealInterval: 3, turnHealPct: 0.15, lowHpThreshold: 0.45, lowHpBonusDmgPct: 0.28 },
     ult: {
       id: 'ult_hon_don_thai_co_vien',
       name: 'Thái Cổ Hỗn Độn Cự Quyền',
@@ -1315,7 +1314,7 @@ const MYTHIC_BEAST_SPECS = [
   {
     pet_type: 'hoang_nham_dia_long', pet_name: 'Hoàng Nham Địa Long', element: 'Thổ', species_tag: 'dragon',
     stats: [490, 526, 444, 3620, 14], // raw 3410, +50 = 3460
-    hax_skill: 'Địa Long Nham Giáp', hax_description: 'Mỗi 2 hiệp tạo Khiên 14% MaxHP & phản 14% ST nhận vào.',
+    hax_skill: 'Địa Long Nham Giáp', hax_description: 'Mỗi 2 hiệp tạo Khiên 14% MaxHP & phản 14% ST nhận vào (xuyên 30% Khiên).',
     hax: { label: 'Địa Long Nham Giáp', turnShieldInterval: 2, turnShieldPct: 0.14, reflectPct: 0.14 },
   },
   {
@@ -1407,7 +1406,7 @@ const MYTHIC_BEAST_SPECS = [
   {
     pet_type: 'tinh_tu_huyen_ho', pet_name: 'Tinh Tú Huyền Hồ', element: 'Hư Không', species_tag: 'fox',
     stats: [502, 460, 492, 3360, 15], // raw 3410, +50 = 3460
-    hax_skill: 'Tinh Tú Phản Chiếu', hax_description: 'Phản 14% ST nhận vào & 22% phản debuff về phía địch.',
+    hax_skill: 'Tinh Tú Phản Chiếu', hax_description: 'Phản 14% ST nhận vào (xuyên 30% Khiên) & 22% phản debuff về phía địch.',
     hax: { label: 'Tinh Tú Phản Chiếu', reflectPct: 0.14, debuffReflectChance: 0.22 },
   },
 
@@ -1659,7 +1658,7 @@ const MYTHIC_WEAPON_DATA = [
     id: 'weapon_mythic_63', name: 'Trấn Sơn Bát Quái Kính', el: 'Thổ', role: 'effect',
     atk: 670, def: 205, spd: 274, crit: 13,
     hax_skill: 'Bát Quái Trấn Hồi',
-    hax_description: 'Giảm 32% Hồi Máu địch & phản 16% sát thương nhận vào.',
+    hax_description: 'Giảm 32% Hồi Máu địch & phản 16% sát thương nhận vào (xuyên 30% Khiên).',
     hax: { enemyHealRedPct: 0.32, reflectPct: 0.16 },
   },
 
@@ -1862,13 +1861,13 @@ const NEW_CT_WEAPON_DATA = [
     id: 'weapon_v20_ct_tho', name: '« Hậu Thổ Trấn Nhạc Bát Quái Phiến »', el: 'Thổ',
     atk: 855, def: 265, spd: 315, crit: 16,
     hax_skill: 'Trấn Nhạc Bát Quái',
-    hax_description: 'Chuyển 32% DEF thành ATK, +25% Kháng ST Chuẩn & phản 20% ST nhận vào.',
+    hax_description: 'Chuyển 32% DEF thành ATK, +25% Kháng ST Chuẩn & phản 20% ST nhận vào (xuyên 30% Khiên).',
     hax: { defToAtkPct: 0.32, trueDmgResistPct: 0.25, reflectPct: 0.20 },
     evo: {
       evolved_name: '« Chân Thần • Hậu Thổ Trấn Nhạc Bát Quái Phiến »',
       stat_mult: { atk: 1.27, def: 1.35, spd: 1.19 }, // atk ~1086
       hax_skill: 'Hậu Thổ Bất Phá Bát Quái',
-      hax_description: 'Chuyển 40% DEF thành ATK, +32% Kháng ST Chuẩn, phản 25% ST & giảm 26% ST Bạo.',
+      hax_description: 'Chuyển 40% DEF thành ATK, +32% Kháng ST Chuẩn, phản 25% ST (xuyên 30% Khiên) & giảm 26% ST Bạo.',
       evoHax: { defToAtkPct: 0.40, trueDmgResistPct: 0.32, reflectPct: 0.25, critDmgRedPct: 0.26 },
     },
   },
@@ -1930,7 +1929,7 @@ const NEW_CT_WEAPON_DATA = [
       evolved_name: '« Chân Thần • Tinh Hà Trảm Giới Thái Đao »',
       stat_mult: { atk: 1.29, def: 1.29, spd: 1.24 }, // atk ~1117
       hax_skill: 'Tinh Hà Phá Giới Vô Song',
-      hax_description: 'Xuyên 42% Khiên & 55% DEF, +22% Né tránh & đòn né phản kích 65% ATK.',
+      hax_description: 'Xuyên 42% Khiên & 55% DEF, +22% Né tránh & đòn né phản kích 65% ATK xuyên 45% DEF.',
       evoHax: { shieldPiercePct: 0.42, defPiercePct: 0.55, dodgePct: 0.22, dodgeCounterAtkRatio: 0.65, dodgeCounterDefPierce: 0.45, dodgeCounterLabel: 'Tinh Hà Phá Giới Vô Song' },
     },
   },
@@ -2013,8 +2012,8 @@ const OLD_WEAPON_EVOS = {
     evolved_name: '« Chân Thần • Cửu Diệu Phần Thế Thần Thương »',
     stat_mult: { atk: 1.29, def: 1.26, spd: 1.23 },
     hax_skill: 'Cửu Nhật Phần Thế Thần Diệm',
-    hax_description: 'Xuyên 58% DEF, +30% ST lên Khiên & thiêu đốt 12.5% MaxHP/hiệp xuyên Khiên.',
-    evoHax: { defPiercePct: 0.58, burnOnHitPct: 0.125, antiShieldDmgBonusPct: 0.30 },
+    hax_description: 'Xuyên 58% DEF, +30% ST lên Khiên & thiêu đốt 12.5% MaxHP/hiệp (xuyên 70% Khiên).',
+    evoHax: { defPiercePct: 0.58, burnOnHitPct: 0.125, burnIgnoresShield: true, antiShieldDmgBonusPct: 0.30 },
   },
   weapon_unique_3: {
     evolved_name: '« Chân Thần • Thái Thủy Tuyệt Đống Thần Kích »',
@@ -2027,8 +2026,8 @@ const OLD_WEAPON_EVOS = {
     evolved_name: '« Chân Thần • Cửu Kiếp Thần Lôi Đế Cung »',
     stat_mult: { atk: 1.28, def: 1.25, spd: 1.25 },
     hax_skill: 'Cửu Kiếp Xuyên Vân Đế Tiễn',
-    hax_description: '42% tung đòn phụ 85% ATK xuyên 68% Khiên & cướp 30% SPD đầu trận.',
-    evoHax: { extraStrike: { chance: 0.42, atkRatio: 0.85, shieldPierce: 0.68, label: 'Cửu Kiếp Xuyên Vân Đế Tiễn' }, startSpdStealPct: 0.30 },
+    hax_description: '42% tung đòn phụ 85% ATK xuyên 52% Khiên & cướp 30% SPD đầu trận.',
+    evoHax: { extraStrike: { chance: 0.42, atkRatio: 0.85, shieldPierce: 0.52, label: 'Cửu Kiếp Xuyên Vân Đế Tiễn' }, startSpdStealPct: 0.30 },
   },
   weapon_unique_5: {
     evolved_name: '« Chân Thần • Hỗn Độn Sinh Diệt Thần Trượng »',
@@ -2062,8 +2061,8 @@ const OLD_WEAPON_EVOS = {
     evolved_name: '« Chân Thần • Thời Không Vạn Tượng Thần Nhận »',
     stat_mult: { atk: 1.28, def: 1.28, spd: 1.24 },
     hax_skill: 'Thời Không Vạn Tượng Trảm',
-    hax_description: 'Xuyên 58% DEF & 42% tung đòn phụ 65% ATK xuyên 100% DEF.',
-    evoHax: { defPiercePct: 0.58, extraStrike: { chance: 0.42, atkRatio: 0.65, defPierce: 1, label: 'Thời Không Vạn Tượng Trảm' } },
+    hax_description: 'Xuyên 58% DEF & 42% tung đòn phụ 78% ATK xuyên 58% DEF.',
+    evoHax: { defPiercePct: 0.58, extraStrike: { chance: 0.42, atkRatio: 0.78, defPierce: 0.58, label: 'Thời Không Vạn Tượng Trảm' } },
   },
   weapon_unique_10: {
     evolved_name: '« Chân Thần • Hồng Mông Đế Tôn Kiếm »',
@@ -2083,15 +2082,15 @@ const OLD_WEAPON_EVOS = {
     evolved_name: '« Chân Thần • Phần Nhật Chu Tước Thần Kiếm »',
     stat_mult: { atk: 1.29, def: 1.27, spd: 1.22 },
     hax_skill: 'Chu Tước Phần Thần Đế Diệm',
-    hax_description: 'Xuyên 58% DEF, +30% ST lên Khiên & thiêu đốt 12% MaxHP/hiệp xuyên Khiên.',
-    evoHax: { defPiercePct: 0.58, burnOnHitPct: 0.12, antiShieldDmgBonusPct: 0.30 },
+    hax_description: 'Xuyên 58% DEF, +30% ST lên Khiên & thiêu đốt 12% MaxHP/hiệp (xuyên 70% Khiên).',
+    evoHax: { defPiercePct: 0.58, burnOnHitPct: 0.12, burnIgnoresShield: true, antiShieldDmgBonusPct: 0.30 },
   },
   weapon_unique_13: {
     evolved_name: '« Chân Thần • Vạn Kiếp Bạch Đế Long Thương »',
     stat_mult: { atk: 1.28, def: 1.29, spd: 1.23 },
     hax_skill: 'Bạch Đế Long Thương Trấn',
-    hax_description: '42% tung đòn phụ 80% ATK xuyên 68% Khiên & cướp 30% SPD đầu trận.',
-    evoHax: { extraStrike: { chance: 0.42, atkRatio: 0.80, shieldPierce: 0.68, label: 'Bạch Đế Long Thương Trấn' }, startSpdStealPct: 0.30 },
+    hax_description: '42% tung đòn phụ 80% ATK xuyên 52% Khiên & cướp 30% SPD đầu trận.',
+    evoHax: { extraStrike: { chance: 0.42, atkRatio: 0.80, shieldPierce: 0.52, label: 'Bạch Đế Long Thương Trấn' }, startSpdStealPct: 0.30 },
   },
   weapon_unique_14: {
     // Đã chuẩn hóa theo tên Thủy: « Bắc Hải Tuyệt Đống Băng Trượng »
@@ -2113,15 +2112,15 @@ const OLD_WEAPON_EVOS = {
     evolved_name: '« Chân Thần • Cửu Tiêu Lôi Đình Thần Đao »',
     stat_mult: { atk: 1.29, def: 1.27, spd: 1.22 },
     hax_skill: 'Cửu Tiêu Lôi Đình Trảm',
-    hax_description: 'Xuyên 58% DEF, +30% ST lên Khiên & thiêu đốt 12% MaxHP/hiệp xuyên Khiên.',
-    evoHax: { defPiercePct: 0.58, burnOnHitPct: 0.12, antiShieldDmgBonusPct: 0.30 },
+    hax_description: 'Xuyên 58% DEF, +30% ST lên Khiên & thiêu đốt 12% MaxHP/hiệp (xuyên 70% Khiên).',
+    evoHax: { defPiercePct: 0.58, burnOnHitPct: 0.12, burnIgnoresShield: true, antiShieldDmgBonusPct: 0.30 },
   },
   weapon_unique_17: {
     evolved_name: '« Chân Thần • Vĩnh Dạ Huyết Nguyệt Ma Liêm »',
     stat_mult: { atk: 1.28, def: 1.29, spd: 1.23 },
     hax_skill: 'Vĩnh Dạ Huyết Liêm Đoạt Hồn',
-    hax_description: '42% tung đòn phụ 80% ATK xuyên 68% Khiên & cướp 30% SPD đầu trận.',
-    evoHax: { extraStrike: { chance: 0.42, atkRatio: 0.80, shieldPierce: 0.68, label: 'Vĩnh Dạ Huyết Liêm Đoạt Hồn' }, startSpdStealPct: 0.30 },
+    hax_description: '42% tung đòn phụ 80% ATK xuyên 52% Khiên & cướp 30% SPD đầu trận.',
+    evoHax: { extraStrike: { chance: 0.42, atkRatio: 0.80, shieldPierce: 0.52, label: 'Vĩnh Dạ Huyết Liêm Đoạt Hồn' }, startSpdStealPct: 0.30 },
   },
 };
 

@@ -281,6 +281,38 @@ function resolveChannelMapSync(overrideMap = null) {
   return merged;
 }
 
+const DISCORD_SNOWFLAKE_RE = /^\d{15,22}$/;
+
+/**
+ * Resolves the Discord Voice Channel Snowflake ID for a given chamberId, or null if unconfigured / non-Snowflake.
+ */
+export function resolveChamberChannelId(chamberId, channelMapOverride = null) {
+  const cid = String(chamberId || '').trim();
+  if (!cid) return null;
+  const map = resolveChannelMapSync(channelMapOverride);
+  const direct = map[cid];
+  if (direct !== undefined && direct !== null) {
+    const val = String(direct).trim();
+    if (DISCORD_SNOWFLAKE_RE.test(val)) return val;
+  }
+  for (const [k, v] of Object.entries(map)) {
+    const ks = String(k || '').trim();
+    const vs = String(v || '').trim();
+    if (vs === cid && DISCORD_SNOWFLAKE_RE.test(ks)) return ks;
+  }
+  return null;
+}
+
+/**
+ * Formats a clickable Discord channel mention `<#channelId>` when a valid Snowflake is configured,
+ * falling back to `` `chamber_id` `` in offline/unit-test environments.
+ */
+export function formatChamberChannelMention(chamberId, channelMapOverride = null) {
+  const snowflake = resolveChamberChannelId(chamberId, channelMapOverride);
+  if (snowflake) return `<#${snowflake}>`;
+  return `\`${String(chamberId || '').trim()}\``;
+}
+
 /**
  * Resolves a Discord Voice channelId (or explicit chamberId in tests/fallback) to a chamber object.
  * Returns null for non-Động-Phủ voice channels.
@@ -1003,21 +1035,40 @@ export async function getDongPhuHub(userId, opts = {}) {
         .join(' • ')
       : 'Chưa có đặc sản chờ nhận';
 
+    const fuyumiAllChannelMentions = uid === FUYUMI_USER_ID
+      ? DONG_PHU_CHAMBERS.map((c) => resolveChamberChannelId(c.chamber_id)).filter(Boolean).map((id) => `<#${id}>`)
+      : [];
+
     const rentalLines = uid === FUYUMI_USER_ID
-      ? [`\u00A0\u00A0↳ ${em('su_realm_star')} **Đặc quyền Chủ Nhân Tối Cao:** Mở khóa vĩnh viễn toàn bộ **8/8 Động Phủ** *(Miễn trừ 100% Trọc Khí & Phản Phệ)*`]
+      ? [
+        `\u00A0\u00A0↳ ${em('su_realm_star')} **Đặc quyền Chủ Nhân Tối Cao:** Mở khóa vĩnh viễn toàn bộ **8/8 Động Phủ** *(Miễn trừ 100% Trọc Khí & Phản Phệ)*`,
+        ...(fuyumiAllChannelMentions.length > 0
+          ? [`\u00A0\u00A0↳ **Lối Tắt 8 Kênh Thoại:** ${fuyumiAllChannelMentions.join(' • ')}`]
+          : []),
+      ]
       : activeRentals.length > 0
         ? activeRentals.map((r) => {
           const ch = DONG_PHU_BY_ID[r.chamber_id];
           const remLabel = formatRemainingDurationVi(r.expires_at, nowMs);
-          return `\u00A0\u00A0↳ ${em(ch?.emoji_key || 'su_mountain')} **${ch?.name || r.chamber_id}** (\`${r.chamber_id}\`) — Còn **${remLabel}**`;
+          const chCid = resolveChamberChannelId(r.chamber_id);
+          return chCid
+            ? `\u00A0\u00A0↳ ${em(ch?.emoji_key || 'su_mountain')} **${ch?.name || r.chamber_id}** — Vào phòng: <#${chCid}> *(\`${r.chamber_id}\` • Còn **${remLabel}**)*`
+            : `\u00A0\u00A0↳ ${em(ch?.emoji_key || 'su_mountain')} **${ch?.name || r.chamber_id}** (\`${r.chamber_id}\`) — Còn **${remLabel}**`;
         })
         : [`\u00A0\u00A0↳ Chưa thuê Động Phủ nào *(Thuê **18.000** ${lt} / 7 ngày, tối đa 28 ngày; chuyển phòng **3.000** ${lt})*`];
 
+    const activeCid = activeChamber ? resolveChamberChannelId(activeChamber.chamber_id) : null;
+    const firstRentedCid = !activeChamber && (uid === FUYUMI_USER_ID || activeRentals.length > 0)
+      ? resolveChamberChannelId((activeRentals[0]?.chamber_id) || ltChamber.chamber_id)
+      : null;
+
     const sessionStatusLine = activeChamber
       ? (profile.session_mode === 'cultivating'
-        ? `• **Trạng Thái Tọa Thiền:** Đang tu luyện tại ${em(activeChamber.emoji_key)} **${activeChamber.name}** *(Liên tục: **${Math.floor(Number(profile.continuous_minutes || 0))} phút**)*`
-        : `• **Trạng Thái Phòng Voice:** Chế độ **${profile.session_mode === 'patrol' ? 'Tuần Tra Staff' : 'Quan Sát'}** tại ${em(activeChamber.emoji_key)} **${activeChamber.name}** *(0 LT/phút • Không tính cộng hưởng)*`)
-      : '• **Trạng Thái Tọa Thiền:** Đang nghỉ ngoài Động Phủ *(Tự động tịnh hóa **-20% Trọc Khí / giờ**)*';
+        ? `• **Trạng Thái Tọa Thiền:** Đang tu luyện tại ${em(activeChamber.emoji_key)} **${activeChamber.name}**${activeCid ? ` (<#${activeCid}>)` : ''} *(Liên tục: **${Math.floor(Number(profile.continuous_minutes || 0))} phút**)*`
+        : `• **Trạng Thái Phòng Voice:** Chế độ **${profile.session_mode === 'patrol' ? 'Tuần Tra Staff' : 'Quan Sát'}** tại ${em(activeChamber.emoji_key)} **${activeChamber.name}**${activeCid ? ` (<#${activeCid}>)` : ''} *(0 LT/phút • Không tính cộng hưởng)*`)
+      : firstRentedCid
+        ? `• **Trạng Thái Tọa Thiền:** Đang nghỉ ngoài Động Phủ *(-20% Trọc Khí / giờ)* — **Bấm thẳng <#${firstRentedCid}> bên dưới để vào kênh thoại tọa thiền ngay** *(nếu cột trái ẩn phòng, bật **Hiển thị tất cả kênh** ở menu tên Server)*!`
+        : '• **Trạng Thái Tọa Thiền:** Đang nghỉ ngoài Động Phủ *(Tự động tịnh hóa **-20% Trọc Khí / giờ**)*';
 
     const petSubLines = [];
     if (rates.petTrait.available && activePet) {
@@ -1061,8 +1112,9 @@ export async function getDongPhuHub(userId, opts = {}) {
       statusPills.push(`${uiEm('ui_warn')} Khóa Phòng \`${formatRemainingDurationVi(profile.lockout_until, nowMs)}\``);
     }
 
+    const ltCid = resolveChamberChannelId(ltChamber.chamber_id);
     const lines = [
-      `• **Kỳ Ngộ Linh Triều (4h):** ${em(ltChamber.emoji_key)} **${ltChamber.name}** *(\`×1.25 LT\` & Đặc sản mỗi \`80 phút\` • Còn **${formatRemainingDurationVi(linhTrieu.endsAtIso, nowMs)}**)*`,
+      `• **Kỳ Ngộ Linh Triều (4h):** ${em(ltChamber.emoji_key)} **${ltChamber.name}**${ltCid ? ` • <#${ltCid}>` : ''} *(\`×1.25 LT\` & Đặc sản mỗi \`80 phút\` • Còn **${formatRemainingDurationVi(linhTrieu.endsAtIso, nowMs)}**)*`,
       sessionStatusLine,
       `• **Kinh Mạch & Hộ Pháp:** Trọc Khí **\`${Number(profile.troc_khi_pct || 0).toFixed(1)}% / 100%\`** *(Truyền Công hôm nay: tặng \`${givenToday}/5\` • nhận \`${receivedToday}/3\`)*`,
       ...petSubLines,
@@ -1143,16 +1195,22 @@ export async function rentDongPhu(userId, chamberId, weeks = 1, opts = {}) {
   const nowIso = now.toISOString();
   const lt = em('su_linhthach');
 
+  const chamberCid = resolveChamberChannelId(chamber.chamber_id);
+
   if (uid === FUYUMI_USER_ID) {
     const desc = [
       `• **Động Phủ:** ${em(chamber.emoji_key)} **${chamber.name}** (\`${chamber.chamber_id}\`)`,
       '• **Đặc Quyền Tối Cao:** Chủ nhân sở hữu vĩnh viễn toàn bộ **8/8 Động Phủ** (`0 LT`).',
+      ...(chamberCid
+        ? [`• **Vào Kênh Thoại Ngay (1 Chạm):** Bấm trực tiếp vào <#${chamberCid}> để bắt đầu tọa thiền tích Linh Thạch & Đặc sản *(nếu cột kênh trái chưa hiện, tích **Hiển thị tất cả kênh** ở menu tên Server)*!`]
+        : []),
     ].join('\n');
     return {
       success: true,
       status: 200,
       complimentary: true,
       chamber_id: chamber.chamber_id,
+      channel_id: chamberCid,
       chamber_name: chamber.name,
       weeks: parsedWeeks,
       cost_lt: 0,
@@ -1265,13 +1323,16 @@ export async function rentDongPhu(userId, chamberId, weeks = 1, opts = {}) {
       `• **Sản Lượng & Nguyên Tố:** **${chamber.rateFirst8h} LT/giờ** *(0–8h)* → **${chamber.rateAfter8h} LT/giờ** *(>8h)* • Hệ ${chamber.elements.map((el) => `${elementEmoji(el)} **${el}**`).join(' • ')}`,
       ...(promotedSession
         ? ['• **Kích Hoạt Tọa Thiền Tức Thì:** Phiên Quan Sát / Tuần Tra hiện tại đã tự động chuyển sang **Đang Tu Luyện** ngay trong kênh thoại!']
-        : []),
+        : (chamberCid
+          ? [`• **Vào Kênh Thoại Ngay (1 Chạm):** Bấm trực tiếp vào <#${chamberCid}> để bắt đầu tọa thiền tích Linh Thạch & Đặc sản *(nếu cột kênh trái chưa hiện, tích **Hiển thị tất cả kênh** ở menu tên Server)*!`]
+          : [])),
     ].join('\n');
 
     return {
       success: true,
       status: 200,
       chamber_id: chamber.chamber_id,
+      channel_id: chamberCid,
       chamber_name: chamber.name,
       weeks: parsedWeeks,
       added_days: parsedWeeks * DONG_PHU_CONSTANTS.RENT_DAYS,
@@ -1326,14 +1387,22 @@ export async function switchDongPhuRental(userId, fromChamberId, toChamberId, op
   const nowIso = now.toISOString();
   const lt = em('su_linhthach');
 
+  const toCid = resolveChamberChannelId(toCh.chamber_id);
+
   if (uid === FUYUMI_USER_ID) {
-    const desc = `• **Đặc Quyền Tối Cao:** Chủ nhân đã sở hữu vĩnh viễn cả **8/8 Động Phủ**, có thể tự do tọa thiền tại ${em(toCh.emoji_key)} **${toCh.name}** mà không tốn phí chuyển phòng.`;
+    const desc = [
+      `• **Đặc Quyền Tối Cao:** Chủ nhân đã sở hữu vĩnh viễn cả **8/8 Động Phủ**, có thể tự do tọa thiền tại ${em(toCh.emoji_key)} **${toCh.name}** mà không tốn phí chuyển phòng.`,
+      ...(toCid
+        ? [`• **Vào Phòng Mới Ngay (1 Chạm):** Bấm trực tiếp vào <#${toCid}> để tiếp tục tọa thiền *(nếu cột kênh trái chưa hiện, tích **Hiển thị tất cả kênh** ở menu tên Server)*!`]
+        : []),
+    ].join('\n');
     return {
       success: true,
       status: 200,
       complimentary: true,
       from_chamber_id: fromCh.chamber_id,
       to_chamber_id: toCh.chamber_id,
+      to_channel_id: toCid,
       fee_lt: 0,
       title: `${em(toCh.emoji_key)} ĐẶC QUYỀN ĐỘNG PHỦ TỐI CAO`,
       description: desc,
@@ -1499,6 +1568,9 @@ export async function switchDongPhuRental(userId, fromChamberId, toChamberId, op
       `• **Chuyển Đổi Hợp Đồng:** ${em(fromCh.emoji_key)} **${fromCh.name}** → ${em(toCh.emoji_key)} **${toCh.name}**`,
       `• **Phí Chuyển & Thời Hạn:** **-${feeLt.toLocaleString('vi-VN')}** ${lt} • Giữ nguyên thời hạn còn **${formatRemainingDurationVi(fromRental.expires_at, nowMs)}**`,
       ...sessionNoteLines,
+      ...(!promotedSession && toCid
+        ? [`• **Vào Phòng Mới Ngay (1 Chạm):** Bấm trực tiếp vào <#${toCid}> để tiếp tục tọa thiền *(nếu cột kênh trái chưa hiện, tích **Hiển thị tất cả kênh** ở menu tên Server)*!`]
+        : []),
     ].join('\n');
 
     return {
@@ -1506,6 +1578,7 @@ export async function switchDongPhuRental(userId, fromChamberId, toChamberId, op
       status: 200,
       from_chamber_id: fromCh.chamber_id,
       to_chamber_id: toCh.chamber_id,
+      to_channel_id: toCid,
       fee_lt: feeLt,
       expires_at: fromRental.expires_at,
       was_in_old_chamber: wasInOldChamber,
@@ -2404,9 +2477,10 @@ export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
 
       await persistProfile(db, profile, nowIso);
       const lt = em('su_linhthach');
+      const targetCid = resolveChamberChannelId(targetChamber.chamber_id);
       const dmTitle = `${em(targetChamber.emoji_key)} CHƯA KHAI MỞ HỢP ĐỒNG ĐỘNG PHỦ`;
       const dmDesc = [
-        `• **Phòng Tu Luyện:** ${em(targetChamber.emoji_key)} **${targetChamber.name}** (\`${targetChamber.chamber_id}\`)`,
+        `• **Phòng Tu Luyện:** ${em(targetChamber.emoji_key)} **${targetChamber.name}**${targetCid ? ` • <#${targetCid}>` : ''} (\`${targetChamber.chamber_id}\`)`,
         `• **Hướng Dẫn Khai Mở:** Gõ \`/dongphu\` để thuê phòng với phí **${DONG_PHU_CONSTANTS.RENT_PRICE_LT.toLocaleString('vi-VN')}** ${lt} / 7 ngày rồi vào lại kênh thoại tọa thiền nhé!`,
       ].join('\n');
       return {

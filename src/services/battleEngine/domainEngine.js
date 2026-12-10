@@ -277,7 +277,7 @@ function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBase
     const n = Number(val) || 0;
     if (n <= 0) return;
     if (k === 'cleansePerTurn') {
-      out[k] = Math.min(1, (out[k] || 0) + Math.max(1, Math.round(n)));
+      out[k] = Math.min(isExclusiveFuyumi ? 2 : 1, (out[k] || 0) + Math.max(1, Math.round(n)));
     } else {
       out[k] = (out[k] || 0) + n * mult;
     }
@@ -285,9 +285,9 @@ function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBase
   for (const [k, v] of Object.entries(baseMap || {})) addEntry(k, v, scale * daoApBaseScale);
   for (const [k, v] of Object.entries(extraMap || {})) addEntry(k, v, scale);
 
-  // An toàn biên độ thực chiến (Ver 2.0 Meta Rebalance; giữ 0.60 cho Linh Vực Độc Quyền Fuyumi)
-  if (out.defPiercePct) out.defPiercePct = Math.min(0.75, out.defPiercePct);
-  if (out.shieldPiercePct) out.shieldPiercePct = Math.min(isExclusiveFuyumi ? 0.60 : 0.42, out.shieldPiercePct);
+  // An toàn biên độ thực chiến (Ver 2.6 Parity; giữ 0.60 cho Linh Vực Độc Quyền Fuyumi)
+  if (out.defPiercePct) out.defPiercePct = Math.min(isExclusiveFuyumi ? 0.60 : 0.45, out.defPiercePct);
+  if (out.shieldPiercePct) out.shieldPiercePct = Math.min(isExclusiveFuyumi ? 0.60 : 0.40, out.shieldPiercePct);
   if (out.haxProcBonusPct) out.haxProcBonusPct = Math.min(0.55, out.haxProcBonusPct);
   if (out.haxDamageBonusPct) out.haxDamageBonusPct = Math.min(0.50, out.haxDamageBonusPct);
   if (out.dodgeBonusPct) out.dodgeBonusPct = Math.min(0.28, out.dodgeBonusPct);

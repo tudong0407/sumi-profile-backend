@@ -246,10 +246,10 @@ test('5. Behavioral & Log Regressions: u_linh_tieu_mieu, weapon_rare_5, gem_uniq
   const burnTs = triggerTurnStart(crowVictim, crow, () => 0.99, 2);
   assert.ok(burnTs.events.some((e) => e.action === 'dot' && e.skill.includes('-600 HP')));
 
-  // 5e. thien_co_ngoc_ho dodge counter ignores 100% DEF
-  assert.equal(V13_PET_HAX.thien_co_ngoc_ho.dodgeCounterDefPierce, 1.0);
+  // 5e. thien_co_ngoc_ho dodge counter capped at standard tier 45% DEF
+  assert.equal(V13_PET_HAX.thien_co_ngoc_ho.dodgeCounterDefPierce, 0.45);
 
-  // 5f. gem_mythic_2 (75%) + huyen_vu_linh_quy (35%) additive reflect capped at 65% (Phase 3 R1)
+  // 5f. gem_mythic_2 (56%) + huyen_vu_linh_quy (35%) additive reflect capped at 65% (Phase 3 R1)
   const reflectUnit = makeUnit({
     petType: 'huyen_vu_linh_quy',
     equipment: { weapon: null, gem: cat.EQUIPMENT_BY_ID.gem_mythic_2, soul: null },

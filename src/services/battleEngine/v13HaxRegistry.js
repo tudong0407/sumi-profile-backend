@@ -41,6 +41,13 @@ export const SHIELD_PIERCE_TIER_CAPS = Object.freeze({
   truTienActive: 0.75,
 });
 
+export const REFLECT_TIER_CAPS = Object.freeze({
+  standard: 0.50,
+  unique: 0.58,
+  evolved: 0.65,
+  combined: 0.65,
+});
+
 // [Phase3-DoT-Convert] 7 sources tagged for Phase 3 conversion to dotResistPct + Anti-DoT Shield (keeping only cuu_vi_hong_ho & quang_minh_thanh_thu immune):
 export const PHASE3_DOT_IMMUNE_CONVERT_IDS = Object.freeze([
   'gem_unique_5',
@@ -76,7 +83,7 @@ export const V13_PET_HAX = {
   tu_vi_huyen_quy: { dmgRedPct: 0.28, reflectPct: 0.40, label: 'Bắc Đẩu Giáp Thần' },
   hon_nguyen_thanh_long: { turnHealPct: 0.07, turnCleanse: 1, label: 'Thái Ất Trường Sinh' },
   loi_than_cuu_ung: { ccProc: { chance: 0.30, kind: 'stun', skill: 'Thần Lôi Chiết Quang' }, startSpdStealPct: 0.25 },
-  thien_co_ngoc_ho: { dodgePct: 0.28, dodgeCounterAtkRatio: 0.90, dodgeCounterDefPierce: 1.0, dodgeCounterLabel: 'Thiên Cơ Đảo Ảnh' },
+  thien_co_ngoc_ho: { dodgePct: 0.28, dodgeCounterAtkRatio: 0.90, dodgeCounterDefPierce: 0.45, dodgeCounterLabel: 'Thiên Cơ Đảo Ảnh' },
   u_do_ma_lang: { lifestealPct: 0.28, enemyHealRedPct: 0.45, label: 'Phệ Hồn Huyết Trảo' },
   van_nhac_than_ngu: { startShieldPct: 0.70, critDmgRedPct: 0.35, label: 'Trấn Nhạc Sơn Hà' },
   tinh_van_cuu_loc: { cheatDeathHpPct: 0.15, cheatDeathImmortalTurns: 1, turnHealPct: 0.06, label: 'Tinh Thần Độ Thế' },
@@ -92,7 +99,7 @@ export const V13_PET_HAX = {
   huyen_thien_vo_cuc_ngao: { stealShieldEvery2TurnsPct: 0.35, label: 'Thái Hư Thôn Phệ' },
   kim_quang_toan_nghe: { reflectPct: 0.35, reflectBurnPct: 0.06, label: 'Tiên Hỏa Phản Chấn' },
   thanh_bang_hai_hoang: { ccProc: { chance: 0.30, kind: 'freeze', skill: 'Vạn Hải Băng Phong' }, startAtkDebuffPct: 0.20, startAtkDebuffTurns: 3 },
-  loi_kiet_thien_long: { every2TurnStrike: { atkRatio: 0.85, defPierce: 0.60, label: 'Cửu Trùng Thần Kiếp' } },
+  loi_kiet_thien_long: { every2TurnStrike: { atkRatio: 0.85, defPierce: 0.45, label: 'Cửu Trùng Thần Kiếp' } },
   xich_nguyet_tue_ho: { flatCritPct: 0.18, critLifestealPct: 0.22, label: 'Huyết Nguyệt Hỏa Ấn' },
   thach_hoang_cu_linh: { cheatDeathHpPct: 0.15, shieldExplodePct: 0.18, label: 'Đại Địa Bất Bại' },
   tinh_tu_thien_nga: { ccImmuneBasic: true, turnHealPct: 0.06, label: 'Tinh Hà Thánh Vũ' },
@@ -130,7 +137,7 @@ export const V13_EQUIP_HAX = {
   weapon_mythic_6: { shieldPiercePct: 0.40, domainActiveDmgBonusPct: 0.15 },
   weapon_mythic_7: { defPiercePct: 0.45, burnOnHitPct: 0.09, antiShieldDmgBonusPct: 0.22 },
   weapon_mythic_8: { ccProc: { chance: 0.28, kind: 'freeze', skill: 'Băng Phong Tịch Diệt' }, startSpdDebuffPct: 0.20 },
-  weapon_mythic_9: { extraStrike: { chance: 0.30, atkRatio: 0.65, shieldPierce: 0.50, label: 'Lôi Tiễn Liên Hoàn' } },
+  weapon_mythic_9: { extraStrike: { chance: 0.30, atkRatio: 0.65, shieldPierce: 0.40, label: 'Lôi Tiễn Liên Hoàn' } },
   weapon_mythic_10: { lifestealPct: 0.22, turnCleanseInterval: 2 },
   weapon_mythic_11: { shieldDamageMult: 2.0, defPiercePct: 0.45 },
   weapon_mythic_12: { stripEnemyBuffInterval: 2, bonusTrueAtkPct: 0.18 },
@@ -145,14 +152,14 @@ export const V13_EQUIP_HAX = {
   weapon_mythic_21: { hitEnemyDmgDebuffPct: 0.20, hitEnemyDmgDebuffTurns: 2, turnHealPct: 0.06 },
   weapon_mythic_22: { antiShieldDmgBonusPct: 0.25 },
   weapon_unique_1: { shieldPiercePct: 0.46, defPiercePct: 0.52, critDmgBonusPct: 0.16, ignoreEnemyDmgRedPct: 0.18 },
-  weapon_unique_2: { defPiercePct: 0.52, burnOnHitPct: 0.11, antiShieldDmgBonusPct: 0.25 },
+  weapon_unique_2: { defPiercePct: 0.52, burnOnHitPct: 0.11, burnIgnoresShield: true, antiShieldDmgBonusPct: 0.25 },
   weapon_unique_3: { ccProc: { chance: 0.32, kind: 'freeze', skill: 'Vĩnh Đống Cấm Chế' }, startSpdDebuffPct: 0.24, enemyHealRedPct: 0.25 },
-  weapon_unique_4: { extraStrike: { chance: 0.35, atkRatio: 0.75, shieldPierce: 0.60, label: 'Thần Kiếp Xuyên Vân' }, startSpdStealPct: 0.25 },
+  weapon_unique_4: { extraStrike: { chance: 0.35, atkRatio: 0.75, shieldPierce: 0.46, label: 'Thần Kiếp Xuyên Vân' }, startSpdStealPct: 0.25 },
   weapon_unique_5: { lifestealPct: 0.26, turnCleanse: 1, burnOnHitPct: 0.07 },
   weapon_unique_6: { defPiercePct: 0.52, shieldDamageMult: 2.2 },
   weapon_unique_7: { stripEnemyBuffInterval: 2, critBonusTrueAtkPct: 0.20 },
   weapon_unique_8: { enemyHealRedPct: 0.58, lifestealPct: 0.26, executeHpPct: 0.22, executeChance: 0.38 },
-  weapon_unique_9: { defPiercePct: 0.52, extraStrike: { chance: 0.35, atkRatio: 0.55, defPierce: 1.0, label: 'Thời Không Trảm' } },
+  weapon_unique_9: { defPiercePct: 0.52, extraStrike: { chance: 0.35, atkRatio: 0.68, defPierce: 0.52, label: 'Thời Không Trảm' } },
   weapon_unique_10: { shieldPiercePct: 0.46, critDmgBonusPct: 0.14 },
 
   // ---- 33 BẢO NGỌC MỚI ----
@@ -164,7 +171,7 @@ export const V13_EQUIP_HAX = {
   gem_epic_8: { dmgRedPct: 0.24, critDmgRedPct: 0.30 },
   gem_mythic_6: { startShieldPct: 0.85, dmgRedPct: 0.26 },
   gem_mythic_7: { turnHealPct: 0.12, dotResistPct: 0.50, dotShieldResistPct: 0.50 },
-  gem_mythic_8: { reflectPct: 0.65, ccResistPct: 0.60 },
+  gem_mythic_8: { reflectPct: 0.50, ccResistPct: 0.60 },
   gem_mythic_9: { dmgRedPct: 0.30, cheatDeathHpPct: 0.15 },
   gem_mythic_10: { reviveHpPct: 0.50, reflectBurnPct: 0.06 },
   gem_mythic_11: { reflectAtkDebuffPct: 0.12, reflectBurnPct: 0.07 },
@@ -180,12 +187,12 @@ export const V13_EQUIP_HAX = {
   gem_mythic_21: { cheatDeathMinHp1ImmortalTurns: 1 },
   gem_mythic_22: { startShieldPct: 0.65, shieldMitigateType: 'skill', shieldMitigatePct: 0.38 },
   gem_unique_1: { startShieldPct: 0.95, shieldActiveDmgRedPct: 0.30, shieldMitigateType: 'phys', shieldMitigatePct: 0.45 },
-  gem_unique_2: { ccResistPct: 0.85, trueDmgResistPct: 0.30, turnHealPct: 0.08 },
+  gem_unique_2: { ccResistPct: 0.78, trueDmgResistPct: 0.30, turnHealPct: 0.08 },
   gem_unique_3: { dmgRedPct: 0.34, reflectFreezeChance: 0.30 },
   gem_unique_4: { reviveHpPct: 0.60, reviveShieldPct: 0.40 },
   gem_unique_5: { turnHealPct: 0.14, dotResistPct: 0.45, dotShieldResistPct: 0.55, turnCleanse: 1 },
   gem_unique_6: { startShieldPct: 1.05, executeBlock: true },
-  gem_unique_7: { reflectPct: 0.78, dodgePct: 0.20 },
+  gem_unique_7: { reflectPct: 0.58, dodgePct: 0.20 },
   gem_unique_8: { cheatDeathMinHp1ImmortalTurns: 2, reflectStunChance: 0.30 },
   gem_unique_9: { absorbDmgAsShieldPct: 0.35, reflectBurnPct: 0.08 },
   gem_unique_10: { startShieldPct: 0.90, shieldMitigateType: 'true', shieldMitigatePct: 0.42 },
@@ -209,17 +216,17 @@ export const V13_EQUIP_HAX = {
   soul_mythic_14: { startShieldPct: 0.65, critDmgRedPct: 0.35 },
   soul_mythic_15: { ccImmuneAll: true, turnHealPct: 0.10 },
   soul_mythic_16: { charmPct: 0.36 },
-  soul_mythic_17: { every2TurnStrike: { atkRatio: 0.75, defPierce: 0.55, label: 'Kiếm Ý Cửu Thiên' } },
+  soul_mythic_17: { every2TurnStrike: { atkRatio: 0.75, defPierce: 0.45, label: 'Kiếm Ý Cửu Thiên' } },
   soul_mythic_18: { ccProc: { chance: 0.28, kind: 'freeze', skill: 'Băng Hoàng Đông Kết' }, startAtkDebuffPct: 0.18, startAtkDebuffTurns: 3 },
   soul_mythic_19: { poisonPct: 0.09, enemyHealRedPct: 0.35 },
   soul_mythic_20: { ccProc: { chance: 0.26, kind: 'stun', skill: 'Lôi Phạt Phá Vực' } },
   soul_mythic_21: { hpSwapThreshold: 0.22, dodgePct: 0.12 },
   soul_unique_1: { atkStackPct: 0.07, atkStackMax: 5, defPiercePct: 0.50, turnHealPct: 0.06 },
-  soul_unique_2: { reviveHpPct: 0.58, burnOnHitPct: 0.10, antiShieldDmgBonusPct: 0.25 },
-  soul_unique_3: { every2TurnStrike: { atkRatio: 0.85, defPierce: 0.65, shieldPierce: 0.60, label: 'Đế Kiếm Quy Nhất' } },
+  soul_unique_2: { reviveHpPct: 0.58, burnOnHitPct: 0.10, burnIgnoresShield: true, antiShieldDmgBonusPct: 0.25 },
+  soul_unique_3: { every2TurnStrike: { atkRatio: 0.85, defPierce: 0.52, shieldPierce: 0.46, label: 'Đế Kiếm Quy Nhất' } },
   soul_unique_4: { doubleTurnOnce: true, dodgePct: 0.15 },
   soul_unique_5: { dmgRedPct: 0.32, reflectPct: 0.50, reflectFreezeChance: 0.25 },
-  soul_unique_6: { startSpdStealPct: 0.36, ccProc: { chance: 0.30, kind: 'stun', skill: 'Cửu Lôi Chấn Tốc' } },
+  soul_unique_6: { startSpdStealPct: 0.32, ccProc: { chance: 0.30, kind: 'stun', skill: 'Cửu Lôi Chấn Tốc' } },
   soul_unique_7: { charmPct: 0.42, ccImmuneBasic: true },
   soul_unique_8: { lifestealPct: 0.32, enemyHealRedPct: 0.55, executeHpPct: 0.22, executeChance: 0.35 },
   soul_unique_9: { turnHealPct: 0.14, turnCleanse: 1, dotResistPct: 0.45, dotShieldResistPct: 0.55 },
@@ -361,6 +368,11 @@ export function getV13EntryPierceCap(entry, combatant = null, kind = 'def') {
   const tier = resolveV13EntryPierceTier(entry, combatant);
   const caps = kind === 'shield' ? SHIELD_PIERCE_TIER_CAPS : DEF_PIERCE_TIER_CAPS;
   return caps[tier] ?? caps.standard;
+}
+
+export function getV13EntryReflectCap(entry, combatant = null) {
+  const tier = resolveV13EntryPierceTier(entry, combatant);
+  return REFLECT_TIER_CAPS[tier] ?? REFLECT_TIER_CAPS.standard;
 }
 
 /**

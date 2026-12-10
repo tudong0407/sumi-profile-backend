@@ -443,9 +443,11 @@ test('3. Off-Owner Stage-1 Clamping (Ver 2.5B) & Two-Way /dismantle Lock', async
   assert.equal(w.bonus_crit, cat.EQUIPMENT_BY_ID.sig_weapon_bach_de_kiem_ho_quan.bonus_crit);
   assert.deepEqual(
     getEquipV13HaxEntry(w, 'thuong_hai_long_nu'),
-    cat.V26_SIGNATURE_STAGE_HAX.sig_weapon_bach_de_kiem_ho_quan[1],
-    'Public off-owner signature relic keeps Stage-1 HAX',
+    cat.getSignatureRelicHaxForStage('sig_weapon_bach_de_kiem_ho_quan', 1, true),
+    'Public off-owner signature relic keeps Stage-1 HAX clamped to off-owner unique caps (52% DEF / 46% Shield)',
   );
+  assert.equal(getEquipV13HaxEntry(w, 'thuong_hai_long_nu').defPiercePct, 0.52);
+  assert.equal(getEquipV13HaxEntry(w, 'thuong_hai_long_nu').shieldPiercePct, 0.46);
   assert.equal(hasItem(wrongCompiled, 'sig_weapon_bach_de_kiem_ho_quan'), true, 'hasItem must return true for public off-owner signature relic');
   assert.equal(getCombatantV13HaxList(wrongCompiled).some((e) => e.id === 'sig_weapon_bach_de_kiem_ho_quan'), true);
   assert.deepEqual(getActiveSignatureRelicUltimates(wrongCompiled), [], 'Off-owner signature relic must grant 0 Relic Ultimate');

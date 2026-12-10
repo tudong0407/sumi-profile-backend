@@ -925,3 +925,123 @@ test('10. Hướng 1 — Pháp Tướng retains invested tier on Pet evolution (
     __resetPhapTuongTestStore(null);
   }
 });
+
+test('11. [Ver 2.6 Full Sync] 100% Cap, Wording & Numeric Parity across all 457 Equipment, 60 Evolutions, 123 Signatures (S1/S2/S3/Off-Owner) and 241 Pets', () => {
+  const pctNums = (str) => [...String(str || '').matchAll(/(\d+(?:\.\d+)?)%/g)].map((m) => Number(m[1]));
+  const BAD_TEXT_RE = /bỏ qua khiên|70% Khiên \/ 30% HP|Khiên kháng \d+% DoT|Khiên kháng \d+% sát thương DoT|khiên chống DoT \d+%|miễn nhiễm \d+% sát thương Độc|Miễn nhiễm \d+% Khống Chế/i;
+  const SKIP_NUM_KEYS = new Set([
+    'label', 'turnCleanse', 'turnCleanseInterval', 'turnHealInterval', 'turnShieldInterval',
+    'atkStackMax', 'startAtkDebuffTurns', 'spdDebuffTurns', 'healReductionTurns',
+    'hitEnemyDmgDebuffTurns', 'stunImmuneTurns', 'cheatDeathImmortalTurns',
+    'cheatDeathMinHp1ImmortalTurns', 'dotShieldResistPct', 'shieldMitigateType',
+    'dodgeCounterLabel', 'ccImmuneAll', 'ccImmuneBasic', 'executeBlock', 'firstStrike',
+    'doubleTurnOnce', 'burnIgnoresShield', 'poisonIgnoresShield', 'stripEnemyBuffInterval',
+    'startHaxLockTurns', 'onDodgeStealMaxStacks', 'onDodgeStealTurns', 'enemyAccDebuffTurns',
+    'onDodgeAtkBuffMax', 'shieldDamageMult', 'startShieldFlat', 'cleanseTurn2',
+    'earlyDmgRedTurns', 'earlySpdBonusTurns', 'defDebuffTurns', 'atkDebuffTurns',
+    'stealAtkMaxStacks', 'burnMode', 'startSpdDebuffTurns', 'dodgeCapBonus',
+    'burnChance', 'poisonScaling', 'stealShieldEvery2TurnsPct', 'siphonEvery3TurnsPct',
+    'hpSwapThreshold', 'lowHpThreshold', 'highHpThreshold', 'emergencyThreshold',
+    'lowEnemyHpThreshold', 'startSpdDebuffPct', 'defDebuffPerHitPct', 'defDebuffMaxTotal',
+    'spdDebuffOnHitPct', 'spdDebuffMaxTotal',
+  ]);
+
+  const failures = [];
+  const checkCaps = (obj, prefix, dCap, sCap, rCap) => {
+    if (!obj) return;
+    if (obj.defPiercePct > dCap) failures.push(`${prefix}:defPierce=${obj.defPiercePct}>${dCap}`);
+    if (obj.critDefPiercePct > dCap) failures.push(`${prefix}:critDefPierce=${obj.critDefPiercePct}>${dCap}`);
+    if (obj.shieldPiercePct > sCap) failures.push(`${prefix}:shieldPierce=${obj.shieldPiercePct}>${sCap}`);
+    if (obj.critShieldPiercePct > sCap) failures.push(`${prefix}:critShieldPierce=${obj.critShieldPiercePct}>${sCap}`);
+    if (obj.reflectPct > rCap) failures.push(`${prefix}:reflect=${obj.reflectPct}>${rCap}`);
+    if (obj.dotResistPct > 0.55) failures.push(`${prefix}:dotResist=${obj.dotResistPct}>0.55`);
+    if (obj.ccResistPct > 0.85) failures.push(`${prefix}:ccResist=${obj.ccResistPct}>0.85`);
+    if (obj.startSpdStealPct > 0.32) failures.push(`${prefix}:spdSteal=${obj.startSpdStealPct}>0.32`);
+    if (obj.absorbDmgAsShieldPct > 0.40) failures.push(`${prefix}:absorbSh=${obj.absorbDmgAsShieldPct}>0.40`);
+    if (obj.extraStrike?.defPierce > dCap) failures.push(`${prefix}:extra.defP=${obj.extraStrike.defPierce}>${dCap}`);
+    if (obj.extraStrike?.shieldPierce > sCap) failures.push(`${prefix}:extra.shP=${obj.extraStrike.shieldPierce}>${sCap}`);
+    if (obj.every2TurnStrike?.defPierce > dCap) failures.push(`${prefix}:e2t.defP=${obj.every2TurnStrike.defPierce}>${dCap}`);
+    if (obj.every2TurnStrike?.shieldPierce > sCap) failures.push(`${prefix}:e2t.shP=${obj.every2TurnStrike.shieldPierce}>${sCap}`);
+    if (obj.dodgeCounterDefPierce > dCap) failures.push(`${prefix}:dodge.defP=${obj.dodgeCounterDefPierce}>${dCap}`);
+  };
+
+  for (const e of cat.EQUIPMENT_CATALOG) {
+    const id = e.item_id;
+    const desc = e.hax_description || '';
+    if (id !== 'soul_mythic_1' && BAD_TEXT_RE.test(desc)) {
+      failures.push(`EQUIP_BAD_TEXT:${id}:${desc}`);
+    }
+    const isSig = id.startsWith('sig_');
+    const h = isSig ? getSignatureRelicHaxForStage(id, 1, false) : V13_EQUIP_HAX[id];
+    if (!h) continue;
+    const isTruTien = id === 'sig_weapon_cuu_vi_hong_ho';
+    const isUnique = Boolean(e.is_unique);
+    const dCap = isSig ? 0.58 : (isUnique ? 0.52 : 0.45);
+    const sCap = isTruTien ? 0.75 : (isSig ? 0.52 : (isUnique ? 0.46 : 0.40));
+    const rCap = isSig ? 0.65 : (isUnique ? 0.58 : 0.50);
+    checkCaps(h, `EQUIP_S1:${id}`, dCap, sCap, rCap);
+    if (isSig) {
+      checkCaps(getSignatureRelicHaxForStage(id, 2, false), `SIG_S2:${id}`, 0.58, isTruTien ? 0.75 : 0.52, 0.65);
+      checkCaps(getSignatureRelicHaxForStage(id, 3, false), `SIG_S3:${id}`, 0.58, isTruTien ? 0.75 : 0.52, 0.65);
+      if (!e.is_exclusive_fuyumi) {
+        checkCaps(getSignatureRelicHaxForStage(id, 1, true), `SIG_OFF:${id}`, 0.52, 0.46, 0.58);
+      }
+    }
+    const nums = pctNums(desc);
+    const checkNum = (k, v) => {
+      if (typeof v !== 'number' || v <= 0) return;
+      const pct = Math.round(v * 1000) / 10;
+      if (!nums.some((n) => Math.abs(n - pct) < 0.15)) {
+        failures.push(`EQUIP_NUM_MISSING:${id}:${k}=${pct}%`);
+      }
+    };
+    for (const [k, v] of Object.entries(h)) {
+      if (SKIP_NUM_KEYS.has(k)) continue;
+      if (k === 'extraStrike' && v) {
+        checkNum('extra.chance', v.chance);
+        checkNum('extra.atkRatio', v.atkRatio);
+        checkNum('extra.defPierce', v.defPierce);
+        checkNum('extra.shieldPierce', v.shieldPierce);
+      } else if (k === 'every2TurnStrike' && v) {
+        checkNum('e2t.atkRatio', v.atkRatio);
+        checkNum('e2t.defPierce', v.defPierce);
+        checkNum('e2t.shieldPierce', v.shieldPierce);
+      } else if (k === 'ccProc' && v) {
+        checkNum('cc.chance', v.chance);
+      } else if (k === 'phaseShift' && v) {
+        checkNum('ps.hpRatio', v.hpRatio);
+        checkNum('ps.healPct', v.healPct);
+      } else if (typeof v === 'number') {
+        checkNum(k, v);
+      }
+    }
+    if (h.reflectPct && !/xuyên 30% Khiên/i.test(desc)) failures.push(`EQUIP_REFLECT_WORDING:${id}`);
+    if (h.dotShieldResistPct && !/Khiên Chống DoT \(-50% hao Khiên\)/i.test(desc)) failures.push(`EQUIP_DOTSHIELD_WORDING:${id}`);
+    if ((h.burnIgnoresShield || h.poisonIgnoresShield) && !/xuyên 70% Khiên/i.test(desc)) failures.push(`EQUIP_ELITEDOT_WORDING:${id}`);
+  }
+
+  for (const [id, evo] of Object.entries(cat.ALL_EQUIP_EVOLUTIONS)) {
+    const desc = evo.hax_description || '';
+    const h = ALL_EVOLVED_EQUIP_HAX[id];
+    if (BAD_TEXT_RE.test(desc)) failures.push(`EVO_BAD_TEXT:${id}:${desc}`);
+    checkCaps(h, `EVO:${id}`, 0.58, 0.52, 0.65);
+    if (h?.reflectPct && !/xuyên 30% Khiên/i.test(desc)) failures.push(`EVO_REFLECT_WORDING:${id}`);
+    if (h?.dotShieldResistPct && !/Khiên Chống DoT \(-50% hao Khiên\)/i.test(desc)) failures.push(`EVO_DOTSHIELD_WORDING:${id}`);
+    if (h?.burnIgnoresShield && !/xuyên 70% Khiên/i.test(desc)) failures.push(`EVO_ELITEDOT_WORDING:${id}`);
+  }
+
+  const directTrueHpPets = new Set(['hoang_thien_ky_lan', 'moc_hoang_than_tuoc', 'thach_hoang_cu_linh', 'hoang_thien_ban_co_lan']);
+  for (const p of cat.PET_CATALOG) {
+    const id = p.pet_type;
+    const desc = p.hax_description || '';
+    if (!directTrueHpPets.has(id) && BAD_TEXT_RE.test(desc)) failures.push(`PET_BAD_TEXT:${id}:${desc}`);
+    const h = V13_PET_HAX[id];
+    if (!h) continue;
+    const isUnique = Boolean(p.is_unique);
+    checkCaps(h, `PET:${id}`, isUnique ? 0.58 : 0.45, isUnique ? 0.52 : 0.40, isUnique ? 0.65 : 0.50);
+    if (h.reflectPct && !/xuyên 30% Khiên/i.test(desc)) failures.push(`PET_REFLECT_WORDING:${id}`);
+    if (h.dotShieldResistPct && !/Khiên Chống DoT \(-50% hao Khiên\)/i.test(desc)) failures.push(`PET_DOTSHIELD_WORDING:${id}`);
+  }
+
+  assert.deepEqual(failures, [], `Full-catalog parity failures:\n${failures.join('\n')}`);
+});

@@ -158,9 +158,11 @@ test('2. Off-owner Stage-3 clamping (100% Stage-1 stats x Refine, Stage-1 HAX, n
   assert.equal(wOwnS3R5.bonus_atk, Math.round(pubWeapon.bonus_atk * 1.42 * 1.25));
   assert.equal(wOwnS3R5.bonus_crit, Number((pubWeapon.bonus_crit + 4).toFixed(2)));
 
-  // Public off-owner gets 100% Stage-1 HAX (NOT Stage-3), null Ultimate & null Genesis
+  // Public off-owner gets Stage-1 HAX clamped to unique off-owner pierce caps (52% DEF / 46% Shield), null Ultimate & null Genesis
   const pubOffHax = cat.getSignatureRelicHaxForStage(pubWeapon, 3, true);
-  assert.deepEqual(pubOffHax, cat.V26_SIGNATURE_STAGE_HAX[pubWeapon.item_id][1]);
+  assert.deepEqual(pubOffHax, cat.getSignatureRelicHaxForStage(pubWeapon.item_id, 1, true));
+  assert.equal(pubOffHax.defPiercePct, 0.52);
+  assert.equal(pubOffHax.shieldPiercePct, 0.46);
   assert.notDeepEqual(pubOffHax, cat.V26_SIGNATURE_STAGE_HAX[pubWeapon.item_id][3]);
   assert.equal(cat.getSignatureRelicUltimateForStage(pubWeapon, 3, true), null);
   assert.equal(cat.getSignatureRelicGenesisForStage(pubWeapon, 3, true), null);
@@ -860,7 +862,7 @@ test('14. [RT1-09] Cache key separation (__sig1__off vs __sig{st}__own vs __excl
   assert.equal(v13Reg.getEquipV13HaxEntry({ item_id: 'sig_weapon_cuu_vi_hong_ho', signature_stage: 3 }, 'bach_ho'), null);
   assert.deepEqual(
     v13Reg.getEquipV13HaxEntry({ item_id: 'sig_weapon_bach_de_kiem_ho_quan', signature_stage: 3 }, 'bach_ho'),
-    sigCat.V26_SIGNATURE_STAGE_HAX.sig_weapon_bach_de_kiem_ho_quan[1],
+    sigCat.getSignatureRelicHaxForStage('sig_weapon_bach_de_kiem_ho_quan', 1, true),
   );
 
   // Empty petType fails CLOSED in ultimateEngine, genesisEngine & evaluateSignatureSetBonus

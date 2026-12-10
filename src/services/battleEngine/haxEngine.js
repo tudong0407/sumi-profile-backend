@@ -14,8 +14,10 @@ import {
   V13_PET_HAX,
   DEF_PIERCE_TIER_CAPS,
   SHIELD_PIERCE_TIER_CAPS,
+  REFLECT_TIER_CAPS,
   resolveV13EntryPierceTier,
   getV13EntryPierceCap,
+  getV13EntryReflectCap,
 } from './v13HaxRegistry.js';
 import { V26_SIGNATURE_BY_ID, isSignatureRelicOffOwner } from '../../data/v26SignatureRelicsCatalog.js';
 import { computePhapTuongEffects, resolvePetLinhNguyenTierKey } from '../../data/v26PhapTuongCatalog.js';
@@ -23,9 +25,23 @@ import { computePhapTuongEffects, resolvePetLinhNguyenTierKey } from '../../data
 export {
   DEF_PIERCE_TIER_CAPS,
   SHIELD_PIERCE_TIER_CAPS,
+  REFLECT_TIER_CAPS,
   resolveV13EntryPierceTier,
   getV13EntryPierceCap,
+  getV13EntryReflectCap,
 };
+
+export function clampSubStrikeDefPierce(val, entry, actor = null) {
+  const raw = Math.max(0, Number(val) || 0);
+  if (raw <= 0) return 0;
+  return Math.min(raw, getV13EntryPierceCap(entry, actor, 'def'));
+}
+
+export function clampSubStrikeShieldPierce(val, entry, actor = null) {
+  const raw = Math.max(0, Number(val) || 0);
+  if (raw <= 0) return 0;
+  return Math.min(raw, getV13EntryPierceCap(entry, actor, 'shield'));
+}
 import {
   getTierRank,
   isLaw2Superior,
@@ -1295,7 +1311,7 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
       if (res.resisted) {
         if (!fastMode) pushEv({ actor: target.id, action: 'immune', skill: `${res.source} (Chặn Cướp Tốc)`, desc: `${target.name} hóa giải Lôi Thần Trấn Áp!` });
       } else {
-        const stolenSpd = applyCappedStartSpdSteal(actor, target, 0.40);
+        const stolenSpd = applyCappedStartSpdSteal(actor, target, 0.32);
         if (stolenSpd > 0 && !fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: '« Cửu Thiên Lôi Đình » Lôi Thần Trấn Áp', desc: `${actor.name} cướp ${stolenSpd} SPD của ${target.name} chuyển thành ATK!` });
       }
     }
@@ -2232,13 +2248,14 @@ export function evaluateTargetDodgePhase(actor, target, rng, opts = {}) {
   }
   for (const e of targetV13) {
     if (e.dodgeCounterAtkRatio > 0) {
+      const cappedPierce = clampSubStrikeDefPierce(e.dodgeCounterDefPierce || 0, e, target);
       const better = !bestCounter
         || e.dodgeCounterAtkRatio > bestCounter.ratio
-        || (e.dodgeCounterAtkRatio === bestCounter.ratio && (e.dodgeCounterDefPierce || 0) > bestCounter.pierce);
+        || (e.dodgeCounterAtkRatio === bestCounter.ratio && cappedPierce > bestCounter.pierce);
       if (better) {
         bestCounter = {
           ratio: e.dodgeCounterAtkRatio,
-          pierce: e.dodgeCounterDefPierce || 0,
+          pierce: cappedPierce,
           label: e.dodgeCounterLabel || e.label || e.source,
         };
       }
@@ -3007,12 +3024,18 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
       reflectPctTotal += target.state.ultShieldReflectPct;
       if (reflectLabels) reflectLabels.push(`Khiên Hoa ${Math.round(target.state.ultShieldReflectPct * 100)}%`);
     }
-    if (hasItem(target, 'gem_mythic_2')) { reflectPctTotal += 0.75; if (reflectLabels) reflectLabels.push('Kính Hoa 75%'); }
+    if (hasItem(target, 'gem_mythic_2')) { reflectPctTotal += 0.56; if (reflectLabels) reflectLabels.push('Kính Hoa 56%'); }
     if (hasItem(target, 'gem_epic_2')) { reflectPctTotal += 0.30; if (reflectLabels) reflectLabels.push('Hàn Băng 30%'); }
     if (hasPet(target, 'huyen_vu_linh_quy')) { reflectPctTotal += 0.35; if (reflectLabels) reflectLabels.push('Huyền Vũ 35%'); }
     else if (hasPet(target, 'thiet_giap_xich_giac')) { reflectPctTotal += 0.30; if (reflectLabels) reflectLabels.push('Phản Chấn 30%'); }
     else if (hasPet(target, 'thuy_tinh_huyen_ngao')) { reflectPctTotal += 0.25; if (reflectLabels) reflectLabels.push('Nghịch Lưu 25%'); }
-    const v13Reflect = sumV13Prop(targetV13, 'reflectPct');
+    let v13Reflect = 0;
+    for (const h of targetV13) {
+      const rawRef = Number(h.reflectPct || 0);
+      if (rawRef > 0) {
+        v13Reflect += Math.min(rawRef, getV13EntryReflectCap(h, target));
+      }
+    }
     if (v13Reflect > 0) {
       reflectPctTotal += v13Reflect;
       if (reflectLabels) reflectLabels.push(`${Math.round(v13Reflect * 100)}%`);
@@ -3027,7 +3050,7 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
       // Thủy b3 (waterReflectScalePct) proportionally amplifies existing Reflect BEFORE 65% hard cap!
       const ptReflectAmp = Number(targetPtMods.waterReflectScalePct || 0);
       if (ptReflectAmp > 0) reflectPctTotal = reflectPctTotal * (1 + ptReflectAmp);
-      cappedReflectPct = Math.min(0.65, reflectPctTotal);
+      cappedReflectPct = Math.min(REFLECT_TIER_CAPS.combined, reflectPctTotal);
       const rawReflect = Math.floor(finalDamage * cappedReflectPct);
       const atkReflectRes = Math.min(0.55, Number(attackerDomOwn.reflectResistPct || 0) + Number(attacker?.state?.genesis?.reflectResistBonus || 0));
       reflectedDamage = Math.floor(rawReflect * Math.max(0.45, 1 - atkReflectRes));

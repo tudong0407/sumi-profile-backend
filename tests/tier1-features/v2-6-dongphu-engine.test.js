@@ -29,6 +29,8 @@ import {
   __setDongPhuChannelMapForTest,
   __setDongPhuChannelConfigPathForTest,
   resolveVoiceChamber,
+  resolveChamberChannelId,
+  formatChamberChannelMention,
   registerAuLinhBonusProvider,
   isPetAvailableForDongPhu,
   computePiecewiseBaseLt,
@@ -1859,4 +1861,67 @@ test('12. [I3] Auto-promote active observer/patrol on rentDongPhu & switchDongPh
   assert.equal(mockDb.state.user_dong_phu_profiles.get(regUid).active_chamber_id, null);
   assert.equal(mockDb.state.user_dong_phu_profiles.get(regUid).session_mode, 'idle');
   assert.ok(mockDb.state.user_dong_phu_profiles.get(regUid).unclaimed_lt >= 420);
+});
+
+test('13. Clickable Discord Voice Channel mentions (<#channelId>) render in Hub, Rent, Switch & Unrented DM with zero Unicode emojis', async (t) => {
+  t.after(() => {
+    __setSupabaseMockForDongPhu(undefined);
+    __resetDongPhuTestStore();
+  });
+
+  const uid = '961000000000000131';
+  const now0 = new Date('2026-12-10T12:00:00.000Z');
+  const dp8ChannelId = '1580508719844954283';
+  const dp1ChannelId = '1580508617315287061';
+
+  __setDongPhuChannelMapForTest({
+    dp_1_thanh_van: dp1ChannelId,
+    dp_8_thai_hu: dp8ChannelId,
+  });
+
+  assert.equal(resolveChamberChannelId('dp_8_thai_hu'), dp8ChannelId);
+  assert.equal(formatChamberChannelMention('dp_8_thai_hu'), `<#${dp8ChannelId}>`);
+
+  const mockDb = createDongPhuMockDb({
+    users: [
+      { user_id: uid, username: 'RenterClickTest', linh_thach: 100000 },
+      { user_id: FUYUMI_USER_ID, username: 'Fuyumi', linh_thach: 100000 },
+    ],
+  });
+  __setSupabaseMockForDongPhu(mockDb);
+
+  const rentRes = await rentDongPhu(uid, 'dp_8_thai_hu', 1, { now: now0 });
+  assert.equal(rentRes.success, true);
+  assert.equal(rentRes.channel_id, dp8ChannelId);
+  assert.ok(rentRes.description.includes(`<#${dp8ChannelId}>`), 'rentDongPhu must include clickable voice channel link');
+  assert.ok(rentRes.description.includes('Hiển thị tất cả kênh'), 'rentDongPhu must include sidebar visibility guidance');
+  assertEmbedGuardrails(rentRes.description, 'rentRes clickable');
+
+  const hubRes = await getDongPhuHub(uid, { now: now0 });
+  assert.equal(hubRes.success, true);
+  assert.ok(hubRes.description.includes(`<#${dp8ChannelId}>`), 'getDongPhuHub must include clickable rented room link');
+  assert.ok(hubRes.description.includes('Hiển thị tất cả kênh'), 'idle hub with active rental must include visibility tip');
+  assertEmbedGuardrails(hubRes.description, 'hubRes clickable');
+
+  const fuyumiHub = await getDongPhuHub(FUYUMI_USER_ID, { now: now0 });
+  assert.equal(fuyumiHub.success, true);
+  assert.ok(fuyumiHub.description.includes(`<#${dp8ChannelId}>`), 'Fuyumi hub must include quick voice links');
+  assertEmbedGuardrails(fuyumiHub.description, 'fuyumiHub clickable');
+
+  const swRes = await switchDongPhuRental(uid, 'dp_8_thai_hu', 'dp_1_thanh_van', { now: now0 });
+  assert.equal(swRes.success, true);
+  assert.equal(swRes.to_channel_id, dp1ChannelId);
+  assert.ok(swRes.description.includes(`<#${dp1ChannelId}>`), 'switchDongPhuRental must include clickable new room link');
+  assertEmbedGuardrails(swRes.description, 'swRes clickable');
+
+  const deniedRes = await handleDongPhuVoiceEvent({
+    userId: uid,
+    eventType: 'join',
+    channelId: dp8ChannelId,
+    now: now0,
+  });
+  assert.equal(deniedRes.success, false);
+  assert.equal(deniedRes.error, 'CHAMBER_NOT_RENTED');
+  assert.ok(deniedRes.dm_description.includes(`<#${dp8ChannelId}>`), 'unrented DM must include clickable room link');
+  assertEmbedGuardrails(deniedRes.dm_description, 'deniedRes clickable');
 });

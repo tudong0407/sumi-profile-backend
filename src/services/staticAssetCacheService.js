@@ -23,7 +23,7 @@ import {
 } from '../canvas/wikiRenderer.js';
 import { getRuntimeConfig, getRuntimeConfigRevision } from './runtimeConfigService.js';
 
-export const STATIC_CACHE_VERSION = `${LATEST_VERSION}-v260-dongphu-thutrieu1`;
+export const STATIC_CACHE_VERSION = `${LATEST_VERSION}-v260-full-equip-sync1`;
 export const RAM_CACHE_BYTE_BUDGET = 40 * 1024 * 1024;
 export function getRamCacheByteBudget() {
   const mb = Number(getRuntimeConfig('canvas_render')?.ramCacheBudgetMb || 0);

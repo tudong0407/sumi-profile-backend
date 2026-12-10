@@ -231,7 +231,7 @@ export const V17_NEW_PETS = [
     "base_def": 543,
     "base_spd": 595,
     "hax_skill": "Tinh Dịch Xuyên Vực",
-    "hax_description": "Có 25% Né đòn hoàn toàn; mỗi khi Né thành công lập tức cướp 12% ATK địch trong 2 hiệp & hồi 8% MaxHP.",
+    "hax_description": "Có 25% Né đòn hoàn toàn; mỗi khi Né thành công lập tức cướp 12% ATK địch trong 2 hiệp, hồi 8% MaxHP & +35% Kháng DoT.",
     "image_file": "pets/tinh_ha_hu_khong_long.webp",
     "is_starter": false,
     "is_exclusive_fuyumi": false,
@@ -364,7 +364,7 @@ export const V17_NEW_PETS = [
     "base_def": 500,
     "base_spd": 600,
     "hax_skill": "Bỉ Ngạn Mê Hồn",
-    "hax_description": "Giảm 18% ATK & 15% Bạo Kích của địch trong 3 hiệp đầu; đòn đánh có 30% gây Nguyền Rủa trừ 6% HP/hiệp.",
+    "hax_description": "Giảm 18% ATK & 15% Bạo Kích của địch trong 3 hiệp đầu; đầu trận khắc Nguyền Rủa rút 6% HP/hiệp.",
     "image_file": "pets/u_minh_man_chau_ho.webp",
     "is_starter": false,
     "is_exclusive_fuyumi": false,
@@ -506,7 +506,7 @@ export const V17_NEW_PETS = [
     "base_def": 648,
     "base_spd": 515,
     "hax_skill": "Bất Động Sơn Nhạc",
-    "hax_description": "Giảm 25% toàn bộ sát thương chuẩn (True Damage) & phản 22% sát thương trực tiếp nhận vào.",
+    "hax_description": "Giảm 25% toàn bộ sát thương chuẩn (True Damage) & phản 22% sát thương trực tiếp nhận vào (xuyên 30% Khiên).",
     "image_file": "pets/hau_tho_tran_nhac_quy.webp",
     "is_starter": false,
     "is_exclusive_fuyumi": false,
@@ -1194,7 +1194,7 @@ export const V17_NEW_PETS = [
     "base_def": 628,
     "base_spd": 500,
     "hax_skill": "Trấn Sơn Phản Kích",
-    "hax_description": "Tăng +20% DEF & phản 16% sát thương nhận vào.",
+    "hax_description": "Tăng +20% DEF & phản 16% sát thương nhận vào (xuyên 30% Khiên).",
     "image_file": "pets/son_nhac_thach_hung.webp",
     "is_starter": false,
     "is_exclusive_fuyumi": false,
@@ -1580,7 +1580,7 @@ export const V17_NEW_PETS = [
     "base_def": 528,
     "base_spd": 590,
     "hax_skill": "Kính Hoa Đảo Chiếu",
-    "hax_description": "Phản 18% ST từ đòn đầu tiên mỗi 2 hiệp & tăng +15% Kháng ST chuẩn.",
+    "hax_description": "Phản 18% ST từ đòn đầu tiên mỗi 2 hiệp (xuyên 30% Khiên) & tăng +15% Kháng ST chuẩn.",
     "image_file": "pets/khong_gian_thien_ho.webp",
     "is_starter": false,
     "is_exclusive_fuyumi": false,
@@ -2651,7 +2651,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 0,
     "bonus_crit": 18,
     "hax_skill": "Chu Tước Phần Thần Diệm",
-    "hax_description": "Xuyên 52% DEF, +25% ST lên Khiên & thiêu đốt 10.5% HP tối đa địch bỏ qua Khiên.",
+    "hax_description": "Xuyên 52% DEF, +25% ST lên Khiên & thiêu đốt 10.5% HP tối đa địch (xuyên 70% Khiên).",
     "drop_rate": 0.6,
     "is_unique": true,
     "file": "items/weapon_unique_12.webp"
@@ -2669,7 +2669,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 0,
     "bonus_crit": 19,
     "hax_skill": "Bạch Đế Long Thương",
-    "hax_description": "35% tung thêm đòn 70% ATK xuyên 60% Khiên & cướp 25% SPD.",
+    "hax_description": "35% tung thêm đòn 70% ATK xuyên 46% Khiên & cướp 25% SPD.",
     "drop_rate": 0.6,
     "is_unique": true,
     "file": "items/weapon_unique_13.webp"
@@ -2723,7 +2723,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 0,
     "bonus_crit": 18,
     "hax_skill": "Cửu Tiêu Lôi Đình",
-    "hax_description": "Xuyên 52% DEF, +25% ST lên Khiên & thiêu đốt 10.5% HP tối đa địch bỏ qua Khiên.",
+    "hax_description": "Xuyên 52% DEF, +25% ST lên Khiên & thiêu đốt 10.5% HP tối đa địch (xuyên 70% Khiên).",
     "drop_rate": 0.6,
     "is_unique": true,
     "file": "items/weapon_unique_16.webp"
@@ -2741,7 +2741,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 0,
     "bonus_crit": 19,
     "hax_skill": "Vĩnh Dạ Ma Liêm",
-    "hax_description": "35% tung thêm đòn 70% ATK xuyên 60% Khiên & cướp 25% SPD.",
+    "hax_description": "35% tung thêm đòn 70% ATK xuyên 46% Khiên & cướp 25% SPD.",
     "drop_rate": 0.6,
     "is_unique": true,
     "file": "items/weapon_unique_17.webp"
@@ -3245,7 +3245,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 5250,
     "bonus_crit": 0,
     "hax_skill": "Vạn Pháp Tịnh Thế Ấn",
-    "hax_description": "Kháng 85% Khống Chế, thanh tẩy 1 debuff/hiệp & +45% Kháng DoT (Khiên kháng 50% DoT).",
+    "hax_description": "Kháng 78% Khống Chế, thanh tẩy 1 debuff/hiệp, +45% Kháng DoT & Khiên Chống DoT (-50% hao Khiên).",
     "drop_rate": 0.6,
     "is_unique": true,
     "file": "items/gem_unique_12.webp"
@@ -3263,7 +3263,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 5200,
     "bonus_crit": 0,
     "hax_skill": "Phản Kính Tuyệt Thế Châu",
-    "hax_description": "Phản 72% ST nhận vào (bỏ qua khiên) & +20% Né Tránh.",
+    "hax_description": "Phản 56% ST nhận vào (xuyên 30% Khiên) & +20% Né Tránh.",
     "drop_rate": 0.6,
     "is_unique": true,
     "file": "items/gem_unique_13.webp"
@@ -3317,7 +3317,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 5250,
     "bonus_crit": 0,
     "hax_skill": "Vạn Pháp Tịnh Thế Ấn",
-    "hax_description": "Kháng 85% Khống Chế, thanh tẩy 1 debuff/hiệp & +45% Kháng DoT (Khiên kháng 50% DoT).",
+    "hax_description": "Kháng 78% Khống Chế, thanh tẩy 1 debuff/hiệp, +45% Kháng DoT & Khiên Chống DoT (-50% hao Khiên).",
     "drop_rate": 0.6,
     "is_unique": true,
     "file": "items/gem_unique_16.webp"
@@ -3335,7 +3335,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 5200,
     "bonus_crit": 0,
     "hax_skill": "Phản Kính Tuyệt Thế Châu",
-    "hax_description": "Phản 72% ST nhận vào (bỏ qua khiên) & +20% Né Tránh.",
+    "hax_description": "Phản 56% ST nhận vào (xuyên 30% Khiên) & +20% Né Tránh.",
     "drop_rate": 0.6,
     "is_unique": true,
     "file": "items/gem_unique_17.webp"
@@ -3371,7 +3371,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 5100,
     "bonus_crit": 0,
     "hax_skill": "Tịnh Tâm Đạo Ngọc",
-    "hax_description": "Hồi 11% HP/hiệp & giảm 70% sát thương Độc/Đốt.",
+    "hax_description": "Hồi 11% HP/hiệp & giảm 48% sát thương Độc/Đốt.",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/gem_mythic_24.webp"
@@ -3389,7 +3389,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 4950,
     "bonus_crit": 0,
     "hax_skill": "Hỗn Nguyên Phản Chấn",
-    "hax_description": "Phản 58% ST nhận vào (thẳng máu, bỏ qua khiên) & kháng 55% Khống Chế.",
+    "hax_description": "Phản 48% ST nhận vào (xuyên 30% Khiên) & kháng 55% Khống Chế.",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/gem_mythic_25.webp"
@@ -3479,7 +3479,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 5100,
     "bonus_crit": 0,
     "hax_skill": "Tịnh Tâm Đạo Ngọc",
-    "hax_description": "Hồi 11% HP/hiệp & giảm 70% sát thương Độc/Đốt.",
+    "hax_description": "Hồi 11% HP/hiệp & giảm 48% sát thương Độc/Đốt.",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/gem_mythic_30.webp"
@@ -3497,7 +3497,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 4950,
     "bonus_crit": 0,
     "hax_skill": "Hỗn Nguyên Phản Chấn",
-    "hax_description": "Phản 58% ST nhận vào (thẳng máu, bỏ qua khiên) & kháng 55% Khống Chế.",
+    "hax_description": "Phản 48% ST nhận vào (xuyên 30% Khiên) & kháng 55% Khống Chế.",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/gem_mythic_31.webp"
@@ -3587,7 +3587,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 5100,
     "bonus_crit": 0,
     "hax_skill": "Tịnh Tâm Đạo Ngọc",
-    "hax_description": "Hồi 11% HP/hiệp & giảm 70% sát thương Độc/Đốt.",
+    "hax_description": "Hồi 11% HP/hiệp & giảm 48% sát thương Độc/Đốt.",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/gem_mythic_36.webp"
@@ -3605,7 +3605,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 4950,
     "bonus_crit": 0,
     "hax_skill": "Hỗn Nguyên Phản Chấn",
-    "hax_description": "Phản 58% ST nhận vào (thẳng máu, bỏ qua khiên) & kháng 55% Khống Chế.",
+    "hax_description": "Phản 48% ST nhận vào (xuyên 30% Khiên) & kháng 55% Khống Chế.",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/gem_mythic_37.webp"
@@ -3695,7 +3695,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 5100,
     "bonus_crit": 0,
     "hax_skill": "Tịnh Tâm Đạo Ngọc",
-    "hax_description": "Hồi 11% HP/hiệp & giảm 70% sát thương Độc/Đốt.",
+    "hax_description": "Hồi 11% HP/hiệp & giảm 48% sát thương Độc/Đốt.",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/gem_mythic_42.webp"
@@ -3713,7 +3713,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 4950,
     "bonus_crit": 0,
     "hax_skill": "Hỗn Nguyên Phản Chấn",
-    "hax_description": "Phản 58% ST nhận vào (thẳng máu, bỏ qua khiên) & kháng 55% Khống Chế.",
+    "hax_description": "Phản 48% ST nhận vào (xuyên 30% Khiên) & kháng 55% Khống Chế.",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/gem_mythic_43.webp"
@@ -3803,7 +3803,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 5100,
     "bonus_crit": 0,
     "hax_skill": "Tịnh Tâm Đạo Ngọc",
-    "hax_description": "Hồi 11% HP/hiệp & giảm 70% sát thương Độc/Đốt.",
+    "hax_description": "Hồi 11% HP/hiệp & giảm 48% sát thương Độc/Đốt.",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/gem_mythic_48.webp"
@@ -3839,7 +3839,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 0,
     "bonus_crit": 17,
     "hax_skill": "Bất Tử Đế Hồn",
-    "hax_description": "Hồi sinh 58% HP + đốt 10% HP tối đa địch bỏ qua Khiên.",
+    "hax_description": "Hồi sinh 58% HP, +25% ST lên Khiên & đốt 10% HP tối đa địch (xuyên 70% Khiên).",
     "drop_rate": 0.6,
     "is_unique": true,
     "file": "items/soul_unique_12.webp"
@@ -3857,7 +3857,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 0,
     "bonus_crit": 16,
     "hax_skill": "Cửu Thiên Kiếm Tôn Hồn",
-    "hax_description": "Mỗi 2 hiệp giáng kiếm khí 85% ATK xuyên 65% DEF & 60% Khiên.",
+    "hax_description": "Mỗi 2 hiệp giáng kiếm khí 85% ATK xuyên 52% DEF & 46% Khiên.",
     "drop_rate": 0.6,
     "is_unique": true,
     "file": "items/soul_unique_13.webp"
@@ -3911,7 +3911,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 0,
     "bonus_crit": 17,
     "hax_skill": "Bất Tử Đế Hồn",
-    "hax_description": "Hồi sinh 58% HP + đốt 10% HP tối đa địch bỏ qua Khiên.",
+    "hax_description": "Hồi sinh 58% HP, +25% ST lên Khiên & đốt 10% HP tối đa địch (xuyên 70% Khiên).",
     "drop_rate": 0.6,
     "is_unique": true,
     "file": "items/soul_unique_16.webp"
@@ -4019,7 +4019,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 0,
     "bonus_crit": 10,
     "hax_skill": "Huyền Giáp Bảo Hồn",
-    "hax_description": "Giảm 26% ST nhận vào & phản 40% ST (bỏ qua khiên).",
+    "hax_description": "Giảm 26% ST nhận vào & phản 40% ST (xuyên 30% Khiên).",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/soul_mythic_27.webp"
@@ -4127,7 +4127,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 0,
     "bonus_crit": 10,
     "hax_skill": "Huyền Giáp Bảo Hồn",
-    "hax_description": "Giảm 26% ST nhận vào & phản 40% ST (bỏ qua khiên).",
+    "hax_description": "Giảm 26% ST nhận vào & phản 40% ST (xuyên 30% Khiên).",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/soul_mythic_33.webp"
@@ -4235,7 +4235,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 0,
     "bonus_crit": 10,
     "hax_skill": "Huyền Giáp Bảo Hồn",
-    "hax_description": "Giảm 26% ST nhận vào & phản 40% ST (bỏ qua khiên).",
+    "hax_description": "Giảm 26% ST nhận vào & phản 40% ST (xuyên 30% Khiên).",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/soul_mythic_39.webp"
@@ -4343,7 +4343,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_hp": 0,
     "bonus_crit": 10,
     "hax_skill": "Huyền Giáp Bảo Hồn",
-    "hax_description": "Giảm 26% ST nhận vào & phản 40% ST (bỏ qua khiên).",
+    "hax_description": "Giảm 26% ST nhận vào & phản 40% ST (xuyên 30% Khiên).",
     "drop_rate": 0.6,
     "is_unique": false,
     "file": "items/soul_mythic_45.webp"
@@ -4413,13 +4413,14 @@ export const V17_EQUIP_HAX = {
   "weapon_unique_12": {
     "defPiercePct": 0.52,
     "burnOnHitPct": 0.105,
+    "burnIgnoresShield": true,
     "antiShieldDmgBonusPct": 0.25
   },
   "weapon_unique_13": {
     "extraStrike": {
       "chance": 0.35,
       "atkRatio": 0.7,
-      "shieldPierce": 0.6,
+      "shieldPierce": 0.46,
       "label": "Bạch Đế Long Thương"
     },
     "startSpdStealPct": 0.25
@@ -4438,13 +4439,14 @@ export const V17_EQUIP_HAX = {
   "weapon_unique_16": {
     "defPiercePct": 0.52,
     "burnOnHitPct": 0.105,
+    "burnIgnoresShield": true,
     "antiShieldDmgBonusPct": 0.25
   },
   "weapon_unique_17": {
     "extraStrike": {
       "chance": 0.35,
       "atkRatio": 0.7,
-      "shieldPierce": 0.6,
+      "shieldPierce": 0.46,
       "label": "Vĩnh Dạ Ma Liêm"
     },
     "startSpdStealPct": 0.25
@@ -4591,13 +4593,13 @@ export const V17_EQUIP_HAX = {
     "turnHealPct": 0.08
   },
   "gem_unique_12": {
-    "ccResistPct": 0.85,
+    "ccResistPct": 0.78,
     "turnCleanse": 1,
     "dotResistPct": 0.45,
     "dotShieldResistPct": 0.50
   },
   "gem_unique_13": {
-    "reflectPct": 0.72,
+    "reflectPct": 0.56,
     "dodgePct": 0.2
   },
   "gem_unique_14": {
@@ -4611,13 +4613,13 @@ export const V17_EQUIP_HAX = {
     "turnHealPct": 0.08
   },
   "gem_unique_16": {
-    "ccResistPct": 0.85,
+    "ccResistPct": 0.78,
     "turnCleanse": 1,
     "dotResistPct": 0.45,
     "dotShieldResistPct": 0.50
   },
   "gem_unique_17": {
-    "reflectPct": 0.72,
+    "reflectPct": 0.56,
     "dodgePct": 0.2
   },
   "gem_mythic_23": {
@@ -4626,10 +4628,10 @@ export const V17_EQUIP_HAX = {
   },
   "gem_mythic_24": {
     "turnHealPct": 0.11,
-    "dotResistPct": 0.7
+    "dotResistPct": 0.48
   },
   "gem_mythic_25": {
-    "reflectPct": 0.58,
+    "reflectPct": 0.48,
     "ccResistPct": 0.55
   },
   "gem_mythic_26": {
@@ -4651,10 +4653,10 @@ export const V17_EQUIP_HAX = {
   },
   "gem_mythic_30": {
     "turnHealPct": 0.11,
-    "dotResistPct": 0.7
+    "dotResistPct": 0.48
   },
   "gem_mythic_31": {
-    "reflectPct": 0.58,
+    "reflectPct": 0.48,
     "ccResistPct": 0.55
   },
   "gem_mythic_32": {
@@ -4676,10 +4678,10 @@ export const V17_EQUIP_HAX = {
   },
   "gem_mythic_36": {
     "turnHealPct": 0.11,
-    "dotResistPct": 0.7
+    "dotResistPct": 0.48
   },
   "gem_mythic_37": {
-    "reflectPct": 0.58,
+    "reflectPct": 0.48,
     "ccResistPct": 0.55
   },
   "gem_mythic_38": {
@@ -4701,10 +4703,10 @@ export const V17_EQUIP_HAX = {
   },
   "gem_mythic_42": {
     "turnHealPct": 0.11,
-    "dotResistPct": 0.7
+    "dotResistPct": 0.48
   },
   "gem_mythic_43": {
-    "reflectPct": 0.58,
+    "reflectPct": 0.48,
     "ccResistPct": 0.55
   },
   "gem_mythic_44": {
@@ -4726,7 +4728,7 @@ export const V17_EQUIP_HAX = {
   },
   "gem_mythic_48": {
     "turnHealPct": 0.11,
-    "dotResistPct": 0.7
+    "dotResistPct": 0.48
   },
   "soul_unique_11": {
     "defPiercePct": 0.52,
@@ -4737,13 +4739,14 @@ export const V17_EQUIP_HAX = {
   "soul_unique_12": {
     "reviveHpPct": 0.58,
     "burnOnHitPct": 0.1,
+    "burnIgnoresShield": true,
     "antiShieldDmgBonusPct": 0.25
   },
   "soul_unique_13": {
     "every2TurnStrike": {
       "atkRatio": 0.85,
-      "defPierce": 0.65,
-      "shieldPierce": 0.6,
+      "defPierce": 0.52,
+      "shieldPierce": 0.46,
       "label": "Cửu Thiên Kiếm Tôn"
     }
   },
@@ -4762,6 +4765,7 @@ export const V17_EQUIP_HAX = {
   "soul_unique_16": {
     "reviveHpPct": 0.58,
     "burnOnHitPct": 0.1,
+    "burnIgnoresShield": true,
     "antiShieldDmgBonusPct": 0.25
   },
   "soul_mythic_22": {
