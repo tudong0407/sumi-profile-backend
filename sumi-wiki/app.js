@@ -65,6 +65,12 @@ function esc(s) {
     .replace(/'/g, '&#39;');
 }
 
+function formatTitleNoOrphan(str) {
+  return String(str ?? '')
+    .replace(/«\s+/g, '«\u00A0')
+    .replace(/\s+»/g, '\u00A0»');
+}
+
 function stripDiscordTags(text) {
   return String(text ?? '')
     .replace(/<a?:[a-zA-Z0-9_]+:\d+>/g, '')
@@ -1623,6 +1629,23 @@ function renderUniqueOwnerBadgeHtml(kind, item) {
   return '';
 }
 
+function renderCardMetaBadgesHtml(kind, item) {
+  const parts = [];
+  const own = getOwnBadge(kind, item);
+  if (own) {
+    parts.push(`<span class="own-pill ${own.cls}">${esc(own.label)}</span>`);
+  }
+  if (item?.is_unique) {
+    const owner = getUniqueOwner(kind, item);
+    if (owner?.username) {
+      parts.push(`<span class="unique-owner-pill is-claimed" title="Chủ sở hữu Độc Nhất toàn server">Chủ: <strong>${esc(owner.username)}</strong></span>`);
+    } else if (STATE.uniqueOwners?.ok) {
+      parts.push('<span class="unique-owner-pill is-free">Chưa có chủ</span>');
+    }
+  }
+  return parts.length ? `<div class="card-meta-badges">${parts.join('')}</div>` : '';
+}
+
 function renderModalUniqueOwnerBoxHtml(kind, item) {
   if (!item?.is_unique) return '';
   const owner = getUniqueOwner(kind, item);
@@ -2069,18 +2092,17 @@ function renderPets() {
         <div class="card-top">
           <div class="card-top-row1">
             <div class="card-top-left">${renderElementPill(p.element)}</div>
-            <div class="card-top-right">${capHtml}</div>
+            <div class="card-top-right"><span class="species-pill ${spMeta.cls}">${esc(spMeta.label)}</span>${capHtml}</div>
           </div>
-          <div class="card-top-row2">${renderTierPill(p.display_rarity_key, p.display_rarity_key === 'supreme' ? 'Độc Bản Fuyumi' : p.rarity_label)}${stageTag}<span class="species-pill ${spMeta.cls}">${esc(spMeta.label)}</span></div>
+          <div class="card-top-row2">${renderTierPill(p.display_rarity_key, p.display_rarity_key === 'supreme' ? 'Độc Bản Fuyumi' : p.rarity_label)}${stageTag}</div>
         </div>
         <div class="card-stage is-loading ${hasHnRing ? 'has-hn-ring' : ''}">
           <img class="card-art ${tightCls}" data-stage-img="1" src="${esc(st.img)}" alt="${esc(st.title)}" loading="lazy" decoding="async" width="240" height="240">
           ${ringHtml}
         </div>
-        <h3 class="card-title">${esc(st.title)}</h3>
+        <h3 class="card-title">${esc(formatTitleNoOrphan(st.title))}</h3>
         <div class="card-sub">${esc(p.species_label)}${p.role_label ? ' &bull; ' + esc(p.role_label) : ''}</div>
-        ${renderOwnBadgeHtml('pet', p)}
-        ${renderUniqueOwnerBadgeHtml('pet', p)}
+        ${renderCardMetaBadgesHtml('pet', p)}
         <div class="card-stats">
           <div class="mini-stat"><span>ATK</span><strong>${fmtNum(st.atk)}</strong></div>
           <div class="mini-stat"><span>DEF</span><strong>${fmtNum(st.def)}</strong></div>
@@ -2212,10 +2234,9 @@ function renderEquipment() {
         <div class="card-stage is-loading">
           <img class="card-art" data-stage-img="1" src="${esc(e.image_url)}" alt="${esc(e.item_name)}" loading="lazy" decoding="async" width="240" height="240">
         </div>
-        <h3 class="card-title">${esc(e.item_name)}</h3>
+        <h3 class="card-title">${esc(formatTitleNoOrphan(e.item_name))}</h3>
         <div class="card-sub">${cardSub}</div>
-        ${renderOwnBadgeHtml('equip', e)}
-        ${renderUniqueOwnerBadgeHtml('equip', e)}
+        ${renderCardMetaBadgesHtml('equip', e)}
         <div class="card-stats">${stats.slice(0, 4).join('')}</div>
         <p class="card-hax-line"><strong>${esc(e.hax_skill || 'Nội tại')}:</strong> ${esc(e.hax_description)}</p>
       </article>`;
@@ -2466,10 +2487,9 @@ function renderDomains() {
         <div class="card-stage is-loading">
           <img class="card-art" data-stage-img="1" src="${esc(d.image_url)}" alt="${esc(d.name)}" loading="lazy" decoding="async" width="240" height="240">
         </div>
-        <h3 class="card-title">${esc(d.name)}</h3>
+        <h3 class="card-title">${esc(formatTitleNoOrphan(d.name))}</h3>
         <div class="card-sub">${esc(d.kind_label)}${d.dao_ap ? ' &bull; Có Đạo Áp' : ''}</div>
-        ${renderOwnBadgeHtml('domain', d)}
-        ${renderUniqueOwnerBadgeHtml('domain', d)}
+        ${renderCardMetaBadgesHtml('domain', d)}
         <p class="card-dom-line">${esc(summaryLine)}</p>
       </article>`;
     })
@@ -2800,7 +2820,7 @@ function renderPetModal(pet, form) {
         <div class="modal-title-row">
           ${hnCrestHtml}
           <div class="modal-title-col">
-            <h2 class="modal-title" id="modal-entity-title">${esc(st.title)}</h2>
+            <h2 class="modal-title" id="modal-entity-title">${esc(formatTitleNoOrphan(st.title))}</h2>
             ${st.sub ? `<div class="modal-subtitle">${esc(st.sub)}</div>` : ''}
           </div>
         </div>
@@ -3008,7 +3028,7 @@ function renderEquipModal(eq, form) {
             <span class="pill">${esc(eq.slot_label)}</span>
             <span class="pill">UID: <code>${esc(eq.item_id)}</code></span>
           </div>
-          <h2 class="modal-title" id="modal-entity-title">${esc(eq.item_name)}</h2>
+          <h2 class="modal-title" id="modal-entity-title">${esc(formatTitleNoOrphan(eq.item_name))}</h2>
           ${eq.owner_pet_name ? `<div class="modal-subtitle">Chuyên Vũ của ${esc(eq.owner_pet_name)} &bull; Tinh Luyện R${refine} (+${Math.round((refineMult - 1) * 100)}%)</div>` : ''}
         </div>
 
@@ -3134,7 +3154,7 @@ function renderEquipModal(eq, form) {
           <span class="pill">${esc(eq.slot_label)}</span>
           <span class="pill">UID: <code>${esc(eq.item_id)}</code></span>
         </div>
-        <h2 class="modal-title" id="modal-entity-title">${esc(name)}</h2>
+        <h2 class="modal-title" id="modal-entity-title">${esc(formatTitleNoOrphan(name))}</h2>
         ${isEvo ? `<div class="modal-subtitle">Bản Gốc: ${esc(eq.item_name)}</div>` : ''}
       </div>
 
@@ -3204,7 +3224,7 @@ function renderDomainModal(dom) {
           ${dom.element ? renderElementPill(dom.element) : `<span class="pill">${esc(dom.kind_label)}</span>`}
           <span class="pill">UID: <code>${esc(dom.id)}</code></span>
         </div>
-        <h2 class="modal-title" id="modal-entity-title">${esc(dom.name)}</h2>
+        <h2 class="modal-title" id="modal-entity-title">${esc(formatTitleNoOrphan(dom.name))}</h2>
         ${dom.matching_pet_elements?.length ? `<div class="modal-subtitle">Đồng hệ Linh Thú: ${esc(dom.matching_pet_elements.join(', '))}</div>` : ''}
       </div>
 

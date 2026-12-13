@@ -541,24 +541,31 @@ input:focus, select:focus {
 .card-top {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 5px;
+  justify-content: flex-start;
+  gap: 6px;
   margin-bottom: 10px;
-  height: 54px;
+  min-height: 54px;
 }
 .card-top-row1, .card-top-row2 {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  height: 24px;
-  overflow: hidden;
+  gap: 5px;
+  min-height: 24px;
+  flex-wrap: wrap;
+}
+.card-top-row2 {
+  justify-content: flex-start;
 }
 .card-top-left, .card-top-right {
   display: flex;
   align-items: center;
   gap: 5px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.card-top-right {
+  justify-content: flex-end;
 }
 
 .card-stage {
@@ -640,8 +647,9 @@ input:focus, select:focus {
   font-size: 15.5px;
   font-weight: 700;
   letter-spacing: -0.015em;
-  line-height: 1.28;
-  height: 41px;
+  line-height: 1.3;
+  min-height: 40px;
+  text-wrap: balance;
   color: var(--text-primary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -956,6 +964,7 @@ input:focus, select:focus {
   font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.2;
+  text-wrap: balance;
 }
 .modal-subtitle { font-size: 13px; color: var(--text-muted); }
 
@@ -1684,6 +1693,14 @@ input:focus, select:focus {
 .codex-progress-track { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
 .codex-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #a855f7, #fbbf24); }
 
+.card-meta-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 8px;
+  min-height: 22px;
+}
 .own-badges-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
 .own-pill {
   display: inline-flex;
@@ -1692,6 +1709,8 @@ input:focus, select:focus {
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
   letter-spacing: 0.02em;
   border: 1px solid transparent;
 }
@@ -1701,6 +1720,10 @@ input:focus, select:focus {
 .own-no { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.3); }
 
 /* Species Badges & Unique Server Owner Pills (Ver 2.7) */
+.card .species-pill {
+  padding: 2.5px 7.5px;
+  font-size: 10.5px;
+}
 .species-pill {
   display: inline-flex;
   align-items: center;
@@ -1708,6 +1731,8 @@ input:focus, select:focus {
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
   letter-spacing: 0.02em;
   border: 1px solid rgba(148, 163, 184, 0.28);
   background: rgba(30, 21, 56, 0.72);
