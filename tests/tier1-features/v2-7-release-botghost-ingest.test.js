@@ -48,8 +48,10 @@ import {
 } from '../../scripts/ingest_v2_7_mega_assets.mjs';
 import {
   ACK_BTN_V27_LABEL,
+  AUTOROLL_DESC_V27,
   QUAYTRAN_AWAKEN_MODAL_TITLE_V27,
   QUAYTRAN_WISHLIST_MODAL_TITLE_V27,
+  QUAYTRAN_AUTOROLL_MODAL_TITLE_V27,
   RETIRED_V27_COMMANDS,
   PRESERVED_V27_MINIGAME_COMMANDS,
   buildUocNguyenV27Command,
@@ -455,6 +457,29 @@ test('4B. /gieoque incense merge, /marry 2-step divorce merge, /autoroll signatu
   assert.equal(qtPatched.find((e) => e.id === 'qt_btn_r10').data.data.label, 'Quay 10x (9 Vé / 1.800 LT)');
   assert.equal(qtPatched.find((e) => e.id === 'qt_btn_tt').data.data.label, 'Đổi 3 TT -> 15 Vé');
   assert.equal(qtPatched.find((e) => e.id === 'qt_btn_lt').data.data.label, 'Mua 15 Vé (3.000 LT)');
+
+  // Ver 2.7 Autoroll Cứu Cực inside /quaytran + /autoroll description & ticket label
+  const qtArBtn = qtPatched.find((e) => e.id === 'qt_btn_ar');
+  const qtArModal = qtPatched.find((e) => e.id === 'qt_m_ar');
+  const qtArAck = qtPatched.find((e) => e.id === 'qt_ack_ar');
+  const qtArApi = qtPatched.find((e) => e.id === 'qt_a_ar');
+  const qtArOut = qtPatched.find((e) => e.id === 'qt_o_ar');
+  assert.ok(qtArBtn && qtArModal && qtArAck && qtArApi && qtArOut, '/quaytran must wire full Auto-Roll Cứu Cực flow');
+  assert.equal(qtArBtn.data.data.who_can_press, 'user');
+  assert.equal(qtArBtn.data.data.row, '1');
+  assert.equal(qtArModal.data.data.modal_settings.title, QUAYTRAN_AUTOROLL_MODAL_TITLE_V27);
+  assert.ok(qtArModal.data.data.modal_settings.title.length <= 45);
+  for (const field of qtArModal.data.data.modal_settings.components) {
+    assert.ok(field.label.length <= 45, `Modal input label '${field.label}' exceeds 45 chars`);
+  }
+  assert.match(qtArApi.data.data.request_options.url, /\/api\/autoroll\?bg=1$/);
+  const qtArBody = JSON.parse(qtArApi.data.data.request_options.rawBody);
+  assert.equal(qtArBody.pool, 'signature');
+  assert.equal(qtArBody.target, 'cuu_cuc');
+  const arRoot = arPatched.find((e) => e.id === 'root');
+  assert.equal(arRoot.data.description, AUTOROLL_DESC_V27);
+  const optDungVe = arPatched.find((e) => e.id === 'opt_dung_ve');
+  assert.equal(optDungVe.data.data.choices.find((c) => c.value === 'true')?.name, 'Ưu tiên dùng Vé (Gacha / Cầu Trấn)');
 
   const syntheticAck = [
     { id: 'b1', type: 'advMessageButton', data: { data: { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.6' } } },

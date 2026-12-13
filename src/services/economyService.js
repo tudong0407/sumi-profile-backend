@@ -3335,6 +3335,7 @@ export async function autoRollGacha(userId, options = {}) {
       `• **Trạng thái:** ${targetHit ? `TRÚNG MỤC TIÊU: **${hitNames}**` : stopReason}`,
       `• **Số lượt đã quay:** \`${rollsExecuted}/${maxRolls}\` lượt${partialCompletion ? ' *(hoàn thành một phần)*' : ''}`,
       `• **Chi phí quay:** \`${baseLtSpent.toLocaleString('vi-VN')} LT\` + **Phụ phí Auto-Roll (+${surchargePctLabel}%):** \`${surchargeLt.toLocaleString('vi-VN')} LT\` = **Tổng:** \`${totalLtSpent.toLocaleString('vi-VN')} LT\``,
+      ...(ticketsSpent > 0 ? [`• **Vé đã dùng:** \`${ticketsSpent.toLocaleString('vi-VN')} ${isSignaturePool ? 'Vé Cầu Trấn' : 'Vé Gacha'}\` *(0% phụ phí LT)*`] : []),
       ...(isSignaturePool && lastSignaturePity !== null
         ? [`• **Đài Quay Trấn:** Pity \`${lastSignaturePity.toLocaleString('vi-VN')}/9.580\` • **Ấn Định Mệnh:** \`${lastSignatureFate ?? 0}/1\`${lastWishlistPet ? ` • **Tâm Nguyện:** \`${lastWishlistPet}\`` : ''}`]
         : []),

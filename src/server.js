@@ -6580,7 +6580,7 @@ const handleAutorollRequest = async (req, res) => {
       useTicket = rawUseTicket === 1;
     } else if (typeof rawUseTicket === 'string') {
       const normTicket = rawUseTicket.trim().toLowerCase();
-      useTicket = normTicket === 'true' || normTicket === '1' || normTicket === 'yes' || normTicket === 'on';
+      useTicket = ['true', '1', 'yes', 'on', 'co', 'có', 've', 'vé', 'ticket', 'tickets'].includes(normTicket);
     }
 
     const poolVal = stripAutorollPlaceholder(b.pool) ?? stripAutorollPlaceholder(b.loai) ?? 'equipment';

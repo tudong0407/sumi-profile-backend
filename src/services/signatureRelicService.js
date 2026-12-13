@@ -556,6 +556,7 @@ export async function getSignatureGachaHub(userId) {
     `• **Quy đổi Vé & Thanh toán (không bị trần 200 TT Chủ Nhật cản trở):**`,
     `\u00A0\u00A0↳ Từ TT tích trữ (1 chiều): **${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé Cầu Trấn**`,
     `\u00A0\u00A0↳ Trả thẳng LT (1.50× giá /roll): **1 Vé = ${SIGNATURE_LT_PER_TICKET} LT** • **10× (9 Vé) = ${SIGNATURE_LT_10X_COST.toLocaleString('vi-VN')} LT** • **Gói 15 Vé = ${SIGNATURE_LT_15_BUNDLE_COST.toLocaleString('vi-VN')} LT**`,
+    `• **Auto-Roll Cứu Cực:** Bấm nút **Auto-Roll Cứu Cực** bên dưới hoặc dùng \`/autoroll loai:signature muc_tieu:cuu_cuc\` *(+10% phí LT • 0% phí khi dùng Vé Cầu Trấn)*`,
     ...(ownedPreview ? [`• **Linh Thú đang sở hữu (ghim đầu danh sách):** ${ownedPreview}`] : []),
   ];
 

@@ -1487,12 +1487,20 @@ export function patchMarryWithTwoStepDivorce(rawElements) {
 // ============================================================================
 // 5. Patch /autoroll — Add Cứu Cực (`signature`) pool & target + /api/autoroll?bg=1
 // ============================================================================
+export const AUTOROLL_DESC_V27 = 'Tự động quay Gacha & Đài Quay Trấn (+10% phí LT, 0% phí Vé) (/autoroll)';
+
 export function patchAutorollWithSignaturePool(rawElements) {
   const els = cloneJson(Array.isArray(rawElements) ? rawElements : rawElements?.elements || []);
   const nodesById = new Map(els.filter((e) => !e.source).map((e) => [e.id, e]));
 
+  const rootNode = nodesById.get('root');
+  if (rootNode?.data) {
+    rootNode.data.description = AUTOROLL_DESC_V27;
+  }
+
   const optLoai = nodesById.get('opt_loai');
   const optMucTieu = nodesById.get('opt_muc_tieu');
+  const optDungVe = nodesById.get('opt_dung_ve');
   const arApi = nodesById.get('ar_run_api');
   if (!optLoai || !optMucTieu || !arApi) {
     throw new Error('/autoroll snapshot missing opt_loai, opt_muc_tieu, or ar_run_api');
@@ -1516,6 +1524,14 @@ export function patchAutorollWithSignaturePool(rawElements) {
     optMucTieu.data.data.choices = targetChoices;
   }
 
+  const ticketChoices = Array.isArray(optDungVe?.data?.data?.choices) ? optDungVe.data.data.choices : null;
+  if (ticketChoices) {
+    const trueChoice = ticketChoices.find((c) => c?.value === 'true');
+    if (trueChoice) {
+      trueChoice.name = 'Ưu tiên dùng Vé (Gacha / Cầu Trấn)';
+    }
+  }
+
   const reqOpts = arApi.data?.data?.request_options;
   if (reqOpts) {
     reqOpts.url = `${BACKEND_BASE}/api/autoroll?bg=1`;
@@ -1525,10 +1541,11 @@ export function patchAutorollWithSignaturePool(rawElements) {
 }
 
 // ============================================================================
-// 5B. Patch /quaytran — Update D2/D3 Awakening Fees & Ver 2.7 Ticket Prices
+// 5B. Patch /quaytran — Update D2/D3 Awakening Fees, Prices & Auto-Roll Button
 // ============================================================================
 export const QUAYTRAN_AWAKEN_MODAL_TITLE_V27 = 'Thức Tỉnh Trấn (80TT+80kLT | 160TT+180kLT)';
 export const QUAYTRAN_WISHLIST_MODAL_TITLE_V27 = 'Chọn Pet Tâm Nguyện (53 Pet Công Khai)';
+export const QUAYTRAN_AUTOROLL_MODAL_TITLE_V27 = 'Auto-Roll Đài Quay Trấn (+10% phí LT)';
 
 export function patchQuayTranWithAwakenFees(rawElements) {
   const els = cloneJson(Array.isArray(rawElements) ? rawElements : rawElements?.elements || []);
@@ -1553,6 +1570,295 @@ export function patchQuayTranWithAwakenFees(rawElements) {
   if (btnTt?.data?.data) btnTt.data.data.label = 'Đổi 3 TT -> 15 Vé';
   const btnLt = nodesById.get('qt_btn_lt');
   if (btnLt?.data?.data) btnLt.data.data.label = 'Mua 15 Vé (3.000 LT)';
+
+  if (!nodesById.has('qt_btn_ar')) {
+    const sparkleMeta = getEmojiEntry('su_sparkle') || { id: '1573411649543737426', name: 'su_sparkle', animated: true };
+    const arNodes = [
+      {
+        id: 'qt_btn_ar',
+        type: 'advMessageButton',
+        draggable: true,
+        position: { x: 0, y: 760 },
+        width: 290,
+        height: 140,
+        data: {
+          node_options: {},
+          data: {
+            type: 'button',
+            style: 'PRIMARY',
+            orderComponent: true,
+            weight: '4',
+            row: '1',
+            showReplies: 'show',
+            validated: true,
+            label: 'Auto-Roll Cứu Cực',
+            emoji: {
+              id: String(sparkleMeta.id),
+              name: sparkleMeta.name || 'su_sparkle',
+              animated: Boolean(sparkleMeta.animated),
+            },
+            emoji_id: String(sparkleMeta.id),
+            who_can_press: 'user',
+            who_can_press_message: AUTHOR_ONLY_MSG,
+          },
+        },
+      },
+      {
+        id: 'qt_m_ar',
+        type: 'action',
+        draggable: true,
+        position: { x: 0, y: 920 },
+        width: 430,
+        height: 111,
+        data: {
+          node_options: {
+            title: 'Send a Form',
+            description: 'Send a form or modal and wait for a response',
+            isActionBlock: false,
+          },
+          data: {
+            type: 'modal',
+            validated: true,
+            linked: true,
+            modal_id: 'qt_m_ar',
+            modal_settings: {
+              title: QUAYTRAN_AUTOROLL_MODAL_TITLE_V27,
+              components: [
+                {
+                  label: 'Số lượt tối đa (100/350/500/1000)',
+                  variable: 'max_rolls',
+                  maxLength: '10',
+                  minLength: '0',
+                  placeholder: '100, 350, 500 hoặc 1000 (mặc định 350)',
+                  required: false,
+                  inputStyle: 'SHORT',
+                  defaultValue: '350',
+                  hidden: '',
+                },
+                {
+                  label: 'Linh Thạch giữ lại tối thiểu',
+                  variable: 'reserve_lt',
+                  maxLength: '16',
+                  minLength: '0',
+                  placeholder: 'VD: 50000 (mặc định 0)',
+                  required: false,
+                  inputStyle: 'SHORT',
+                  defaultValue: '0',
+                  hidden: '',
+                },
+                {
+                  label: 'Dùng Vé Cầu Trấn? (co = Vé / khong = LT)',
+                  variable: 'use_ticket',
+                  maxLength: '16',
+                  minLength: '0',
+                  placeholder: 'co (dùng Vé, 0% phí) hoặc khong (trả LT +10%)',
+                  required: false,
+                  inputStyle: 'SHORT',
+                  defaultValue: 'co',
+                  hidden: '',
+                },
+              ],
+            },
+            ephemeral: false,
+          },
+        },
+      },
+      {
+        id: 'qt_ack_ar',
+        type: 'action',
+        draggable: true,
+        position: { x: 0, y: 1080 },
+        width: 430,
+        height: 111,
+        data: {
+          node_options: {
+            title: 'Send or Edit a Message',
+            description: 'Send Others AI Reply',
+            isActionBlock: false,
+          },
+          data: {
+            type: 'advanced_message',
+            validated: true,
+            linked: true,
+            messageType: 'basic',
+            useComponentsV2: false,
+            target: { reply: true },
+            success_handles: false,
+            ephemeral: false,
+            message: {
+              content: '',
+              embeds: [
+                {
+                  title: `${em('su_sparkle')} Đang chạy Auto-Roll Đài Quay Trấn...`,
+                  description: 'Đang quay gộp phía server (tối đa 11.5s mỗi đợt)...',
+                  color: '#a855f7',
+                  url: '',
+                  thumbnail: { url: '' },
+                  image: { url: '' },
+                  footer: { text: '', icon_url: '' },
+                },
+              ],
+            },
+            components: [],
+            componentsV2Data: null,
+            reactions: '',
+            editId: 'qt_ack_ar',
+          },
+        },
+      },
+      {
+        id: 'qt_a_ar',
+        type: 'action',
+        draggable: true,
+        position: { x: 0, y: 1240 },
+        width: 568,
+        height: 111,
+        data: {
+          node_options: {
+            title: 'Send an API Request',
+            description: 'Call Gemini 3.5 Flash Lite API for Others',
+            isActionBlock: false,
+          },
+          data: {
+            type: 'api_action',
+            validated: true,
+            linked: true,
+            name: 'qt_r_ar',
+            ephemeral: false,
+            request_options: {
+              method: 'POST',
+              url: `${BACKEND_BASE}/api/autoroll?bg=1`,
+              headers: [
+                { key: 'Content-Type', value: 'application/json' },
+                { key: 'x-api-key', value: '{SECRET_BACKEND_KEY}' },
+              ],
+              params: [],
+              body: [],
+              rawBody: JSON.stringify({
+                userId: '{user_id}',
+                username: '{user_displayName}',
+                fallbackUsername: '{user_displayName}',
+                avatarUrl: '{user_icon}',
+                pool: 'signature',
+                target: 'cuu_cuc',
+                maxRolls: '{qt_m_ar.max_rolls}',
+                reserveLt: '{qt_m_ar.reserve_lt}',
+                useTicket: '{qt_m_ar.use_ticket}',
+              }),
+              contentType: 'application/json',
+              options: {
+                excludeEmptyFields: true,
+                replaceParams: true,
+                replaceURL: true,
+                replaceHeaders: true,
+                replaceBody: true,
+                jsonSafeVariables: true,
+                bodyMode: 'raw',
+                contentType: 'application/json',
+                failOnError: false,
+              },
+            },
+            success_handles: false,
+          },
+        },
+      },
+      {
+        id: 'qt_o_ar',
+        type: 'action',
+        draggable: true,
+        position: { x: 0, y: 1400 },
+        width: 430,
+        height: 111,
+        data: {
+          node_options: {
+            title: 'Send or Edit a Message',
+            description: 'Send Others AI Reply',
+            isActionBlock: false,
+          },
+          data: {
+            type: 'advanced_message',
+            validated: true,
+            linked: true,
+            messageType: 'basic',
+            useComponentsV2: false,
+            target: { editId: 'qt_ack_ar' },
+            success_handles: false,
+            ephemeral: false,
+            message: {
+              content: '',
+              embeds: [
+                {
+                  title: '{qt_r_ar.response.title}',
+                  description: '{qt_r_ar.response.description}',
+                  color: '#f59e0b',
+                  url: '',
+                  thumbnail: { url: '' },
+                  image: { url: '' },
+                  footer: { text: '', icon_url: '' },
+                },
+              ],
+            },
+            components: [],
+            componentsV2Data: null,
+            reactions: '',
+            action_id: 'qt_ack_ar',
+          },
+        },
+      },
+    ];
+    const arEdges = [
+      {
+        source: 'qt_hub_msg',
+        sourceHandle: 'components_source',
+        target: 'qt_btn_ar',
+        type: 'step',
+        animated: false,
+        arrowHeadType: 'arrowclosed',
+        id: 'reactflow__edge-qt_hub_msgcomponents_source-qt_btn_ar',
+      },
+      {
+        source: 'qt_btn_ar',
+        target: 'qt_m_ar',
+        sourceHandle: 'action',
+        targetHandle: 'action',
+        type: 'custom',
+        animated: false,
+        arrowHeadType: 'arrowclosed',
+        id: 'reactflow__edge-qt_btn_araction-qt_m_araction',
+      },
+      {
+        source: 'qt_m_ar',
+        target: 'qt_ack_ar',
+        sourceHandle: 'action',
+        targetHandle: 'action',
+        type: 'custom',
+        animated: false,
+        arrowHeadType: 'arrowclosed',
+        id: 'reactflow__edge-qt_m_araction-qt_ack_araction',
+      },
+      {
+        source: 'qt_ack_ar',
+        target: 'qt_a_ar',
+        sourceHandle: 'action',
+        targetHandle: 'action',
+        type: 'custom',
+        animated: false,
+        arrowHeadType: 'arrowclosed',
+        id: 'reactflow__edge-qt_ack_araction-qt_a_araction',
+      },
+      {
+        source: 'qt_a_ar',
+        target: 'qt_o_ar',
+        sourceHandle: 'action',
+        targetHandle: 'action',
+        type: 'custom',
+        animated: false,
+        arrowHeadType: 'arrowclosed',
+        id: 'reactflow__edge-qt_a_araction-qt_o_araction',
+      },
+    ];
+    els.push(...arNodes, ...arEdges);
+  }
 
   return els;
 }

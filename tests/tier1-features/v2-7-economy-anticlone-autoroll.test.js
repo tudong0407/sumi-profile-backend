@@ -1948,3 +1948,113 @@ test('17. Signature Relic awakening fee hike (Dạng 2: 80 TT + 80k LT, Dạng 3
     __setSupabaseMockForSignatureRelics(undefined);
   }
 });
+
+test('18. Auto-Roll Cứu Cực Vietnamese modal ticket receipt & /quaytran hub hint', async () => {
+  const uid = '900000000000270018';
+  const rows = {
+    users: [{ user_id: uid, linh_thach: 10000, red_gold_crystals: 20, signature_tickets: 12, signature_pity: 100, signature_wishlist_pet: 'thanh_thu_angel', signature_fate_points: 0 }],
+    user_pets: [],
+    user_pet_items: [],
+  };
+  const makeDb = () => ({
+    from: (tbl) => {
+      const st = { filters: [] };
+      const q = {
+        select: () => q,
+        eq: (k, v) => { st.filters.push((r) => String(r[k]) === String(v)); return q; },
+        maybeSingle: async () => {
+          const hit = (rows[tbl] || []).find((r) => st.filters.every((f) => f(r))) || null;
+          return { data: hit ? { ...hit } : null, error: null };
+        },
+        then: (resolve) => {
+          const matched = (rows[tbl] || []).filter((r) => st.filters.every((f) => f(r))).map((r) => ({ ...r }));
+          return Promise.resolve({ data: matched, error: null }).then(resolve);
+        },
+      };
+      return q;
+    },
+  });
+  __setSupabaseMockForSignatureRelics(makeDb());
+  try {
+    const hub = await getSignatureGachaHub(uid);
+    assert.equal(hub.success, true);
+    assert.match(hub.message, /Auto-Roll Cứu Cực/);
+    assert.match(hub.message, /\/autoroll loai:signature muc_tieu:cuu_cuc/);
+  } finally {
+    __setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  clearAutoRollCooldownForTest();
+  const arRes = await autoRollGacha(uid, {
+    pool: 'signature',
+    target: 'cuu_cuc',
+    maxRolls: 100,
+    useTicket: true,
+    skipCooldown: true,
+    testCtx: {
+      getBalance: async () => 5000,
+      runBatch: async (batchCount) => ({
+        success: true,
+        rolls_executed: batchCount,
+        paid_with: 'tickets',
+        spent_tickets: 9,
+        cost: 0,
+        linh_thach: 5000,
+        signature_pity: 10,
+        signature_fate_points: 0,
+        wishlist_pet_type: 'thanh_thu_angel',
+        results: [{ kind: 'signature_relic', rarity_key: 'cuu_cuc', name: 'Trấn Test' }],
+      }),
+    },
+  });
+  assert.equal(arRes.success, true);
+  assert.equal(arRes.tickets_spent, 9);
+  assert.match(arRes.description, /Vé đã dùng:.*9 Vé Cầu Trấn/);
+
+  // Verify HTTP server accepts Vietnamese modal string `useTicket: "co"` -> ticket mode
+  const mockHttpDb = createInMemorySupabaseMock({
+    users: [{ user_id: uid, username: 'ARModal', linh_thach: 100000, signature_tickets: 0, signature_wishlist_pet: 'thanh_thu_angel', signature_pity: 0, signature_fate_points: 0 }],
+    user_pets: [],
+    user_pet_items: [],
+    user_roles: [],
+  });
+  __resetUpdateGateTestStore({ [uid]: { user_id: uid, last_seen_version: LATEST_VERSION } });
+  __setSupabaseMockForEconomy(mockHttpDb);
+  __setSupabaseMockForSignatureRelics(mockHttpDb);
+  clearAutoRollCooldownForTest(uid);
+
+  const serverPortRes = await new Promise((resolve) => {
+    const srv = app.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      resolve({ srv, port: addr.port });
+    });
+  });
+  try {
+    const apiKey = process.env.BACKEND_API_KEY || '';
+    const r = await fetch(`http://127.0.0.1:${serverPortRes.port}/api/autoroll`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(apiKey ? { 'x-api-key': apiKey } : {}),
+      },
+      body: JSON.stringify({
+        userId: uid,
+        pool: 'signature',
+        target: 'cuu_cuc',
+        maxRolls: '100',
+        reserveLt: '0',
+        useTicket: 'co',
+      }),
+    });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.success, false);
+    assert.equal(body.error, 'INSUFFICIENT_SIGNATURE_TICKETS');
+  } finally {
+    serverPortRes.srv.close();
+    clearAutoRollCooldownForTest(uid);
+    __setSupabaseMockForEconomy(undefined);
+    __setSupabaseMockForSignatureRelics(undefined);
+    __resetUpdateGateTestStore(null);
+  }
+});
