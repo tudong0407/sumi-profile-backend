@@ -1,6 +1,6 @@
 /**
  * src/data/aiKnowledgeBase.js
- * Mini-RAG Knowledge Base (Ver 2.6) & Cold/Slay Curated Custom Emotes
+ * Mini-RAG Knowledge Base (Ver 2.7) & Cold/Slay Curated Custom Emotes
  * cho hệ thống Nhiễm Nhiễm — AI Mention.
  */
 
@@ -80,22 +80,22 @@ export const COLD_SLAY_EMOTES = Object.freeze([
 export const AI_KNOWLEDGE_SLICES = Object.freeze({
   core: [
     '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /rank, /exp, /doiqua, /top, /info, /frames, /wiki, /updates):',
-    '• 7 Đại Cảnh Giới từ Lv.1→Lv.100 mở dần 1→5 Slot Role; công thức EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135 EXP/5p.',
-    '• /doiqua đổi 1.000 EXP lấy 100 LT (cho phép tụt cấp tới tối thiểu Lv.1). 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds.',
-    '• Web Wiki chính thức: https://wiki.thodong.com/ (Ver 2.6: Codex, /guides/ 76 HDSD + 88 FAQ, /commands/ 75 lệnh + @Nhiễm Nhiễm, /quanli/, /cauca/, /dongphu, /thutrieu, /me/ OAuth2; /updates v2.6 +2.000 LT). Tiểu thư Fuyumi là chủ nhân tối cao sở hữu Cửu Vĩ Hồng Hồ (Hồng Mông Đế Nữ).',
+    '• 7 Đại Cảnh Giới từ Lv.1→Lv.100 mở dần 1→5 Slot Role; EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135 EXP/5p.',
+    '• /doiqua đổi 1.000 EXP lấy 100 LT (tối thiểu Lv.1). 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds.',
+    '• Wiki https://wiki.thodong.com/ (v2.7: 274 Pet gồm Thiên Thần/Angel 5 bé, 526 Pháp Bảo/162 Cứu Cực, 96 Linh Vực, /uocnguyen, /dongphu, /thutrieu, /me/; /updates v2.7 +2x Dải Lụa Cầu Phúc Miễn Phí khi Lv>=15, Discord>=30d, active<=14d). Fuyumi sở hữu Cửu Vĩ Hồng Hồ.',
   ].join('\n'),
 
   combat: [
     '[CHIẾN ĐẤU, KHẮC ẤN, TIẾN HÓA & ĐÁ] (/battle, /testbuild, /inv, /enchant, /tienhoa):',
-    '• 3 Loadout (Bộ 1/2/3) đồng bộ /inv, /explorer & Tam Thú; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20% +5% Pity). Meta v2.5: DEF (K=10k), Xuyên DEF nhân giảm dần trần 72%, Xuyên Khiên 40/46/52% trần 65%, Hỗn Độn ×1.20 ST, Mệt Mỏi Hồi hiệp 8+ (max -50%), Thanh Tẩy 10 Debuff.',
-    '• /tienhoa 5 tab: (1) 100 Pet Chân Thần (Lv.40 8★+2 Hồng Mông, thêm 5 Thú Nhân Nữ & 5 Nữ Elf Duy Trì); (2) 35 Vũ Khí & 25 Bảo Ngọc Chân Thần (B+ +2 Binh Tinh+6k LT); (3) 41 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+15k LT=70%); (4) Chế Đá; (5) Luyện Đỉnh (20 phôi TT+25k LT, CD 7d).',
-    '• Đá: Hồn Nguyên Đạo Tinh (F500/750/1000, 3v3 F300, T12 /dungeon, /shop_dacbiet); Hồng Mông (Tab 4, Tháp, Quà /pet, /shop_dacbiet — /dungeon 0%); Binh Tinh (Mảnh F510+, /dungeon, /tournament, /shop_dacbiet — /explorer 0%).',
+    '• 3 Loadout đồng bộ /inv, /explorer & 3v3; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20%+5% Pity). Xuyên DEF nhân giảm dần trần 72%, Xuyên Khiên 40/46/52% trần 65%, Hỗn Độn ×1.20 ST, Thanh Tẩy 10 Debuff. 5 Thiên Thần/Angel SPD 690–770.',
+    '• /tienhoa 5 tab: (1) Chân Thần Pet (Lv.40 8★+2 Hồng Mông +5k–30k LT); (2) 45 Vũ Khí & 35 Bảo Ngọc Chân Thần (B+ +2 Binh Tinh+20k LT); (3) 54 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+60k LT=70%); (4) Chế Đá (10k/8k LT); (5) Lò Dung Luyện (35 phôi+120k LT, 65%, CD 14d; fail đốt 10+CD 3d; Tẩy Trần 95k LT 1/tuần).',
+    '• Đá: Đạo Tinh (F500/750/1000, 3v3 F300, F12 /dungeon 0.2–0.5% Pity 36, /shop_dacbiet 280 TT 1/14d); Hồng Mông (160 TT); Binh Tinh (F510+, /dungeon).',
   ].join('\n'),
 
   tower: [
     '[THÁP ĐƠN F1–F1000 & TAM THÚ THẦN THÁP 3v3 F1–F300] (/nhiemvu):',
-    '• Tháp Đơn (5 lượt/ngày, reset bằng Thẻ Reset Tháp): Ver 2.3 tăng +15% LT từ F500 trở lên (F501–F1000 xoay vòng 10 Hệ cố định có Soi Thủ Tháp; Boss F510+ mỗi 10 tầng rớt Mảnh Chân Thần Binh Tinh). Mốc F500/750/1000 tặng Hồn Nguyên Đạo Tinh; F650/900 tặng Thẻ Tẩy Trần Dung Luyện; F1000 mở danh hiệu Thiên Đạo Vô Cực.',
-    '• Tam Thú Thần Tháp 3v3 (F1–F300, 5 lượt/ngày): xuất trận 3 Linh Thú khác loài + 9 Pháp Bảo + Lãnh Địa Đội Trưởng (có nút [Tháo Đội Hình]). Ver 2.3 tăng +20% LT toàn tháp 3v3; thắng +2đ Thiện Cảm cả đội; F300 mở khung Vạn Thú Chí Tôn (+52% EXP/LT). Dùng Thẻ Tẩy Tủy Tam Thú (/use, khi <F300, 1/ngày) để reset +5 lượt.',
+    '• Tháp Đơn (5 lượt/ngày): F501–F1000 xoay 10 Hệ có Soi Thủ Tháp; Boss F510+ rớt Mảnh Binh Tinh; từ F600–F1000 điều chỉnh -10% LT; F500/750/1000 tặng Đạo Tinh; F650/900 tặng Tẩy Trần; F1000 danh hiệu Thiên Đạo Vô Cực. Thẻ Reset Tháp (5.000 LT /shop, 4.000 LT /shop_ngay, 2.000 Chip /bet, 650 Tinh Hoa /exchange) tối đa 15 thẻ/ngày.',
+    '• Tháp 3v3 (F1–F300, 5 lượt/ngày): 3 Pet khác loài + 9 Pháp Bảo + Lãnh Địa Đội Trưởng ([Tháo Đội Hình]); thắng +2đ Thiện Cảm; F300 mở khung Vạn Thú Chí Tôn (+52% EXP/LT). Thẻ Tẩy Tủy Tam Thú (/use, <F300, 1/ngày) reset +5 lượt.',
   ].join('\n'),
 
   tournament: [
@@ -107,33 +107,33 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
 
   cauca_pond: [
     '[CÂU CÁ TIÊN HỒ THÙY ĐIẾU & LINH NGƯ TRÌ] (/cauca, /exchange fish):',
-    '• /cauca v2.5: 7 Ngư Trường (Lv.1–100), 40 cá, 4 Mồi, 2 Ngư Lung 6h, 6 Hải Vương (+12% khung), Thủy Cung 6 ô (+1%/ô; 0% PvP). Chợ Cá 1.200 LT/ngày. Đổi 3 mồi bằng Linh Quả tại /exchange (Ngũ Sắc 8, Đan Hương 12, Huyết Long 25 — chung trần 2/ngày); ghim mồi 0 viên tự đổi Linh Quả (giữ Ngư Phù, không tụt mồi dởm).',
+    '• /cauca v2.7: 7 Ngư Trường (Lv.1–100), 40 cá, 4 Mồi, 2 Ngư Lung 6h, 6 Hải Vương (+12% khung), Thủy Cung 6 ô (+1%/ô; 0% PvP). Chợ Cá 800 LT/ngày. Đổi 3 mồi bằng Linh Quả tại /exchange (Ngũ Sắc 8, Đan Hương 12, Huyết Long 25 — trần 2/ngày); ghim mồi 0 viên tự đổi Linh Quả.',
     '• Nâng Cần tại /cauca → Ngư Cụ Các (6 bậc): B1 free • B2: 120 NP • B3: 320 NP • B4: 700 NP • B5: 1.400 NP • B6: 2.600 NP + 6 Vảy Hải Vương.',
-    '• Linh Ngư Trì (8 ô, free 2 ô): 3 Cám 165 / 475 / 950 LT (mua /shop, rải ở /cauca — không /use); >48h bỏ đói -25%/ngày dẫn tới chết cá (không Nghỉ Phép).',
-    '• /exchange fish: bán cá nuôi trần 17.800 LT (17.8k) & 120 NP/ngày; cá Ánh Kim 1.5x.',
+    '• Linh Ngư Trì (8 ô, free 2 ô): 3 Cám 195 / 550 / 1.050 LT (mua /shop, rải ở /cauca — không /use); >48h bỏ đói -25%/ngày dẫn tới chết cá (không Nghỉ Phép).',
+    '• /exchange fish: bán cá nuôi 1.25x trần 11.500 LT (11.5k) & 120 NP/ngày; cá Ánh Kim 1.5x.',
   ].join('\n'),
 
   quanli: [
     '[PHỐ THƯƠNG MẠI TIÊN GIỚI /QUANLI]:',
-    '• Tối đa 4 ô quán (Lv.5/20/45/70) từ 12 Quán theo 4 Mùa (7d/mùa), nâng Hiệu Suất/Danh Tiếng/Sức Chứa & xếp Pet dự bị theo 231 khẩu vị.',
-    '• Sức Chứa (C) PA A (v2.5): hao mòn 25%→15%/ngày (-40% ở C=10), bỏ phí sửa/đổi quán theo C, mỗi bậc +8% Tip VIP (max +72%), +0.35% VIP (max +3.15%), +10% EXP/Bond Pet phụ (max +90%), +0.35 điểm Hạng. Ca Trực (6/d, CD 30p): Đứng Bếp (+30% LT/h), Khách Quý (+20 Bond), Quảng Bá (free rồi 15 Linh Quả).',
+    '• Tối đa 4 ô quán (Lv.5/20/45/70) từ 12 Quán theo 4 Mùa (7d/mùa), nâng Hiệu Suất/Danh Tiếng/Sức Chứa & xếp Pet dự bị theo 274 khẩu vị. Sản lượng LT điều chỉnh -5% (0.95x).',
+    '• Sức Chứa (C): hao mòn 15%/ngày, mỗi bậc +8% Tip VIP (max +72%), +0.35% VIP, +10% EXP/Bond Pet phụ, +0.35 điểm Hạng. Ca Trực (6/d, CD 30p): Đứng Bếp (+30% LT/h), Khách Quý (+20 Bond), Quảng Bá (free rồi 15 Linh Quả).',
     '• HĐ Tuần "Hoạt động thương mại /quanli" tính đủ 5 thao tác thủ công (Thu tiền, Ca Trực, Tiếp tế 24h, Bảo dưỡng, Nạp Ví Bé) + cấp ví qua đêm.',
-    '• Quỹ Khóa 30k LT chỉ cho Pet Chính tiêu vặt & cấm rút — khác Thẻ Tẩy Trần (30k LT /shop xóa CD 7d Tab 5 /tienhoa). Độ Khó Chịu (+34%/d khi 0 LT) tạm dừng khi Nghỉ Phép / /explorer / Trọng Thương.',
+    '• Quỹ Khóa 30k LT chỉ cho Pet Chính tiêu vặt — khác Thẻ Tẩy Trần Dung Luyện (95k LT /shop xóa CD 14d Lò Dung Luyện). Độ Khó Chịu (+34%/d khi 0 LT) dừng khi Nghỉ Phép / /explorer / Trọng Thương.',
   ].join('\n'),
 
   farm_alchemy_vein: [
     '[NÔNG TRẠI, LUYỆN ĐAN, THÁM HIỂM, LINH MẠCH & PET] (/farm, /autofarm, /luyendan, /explorer, /linhmach, /pet):',
-    '• /farm & /autofarm: 8 ô trồng nhanh & tự gieo dưới Thẻ Auto 24h; Pet bậc 5–10 tự chăm (-30p) & thu hoạch. /luyendan: tối đa 2 Lò (Lò #2 mở Lv.45 hoặc 2.500 LT), 6 mẻ/ngày, 6 công thức; quá ân hạn cháy 30 LT + nổ khóa 4h (sửa 300 LT).',
-    '• /explorer: 12 Địa danh (3.5k–112k lực, 2/3/6/12h), 0% rớt Binh Tinh; Pet Độc Nhất thất bại chuyển Trọng Thương. /linhmach: 6 Giờ Vàng (08/12/18/20/21/22h), 4 Mỏ F→SSS+, chiếm +25% Mệt Mỏi (trần 90%, hồi -10%/h; bị cướp -15%). /pet: 6 chăm sóc (+15đ, 8/ngày), max +40% Lực Pet, +50% EXP, +15% LT.',
-    '• Bẫy không bấm /use: Thẻ Bảo Vệ Farm & Lò Đan tự kích hoạt khi còn <5 phút trước héo/cháy nổ (+2h); Cửu Chuyển Hoàn Hồn Lộ bấm hồi sinh trong /explorer; Cá Nướng Hoàng Kim chọn khi đi /explorer (+6% sống, +12% LT).',
+    '• /farm & /autofarm: 8 ô trồng nhanh & tự gieo (lãi dương; Thẻ Bảo Vệ 850 LT); Pet bậc 5–10 tự chăm & thu. /luyendan: tối đa 2 Lò (Lv.45 hoặc 2.500 LT), 6 mẻ/ngày, 6 công thức; quá ân hạn cháy 30 LT + nổ khóa 4h (sửa 300 LT).',
+    '• /explorer: 12 Địa danh (155–235 LT/h, 2/3/6/12h), 0% rớt Binh Tinh. /linhmach: 6 Giờ Vàng, 4 Mỏ (5–92 LT/p), chiếm +25% Mệt Mỏi (trần 90%, hồi -10%/h). /pet: 6 chăm sóc (+15đ, 8/ngày), max +40% Lực Pet, +50% EXP, +15% LT.',
+    '• Bẫy không bấm /use: Thẻ Bảo Vệ Farm & Lò Đan tự kích <5p (+2h); Hoàn Hồn Lộ hồi sinh trong /explorer; Cá Nướng Hoàng Kim chọn khi đi /explorer (+6% sống, +12% LT).',
   ].join('\n'),
 
   economy_reset_drop: [
-    '[KINH TẾ, GACHA, BÍ CẢNH, 3 THẺ RESET & BẪY /USE] (/daily, /roll, /bet, /dungeon, /use):',
-    '• /daily LT+Luck chuỗi; /thuongtra 3 Điểm/ngày; Giờ Hoàng Đạo (11/17/21h) +10% Luck; /roll 80 LT (Đồ/Pet) & 90 LT (Linh Vực), Pity 350, Tay Hắc Ám chống spam <3.5s (nút đỏ 7s); /bet 3p+30s, 50–5k Chip, trần 5k/ngày.',
-    '• /dungeon (12 tầng, 2 lượt/ngày, 1k–4k LT): cấm hồi máu/hồi sinh/bất tử, khiên -50%; 0% Hồng Mông Tiến Hóa Tinh.',
-    '• 3 Thẻ Reset (/use, max 10): Thẻ Tẩy Tủy Tam Thú (+5 lượt 3v3 <F300, 1/ngày), Thẻ Khai Mở Bí Cảnh (+1 /dungeon, 1/ngày), Thẻ Chiêu Chiến Vạn Giới (+1 /tournament, Lv.25+, 1/ngày & 2/tuần) — rớt chéo 10 chế độ, 0% tự rớt cùng mode.',
-    '• Không bấm /use: Cám Cá (/cauca), Cá Nướng Hoàng Kim (/explorer), Đan Tinh Hoa pill_ess_1/2 (Tiếp Tế /quanli, /upgrade), Thẻ Bảo Vệ Farm/Đan (tự kích <5p), Cửu Chuyển Hoàn Hồn Lộ (cứu Pet /explorer).',
+    '[KINH TẾ, GACHA, CHỐNG CLONE, BÍ CẢNH & LỆNH GỌN] (/roll, /autoroll, /bet, /tangqua, /dungeon, /gieoque, /marry):',
+    '• /roll 135/1.200 LT (Đồ/Pet) & 150/1.350 LT (Vực), Độc Nhất 0.015% (ưu tiên Tối Thượng thường trước HN 15%), Pity 450 mốc 2.5%; /autoroll hỗ trợ signature/Cứu Cực phí nền 10%. /shop_dacbiet 1.200 LT=1 TT.',
+    '• /bet 50–2.000 Chip, thuế rút 15%; /dungeon F12 Đạo Tinh 0.2–0.5% Pity cứng 36 lượt (800–3.000 LT); Thẻ Reset Bí Cảnh/Tam Thú/Vạn Giới dùng /use.',
+    '• /tangqua Chống Clone 4 lớp: trần phẳng 10k/ngày, 50k/tuần, 15k/cặp/tuần, thuế 15%, khóa 24h, Lv>=30+Discord>=30d+Bot>=14d+active<=7d; tự đóng băng clone (>=70đ).',
+    '• Gỡ /dothach, /blackjack, /slots, /crash (giữ /coinflip); /thaplinhhuong gộp vào /gieoque, /divorce gộp 2 bước vào /marry.',
   ].join('\n'),
 
   roles: [
@@ -145,18 +145,25 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   ].join('\n'),
 
   signature_phap_tuong: [
-    '[ĐÀI QUAY TRẤN CỨU CỰC R1–R5 & PHÁP TƯỚNG THÁI SƠ] (/quaytran, /phaptuong):',
-    '• /quaytran Bể Mở 120 Trấn công khai (2 TT=15 Vé hoặc 116 LT/Vé, 10x=9 Vé/1.044 LT): chọn 1/40 Pet Tâm Nguyện, 0.0065% miễn Luck, cận Pity 8.500–9.580 (Hard Pity 9.580) bảo lưu Ấn Định Mệnh 1/1; trọng số 4:1:0 tự Tinh Luyện R1–R5 (quantity=1).',
-    '• Đeo khác chủ giữ 100% chỉ số & HAX Dạng 1 (trần Xuyên 52%/46%); Chính chủ Thức Tỉnh Dạng 2 (20 TT, Pet CT+) & Dạng 3 (40 TT, Pet HN, mở Thần Kỹ Sáng Thế); tử trận /explorer tự về túi (0 rơi).',
-    '• /phaptuong: 30 nhánh 10 Hệ (100%→200%), Thăng Hoa Thái Sơ hợp nhất 3/3 nhánh (300%→400% MAX); 7 bậc Linh Nguyên tích từ Ví Pet (0% Khó Chịu, giữ ví >=10p, chốt UTC+7), ghép 5:1/25:1 (khóa cứng Hồn Nguyên). Pet tiến hóa lên Chân Thần/Hồn Nguyên giữ nguyên % & hệ số bậc cũ (×2.00/×2.45), dùng Thăng Bậc Pháp Tướng (bù chênh lệch, 0 tốn lại phôi) để lên ×2.45/×3.00.',
+    '[ĐÀI QUAY TRẤN CỨU CỰC R1–R5 & PHÁP TƯỚNG THÁI SƠ] (/quaytran, /phaptuong, /autoroll):',
+    '• /quaytran Bể Mở 162 Trấn (3 TT=15 Vé hoặc 200 LT/Vé, 10x=9 Vé/1.800 LT, 15 Vé=3.000 LT): chọn Pet Tâm Nguyện, 0.0065% miễn Luck, Pity 8.500–9.580 bảo lưu Ấn Định Mệnh; trọng số 4:1:0 tự Tinh Luyện R1–R5. /autoroll loai:signature (phí 10%, 0% nếu dùng Vé).',
+    '• Cứu Cực Thiên Thần (Angel) đeo khác chủ giữ 1.14x chỉ số & kích Set 2/3 Thiên Sứ Vạn Tương (+8% SPD & +6% All Stats); Chính chủ Thức Tỉnh Dạng 2 (80 TT + 80.000 LT) & Dạng 3 (160 TT + 180.000 LT).',
+    '• /phaptuong: 30 nhánh 10 Hệ (100%→200%), Thái Sơ 3/3 (300%→400% MAX); 7 bậc Linh Nguyên tích từ Ví Pet (giữ >=10p, chốt UTC+7), ghép 5:1/25:1 (khóa Hồn Nguyên); Thăng Bậc bù chênh lệch.',
   ].join('\n'),
 
   dongphu_thutrieu: [
     '[ĐỘNG PHỦ & 4 MINIGAME] (/dongphu, /thutrieu, /shop potions, /use):',
-    '• /dongphu: 8 phòng song song (18k LT/7d, max 28d; đổi phòng 3k LT giữ hạn). Treo Voice tích Tụ Bảo Bồn (trần 25k LT & 30 đặc sản, ân hạn 15p); tách cứng Pet đi /explorer.',
-    '• Trọc Khí (3h–12h theo Pet rảnh; rời Voice -20%/h): chạm 100% nổ Tẩu Hỏa (-25% két LT, -15% Luck 2h, khóa 30p, +25% Khó Chịu Pet rảnh). Cộng hưởng: Hợp Hệ (+10% LT, -15% Trọc), Đồng Đạo (+3..+12% LT), Truyền Công (-10% Trọc, +80 LT), Linh Triều 1.25x, Sổ Ấu Linh +5% LT.',
-    '• /shop Tab 8 Linh Dược (3 bình Luck + 6 bình /use): Thanh Tâm 450 (-25%), Tịnh Thế 950 (-55%), Định Thần 2.200 (-100%, gỡ Phản Phệ/Khóa), Quy Nguyên 850 (-30% tốc 4h), Hộ Mạch 1.400 (chặn nổ -> 75%), Tụ Linh 1.100 (+20% LT/+25% Trọc 3h).',
-    '• /thutrieu (10 lượt/d, CD 90p, thắng xả -18% Trọc +10% LT Động Phủ 2h): Wave vô tận + BXH Tuần; Ấp Đản 5đ nở 16 Ấu Linh (+5% LT); Vân Du 3 bước; Hộ Đạo 25p.',
+    '• /dongphu v2.7: 8 phòng song song (22k LT/7d, max 28d; đổi phòng 4k LT giữ hạn). Treo Voice tích Tụ Bảo Bồn (trần 16k LT & 30 đặc sản, ân hạn 15p); tách cứng Pet đi /explorer.',
+    '• Trọc Khí (3h–12h theo Pet rảnh; rời Voice -20%/h): chạm 100% nổ Tẩu Hỏa (-25% két LT, -15% Luck 2h, khóa 30p, +25% Khó Chịu Pet rảnh). Cộng hưởng: Hợp Hệ (+10% LT, -15% Trọc), Đồng Đạo (+3..+12% LT), Truyền Công (-10% Trọc, +50 LT), Linh Triều 1.25x, Sổ Ấu Linh +5% LT.',
+    '• /shop Tab 8 Linh Dược (3 bình Luck + 6 bình /use): Thanh Tâm 450, Tịnh Thế 950, Định Thần 2.200, Quy Nguyên 850, Hộ Mạch 1.400, Tụ Linh 1.100.',
+    '• /thutrieu (10 lượt/d, CD 90p, thắng -18% Trọc +10% LT 2h; tính quest Minigame): Wave 320–600 LT + BXH; Ấp Đản 5đ nở 16 Ấu Linh (+5% LT); Vân Du 3 bước; Hộ Đạo 25p.',
+  ].join('\n'),
+
+  uocnguyen: [
+    '[LINH THỤ ƯỚC NGUYỆN & THẢ HOA ĐĂNG] (/uocnguyen — 0% PvP):',
+    '• 3 Nấc Dâng Lễ hàng ngày (trần 46.000 LT/ngày, reset 00:00 UTC+7): Treo Dải Lụa (2.000 LT hoặc Phiếu Miễn Phí, 5/d: +1 Phúc Duyên, +6 Thiện Cảm, +1đ Cây); Thả Hoa Đăng (6.000 LT, 3/d: +3đ, Phúc Lợi 3h); Đèn Thiên Hà (18.000 LT, 1/d: 3 gói quà, Phúc Lợi 6h chọn 1 hoặc Toàn Diện 4, +10đ, Bảng Công Đức).',
+    '• 4 Phúc Lợi (max 12h): +10% EXP Chat/Voice, -12% thời gian /explorer, +12% cá Hiếm/Thần Thoại, xả -18% & -12% tốc Trọc Khí. Cây Server 50/50 bật Mưa Hoa Tiên Giới 2h (+12% EXP, -15% Trọc Khí) + [Hái Lộc Linh Thụ] (1/ngày).',
+    '• Quầy Phúc Duyên: 3 Danh hiệu (25/60/120đ), Đạo Cảnh (90đ), Khung Hoa Đăng (140đ • +12% EXP & LT), 5 vật phẩm tiện ích 1/tuần.',
   ].join('\n'),
 });
 
@@ -246,17 +253,23 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: '10 che do', w: 4 },
     { kw: 'bi canh', w: 4 },
     { kw: 'dungeon', w: 4 },
-    { kw: 'dothach', w: 4 },
-    { kw: 'do thach', w: 4 },
     { kw: 'daily', w: 4 },
     { kw: 'roll', w: 4 },
+    { kw: 'autoroll', w: 6 },
     { kw: 'gacha', w: 4 },
     { kw: 'pity', w: 4 },
     { kw: 'tay hac am', w: 5 },
     { kw: 'thuongtra', w: 4 },
     { kw: 'thuong tra', w: 4 },
-    { kw: 'thaplinhhuong', w: 4 },
-    { kw: 'gieoque', w: 4 },
+    { kw: 'gieoque', w: 5 },
+    { kw: 'thap linh huong', w: 5 },
+    { kw: 'marry', w: 4 },
+    { kw: 'ly hon', w: 5 },
+    { kw: 'tangqua', w: 6 },
+    { kw: 'tang qua', w: 5 },
+    { kw: 'chong clone', w: 6 },
+    { kw: 'clone', w: 5 },
+    { kw: 'coinflip', w: 5 },
     { kw: 'shop', w: 3 },
     { kw: 'bet', w: 3 },
     { kw: 'ca cuoc', w: 4 },
@@ -407,6 +420,9 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'thang bac', w: 6 },
     { kw: 'bao ngoc chan than', w: 6 },
     { kw: 'elf', w: 4 },
+    { kw: 'angel', w: 6 },
+    { kw: 'thien than', w: 6 },
+    { kw: 'thien su van tuong', w: 6 },
     { kw: 'r5', w: 4 },
   ],
   dongphu_thutrieu: [
@@ -433,6 +449,24 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'tran mach', w: 6 },
     { kw: 'ho mach', w: 6 },
     { kw: 'bao khi dan', w: 6 },
+  ],
+  uocnguyen: [
+    { kw: 'uocnguyen', w: 7 },
+    { kw: 'uoc nguyen', w: 7 },
+    { kw: 'linh thu uoc nguyen', w: 7 },
+    { kw: 'tha hoa dang', w: 7 },
+    { kw: 'hoa dang', w: 6 },
+    { kw: 'dai lua', w: 6 },
+    { kw: 'cau phuc', w: 6 },
+    { kw: 'den thien ha', w: 7 },
+    { kw: 'phuc duyen', w: 7 },
+    { kw: 'mua hoa tien gioi', w: 7 },
+    { kw: 'hai loc linh thu', w: 7 },
+    { kw: 'bang cong duc', w: 6 },
+    { kw: 'huong hoa tinh tam', w: 6 },
+    { kw: 'thuan phong tam bao', w: 6 },
+    { kw: 'ngu thuy dong dieu', w: 6 },
+    { kw: 'thanh khi duong than', w: 6 },
   ],
 });
 

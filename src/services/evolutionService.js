@@ -2,10 +2,10 @@
  * src/services/evolutionService.js
  * Hệ thống Tiến Hóa Pet Tối Thượng Chân Thần (/tienhoa) — SuMi Family Ver 1.7:
  * - Áp dụng cho toàn bộ 40 Pet Độc Nhất (V17_PET_EVOLUTIONS: 10 gốc + 20 Linh Thú mới + 10 Thú Nhân mới).
- * - Tab 1: Tiến Hóa Chân Thần (Lv.40 & 8★ + 1 Hồng Mông Tiến Hóa Tinh + 1.000..9.000 LT cho 60%..100%).
+ * - Tab 1: Tiến Hóa Chân Thần (Lv.40 & 8★ + 2 Hồng Mông Tiến Hóa Tinh + 5.000..30.000 LT cho 60%..100%).
  *   + Giữ nguyên Lv / Sao / Khắc Ấn; nâng cấp chỉ số & mở khóa Skill Ultimate tái kích hoạt.
  *   + Thất bại CHỈ mất LT, GIỮ NGUYÊN Hồng Mông Tiến Hóa Tinh!
- * - Tab 2: Chế Tạo Hồng Mông Tiến Hóa Tinh (3 Mảnh Tinh Hoa Hỗn Độn + 1 Đồ Thần Thoại thường: Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh + 2.500 LT, xác nhận 2 lớp).
+ * - Tab 2: Chế Tạo Hồng Mông Tiến Hóa Tinh (3 Mảnh Tinh Hoa Hỗn Độn + 1 Đồ Thần Thoại thường: Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh + 10.000 LT, xác nhận 2 lớp).
  * - KHÔNG hỗ trợ hiến đồ Độc Nhất /hiente.
  * Tuyệt đối KHÔNG dùng emoji Unicode Windows.
  */
@@ -23,6 +23,8 @@ import {
   DIVINE_REALM_BY_ID,
   MYTHIC_UNIQUE_ITEM_IDS,
   ALL_PET_EVOLUTIONS,
+  ALL_WEAPON_EVOLUTIONS,
+  ALL_GEM_EVOLUTIONS,
   ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   FUYUMI_SUPREME_EVOLUTION,
@@ -53,11 +55,11 @@ import { assertPetNotStaffBeforeDismantle, onActivePetOrPowerChanged } from './q
 function getRuntimeEvolutionTiers() {
   const cfg = getRuntimeConfig('evolution');
   return [
-    { tier: 1, lt: Number(cfg.tier1Lt ?? 1000), chance: Number(cfg.tier1Prob ?? 0.60) },
-    { tier: 2, lt: Number(cfg.tier2Lt ?? 3000), chance: Number(cfg.tier2Prob ?? 0.70) },
-    { tier: 3, lt: Number(cfg.tier3Lt ?? 5000), chance: Number(cfg.tier3Prob ?? 0.80) },
-    { tier: 4, lt: Number(cfg.tier4Lt ?? 7000), chance: Number(cfg.tier4Prob ?? 0.90) },
-    { tier: 5, lt: Number(cfg.tier5Lt ?? 9000), chance: Number(cfg.tier5Prob ?? 1.00) },
+    { tier: 1, lt: Number(cfg.tier1Lt ?? 5000), chance: Number(cfg.tier1Prob ?? 0.60) },
+    { tier: 2, lt: Number(cfg.tier2Lt ?? 10000), chance: Number(cfg.tier2Prob ?? 0.70) },
+    { tier: 3, lt: Number(cfg.tier3Lt ?? 15000), chance: Number(cfg.tier3Prob ?? 0.80) },
+    { tier: 4, lt: Number(cfg.tier4Lt ?? 22000), chance: Number(cfg.tier4Prob ?? 0.90) },
+    { tier: 5, lt: Number(cfg.tier5Lt ?? 30000), chance: Number(cfg.tier5Prob ?? 1.00) },
   ].map((t) => ({
     ...t,
     label: `${t.lt.toLocaleString('vi-VN')} LT (${Math.round(t.chance * 100)}%)`,
@@ -68,24 +70,24 @@ export const EVOLUTION_MIN_LEVEL = 40;
 export const EVOLUTION_MIN_STAR = 8;
 export const EVOLUTION_CRYSTAL_COST = 2;
 export const CRAFT_EVO_CRYSTAL_SHARDS = 3;
-export const CRAFT_EVO_CRYSTAL_LT = 2500;
+export const CRAFT_EVO_CRYSTAL_LT = 10000;
 export const WEAPON_EVO_MIN_GRADE = 'B';
 export const WEAPON_EVO_STONE_COST = 2;
-export const WEAPON_EVO_LT_COST = 6000;
+export const WEAPON_EVO_LT_COST = 20000;
 export const CRAFT_BINH_TINH_SHARDS = 3;
-export const CRAFT_BINH_TINH_LT = 3000;
+export const CRAFT_BINH_TINH_LT = 8000;
 export const HON_NGUYEN_DAO_TINH_COST = 1;
 export const HON_NGUYEN_EVO_CRYSTAL_COST = 5;
-export const HON_NGUYEN_LT_COST = 15000;
+export const HON_NGUYEN_LT_COST = 60000;
 export const HON_NGUYEN_DEFAULT_CHANCE = 0.70;
 const GRADE_RANK = { D: 0, C: 1, B: 2, A: 3, S: 4 };
 
 export const EVOLUTION_LT_TIERS = [
-  { tier: 1, lt: 1000, chance: 0.60, label: '1.000 LT (60%)' },
-  { tier: 2, lt: 3000, chance: 0.70, label: '3.000 LT (70%)' },
-  { tier: 3, lt: 5000, chance: 0.80, label: '5.000 LT (80%)' },
-  { tier: 4, lt: 7000, chance: 0.90, label: '7.000 LT (90%)' },
-  { tier: 5, lt: 9000, chance: 1.00, label: '9.000 LT (100%)' },
+  { tier: 1, lt: 5000, chance: 0.60, label: '5.000 LT (60%)' },
+  { tier: 2, lt: 10000, chance: 0.70, label: '10.000 LT (70%)' },
+  { tier: 3, lt: 15000, chance: 0.80, label: '15.000 LT (80%)' },
+  { tier: 4, lt: 22000, chance: 0.90, label: '22.000 LT (90%)' },
+  { tier: 5, lt: 30000, chance: 1.00, label: '30.000 LT (100%)' },
 ];
 
 export const EVOLUTION_TIER_BY_KEY = Object.fromEntries(EVOLUTION_LT_TIERS.map((t) => [String(t.tier), t]));
@@ -649,7 +651,7 @@ export async function getEvolutionHub(userId, options = {}) {
             : `*(Cần Lv.${minLevel} & ${minStar}★ — hiện Lv.${p.level || 1} • ${p.star || 1}★)*`;
       return `• ${petEmoji(p.pet_type, '', Boolean(p.is_evolved), Boolean(p.is_hon_nguyen))} \`#${p.pet_id}\` \`${p.pet_type}\` **${p.pet_name}**: ${statusBadge}`;
     })
-    : ['• Bạn chưa sở hữu Linh Thú Độc Nhất nào trong 91 chủng loại có thể Tiến Hóa.'];
+    : [`• Bạn chưa sở hữu Linh Thú Độc Nhất nào trong ${Object.keys(ALL_PET_EVOLUTIONS).length} chủng loại có thể Tiến Hóa.`];
 
   const weaponLines = evolvableEquips.length > 0
     ? evolvableEquips.slice(0, 14).map((it) => {
@@ -665,7 +667,7 @@ export async function getEvolutionHub(userId, options = {}) {
           : `*(Cần Khắc Ấn ${WEAPON_EVO_MIN_GRADE}+ — hiện ${grade})*`;
       return `• ${itemEmoji(it.item_id, '', Boolean(it.is_evolved))} \`${it.item_id}\` ${slotTag} **${it.is_evolved ? evoDef.evolved_name : (meta.item_name || it.item_id)}**: ${stBadge}`;
     })
-    : ['• Bạn chưa sở hữu Vũ Khí hoặc Bảo Ngọc Độc Nhất nào trong 60 Pháp Bảo có thể Tiến Hóa Chân Thần.'];
+    : [`• Bạn chưa sở hữu Vũ Khí hoặc Bảo Ngọc Độc Nhất nào trong ${Object.keys(ALL_EQUIP_EVOLUTIONS).length} Pháp Bảo có thể Tiến Hóa Chân Thần.`];
 
   const hnLines = honNguyenCandidates.length > 0
     ? honNguyenCandidates.slice(0, 12).map((p) => {
@@ -686,7 +688,7 @@ export async function getEvolutionHub(userId, options = {}) {
             : `*(Cần Lv.${minL} • ${minS}★ • Thiện Cảm Bậc ${minB}+ — hiện Lv.${p.level || 1} • ${p.star || 1}★ • Bậc ${bondTier})*`;
       return `• ${petEmoji(p.pet_type, '', Boolean(p.is_evolved), Boolean(p.is_hon_nguyen))} \`#${p.pet_id}\` \`${p.pet_type}\` **${p.pet_name}**: ${stBadge}`;
     })
-    : ['• Bạn chưa sở hữu Thú Nhân nào trong 31 Linh Thú mở cảnh giới Hồn Nguyên.'];
+    : [`• Bạn chưa sở hữu linh thú nào trong 54 Thú Nhân, Tinh Linh & Thiên Thần mở cảnh giới Hồn Nguyên.`];
 
   const totalSacrificeCount = sacrificePetPool.length + sacrificeItemPool.length + sacrificeDomainPool.length;
   const readySummary = totalSacrificeCount > 0
@@ -716,7 +718,7 @@ export async function getEvolutionHub(userId, options = {}) {
       '',
       `• **Công thức (100% Thành Công, giữ nguyên Khắc Ấn):**`,
       `${indent} Vũ Khí/Bảo Ngọc Độc Nhất **Khắc Ấn ${WEAPON_EVO_MIN_GRADE}+** + **\`${WEAPON_EVO_STONE_COST}\` ${em('chan_than_binh_tinh')} Chân Thần Binh Tinh** + **\`1\` Phôi Thần Thoại thường cùng loại chưa mặc** *(Vũ Khí dư: \`${spareMythicWeapons.length}\` • Bảo Ngọc dư: \`${spareMythicGems.length}\`)* + **\`${WEAPON_EVO_LT_COST.toLocaleString('vi-VN')} LT\`**`,
-      `• **Lưu ý:** *Áp dụng cho 35 Vũ Khí Độc Nhất & 25 Bảo Ngọc Độc Nhất (Chân Thần Binh Tinh rèn tại Tab 4 — Xưởng Rèn Đá).*`,
+      `• **Lưu ý:** *Áp dụng cho ${Object.keys(ALL_WEAPON_EVOLUTIONS).length} Vũ Khí Độc Nhất & ${Object.keys(ALL_GEM_EVOLUTIONS).length} Bảo Ngọc Độc Nhất (Chân Thần Binh Tinh rèn tại Tab 4 — Xưởng Rèn Đá).*`,
       '',
       `**Pháp Bảo Độc Nhất có thể Tiến Hóa của bạn (${evolvableEquips.length} — ${evolvableWeapons.length} Vũ Khí • ${evolvableGems.length} Bảo Ngọc):**`,
       ...weaponLines,
@@ -728,10 +730,10 @@ export async function getEvolutionHub(userId, options = {}) {
       ...headerLines,
       '',
       `• **Công thức (${Math.round(HON_NGUYEN_DEFAULT_CHANCE * 100)}% Thành Công — Xịt GIỮ 100% nguyên liệu):**`,
-      `${indent} Thú Nhân **Đã Chân Thần** (` + '`Lv.100 • 10★ • Thiện Cảm Bậc 9+`' + `) + **\`${HON_NGUYEN_DAO_TINH_COST}\` Hồn Nguyên Đạo Tinh** + **\`${HON_NGUYEN_EVO_CRYSTAL_COST}\` Hồng Mông Tinh** + **\`${HON_NGUYEN_LT_COST.toLocaleString('vi-VN')} LT\`**`,
+      `${indent} 54 Thú Nhân, Tinh Linh & Thiên Thần **Đã Chân Thần** (` + '`Lv.100 • 10★ • Thiện Cảm Bậc 9+`' + `) + **\`${HON_NGUYEN_DAO_TINH_COST}\` Hồn Nguyên Đạo Tinh** + **\`${HON_NGUYEN_EVO_CRYSTAL_COST}\` Hồng Mông Tinh** + **\`${HON_NGUYEN_LT_COST.toLocaleString('vi-VN')} LT\`**`,
       `• **Phần thưởng:** Mở khóa Kỹ Năng Sáng Thế (Genesis Law 1 & 2) + Khung Avatar (\`+55%\`) & Ảnh Nền (\`+12%\`) Hồn Nguyên độc quyền.`,
       '',
-      `**Thú Nhân Độc Nhất của bạn (${honNguyenCandidates.length}):**`,
+      `**Linh Thú mở Hồn Nguyên của bạn (${honNguyenCandidates.length}/54 Thú Nhân, Tinh Linh & Thiên Thần):**`,
       ...hnLines,
     ];
   } else if (tab === 'craft') {
@@ -742,7 +744,7 @@ export async function getEvolutionHub(userId, options = {}) {
       '',
       `• **1. ${em('evo_crystal')} Hồng Mông Tiến Hóa Tinh** *(dùng nâng Linh Thú Chân Thần & Hồn Nguyên)*:`,
       `${indent} Công thức: **\`${craftShards}\` Mảnh Hỗn Độn + \`1\` Đồ Thần Thoại thường** *(Pet/Pháp Bảo/Vực)* **+ \`${craftLt.toLocaleString('vi-VN')} LT\`** *(Phôi sẵn sàng: ${readySummary})*`,
-      `• **2. ${em('chan_than_binh_tinh')} Chân Thần Binh Tinh** *(dùng nâng 35 Vũ Khí & 25 Bảo Ngọc Chân Thần)*:`,
+      `• **2. ${em('chan_than_binh_tinh')} Chân Thần Binh Tinh** *(dùng nâng ${Object.keys(ALL_WEAPON_EVOLUTIONS).length} Vũ Khí & ${Object.keys(ALL_GEM_EVOLUTIONS).length} Bảo Ngọc Chân Thần)*:`,
       `${indent} Công thức: **\`${CRAFT_BINH_TINH_SHARDS}\` Mảnh Chân Thần Binh Tinh + \`1\` Vũ Khí Thần Thoại thường chưa mặc + \`${CRAFT_BINH_TINH_LT.toLocaleString('vi-VN')} LT\`** *(Vũ khí phôi dư: \`${spareMythicWeapons.length}\`)*`,
       '',
       '• *Mẹo:* Khi bấm **Rèn Chân Thần Binh Tinh**, bạn có thể **bỏ trống ô phôi** để hệ thống tự chọn Vũ Khí Thần Thoại thường đang dư chưa mặc!',
@@ -755,9 +757,9 @@ export async function getEvolutionHub(userId, options = {}) {
       `• **1. Pet Chân Thần** — Nâng **${uniquePets.length}** Linh Thú Độc Nhất đang có *(cần Lv.${minLevel} • ${minStar}★ • ${crystalsReq} Hồng Mông Tinh)*`,
       `${indent} ${uniquePets.slice(0, 3).map((p) => `${petEmoji(p.pet_type, '', Boolean(p.is_evolved), Boolean(p.is_hon_nguyen))} \`${p.pet_type}\``).join(' • ') || '*Chưa có Pet Độc Nhất*'}`,
       `• **2. Pháp Bảo Chân Thần** — Nâng **${evolvableEquips.length}** Vũ Khí/Bảo Ngọc Độc Nhất đang có *(${evolvableWeapons.length} Vũ Khí • ${evolvableGems.length} Bảo Ngọc • cần Khắc Ấn ${WEAPON_EVO_MIN_GRADE}+ • ${WEAPON_EVO_STONE_COST} Chân Thần Binh Tinh • 100%)*`,
-      `• **3. Hồn Nguyên** — Đột phá **${honNguyenCandidates.length}** Thú Nhân lên cảnh giới Tối Thượng Hồn Nguyên *(mở Genesis + Khung/Nền)*`,
+      `• **3. Hồn Nguyên** — Đột phá **${honNguyenCandidates.length}** linh thú *(54 Thú Nhân, Tinh Linh & Thiên Thần)* lên cảnh giới Tối Thượng Hồn Nguyên *(mở Genesis + Khung/Nền)*`,
       `• **4. Xưởng Rèn Đá** — Rèn **Hồng Mông Tinh** *(${readySummary})* hoặc **Chân Thần Binh Tinh** *(${spareMythicWeapons.length} Vũ Khí phôi dư)*`,
-      `• **5. Dung Luyện Độc Nhất** — Hợp nhất **20 phôi Thần Thoại thường + 25.000 LT** đúc **1 Linh Thú / Vạn Bảo Độc Nhất** chưa có chủ *(CD 7 ngày)*`,
+      `• **5. Dung Luyện Độc Nhất** — Hợp nhất **20 phôi Thần Thoại thường + 85.000 LT** đúc **1 Linh Thú / Vạn Bảo Độc Nhất** chưa có chủ *(CD 7 ngày)*`,
     ];
   }
 
@@ -1971,7 +1973,7 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
         success: false,
         status: 200,
         error: 'WEAPON_NOT_EVOLVABLE',
-        message: `${itemEmoji(target.item_id)} **${catMeta?.item_name || target.item_id}** không nằm trong 60 Pháp Bảo Độc Nhất (35 Vũ Khí & 25 Bảo Ngọc) có thể Tiến Hóa Chân Thần!`,
+        message: `${itemEmoji(target.item_id)} **${catMeta?.item_name || target.item_id}** không nằm trong ${Object.keys(ALL_EQUIP_EVOLUTIONS).length} Pháp Bảo Độc Nhất (${Object.keys(ALL_WEAPON_EVOLUTIONS).length} Vũ Khí & ${Object.keys(ALL_GEM_EVOLUTIONS).length} Bảo Ngọc) có thể Tiến Hóa Chân Thần!`,
       }, { defaultTitle: errTitle });
     }
 
@@ -2222,7 +2224,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
         success: false,
         status: 200,
         error: 'NOT_ELIGIBLE_HON_NGUYEN',
-        message: `${petEmoji(target.pet_type)} **${target.pet_name}** chưa mở cảnh giới **Tối Thượng Hồn Nguyên** *(chỉ 31 Thú Nhân)*!`,
+        message: `${petEmoji(target.pet_type)} **${target.pet_name}** chưa mở cảnh giới **Tối Thượng Hồn Nguyên** *(áp dụng cho 54 Thú Nhân, Tinh Linh & Thiên Thần)*!`,
       }, { defaultTitle: errTitle });
     }
 

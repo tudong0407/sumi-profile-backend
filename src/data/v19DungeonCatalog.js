@@ -5,8 +5,8 @@ export const V19_CDN_BASE = `${ASSET_CDN_BASE_URL}/v1_9`;
 
 export const DUNGEON_DAILY_LIMIT = 2;
 export const DUNGEON_TOTAL_FLOORS = 12;
-export const DUNGEON_MIN_CP_LT_CAP = 1000;
-export const DUNGEON_MAX_CP_LT_CAP = 4000;
+export const DUNGEON_MIN_CP_LT_CAP = 800;
+export const DUNGEON_MAX_CP_LT_CAP = 3000;
 export const DUNGEON_MAX_CP_REF = 200000;
 
 export const DUNGEON_RULES_EMBED = {

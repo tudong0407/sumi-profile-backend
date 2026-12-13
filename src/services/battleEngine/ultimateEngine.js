@@ -15,6 +15,7 @@ import {
   getTrueDamageResistPct,
   applyHeal,
   triggerLethalInterception,
+  resolveLethalForUnits,
   addShield,
   absorbDamageWithShield,
   applyBurnSource,
@@ -251,9 +252,8 @@ export function tickUltimateTurn(combatant, turnNumber = 1, target = null, opts 
           });
           if (gRes.appliedLoss > 0 && !fastMode) parts.push(`Sương Hoàng Tuyền -${gRes.appliedLoss.toLocaleString('vi-VN')} HP`);
         }
-        if (target.currentHp <= 0) {
-          const li = triggerLethalInterception(target, combatant, rng, turnNumber, lawOpts);
-          if (li?.survived && li.skill && !fastMode) parts.push(li.skill);
+        for (const ev of resolveLethalForUnits([target, combatant], (u) => (u === target ? combatant : target), rng, turnNumber, lawOpts)) {
+          if (ev?.skill && !fastMode) parts.push(ev.skill);
         }
       }
 
@@ -960,12 +960,9 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     target.state.ultimate.dmgTaken += (totalDamage + totalShieldAbsorbed);
   }
 
-  // Check Lethal Interception nếu target về 0 HP sau Ultimate
-  if (target.currentHp <= 0) {
-    const li = triggerLethalInterception(target, actor, rng, turnNumber, lawOpts);
-    if (li?.survived && li.skill) {
-      if (!fastMode) pushLog(li.skill);
-    }
+  // Check Lethal Interception nếu target/actor về 0 HP sau Ultimate
+  for (const ev of resolveLethalForUnits([target, actor], (u) => (u === target ? actor : target), rng, turnNumber, lawOpts)) {
+    if (ev?.skill && !fastMode) pushLog(ev.skill);
   }
 
   return {

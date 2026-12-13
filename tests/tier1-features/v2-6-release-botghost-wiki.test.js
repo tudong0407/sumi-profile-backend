@@ -99,10 +99,10 @@ test('Ver 2.6 Changelog: LATEST_VERSION=2.6, 20 versions, +2.000 LT short gift, 
     getChangelogPayload,
   } = changelogsMod;
 
-  assert.equal(LATEST_VERSION, '2.6');
+  assert.equal(LATEST_VERSION, '2.7');
   assert.ok(V26_CHANGELOG, 'V26_CHANGELOG must be exported');
-  assert.equal(CHANGELOGS.length, 23, 'CHANGELOGS must hold all 23 entries (2.6 .. 1.1 incl. minor hotfixes)');
-  assert.equal(CHANGELOGS[0], V26_CHANGELOG);
+  assert.equal(CHANGELOGS.length, 24, 'CHANGELOGS must hold all 24 entries (2.7 .. 1.1 incl. minor hotfixes)');
+  assert.equal(CHANGELOGS[1], V26_CHANGELOG);
   assert.equal(getChangelogByVersion('2.6'), V26_CHANGELOG);
 
   assert.equal(V26_CHANGELOG.version, '2.6');
@@ -143,8 +143,8 @@ test('Ver 2.6 Changelog: LATEST_VERSION=2.6, 20 versions, +2.000 LT short gift, 
   assert.equal(UNICODE_PICTO_RE.test(V26_CHANGELOG.summary), false);
 
   assert.ok(
-    STATIC_CACHE_VERSION.startsWith('2.6-'),
-    `STATIC_CACHE_VERSION must start with "2.6-", got: ${STATIC_CACHE_VERSION}`,
+    STATIC_CACHE_VERSION.startsWith('2.7-'),
+    `STATIC_CACHE_VERSION must start with "2.7-", got: ${STATIC_CACHE_VERSION}`,
   );
 });
 
@@ -157,7 +157,7 @@ test('AI Knowledge Base: dongphu_thutrieu slice routes all v2.6 keywords, 0 Unic
   assert.ok(slice.length >= 250 && slice.length <= 1800, `Unexpected slice length: ${slice.length}`);
   assert.equal(UNICODE_PICTO_RE.test(slice), false, 'dongphu_thutrieu slice must contain 0 raw Unicode emojis');
   assert.equal(UNICODE_PICTO_RE.test(AI_KNOWLEDGE_SLICES.core), false, 'core slice must contain 0 raw Unicode emojis');
-  assert.match(AI_KNOWLEDGE_SLICES.core, /v2\.6/i, 'core slice should reflect Ver 2.6');
+  assert.match(AI_KNOWLEDGE_SLICES.core, /v2\.7/i, 'core slice should reflect Ver 2.7');
 
   const keys = Object.keys(AI_KNOWLEDGE_SLICES);
   for (const k1 of keys) {
@@ -859,13 +859,13 @@ test('BotGhost Deployer: /dongphu, /thutrieu, /shop Tab 8 potions, /updates v2.6
 });
 
 // ============================================================================
-// 5. Web Wiki Ver 2.6 Offline Build & Manifest Parity
+// 5. Web Wiki Offline Build & Manifest Parity (Synced to Ver 2.7)
 // ============================================================================
-test('Web Wiki Ver 2.6: WIKI_METADATA.version=2.6, 75 commands, 76 items_guide, new FAQs <= 55 words, R2 manifest parity, 0 Unicode emojis', async () => {
+test('Web Wiki Build & Manifest Parity (Ver 2.7): 70 commands, 77 items_guide, FAQs <= 55 words, R2 manifest parity, 0 Unicode emojis', async () => {
   const portalDataMod = await import('../../scripts/wiki_v2_1_portal_data.mjs');
   const syncMod = await import('../../scripts/sync_discord_and_wiki.mjs');
 
-  assert.equal(portalDataMod.WIKI_METADATA?.version, '2.6');
+  assert.equal(portalDataMod.WIKI_METADATA?.version, '2.7');
 
   const commandsJson = JSON.parse(
     fs.readFileSync(path.join(REPO_ROOT, 'sumi-wiki/data/commands.json'), 'utf8'),
@@ -883,8 +883,8 @@ test('Web Wiki Ver 2.6: WIKI_METADATA.version=2.6, 75 commands, 76 items_guide, 
     fs.readFileSync(path.join(REPO_ROOT, 'src/config/r2_manifest.json'), 'utf8'),
   );
 
-  assert.equal(commandsJson.version, '2.6');
-  assert.equal(commandsJson.commands.length, 75);
+  assert.equal(commandsJson.version, '2.7');
+  assert.equal(commandsJson.commands.length, 70);
   assert.ok(commandsJson.commands.some((c) => c.name === '/dongphu'));
   const ttWikiCmd = commandsJson.commands.find((c) => c.name === '/thutrieu');
   assert.ok(ttWikiCmd, '/thutrieu must exist in commands.json');
@@ -899,7 +899,7 @@ test('Web Wiki Ver 2.6: WIKI_METADATA.version=2.6, 75 commands, 76 items_guide, 
   assert.equal(ttGlossary.summary.includes('-15% Trọc Khí'), false);
   assert.match(ttGlossary.summary, /-18% Trọc Khí/);
 
-  assert.equal(guidesJson.items_guide.length, 76);
+  assert.equal(guidesJson.items_guide.length, 77);
   for (const pot of DONG_PHU_POTIONS) {
     assert.ok(
       guidesJson.items_guide.some((it) => it.id === pot.item_id),
@@ -907,14 +907,14 @@ test('Web Wiki Ver 2.6: WIKI_METADATA.version=2.6, 75 commands, 76 items_guide, 
     );
   }
 
-  assert.ok(guidesJson.faqs.length >= 88, `Expected >= 88 FAQs, got ${guidesJson.faqs.length}`);
+  assert.ok(guidesJson.faqs.length >= 90, `Expected >= 90 FAQs, got ${guidesJson.faqs.length}`);
   for (const faqItem of guidesJson.faqs) {
     const words = String(faqItem.answer || '').trim().split(/\s+/).filter(Boolean).length;
     assert.ok(words <= 55, `FAQ ${faqItem.id} exceeds 55 words (${words})`);
   }
 
-  assert.equal(changelogsJson.latest_version, '2.6');
-  assert.equal(changelogsJson.items.length, 23);
+  assert.equal(changelogsJson.latest_version, '2.7');
+  assert.equal(changelogsJson.items.length, 24);
 
   const parity = syncMod.verifyWikiManifestParity(
     r2Manifest,
@@ -922,12 +922,12 @@ test('Web Wiki Ver 2.6: WIKI_METADATA.version=2.6, 75 commands, 76 items_guide, 
   );
   assert.equal(parity.ok, true, `R2 manifest parity failed: ${JSON.stringify(parity.mismatches)}`);
 
-  // [I4] Verify fixed rental discount copy, 420->220 / 200->400 LT/h rates, 3h–12h range, and 2-group label
+  // Verify /dongphu Ver 2.7 rental rates, 270->140 / 130->260 LT/h rates, 3h–12h range, and 2-group label
   const dpWikiCmd = commandsJson.commands.find((c) => c.name === '/dongphu');
   assert.ok(dpWikiCmd, '/dongphu must exist in commands.json');
   assert.equal(
     dpWikiCmd.kpi.cost_tax,
-    '18.000 LT / 7 ngày / phòng (giá cố định; giảm giá Role Shop áp dụng khi mua Linh Dược tại /shop) • Đổi phòng 3.000 LT giữ 100% hạn dư',
+    '22.000 LT / 7 ngày / phòng • Đổi phòng 4.000 LT giữ 100% hạn dư',
   );
 
   const dpGlossary = (glossaryJson.terms || []).find((t) => t.id === 'dong_phu_tien_khi');
@@ -935,7 +935,7 @@ test('Web Wiki Ver 2.6: WIKI_METADATA.version=2.6, 75 commands, 76 items_guide, 
   assert.equal(dpGlossary.title.includes('4h–12h'), false);
   assert.match(dpGlossary.title, /3h–12h/);
   assert.equal(dpGlossary.summary.includes('320 LT/giờ'), false);
-  assert.match(dpGlossary.summary, /420->220 hoặc 200->400 LT\/giờ/);
+  assert.match(dpGlossary.summary, /270->140 hoặc 130->260 LT\/giờ/);
   assert.match(dpGlossary.summary, /3h–12h/);
 
   const v26WikiChangelog = changelogsJson.items.find((c) => c.version === '2.6');

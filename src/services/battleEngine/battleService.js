@@ -68,6 +68,8 @@ import {
   applyPostShieldReflect,
   triggerPostDamage,
   triggerLethalInterception,
+  resolveLethalForUnits,
+  triggerHaxTurnEnd,
   hasHax,
   hasPet,
   hasItem,
@@ -1732,11 +1734,9 @@ function executeHit({
           if (pev?.skill) notes.push(pev.skill);
         }
       }
-    } else {
-      const lethalInterception = triggerLethalInterception(target, actor, rng, turnNumber, gCtxOpts);
-      if (lethalInterception.survived && lethalInterception.skill) {
-        pushNote(lethalInterception.skill);
-      }
+    }
+    for (const liEv of resolveLethalForUnits([target, actor], (u) => (u === target ? actor : target), rng, turnNumber, gCtxOpts)) {
+      if (liEv?.skill) pushNote(liEv.skill);
     }
   }
 
@@ -1807,6 +1807,9 @@ export async function buildPreBattleSnapshotResult(attackerInput, defenderInput,
     equipment: c.equipment,
     domainLoadout: c.domainLoadout || {},
     hax: c.hax,
+    reviveUsed: Boolean(c.state?.reviveUsed),
+    cheatDeathUsed: Boolean(c.state?.cheatDeathUsed),
+    pendingLethalCheck: Boolean(c.state?._pendingLethalCheck),
   });
 
   const matchupText = elAdv?.description || ((elAdv?.isTrueDamage || elAdv?.defPiercePct > 0)
@@ -2040,7 +2043,9 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   const legacyStartEvents = triggerBattleStart(attacker, defender, rng, gCtxOpts) || [];
   const genesisStartEvents = triggerGenesisBattleStart([attacker], [defender], rng, gCtxOpts) || [];
   const synergyStartEvents = applyUnitSynergyStartShields([attacker, defender], { fastMode: false });
-  const battleStartEvents = [...genesisStartEvents, ...legacyStartEvents, ...synergyStartEvents];
+  const startLethalEvents = resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, 1, gCtxOpts)
+    .map((ev) => ({ actor: ev.unit.id, action: 'immortal', skill: ev.skill }));
+  const battleStartEvents = [...genesisStartEvents, ...legacyStartEvents, ...synergyStartEvents, ...startLethalEvents];
   const domainState = initDomainBattleState(attacker, defender);
   const domainEvents = [];
 
@@ -2101,6 +2106,11 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
           turnDomLogLines.push(`• ${em('su_realm_star')} **[Linh Vực • ${petLabel}]** ${ev.skill}`);
         }
       }
+      for (const liEv of resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, turnNumber, gCtxOpts)) {
+        if (liEv?.skill) {
+          turnDomLogLines.push(`• ${em('su_shield_def')} **[Bất Tử • ${liEv.unit.petName}]** ${liEv.skill}`);
+        }
+      }
     }
 
     attackerFirst = computeAttackerFirst(turnNumber);
@@ -2119,9 +2129,11 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
         recordUltimateCombatMetrics(actor, target, { firstStrike: true });
       }
       const turnStartResult = triggerTurnStart(actor, target, rng, turnNumber, gCtxOpts);
+      const turnStartLethals = resolveLethalForUnits([actor, target], (u) => (u === actor ? target : actor), rng, turnNumber, gCtxOpts);
       const startTags = [
         ...(ultTick?.auraLogs || []),
         ...(turnStartResult.events || []).map((e) => (typeof e === 'object' ? e.skill : e)).filter(Boolean),
+        ...turnStartLethals.map((e) => (e?.skill ? `[${e.unit.petName}] ${e.skill}` : null)).filter(Boolean),
       ];
 
       if (turnStartResult.skipTurn) {
@@ -2392,6 +2404,39 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       }
     }
 
+    const haxEndEvents = triggerHaxTurnEnd([attacker], [defender], rng, turnNumber, gCtxOpts) || [];
+    for (let he = 0; he < haxEndEvents.length; he += 1) {
+      const hev = haxEndEvents[he];
+      turns.push({
+        turn: turnNumber,
+        actor: hev.actor === attacker.id ? 'attacker' : 'defender',
+        action: 'hax_turn_end',
+        damage: hev.damage || 0,
+        absorbedByShield: hev.absorbedByShield || 0,
+        isCrit: false,
+        elementAdvantage: null,
+        haxTriggered: hev.skill,
+        attackerHp: attacker.currentHp,
+        defenderHp: defender.currentHp,
+      });
+    }
+    for (const liHaxEnd of resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, turnNumber, gCtxOpts)) {
+      if (liHaxEnd?.skill) {
+        turns.push({
+          turn: turnNumber,
+          actor: liHaxEnd.unit.id === attacker.id ? 'attacker' : 'defender',
+          action: 'hax_turn_end',
+          damage: 0,
+          absorbedByShield: 0,
+          isCrit: false,
+          elementAdvantage: null,
+          haxTriggered: `[${liHaxEnd.unit.petName}] ${liHaxEnd.skill}`,
+          attackerHp: attacker.currentHp,
+          defenderHp: defender.currentHp,
+        });
+      }
+    }
+
     const genEndEvents = triggerGenesisTurnEnd([attacker], [defender], rng, turnNumber, gCtxOpts) || [];
     for (let ge = 0; ge < genEndEvents.length; ge += 1) {
       const gev = genEndEvents[ge];
@@ -2408,6 +2453,22 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
         defenderHp: defender.currentHp,
       });
     }
+    for (const liEv of resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, turnNumber, gCtxOpts)) {
+      if (liEv?.skill) {
+        turns.push({
+          turn: turnNumber,
+          actor: liEv.unit.id === attacker.id ? 'attacker' : 'defender',
+          action: 'genesis_phase',
+          damage: 0,
+          absorbedByShield: 0,
+          isCrit: false,
+          elementAdvantage: null,
+          haxTriggered: `[${liEv.unit.petName}] ${liEv.skill}`,
+          attackerHp: attacker.currentHp,
+          defenderHp: defender.currentHp,
+        });
+      }
+    }
 
     // Cuối hiệp: giảm thời hạn Bất Tử theo hiệp & khóa Bất Tử / Khiên (đảm bảo đủ trọn 3 hiệp!)
     tickEndOfTurnImmortality(attacker, turnNumber);
@@ -2423,6 +2484,9 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       }
       if (t.action === 'genesis_phase') {
         return `• **H${t.turn}** ${t.haxTriggered} *(HP: ${t.attackerHp.toLocaleString('vi-VN')} / ${t.defenderHp.toLocaleString('vi-VN')})*`;
+      }
+      if (t.action === 'hax_turn_end') {
+        return `• ${em('su_sparkle')} **${actorObj.petName}**: ${t.haxTriggered} *(HP: ${t.attackerHp.toLocaleString('vi-VN')} / ${t.defenderHp.toLocaleString('vi-VN')})*`;
       }
       if (t.action === 'ultimate') {
         return `• ${tierEmoji('evolved_supreme')} **${actorObj.petName}** ${t.haxTriggered} *(HP: ${t.attackerHp.toLocaleString('vi-VN')} / ${t.defenderHp.toLocaleString('vi-VN')})*`;
@@ -2561,6 +2625,9 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     equipment: c.equipment,
     domainLoadout: c.domainLoadout || {},
     hax: c.hax,
+    reviveUsed: Boolean(c.state?.reviveUsed),
+    cheatDeathUsed: Boolean(c.state?.cheatDeathUsed),
+    pendingLethalCheck: Boolean(c.state?._pendingLethalCheck),
   });
 
   const battleId = safeOptions.forcedBattleId ? String(safeOptions.forcedBattleId) : crypto.randomBytes(6).toString('hex');
@@ -2805,6 +2872,7 @@ export function simulateBattleFast(attacker, defender, options = {}) {
   triggerBattleStart(attacker, defender, rng, gFastOpts);
   triggerGenesisBattleStart([attacker], [defender], rng, gFastOpts);
   applyUnitSynergyStartShields([attacker, defender], { fastMode: true });
+  resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, 1, gFastOpts);
   const domainState = initDomainBattleState(attacker, defender);
 
   const elemAtoD = getElementalAdvantage(attacker.element, defender.element);
@@ -2819,6 +2887,7 @@ export function simulateBattleFast(attacker, defender, options = {}) {
 
     if (turnNumber >= 2) {
       processTurnDomainPhase(turnNumber, attacker, defender, domainState, rng, gFastOpts);
+      resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, turnNumber, gFastOpts);
     }
 
     const atkGenFirst = getGenesisFirstStrikeTier(attacker, turnNumber);
@@ -2846,6 +2915,7 @@ export function simulateBattleFast(attacker, defender, options = {}) {
         recordUltimateCombatMetrics(actor, target, { firstStrike: true });
       }
       const turnStartResult = triggerTurnStart(actor, target, rng, turnNumber, gFastOpts);
+      resolveLethalForUnits([actor, target], (u) => (u === actor ? target : actor), rng, turnNumber, gFastOpts);
       if (turnStartResult.skipTurn) continue;
       if (actor.currentHp <= 0 || target.currentHp <= 0) break;
 
@@ -3033,7 +3103,10 @@ export function simulateBattleFast(attacker, defender, options = {}) {
       }
     }
 
+    triggerHaxTurnEnd([attacker], [defender], rng, turnNumber, gFastOpts);
+    resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, turnNumber, gFastOpts);
     triggerGenesisTurnEnd([attacker], [defender], rng, turnNumber, gFastOpts);
+    resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, turnNumber, gFastOpts);
     tickEndOfTurnImmortality(attacker, turnNumber);
     tickEndOfTurnImmortality(defender, turnNumber);
     tickEndOfTurnAntiEffects(attacker);

@@ -3,7 +3,7 @@
  * Hệ thống Kinh Tế Linh Thạch:
  * - /daily: Điểm danh nhận 40–60 Linh Thạch + Streak 7 ngày (theo ngày UTC+7).
  * - /doiqua: Phế Tu Vi Đổi Linh Bảo (1.000 EXP -> 100 LT), CHO PHÉP TỤT CẤP đến tối thiểu Lv.1, 0 EXP.
- * - /roll: Gacha Pháp Bảo / Linh Thú / Role (50 Linh Thạch/lượt, 450/10 lượt, 60.5/25/14/0.5%, khóa 9 Thần Thoại Độc Nhất).
+ * - /roll: Gacha Pháp Bảo / Linh Thú / Role (135 Linh Thạch/lượt, 1.200/10 lượt; Lãnh Địa 150/1.350 LT).
  */
 
 import { supabase as _supabase } from '../config/supabase.js';
@@ -71,12 +71,25 @@ import {
   sanitizeRolePerkForDb,
 } from './profileService.js';
 import { invalidateUniqueItemCard } from './staticAssetCacheService.js';
+import { invalidateUniqueOwnersMapCache } from './wikiService.js';
 import { getGachaDismantleValue, invalidateInventoryCache } from './inventoryService.js';
 import { DOMAIN_DISMANTLE_VALUES } from './domainService.js';
 import { trackQuestActivity } from './questService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { withGlobalUserLock, isUserLocked, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import {
+  rollSignatureGacha,
+  SIGNATURE_LT_PER_TICKET,
+  SIGNATURE_LT_10X_COST,
+} from './signatureRelicService.js';
+import {
+  isFuyumiExempt,
+  getDiscordSnowflakeAgeDays,
+  isUserTangquaFrozen,
+} from './antiCloneService.js';
+import { getQuanliWeekKey } from '../data/v20ShopCatalog.js';
+import { pickWeightedUniquePet } from '../utils/uniquePetRollHelper.js';
 
 export const DEFAULT_AUTOSELL_CONFIG = {
   common: false,
@@ -85,8 +98,8 @@ export const DEFAULT_AUTOSELL_CONFIG = {
   keep_new: false,
 };
 
-export const MYTHIC_PITY_THRESHOLD = 350;
-export const PITY_UNIQUE_CHANCE = 0.05;
+export const MYTHIC_PITY_THRESHOLD = 450;
+export const PITY_UNIQUE_CHANCE = 0.025;
 export const PITY_ENABLED_POOLS = ['pet', 'equipment', 'domain'];
 
 export function normalizePityState(raw) {
@@ -257,8 +270,10 @@ export function computeDailyLongStreakLtPct(streak = 0) {
 }
 export const DOIQUA_EXP_UNIT = 1000;
 export const DOIQUA_LINH_THACH_PER_UNIT = 100;
-export const ROLL_SINGLE_COST = 80;
-export const ROLL_TEN_COST = 720;
+export const ROLL_SINGLE_COST = 135;
+export const ROLL_TEN_COST = 1200;
+export const DOMAIN_SINGLE_COST = 150;
+export const DOMAIN_TEN_COST = 1350;
 
 export const DARK_HAND_WINDOW_MS = 7000;
 export const DARK_HAND_GRACE_MS = 500;
@@ -334,10 +349,10 @@ async function chargeDarkHandForfeit(entry) {
     const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level) || 1);
     const gachaDiscountPct = Number(roleBuffs?.gachaDiscountPct || 0);
     const baseSingleCost = pool === 'domain'
-      ? Number(gachaCfg.domainSingleCost ?? 90)
+      ? Number(gachaCfg.domainSingleCost ?? DOMAIN_SINGLE_COST)
       : Number(gachaCfg.rollSingleCost ?? ROLL_SINGLE_COST);
     const baseTenCost = pool === 'domain'
-      ? Number(gachaCfg.domainTenCost ?? 810)
+      ? Number(gachaCfg.domainTenCost ?? DOMAIN_TEN_COST)
       : Number(gachaCfg.rollTenCost ?? ROLL_TEN_COST);
     const baseCost = count === 10 ? baseTenCost : baseSingleCost;
     const cost = gachaDiscountPct > 0
@@ -554,16 +569,23 @@ export async function claimDarkHandRoll(userId, escrowId) {
 
   return claimPromise;
 }
-export const GIFT_MAX_LT_PER_DAY = 5000;
-export const GIFT_TAX_RATE = 0.05;
+export const GIFT_MAX_LT_PER_DAY = 10000;
+export const GIFT_TAX_RATE = 0.15;
 export const GIFT_MAX_ITEMS_PER_DAY = 5;
-export const GIFT_MIN_SENDER_LEVEL = 10;
+export const GIFT_MIN_SENDER_LEVEL = 30;
+export const GIFT_RECEIVER_DAILY_LT_CAP = 10000;
+export const GIFT_RECEIVER_WEEKLY_LT_CAP = 50000;
+export const GIFT_PAIR_WEEKLY_LT_CAP = 15000;
+export const GIFT_MIN_BOT_ACCOUNT_AGE_DAYS = 14;
+export const GIFT_MIN_DISCORD_SNOWFLAKE_AGE_DAYS = 30;
+export const GIFT_MAX_INACTIVE_DAYS = 7;
+export const GIFT_RELAY_LOCK_HOURS = 24;
 export const GIFT_ALLOWED_ITEMS = new Set(['gacha_ticket_equip', 'gacha_ticket_pet', 'pet_star_stone']);
 
 export function getDailyLtGiftLimitByLevel(level) {
   const lvl = Math.max(0, Math.floor(Number(level) || 0));
   if (lvl < GIFT_MIN_SENDER_LEVEL) return 0;
-  return Math.floor(lvl / 10) * GIFT_MAX_LT_PER_DAY;
+  return GIFT_MAX_LT_PER_DAY;
 }
 
 export async function __runWithUserLockForTest(userId, fn, opts = {}) {
@@ -927,7 +949,7 @@ export async function convertExpToLinhThach(userId, amountExp, options = {}) {
   });
 }
 
-export const ROLL_FIXED_UNIQUE_PCT = 0.03;
+export const ROLL_FIXED_UNIQUE_PCT = 0.015;
 export const ROLL_BASE_NON_UNIQUE_MYTHIC_PCT = 0.57;
 
 function rollRarityByRate(rng = Math.random, luckMult = 1) {
@@ -949,7 +971,7 @@ export function pickDomainEntityKind(rng = Math.random) {
 export function rollRarityWithUniqueSplit(rng = Math.random, luckMult = 1) {
   const safeMult = Math.max(0.5, Number(luckMult) || 1);
   const gachaCfg = getRuntimeConfig('gacha');
-  // 0.03% Tối Thượng Độc Nhất CỐ ĐỊNH 100%, MIỄN NHIỄM với mọi nguồn Luck
+  // 0.015% Tối Thượng Độc Nhất CỐ ĐỊNH 100%, MIỄN NHIỄM với mọi nguồn Luck
   const uniqueCut = Number(gachaCfg.fixedUniquePct ?? ROLL_FIXED_UNIQUE_PCT);
   const mythicCut = uniqueCut + Number(gachaCfg.nonUniqueMythicBasePct ?? ROLL_BASE_NON_UNIQUE_MYTHIC_PCT) * safeMult;
   const epicCap = Number(gachaCfg.epicLuckCap ?? 1.5);
@@ -1162,10 +1184,10 @@ export async function rollGacha(userId, options = {}) {
           const roleBuffs = computeRoleBuffTotalsFromList(dhActiveRoleIds, dhLevel);
           const gachaDiscountPct = Number(roleBuffs?.gachaDiscountPct || 0);
           const baseSingleCost = pool === 'domain'
-            ? Number(gachaCfg.domainSingleCost ?? 90)
+            ? Number(gachaCfg.domainSingleCost ?? DOMAIN_SINGLE_COST)
             : Number(gachaCfg.rollSingleCost ?? ROLL_SINGLE_COST);
           const baseTenCost = pool === 'domain'
-            ? Number(gachaCfg.domainTenCost ?? 810)
+            ? Number(gachaCfg.domainTenCost ?? DOMAIN_TEN_COST)
             : Number(gachaCfg.rollTenCost ?? ROLL_TEN_COST);
           const baseCost = count === 10 ? baseTenCost : baseSingleCost;
           const cost = gachaDiscountPct > 0
@@ -1361,10 +1383,10 @@ export async function rollGacha(userId, options = {}) {
     const roleBuffs = computeRoleBuffTotalsFromList(activeEquippedRoleIds, userLevel);
     const gachaDiscountPct = Number(roleBuffs?.gachaDiscountPct || 0);
     const baseSingleCost = pool === 'domain'
-      ? Number(gachaCfg.domainSingleCost ?? 90)
+      ? Number(gachaCfg.domainSingleCost ?? DOMAIN_SINGLE_COST)
       : Number(gachaCfg.rollSingleCost ?? ROLL_SINGLE_COST);
     const baseTenCost = pool === 'domain'
-      ? Number(gachaCfg.domainTenCost ?? 810)
+      ? Number(gachaCfg.domainTenCost ?? DOMAIN_TEN_COST)
       : Number(gachaCfg.rollTenCost ?? ROLL_TEN_COST);
     const baseCost = count === 10 ? baseTenCost : baseSingleCost;
     let paidWith = 'linh_thach';
@@ -2261,6 +2283,7 @@ export async function rollGacha(userId, options = {}) {
               : entityKind === 'sense'
                 ? senseEmoji(picked.id, tierEmoji(picked.rarity_key))
                 : realmEmojiById(picked.id, tierEmoji(picked.rarity_key));
+            if (picked.is_unique) invalidateUniqueOwnersMapCache();
             results.push({
               kind: 'new_domain',
               emoji: finalDomIcon,
@@ -2317,7 +2340,9 @@ export async function rollGacha(userId, options = {}) {
               continue;
             }
           }
-          let picked = candidates[Math.floor(rng() * candidates.length)];
+          let picked = (rarityKey === 'mythic' && wantUnique === true && availUniques.length > 0 && candidates === availUniques)
+            ? pickWeightedUniquePet(candidates, rng)
+            : candidates[Math.floor(rng() * candidates.length)];
           const rolledGrade = rollDefaultEnchantGrade(rng);
           const { data: ownPet, error: ownPetErr } = await supabase
             .from('user_pets')
@@ -2443,7 +2468,7 @@ export async function rollGacha(userId, options = {}) {
                 for (let attempt = 0; attempt < 3; attempt += 1) {
                   const remUniq = availUniques.filter((p) => !takenPets.has(p.pet_type));
                   if (remUniq.length === 0) break;
-                  const alt = remUniq[Math.floor(rng() * remUniq.length)];
+                  const alt = pickWeightedUniquePet(remUniq, rng);
                   takenPets.add(alt.pet_type);
                   const { error: retryErr } = await supabase.from('user_pets').insert({
                     user_id: cleanId,
@@ -2551,6 +2576,7 @@ export async function rollGacha(userId, options = {}) {
             } else {
               throw new Error(`Pet insert failed: ${insertPetErr.message}`);
             }
+            if (picked.is_unique) invalidateUniqueOwnersMapCache();
             results.push({
               kind: 'new_pet',
               emoji: petEmoji(picked.pet_type, tierEmoji(picked.display_rarity_key || picked.rarity_key)),
@@ -2783,6 +2809,7 @@ export async function rollGacha(userId, options = {}) {
   }, { priority: Boolean(options.priorityLock) });
 }
 
+export const AUTO_ROLL_SURCHARGE_RATE = 0.10;
 const AUTO_ROLL_COOLDOWN_MS = 15_000;
 const autoRollCooldowns = new Map();
 
@@ -2790,16 +2817,21 @@ export function clearAutoRollCooldownForTest() {
   autoRollCooldowns.clear();
 }
 
-function normalizeAutoRollPool(raw) {
+export function normalizeAutoRollPool(raw) {
   const s = String(raw || 'equipment').trim().toLowerCase();
   if (['pet', 'linh_thu', 'linhthu'].includes(s)) return 'pet';
   if (['domain', 'linh_vuc', 'linhvuc', 'lanh_dia'].includes(s)) return 'domain';
   if (['role', 'quyen_nang'].includes(s)) return 'role';
+  if (['signature', 'cuu_cuc', 'cuucuc', 'quaytran', 'tran', 'tran_bao', 'signature_gacha', 'chuyen_vu'].includes(s)) return 'signature';
   return 'equipment';
 }
 
-function normalizeAutoRollTarget(raw) {
-  const s = String(raw || 'mythic').trim().toLowerCase();
+function normalizeAutoRollTarget(raw, pool = 'equipment') {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s || /^\{[^{}"]+\}$/.test(s)) {
+    return pool === 'signature' ? 'cuu_cuc' : 'mythic';
+  }
+  if (['cuu_cuc', 'cuucuc', 'signature', 'tran', 'tran_bao', 'quaytran'].includes(s)) return 'cuu_cuc';
   if (['epic', 'tien_pham'].includes(s)) return 'epic';
   if (['supreme', 'chi_ton', 'chiton'].includes(s)) return 'supreme';
   if (['unique', 'doc_nhat'].includes(s)) return 'unique';
@@ -2824,11 +2856,13 @@ function isAutoRollResultHit(item, target) {
     return Boolean(item.is_permanent) || item.duration_days === null || item.duration_days === 0;
   }
   const rk = String(item.rarity_key || '').toLowerCase();
+  const isSignature = rk === 'cuu_cuc' || item.kind === 'signature_relic';
   const isUniqueItem = Boolean(item.is_unique);
+  if (target === 'cuu_cuc') return isSignature;
   if (target === 'supreme') return rk === 'supreme';
-  if (target === 'epic') return isUniqueItem || ['epic', 'mythic', 'unique', 'unique_supreme', 'evolved_supreme', 'supreme', 'hon_nguyen'].includes(rk);
-  if (target === 'mythic') return isUniqueItem || ['mythic', 'unique', 'unique_supreme', 'evolved_supreme', 'supreme', 'hon_nguyen'].includes(rk);
-  if (target === 'unique') return isUniqueItem || ['unique', 'unique_supreme', 'evolved_supreme', 'supreme', 'hon_nguyen'].includes(rk);
+  if (target === 'epic') return isSignature || isUniqueItem || ['epic', 'mythic', 'unique', 'unique_supreme', 'evolved_supreme', 'supreme', 'hon_nguyen'].includes(rk);
+  if (target === 'mythic') return isSignature || isUniqueItem || ['mythic', 'unique', 'unique_supreme', 'evolved_supreme', 'supreme', 'hon_nguyen'].includes(rk);
+  if (target === 'unique') return isSignature || isUniqueItem || ['unique', 'unique_supreme', 'evolved_supreme', 'supreme', 'hon_nguyen'].includes(rk);
   return false;
 }
 
@@ -2867,7 +2901,8 @@ export async function autoRollGacha(userId, options = {}) {
 
   return withLock(cleanId, async () => {
     const pool = normalizeAutoRollPool(options.pool);
-    const target = normalizeAutoRollTarget(options.target);
+    const target = normalizeAutoRollTarget(options.target, pool);
+    const isSignaturePool = pool === 'signature';
     const maxRolls = normalizeAutoRollMax(options.maxRolls);
     if (maxRolls === null) {
       return {
@@ -2957,7 +2992,7 @@ export async function autoRollGacha(userId, options = {}) {
 
     const testCtx = options.testCtx || null;
 
-    if (target === 'unique') {
+    if (target === 'unique' && !isSignaturePool) {
       const unowned = testCtx?.countUnownedUnique
         ? await testCtx.countUnownedUnique()
         : await countLiveUnownedUnique(cleanId, pool);
@@ -2983,15 +3018,17 @@ export async function autoRollGacha(userId, options = {}) {
       autoRollCooldowns.set(cleanId, nowMs);
     }
 
-    let gachaDiscountPct = testCtx?.gachaDiscountPct !== undefined
-      ? Math.max(0, Number(testCtx.gachaDiscountPct) || 0)
-      : Math.max(0, Number(options.gachaDiscountPct) || 0);
+    let gachaDiscountPct = isSignaturePool
+      ? 0
+      : (testCtx?.gachaDiscountPct !== undefined
+        ? Math.max(0, Number(testCtx.gachaDiscountPct) || 0)
+        : Math.max(0, Number(options.gachaDiscountPct) || 0));
 
     const getBalance = testCtx?.getBalance || (async () => {
       const { user } = supabase === _supabase
         ? await ensureUserInitialized(cleanId, { username: options.username, avatarUrl: options.avatarUrl })
         : await ensureUserInitializedWithClient(supabase, cleanId, { username: options.username, avatarUrl: options.avatarUrl });
-      if (supabase && user && testCtx?.gachaDiscountPct === undefined && options.gachaDiscountPct === undefined) {
+      if (!isSignaturePool && supabase && user && testCtx?.gachaDiscountPct === undefined && options.gachaDiscountPct === undefined) {
         if (supabase === _supabase) {
           const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level) || 1).catch(() => null);
           gachaDiscountPct = Math.max(0, Number(roleBuffs?.gachaDiscountPct || 0));
@@ -3008,27 +3045,39 @@ export async function autoRollGacha(userId, options = {}) {
       return Number(user?.linh_thach || 0);
     });
 
-    const runBatch = testCtx?.runBatch || ((batchCount) => rollGacha(cleanId, {
-      pool,
-      count: batchCount,
-      useTicket,
-      ticketOnly: useTicket,
-      skipDarkHand: true,
-      autosellOverride: autosellOverrideVal,
-      rng: options.rng,
-      fortuneInfo: options.fortuneInfo,
-      username: options.username,
-      fallbackUsername: options.fallbackUsername,
-      avatarUrl: options.avatarUrl,
-    }));
+    const sigWishlistOpt = options.wishlistPet ?? options.wishlist_pet ?? options.signature_wishlist ?? options.petType ?? options.pet_type;
+    const runBatch = testCtx?.runBatch || (isSignaturePool
+      ? ((batchCount) => rollSignatureGacha(cleanId, {
+          count: batchCount,
+          payWith: useTicket ? 'tickets' : 'lt',
+          wishlistPet: sigWishlistOpt,
+          rng: options.rng,
+        }))
+      : ((batchCount) => rollGacha(cleanId, {
+          pool,
+          count: batchCount,
+          useTicket,
+          ticketOnly: useTicket,
+          skipDarkHand: true,
+          autosellOverride: autosellOverrideVal,
+          rng: options.rng,
+          fortuneInfo: options.fortuneInfo,
+          username: options.username,
+          fallbackUsername: options.fallbackUsername,
+          avatarUrl: options.avatarUrl,
+        })));
 
     const gachaCfg = getRuntimeConfig('gacha');
-    const singleCost = pool === 'domain'
-      ? Number(gachaCfg.domainSingleCost ?? 90)
-      : Number(gachaCfg.rollSingleCost ?? ROLL_SINGLE_COST);
-    const tenCost = pool === 'domain'
-      ? Number(gachaCfg.domainTenCost ?? 810)
-      : Number(gachaCfg.rollTenCost ?? ROLL_TEN_COST);
+    const singleCost = isSignaturePool
+      ? SIGNATURE_LT_PER_TICKET
+      : (pool === 'domain'
+        ? Number(gachaCfg.domainSingleCost ?? DOMAIN_SINGLE_COST)
+        : Number(gachaCfg.rollSingleCost ?? ROLL_SINGLE_COST));
+    const tenCost = isSignaturePool
+      ? SIGNATURE_LT_10X_COST
+      : (pool === 'domain'
+        ? Number(gachaCfg.domainTenCost ?? DOMAIN_TEN_COST)
+        : Number(gachaCfg.rollTenCost ?? ROLL_TEN_COST));
 
     const rawMaxWallMs = Number(options.maxWallMs || 11500);
     const maxWallMs = Math.max(1000, Number.isFinite(rawMaxWallMs) ? rawMaxWallMs : 11500);
@@ -3039,14 +3088,32 @@ export async function autoRollGacha(userId, options = {}) {
     let rollsExecuted = 0;
     let baseLtSpent = 0;
     let accruedSurcharge = 0;
+    let ticketsSpent = 0;
     let refundLt = 0;
     let autosellLt = 0;
     let targetHit = false;
     let stoppedCode = null;
     let stopReason = `Đạt giới hạn ${maxRolls} lượt`;
     let finalBalance = await getBalance();
+    let lastSignaturePity = null;
+    let lastSignatureFate = null;
+    let lastWishlistPet = null;
+    let cuuCucDrops = 0;
     const hitItems = [];
     const roleIdSet = new Set();
+
+    const EXPECTED_USER_STOP_ERRORS = new Set([
+      'INSUFFICIENT_TICKETS',
+      'INSUFFICIENT_SIGNATURE_TICKETS',
+      'INSUFFICIENT_LINH_THACH',
+      'INSUFFICIENT_LT',
+      'WISHLIST_PET_REQUIRED',
+      'MISSING_WISHLIST_PET',
+      'INVALID_WISHLIST_PET',
+      'EXCLUSIVE_PET_NOT_ROLLABLE',
+      'WISHLIST_PET_ALL_R5',
+      'ALL_PUBLIC_SIGNATURES_MAXED_R5',
+    ]);
 
     while (rollsExecuted < maxRolls) {
       if (abortSignal?.aborted) {
@@ -3062,7 +3129,7 @@ export async function autoRollGacha(userId, options = {}) {
 
       const remaining = maxRolls - rollsExecuted;
       const applyDiscount = (rawLt) => (
-        gachaDiscountPct > 0
+        (!isSignaturePool && gachaDiscountPct > 0)
           ? Math.max(1, Math.round(rawLt * (1 - gachaDiscountPct / 100)))
           : rawLt
       );
@@ -3071,7 +3138,7 @@ export async function autoRollGacha(userId, options = {}) {
       const canAffordBatch = (batchLt, alreadyDiscounted = false) => {
         const effectiveBatchLt = alreadyDiscounted ? batchLt : applyDiscount(batchLt);
         const nextTotalBase = baseLtSpent + effectiveBatchLt;
-        const nextAccruedSurcharge = nextTotalBase > 0 ? Math.ceil(nextTotalBase * 0.05) : 0;
+        const nextAccruedSurcharge = nextTotalBase > 0 ? Math.ceil(nextTotalBase * AUTO_ROLL_SURCHARGE_RATE) : 0;
         return (finalBalance - reserveLt) >= (effectiveBatchLt + nextAccruedSurcharge);
       };
 
@@ -3092,7 +3159,8 @@ export async function autoRollGacha(userId, options = {}) {
       let batchThrew = false;
       try {
         batchRes = await runBatch(batchCount);
-        if (!batchRes?.success && useTicket && batchCount === 10 && batchRes?.error === 'INSUFFICIENT_TICKETS') {
+        const isTicketShort = batchRes?.error === 'INSUFFICIENT_TICKETS' || batchRes?.error === 'INSUFFICIENT_SIGNATURE_TICKETS';
+        if (!batchRes?.success && useTicket && batchCount === 10 && isTicketShort) {
           batchCount = 1;
           batchRes = await runBatch(1);
         }
@@ -3103,8 +3171,7 @@ export async function autoRollGacha(userId, options = {}) {
 
       const isSystemBatchFailure = batchThrew || (
         !batchRes?.success
-        && batchRes?.error !== 'INSUFFICIENT_TICKETS'
-        && batchRes?.error !== 'INSUFFICIENT_LINH_THACH'
+        && !EXPECTED_USER_STOP_ERRORS.has(String(batchRes?.error || ''))
       );
 
       if (isSystemBatchFailure) {
@@ -3137,13 +3204,14 @@ export async function autoRollGacha(userId, options = {}) {
       }
 
       if (!batchRes?.success) {
+        const isTicketShort = batchRes?.error === 'INSUFFICIENT_TICKETS' || batchRes?.error === 'INSUFFICIENT_SIGNATURE_TICKETS';
         if (rollsExecuted === 0) {
-          const stopZeroMsg = batchRes?.error === 'INSUFFICIENT_TICKETS'
-            ? 'Không đủ Vé Gacha để bắt đầu Auto-Roll!'
+          const stopZeroMsg = isTicketShort
+            ? (isSignaturePool ? 'Không đủ Vé Cầu Trấn để bắt đầu Auto-Roll!' : 'Không đủ Vé Gacha để bắt đầu Auto-Roll!')
             : (batchRes?.message || 'Không đủ Linh Thạch để bắt đầu Auto-Roll!');
           return {
             success: false,
-            status: 400,
+            status: Number(batchRes?.status) || 400,
             error: batchRes?.error || 'INSUFFICIENT_FUNDS',
             pool,
             target,
@@ -3162,26 +3230,36 @@ export async function autoRollGacha(userId, options = {}) {
             message: stopZeroMsg,
           };
         }
-        stopReason = batchRes?.error === 'INSUFFICIENT_TICKETS'
-          ? 'Đã dùng hết Vé Gacha'
+        stopReason = isTicketShort
+          ? (isSignaturePool ? 'Đã dùng hết Vé Cầu Trấn' : 'Đã dùng hết Vé Gacha')
           : (batchRes?.message || 'Dừng sớm');
         break;
       }
 
-      if (batchRes.gacha_discount_pct !== undefined && batchRes.gacha_discount_pct !== null) {
+      if (!isSignaturePool && batchRes.gacha_discount_pct !== undefined && batchRes.gacha_discount_pct !== null) {
         gachaDiscountPct = Math.max(0, Number(batchRes.gacha_discount_pct) || 0);
       }
 
-      rollsExecuted += batchCount;
-      if (batchRes.paid_with === 'linh_thach') {
-        baseLtSpent += Number(batchRes.cost || 0);
-        accruedSurcharge = baseLtSpent > 0 ? Math.ceil(baseLtSpent * 0.05) : 0;
+      const actualRolls = Number(batchRes.rolls_executed ?? batchCount);
+      rollsExecuted += Number.isFinite(actualRolls) && actualRolls > 0 ? actualRolls : batchCount;
+      if (batchRes.paid_with === 'linh_thach' || batchRes.paid_with === 'lt') {
+        const spent = batchRes.paid_with === 'lt'
+          ? Number(batchRes.spent_lt ?? batchRes.cost ?? 0)
+          : Number(batchRes.cost || 0);
+        baseLtSpent += Math.max(0, spent);
+        accruedSurcharge = baseLtSpent > 0 ? Math.ceil(baseLtSpent * AUTO_ROLL_SURCHARGE_RATE) : 0;
       }
-      refundLt += Number(batchRes.refund_linh_thach || 0);
+      ticketsSpent += Number(batchRes.spent_tickets || 0);
+      refundLt += Number(batchRes.refund_linh_thach ?? batchRes.refunded_lt ?? 0);
       autosellLt += Number(batchRes.autosell_linh_thach || 0);
       if (batchRes.linh_thach !== undefined) {
         finalBalance = Number(batchRes.linh_thach);
       }
+      if (batchRes.signature_pity !== undefined) lastSignaturePity = Number(batchRes.signature_pity);
+      if (batchRes.signature_fate_points !== undefined) lastSignatureFate = Number(batchRes.signature_fate_points);
+      if (batchRes.wishlist_pet_type) lastWishlistPet = String(batchRes.wishlist_pet_type);
+      cuuCucDrops += Number(batchRes.cuu_cuc_drops || 0);
+
       for (const rid of (batchRes.add_role_ids || [])) {
         if (rid) roleIdSet.add(String(rid));
       }
@@ -3191,6 +3269,13 @@ export async function autoRollGacha(userId, options = {}) {
         targetHit = true;
         hitItems.push(...matched);
         stopReason = `Đã trúng mục tiêu (${target})`;
+        break;
+      }
+
+      if (isSignaturePool && (batchRes.stopped_early || batchRes.is_wishlist_all_r5 || batchRes.is_all_public_maxed)) {
+        stopReason = batchRes.is_all_public_maxed
+          ? 'Toàn bộ Trấn Bảo Cứu Cực công khai đã đạt R5 MAX — Auto-Roll tự dừng'
+          : 'Pet Tâm Nguyện đã đạt 3/3 Trấn Bảo R5 MAX — Auto-Roll tự dừng';
         break;
       }
 
@@ -3207,7 +3292,7 @@ export async function autoRollGacha(userId, options = {}) {
         }
       }
 
-      if (target === 'unique') {
+      if (target === 'unique' && !isSignaturePool) {
         const hadUniqueExhaustRefund = (batchRes.results || []).some(
           (r) => r.kind === 'refund' || (typeof r.extra_note === 'string' && r.extra_note.includes('hết Độc Nhất')),
         );
@@ -3242,12 +3327,17 @@ export async function autoRollGacha(userId, options = {}) {
     const totalLtSpent = baseLtSpent + surchargeLt;
     const roleIdsList = [...roleIdSet];
     const hitNames = hitItems.slice(0, 5).map((h) => h.name || h.item_name || h.pet_name || h.domain_name || h.role_name || target).join(', ');
-    const title = `${em('su_sparkle')} KẾT QUẢ AUTO-ROLL (${pool.toUpperCase()})`;
+    const surchargePctLabel = Math.round(AUTO_ROLL_SURCHARGE_RATE * 100);
+    const poolLabel = isSignaturePool ? 'ĐÀI QUAY TRẤN CỨU CỰC' : pool.toUpperCase();
+    const title = `${em('su_sparkle')} KẾT QUẢ AUTO-ROLL (${poolLabel})`;
     const partialCompletion = stoppedCode === 'time_budget' || stoppedCode === 'batch_error' || (stoppedCode === 'aborted' && rollsExecuted > 0);
     const descLines = [
       `• **Trạng thái:** ${targetHit ? `TRÚNG MỤC TIÊU: **${hitNames}**` : stopReason}`,
       `• **Số lượt đã quay:** \`${rollsExecuted}/${maxRolls}\` lượt${partialCompletion ? ' *(hoàn thành một phần)*' : ''}`,
-      `• **Chi phí quay:** \`${baseLtSpent.toLocaleString('vi-VN')} LT\` + **Phụ phí Auto-Roll (+5%):** \`${surchargeLt.toLocaleString('vi-VN')} LT\` = **Tổng:** \`${totalLtSpent.toLocaleString('vi-VN')} LT\``,
+      `• **Chi phí quay:** \`${baseLtSpent.toLocaleString('vi-VN')} LT\` + **Phụ phí Auto-Roll (+${surchargePctLabel}%):** \`${surchargeLt.toLocaleString('vi-VN')} LT\` = **Tổng:** \`${totalLtSpent.toLocaleString('vi-VN')} LT\``,
+      ...(isSignaturePool && lastSignaturePity !== null
+        ? [`• **Đài Quay Trấn:** Pity \`${lastSignaturePity.toLocaleString('vi-VN')}/9.580\` • **Ấn Định Mệnh:** \`${lastSignatureFate ?? 0}/1\`${lastWishlistPet ? ` • **Tâm Nguyện:** \`${lastWishlistPet}\`` : ''}`]
+        : []),
       `• **Tự bán rác / Hoàn trùng:** \`+${(autosellLt + refundLt).toLocaleString('vi-VN')} LT\``,
       `• **Số dư còn lại:** \`${Number(finalBalance || 0).toLocaleString('vi-VN')} LT\``,
     ];
@@ -3263,12 +3353,20 @@ export async function autoRollGacha(userId, options = {}) {
       partial_completion: partialCompletion,
       rolls_executed: rollsExecuted,
       base_lt_spent: baseLtSpent,
+      surcharge_rate: AUTO_ROLL_SURCHARGE_RATE,
       surcharge_lt: surchargeLt,
       total_lt_spent: totalLtSpent,
+      tickets_spent: ticketsSpent,
       autosell_lt: autosellLt,
       refund_lt: refundLt,
       linh_thach: finalBalance,
       linh_thach_fmt: Number(finalBalance || 0).toLocaleString('vi-VN'),
+      ...(isSignaturePool ? {
+        signature_pity: lastSignaturePity,
+        signature_fate_points: lastSignatureFate,
+        wishlist_pet_type: lastWishlistPet,
+        cuu_cuc_drops: cuuCucDrops,
+      } : {}),
       add_role_ids: roleIdsList,
       add_role_csv: roleIdsList.join(','),
       has_roles: roleIdsList.length > 0 ? 'true' : 'false',
@@ -3297,8 +3395,8 @@ const GIFT_LABELS = {
 
 /**
  * Tặng Linh Thạch hoặc Vật Phẩm cho đạo hữu khác (/tangqua)
- * - Yêu cầu người gửi đạt tối thiểu Lv.10
- * - Giới hạn Linh Thạch: 5.000 LT/ngày UTC+7 (thuế 5%)
+ * - Yêu cầu người gửi đạt tối thiểu Lv.30, tuổi bot >= 14d, Snowflake >= 30d, hoạt động <= 7d
+ * - Giới hạn Linh Thạch: người gửi 10.000 LT/ngày UTC+7 (thuế 15%), người nhận 10k/ngày & 50k/tuần, cặp 15k/tuần
  * - Giới hạn Vật Phẩm: 5 món/ngày UTC+7 (0% thuế)
  */
 export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, options = {}) {
@@ -3342,14 +3440,35 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
     }
 
     const now = options.now instanceof Date ? options.now : new Date();
+    const nowMs = now.getTime();
     const giftDate = getVnDateKey(now);
+    const weekStartDate = getQuanliWeekKey(now);
+    const isFuyumiSender = isFuyumiExempt(cleanSender);
+    const isFuyumiReceiver = isFuyumiExempt(cleanReceiver);
+    const isFuyumiExemptTransfer = isFuyumiSender || isFuyumiReceiver;
+
+    let preSyncSender = null;
+    if (!isFuyumiExemptTransfer) {
+      const { data: preRow } = await supabase
+        .from('users')
+        .select('*')
+        .eq('user_id', cleanSender)
+        .maybeSingle();
+      if (preRow) preSyncSender = preRow;
+    }
+
+    const initUser = (uid, meta) => (
+      supabase === _supabase
+        ? ensureUserInitialized(uid, meta)
+        : ensureUserInitializedWithClient(supabase, uid, meta)
+    );
 
     const [{ user: sender }, { user: receiver }] = await Promise.all([
-      ensureUserInitialized(cleanSender, {
+      initUser(cleanSender, {
         username: pickCleanDisplayValue(options.senderName, options.fallbackSenderName),
         avatarUrl: pickCleanDisplayValue(options.senderAvatar),
       }),
-      ensureUserInitialized(cleanReceiver, {
+      initUser(cleanReceiver, {
         username: pickCleanDisplayValue(options.receiverName, options.fallbackReceiverName),
         avatarUrl: pickCleanDisplayValue(options.receiverAvatar),
       }),
@@ -3363,74 +3482,236 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
     const giftMinLevel = Number(econCfg.giftMinLevel ?? GIFT_MIN_SENDER_LEVEL);
     const giftTaxRate = Number(econCfg.giftTaxRate ?? GIFT_TAX_RATE);
     const giftDailyItemCap = Number(econCfg.giftDailyItemCap ?? GIFT_MAX_ITEMS_PER_DAY);
-    const giftReceiverLtCap = Number(econCfg.giftReceiverDailyLtCap ?? 15000);
+    const giftReceiverDailyLtCap = Number(econCfg.giftReceiverDailyLtCap ?? GIFT_RECEIVER_DAILY_LT_CAP);
+    const giftReceiverWeeklyLtCap = Number(econCfg.giftReceiverWeeklyLtCap ?? GIFT_RECEIVER_WEEKLY_LT_CAP);
+    const giftPairWeeklyLtCap = Number(econCfg.giftPairWeeklyLtCap ?? GIFT_PAIR_WEEKLY_LT_CAP);
     const giftReceiverItemCap = Number(econCfg.giftReceiverDailyItemCap ?? 5);
 
-    if (Number(sender.level || 1) < giftMinLevel) {
-      return giftErr(
-        400,
-        'LEVEL_TOO_LOW',
-        `Cần đạt tối thiểu **Lv.${giftMinLevel}** (hiện Lv.${Number(sender.level || 1)}) mới có thể sử dụng \`/tangqua\`!`,
-        {
-          required_level: giftMinLevel,
-          current_level: Number(sender.level || 1),
-        },
-      );
+    // Layer 4: Anti-clone cluster freeze check (gracefully ignored if table is pre-DDL; Fuyumi exempt)
+    if (!isFuyumiExemptTransfer) {
+      const [senderFreeze, receiverFreeze] = await Promise.all([
+        isUserTangquaFrozen(cleanSender, { supabase }),
+        isUserTangquaFrozen(cleanReceiver, { supabase }),
+      ]);
+      if (senderFreeze?.frozen) {
+        return giftErr(
+          403,
+          'ANTI_CLONE_SENDER_FROZEN',
+          'Tài khoản gửi hiện đang bị **tạm khóa quyền `/tangqua`** do cảnh báo bảo mật Anti-Clone. Vui lòng liên hệ Quản Trị Viên để xác minh!',
+          { cluster_key: senderFreeze.flag?.cluster_key || null },
+        );
+      }
+      if (receiverFreeze?.frozen) {
+        return giftErr(
+          403,
+          'ANTI_CLONE_RECEIVER_FROZEN',
+          'Tài khoản nhận hiện đang bị **tạm khóa quyền `/tangqua`** do cảnh báo bảo mật Anti-Clone. Vui lòng liên hệ Quản Trị Viên để xác minh!',
+          { cluster_key: receiverFreeze.flag?.cluster_key || null },
+        );
+      }
     }
 
-    const [{ data: todayLogs, error: logErr }, { data: receiverLogs, error: recvLogErr }] = await Promise.all([
-      supabase
-        .from('gift_logs')
-        .select('gift_type, amount')
-        .eq('sender_id', cleanSender)
-        .eq('gift_date', giftDate),
-      supabase
-        .from('gift_logs')
-        .select('gift_type, amount')
-        .eq('receiver_id', cleanReceiver)
-        .eq('gift_date', giftDate),
-    ]);
-    if (logErr || recvLogErr) {
-      console.error('[Economy] Gift logs query failed:', logErr || recvLogErr);
-      return giftErr(500, 'GIFT_LOGS_QUERY_FAILED', 'Hệ thống dữ liệu đang bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!');
-    }
-
-    if (giftType === 'linh_thach') {
-      const senderLevel = Number(sender.level || 1);
-      const dailyLtLimit = getDailyLtGiftLimitByLevel(senderLevel);
-      const sentLtToday = (todayLogs || [])
-        .filter((l) => l.gift_type === 'linh_thach')
-        .reduce((sum, l) => sum + Number(l.amount || 0), 0);
-
-      if (sentLtToday + amount > dailyLtLimit) {
-        const remaining = Math.max(0, dailyLtLimit - sentLtToday);
+    // Layer 1: Sender real-account gates (Lv >= 30, bot age >= 14d, Discord Snowflake >= 30d, active <= 7d)
+    if (!isFuyumiExemptTransfer) {
+      if (Number(sender.level || 1) < giftMinLevel) {
         return giftErr(
           400,
-          'DAILY_LT_GIFT_LIMIT',
-          `Vượt hạn mức tặng Linh Thạch hôm nay (**Lv.${senderLevel}**)! Đã gửi **${sentLtToday.toLocaleString('vi-VN')}/${dailyLtLimit.toLocaleString('vi-VN')}**, còn lại **${remaining.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
+          'LEVEL_TOO_LOW',
+          `Cần đạt tối thiểu **Lv.${giftMinLevel}** (hiện Lv.${Number(sender.level || 1)}) mới có thể sử dụng \`/tangqua\`!`,
           {
-            sent_today: sentLtToday,
-            daily_limit: dailyLtLimit,
-            remaining,
+            required_level: giftMinLevel,
+            current_level: Number(sender.level || 1),
           },
         );
       }
 
-      const receivedLtToday = (receiverLogs || [])
-        .filter((l) => l.gift_type === 'linh_thach')
-        .reduce((sum, l) => sum + Number(l.amount || 0), 0);
-      if (receivedLtToday + amount > giftReceiverLtCap) {
-        const recvRem = Math.max(0, giftReceiverLtCap - receivedLtToday);
+      const snowflakeAgeDays = getDiscordSnowflakeAgeDays(cleanSender, now);
+      if (snowflakeAgeDays === null || snowflakeAgeDays < GIFT_MIN_DISCORD_SNOWFLAKE_AGE_DAYS) {
         return giftErr(
           400,
-          'RECEIVER_DAILY_LT_GIFT_LIMIT',
-          `Người nhận đã đạt hạn mức nhận Linh Thạch trong ngày (**${receivedLtToday.toLocaleString('vi-VN')}/${giftReceiverLtCap.toLocaleString('vi-VN')} LT**, còn nhận được **${recvRem.toLocaleString('vi-VN')} LT**)!`,
+          'DISCORD_ACCOUNT_TOO_NEW',
+          `Tài khoản Discord cần đạt tối thiểu **${GIFT_MIN_DISCORD_SNOWFLAKE_AGE_DAYS} ngày tuổi** mới có thể gửi \`/tangqua\`!`,
           {
-            received_today: receivedLtToday,
-            daily_limit: giftReceiverLtCap,
-            remaining: recvRem,
+            required_discord_age_days: GIFT_MIN_DISCORD_SNOWFLAKE_AGE_DAYS,
+            discord_age_days: snowflakeAgeDays === null ? null : Math.floor(snowflakeAgeDays),
           },
         );
+      }
+
+      const ageSource = preSyncSender || sender;
+      const createdCandidates = [ageSource.created_at, ageSource.first_seen_at, ageSource.last_daily, ageSource.updated_at]
+        .map((v) => (v ? Date.parse(v) : NaN))
+        .filter((ms) => Number.isFinite(ms));
+      const earliestMs = createdCandidates.length > 0 ? Math.min(...createdCandidates) : NaN;
+      const botAgeDays = Number.isFinite(earliestMs) ? (nowMs - earliestMs) / 86_400_000 : -1;
+      if (!Number.isFinite(botAgeDays) || botAgeDays < GIFT_MIN_BOT_ACCOUNT_AGE_DAYS) {
+        return giftErr(
+          400,
+          'ACCOUNT_TOO_NEW',
+          `Hồ sơ Tu Tiên cần tối thiểu **${GIFT_MIN_BOT_ACCOUNT_AGE_DAYS} ngày hoạt động** mới có thể gửi \`/tangqua\`!`,
+          {
+            required_bot_age_days: GIFT_MIN_BOT_ACCOUNT_AGE_DAYS,
+            bot_age_days: Number.isFinite(botAgeDays) ? Math.max(0, Math.floor(botAgeDays)) : 0,
+          },
+        );
+      }
+
+      const activitySource = preSyncSender || sender;
+      const activityCandidates = [
+        activitySource.last_active,
+        activitySource.last_active_at,
+        activitySource.last_chat_exp_at,
+        activitySource.voice_joined_at,
+        activitySource.last_daily,
+        activitySource.updated_at,
+      ]
+        .map((v) => (v ? Date.parse(v) : NaN))
+        .filter((ms) => Number.isFinite(ms));
+      const latestActiveMs = activityCandidates.length > 0 ? Math.max(...activityCandidates) : NaN;
+      const inactiveDays = Number.isFinite(latestActiveMs) ? (nowMs - latestActiveMs) / 86_400_000 : Infinity;
+      if (!Number.isFinite(inactiveDays) || inactiveDays > GIFT_MAX_INACTIVE_DAYS) {
+        return giftErr(
+          400,
+          'SENDER_INACTIVE',
+          `Tài khoản gửi cần có hoạt động trong **${GIFT_MAX_INACTIVE_DAYS} ngày gần nhất** mới có thể dùng \`/tangqua\`!`,
+          {
+            max_inactive_days: GIFT_MAX_INACTIVE_DAYS,
+            inactive_days: Number.isFinite(inactiveDays) ? Math.floor(inactiveDays) : null,
+          },
+        );
+      }
+    }
+
+    const [
+      { data: senderWeekLogs, error: logErr },
+      { data: receiverWeekLogs, error: recvLogErr },
+      { data: senderRecentRecvLogs, error: relayLogErr },
+    ] = await Promise.all([
+      supabase
+        .from('gift_logs')
+        .select('sender_id, receiver_id, gift_type, amount, gift_date, created_at')
+        .eq('sender_id', cleanSender)
+        .gte('gift_date', weekStartDate),
+      supabase
+        .from('gift_logs')
+        .select('sender_id, receiver_id, gift_type, amount, gift_date, created_at')
+        .eq('receiver_id', cleanReceiver)
+        .gte('gift_date', weekStartDate),
+      supabase
+        .from('gift_logs')
+        .select('sender_id, receiver_id, gift_type, amount, gift_date, created_at')
+        .eq('receiver_id', cleanSender)
+        .eq('gift_type', 'linh_thach')
+        .gte('gift_date', getPrevVnDateKey(now)),
+    ]);
+    if (logErr || recvLogErr || relayLogErr) {
+      console.error('[Economy] Gift logs query failed:', logErr || recvLogErr || relayLogErr);
+      return giftErr(500, 'GIFT_LOGS_QUERY_FAILED', 'Hệ thống dữ liệu đang bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!');
+    }
+
+    const todayLogs = (senderWeekLogs || []).filter((l) => l.gift_date === giftDate);
+    const receiverLogs = (receiverWeekLogs || []).filter((l) => l.gift_date === giftDate);
+
+    if (giftType === 'linh_thach') {
+      const senderLevel = Number(sender.level || 1);
+      const dailyLtLimit = isFuyumiExemptTransfer ? Number.MAX_SAFE_INTEGER : getDailyLtGiftLimitByLevel(senderLevel);
+      const sentLtToday = todayLogs
+        .filter((l) => l.gift_type === 'linh_thach')
+        .reduce((sum, l) => sum + Number(l.amount || 0), 0);
+
+      // Layer 3: 24h Relay Lock (received LT via /tangqua within 24h -> cannot re-send LT)
+      if (!isFuyumiExemptTransfer) {
+        const relayWindowMs = GIFT_RELAY_LOCK_HOURS * 3600_000;
+        let latestRecvMs = null;
+        for (const rLog of (senderRecentRecvLogs || [])) {
+          if (rLog.gift_type !== 'linh_thach' || Number(rLog.amount || 0) <= 0) continue;
+          const ts = rLog.created_at ? Date.parse(rLog.created_at) : NaN;
+          if (Number.isFinite(ts)) {
+            if (nowMs - ts < relayWindowMs && nowMs - ts >= 0) {
+              if (latestRecvMs === null || ts > latestRecvMs) latestRecvMs = ts;
+            }
+          } else if (rLog.gift_date === giftDate) {
+            latestRecvMs = nowMs;
+          }
+        }
+        if (latestRecvMs !== null) {
+          const remMs = Math.max(60_000, relayWindowMs - Math.max(0, nowMs - latestRecvMs));
+          const remHours = Math.ceil(remMs / 3600_000);
+          return giftErr(
+            400,
+            'RELAY_LOCK_24H',
+            `Tài khoản vừa nhận Linh Thạch qua \`/tangqua\` trong vòng **${GIFT_RELAY_LOCK_HOURS} giờ** qua — khóa chuyển tiếp còn khoảng **${remHours} giờ** để bảo vệ kinh tế!`,
+            {
+              relay_lock_hours: GIFT_RELAY_LOCK_HOURS,
+              remaining_ms: remMs,
+            },
+          );
+        }
+
+        if (sentLtToday + amount > dailyLtLimit) {
+          const remaining = Math.max(0, dailyLtLimit - sentLtToday);
+          return giftErr(
+            400,
+            'DAILY_LT_GIFT_LIMIT',
+            `Vượt hạn mức tặng Linh Thạch hôm nay! Đã gửi **${sentLtToday.toLocaleString('vi-VN')}/${dailyLtLimit.toLocaleString('vi-VN')}**, còn lại **${remaining.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
+            {
+              sent_today: sentLtToday,
+              daily_limit: dailyLtLimit,
+              remaining,
+            },
+          );
+        }
+
+        const receivedLtToday = receiverLogs
+          .filter((l) => l.gift_type === 'linh_thach')
+          .reduce((sum, l) => sum + Number(l.amount || 0), 0);
+        if (receivedLtToday + amount > giftReceiverDailyLtCap) {
+          const recvRem = Math.max(0, giftReceiverDailyLtCap - receivedLtToday);
+          return giftErr(
+            400,
+            'RECEIVER_DAILY_LT_GIFT_LIMIT',
+            `Người nhận đã đạt hạn mức nhận Linh Thạch trong ngày (**${receivedLtToday.toLocaleString('vi-VN')}/${giftReceiverDailyLtCap.toLocaleString('vi-VN')} LT**, còn nhận được **${recvRem.toLocaleString('vi-VN')} LT**)!`,
+            {
+              received_today: receivedLtToday,
+              daily_limit: giftReceiverDailyLtCap,
+              remaining: recvRem,
+            },
+          );
+        }
+
+        const receivedLtThisWeek = (receiverWeekLogs || [])
+          .filter((l) => l.gift_type === 'linh_thach')
+          .reduce((sum, l) => sum + Number(l.amount || 0), 0);
+        if (receivedLtThisWeek + amount > giftReceiverWeeklyLtCap) {
+          const recvWeekRem = Math.max(0, giftReceiverWeeklyLtCap - receivedLtThisWeek);
+          return giftErr(
+            400,
+            'RECEIVER_WEEKLY_LT_GIFT_LIMIT',
+            `Người nhận đã đạt hạn mức nhận Linh Thạch trong tuần (**${receivedLtThisWeek.toLocaleString('vi-VN')}/${giftReceiverWeeklyLtCap.toLocaleString('vi-VN')} LT**, còn nhận được **${recvWeekRem.toLocaleString('vi-VN')} LT**)!`,
+            {
+              received_week: receivedLtThisWeek,
+              weekly_limit: giftReceiverWeeklyLtCap,
+              remaining: recvWeekRem,
+            },
+          );
+        }
+
+        const pairLtThisWeek = (senderWeekLogs || [])
+          .filter((l) => l.gift_type === 'linh_thach' && String(l.receiver_id || '') === cleanReceiver)
+          .reduce((sum, l) => sum + Number(l.amount || 0), 0);
+        if (pairLtThisWeek + amount > giftPairWeeklyLtCap) {
+          const pairRem = Math.max(0, giftPairWeeklyLtCap - pairLtThisWeek);
+          return giftErr(
+            400,
+            'PAIR_WEEKLY_LT_GIFT_LIMIT',
+            `Vượt hạn mức chuyển Linh Thạch giữa cùng cặp tài khoản trong tuần (**${pairLtThisWeek.toLocaleString('vi-VN')}/${giftPairWeeklyLtCap.toLocaleString('vi-VN')} LT**, còn lại **${pairRem.toLocaleString('vi-VN')} LT**)!`,
+            {
+              pair_week: pairLtThisWeek,
+              pair_weekly_limit: giftPairWeeklyLtCap,
+              remaining: pairRem,
+            },
+          );
+        }
       }
 
       const taxAmount = Math.max(1, Math.ceil(amount * giftTaxRate));
@@ -3456,7 +3737,7 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
         );
       }
 
-      const senderDedRes = await adjustUserLinhThachAtomic(cleanSender, -amount);
+      const senderDedRes = await adjustUserLinhThachAtomic(cleanSender, -amount, { client: supabase });
       if (!senderDedRes.ok) {
         const curBal = Number(senderDedRes.newBalance ?? senderBal);
         return giftErr(
@@ -3469,9 +3750,9 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
           },
         );
       }
-      const recvAddRes = await adjustUserLinhThachAtomic(cleanReceiver, netReceived);
+      const recvAddRes = await adjustUserLinhThachAtomic(cleanReceiver, netReceived, { client: supabase });
       if (!recvAddRes.ok) {
-        await adjustUserLinhThachAtomic(cleanSender, amount).catch(() => {});
+        await adjustUserLinhThachAtomic(cleanSender, amount, { client: supabase }).catch(() => {});
         console.error('[Economy] Gift receiver credit failed:', recvAddRes.error);
         return giftErr(500, 'GIFT_RECEIVER_CREDIT_FAILED', 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại nguyên vẹn Linh Thạch!');
       }
@@ -3485,15 +3766,19 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
         amount,
         tax_amount: taxAmount,
         gift_date: giftDate,
+        created_at: now.toISOString(),
       });
       if (giftLogErr) {
-        await adjustUserLinhThachAtomic(cleanReceiver, -netReceived).catch(() => {});
-        await adjustUserLinhThachAtomic(cleanSender, amount).catch(() => {});
+        await adjustUserLinhThachAtomic(cleanReceiver, -netReceived, { client: supabase }).catch(() => {});
+        await adjustUserLinhThachAtomic(cleanSender, amount, { client: supabase }).catch(() => {});
         console.error('[Economy] Gift log insert failed:', giftLogErr);
         return giftErr(500, 'GIFT_LOG_INSERT_FAILED', 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại nguyên vẹn Linh Thạch!');
       }
 
-      const ltSuccessMsg = `${em('su_sparkle')} **${sender.username}** đã tặng **${amount.toLocaleString('vi-VN')}** ${em('su_linhthach')} **Linh Thạch** cho **${receiver.username}**!\n• Thuế chuyển giao Tiên Giới (${Math.round(giftTaxRate * 100)}%): **-${taxAmount.toLocaleString('vi-VN')}** • Thực nhận: **+${netReceived.toLocaleString('vi-VN')}** ${em('su_linhthach')}\n• Số dư còn lại: **${newSenderBal.toLocaleString('vi-VN')}** • Hạn mức ngày (Lv.${senderLevel}): \`${(sentLtToday + amount).toLocaleString('vi-VN')}/${dailyLtLimit.toLocaleString('vi-VN')}\``;
+      const limitText = isFuyumiExemptTransfer
+        ? 'Miễn giới hạn'
+        : `\`${(sentLtToday + amount).toLocaleString('vi-VN')}/${dailyLtLimit.toLocaleString('vi-VN')}\``;
+      const ltSuccessMsg = `${em('su_sparkle')} **${sender.username}** đã tặng **${amount.toLocaleString('vi-VN')}** ${em('su_linhthach')} **Linh Thạch** cho **${receiver.username}**!\n• Thuế chuyển giao Tiên Giới (${Math.round(giftTaxRate * 100)}%): **-${taxAmount.toLocaleString('vi-VN')}** • Thực nhận: **+${netReceived.toLocaleString('vi-VN')}** ${em('su_linhthach')}\n• Số dư còn lại: **${newSenderBal.toLocaleString('vi-VN')}** • Hạn mức ngày: ${limitText}`;
 
       return {
         success: true,
@@ -3507,16 +3792,17 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
         sender_balance: newSenderBal,
         receiver_balance: newReceiverBal,
         sent_today: sentLtToday + amount,
-        daily_limit: dailyLtLimit,
+        daily_limit: isFuyumiExemptTransfer ? null : dailyLtLimit,
+        fuyumi_exempt: isFuyumiExemptTransfer,
         message: ltSuccessMsg,
       };
     }
 
-    const sentItemsToday = (todayLogs || [])
+    const sentItemsToday = todayLogs
       .filter((l) => l.gift_type !== 'linh_thach')
       .reduce((sum, l) => sum + Number(l.amount || 0), 0);
 
-    if (sentItemsToday + amount > giftDailyItemCap) {
+    if (!isFuyumiExemptTransfer && sentItemsToday + amount > giftDailyItemCap) {
       const remaining = Math.max(0, giftDailyItemCap - sentItemsToday);
       return giftErr(
         400,
@@ -3530,11 +3816,11 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       );
     }
 
-    const receivedItemsToday = (receiverLogs || [])
+    const receivedItemsToday = receiverLogs
       .filter((l) => l.gift_type !== 'linh_thach')
       .reduce((sum, l) => sum + Number(l.amount || 0), 0);
 
-    if (receivedItemsToday + amount > giftReceiverItemCap) {
+    if (!isFuyumiExemptTransfer && receivedItemsToday + amount > giftReceiverItemCap) {
       const recvRem = Math.max(0, giftReceiverItemCap - receivedItemsToday);
       return giftErr(
         400,
@@ -3567,7 +3853,7 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       );
     }
 
-    const senderInvRes = await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', -amount);
+    const senderInvRes = await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', -amount, null, { client: supabase });
     if (!senderInvRes.ok) {
       const avail = Number(senderInvRes.newQty ?? senderQty);
       return giftErr(
@@ -3580,9 +3866,9 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
         },
       );
     }
-    const recvInvRes = await adjustInventoryQtyAtomic(cleanReceiver, giftType, 'consumable', amount);
+    const recvInvRes = await adjustInventoryQtyAtomic(cleanReceiver, giftType, 'consumable', amount, null, { client: supabase });
     if (!recvInvRes.ok) {
-      await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', amount).catch(() => {});
+      await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', amount, null, { client: supabase }).catch(() => {});
       console.error('[Economy] Gift receiver item credit failed:', recvInvRes.error);
       return giftErr(500, 'GIFT_RECEIVER_ITEM_FAILED', 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại vật phẩm vào túi!');
     }
@@ -3593,10 +3879,11 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       amount,
       tax_amount: 0,
       gift_date: giftDate,
+      created_at: now.toISOString(),
     });
     if (giftItemLogErr) {
-      await adjustInventoryQtyAtomic(cleanReceiver, giftType, 'consumable', -amount).catch(() => {});
-      await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', amount).catch(() => {});
+      await adjustInventoryQtyAtomic(cleanReceiver, giftType, 'consumable', -amount, null, { client: supabase }).catch(() => {});
+      await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', amount, null, { client: supabase }).catch(() => {});
       console.error('[Economy] Gift item log insert failed:', giftItemLogErr);
       return giftErr(500, 'GIFT_ITEM_LOG_FAILED', 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại vật phẩm vào túi!');
     }

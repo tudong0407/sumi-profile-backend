@@ -54,9 +54,9 @@ test('autoRollGacha stops on target hit, charges +5% surcharge on LT rolls, and 
   assert.equal(res.target_hit, true);
   assert.equal(res.rolls_executed, 20);
   assert.equal(res.base_lt_spent, 2000);
-  assert.equal(res.surcharge_lt, 100); // 5% of 2000
-  assert.equal(res.total_lt_spent, 2100);
-  assert.equal(simBalance, 50000 - 2000 - 100);
+  assert.equal(res.surcharge_lt, 200); // 10% of 2000 (Ver 2.7)
+  assert.equal(res.total_lt_spent, 2200);
+  assert.equal(simBalance, 50000 - 2000 - 200);
 
   // Ticket rolls incur 0 surcharge
   let tBalance = 1000;

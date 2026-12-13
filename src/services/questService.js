@@ -56,6 +56,9 @@ export const DAILY_QUEST_JOBS_TARGET = 2;
 export const DAILY_QUEST_ACTIVITY_TARGET = 1;
 export const DAILY_QUEST_REWARD_LT = 400;
 export const WEEKLY_CONTRACT_BONUS_LT = WEEKLY_CONTRACTS_CONFIG.bonus.rewardLt;
+export const TOWER_RESET_DAILY_USE_CAP = 15;
+export const ACTIVE_MINIGAME_QUEST_COMMANDS = Object.freeze(['coinflip', 'bet', 'thutrieu']);
+export const PRUNED_MINIGAME_COMMANDS = Object.freeze(['dothach', 'blackjack', 'slots', 'crash']);
 
 export const FIXED_DAILY_QUESTS = {
   daily: { id: 'daily', name: 'Điểm danh /daily hôm nay', target: 1, rewardLt: 70 },
@@ -68,7 +71,7 @@ export const ROTATING_DAILY_QUEST_POOL = [
   { id: 'jobs', name: `Hoàn thành ${DAILY_QUEST_JOBS_TARGET} ca Làm Việc (/job)`, target: DAILY_QUEST_JOBS_TARGET, rewardLt: 85 },
   { id: 'roll', name: 'Triệu hồi /roll ít nhất 1 lượt', target: 1, rewardLt: 80 },
   { id: 'farm', name: 'Trồng hoặc chăm sóc /farm 1 lần', target: 1, rewardLt: 85 },
-  { id: 'minigame', name: 'Chơi 2 ván Minigame bất kỳ', target: 2, rewardLt: 85 },
+  { id: 'minigame', name: 'Chơi 2 lượt /coinflip, /bet hoặc /thutrieu', target: 2, rewardLt: 85 },
   { id: 'explorer', name: 'Khởi hành hoặc nhận quà /explorer 1 lần', target: 1, rewardLt: 95 },
   { id: 'craft', name: 'Thực hiện 1 lần /enchant hoặc /dismantle', target: 1, rewardLt: 85 },
   { id: 'shop', name: 'Mua 1 vật phẩm tại /shop (hoặc Shop Ngày)', target: 1, rewardLt: 80 },
@@ -86,7 +89,7 @@ export const DAILY_QUESTS_CONFIG = {
   q2: { id: 'exp', col: 'daily_claimed_q2', ...FIXED_DAILY_QUESTS.exp },
   q3: { id: 'wins', col: 'daily_claimed_q3', ...ROTATING_DAILY_QUEST_POOL[0] },
   q4: { id: 'jobs', col: 'daily_claimed_q4', ...ROTATING_DAILY_QUEST_POOL[2] },
-  q5: { id: 'activity', col: 'daily_claimed_q5', name: 'Chăm sóc /farm hoặc chơi 1 ván Minigame', target: 1, rewardLt: 85 },
+  q5: { id: 'activity', col: 'daily_claimed_q5', name: 'Chăm sóc /farm hoặc chơi 1 lượt /coinflip, /bet, /thutrieu', target: 1, rewardLt: 85 },
   q6: { id: 'roll', col: 'daily_claimed_q6', ...ROTATING_DAILY_QUEST_POOL[3] },
   q7: { id: 'craft', col: 'daily_claimed_q7', ...ROTATING_DAILY_QUEST_POOL[4] },
 };
@@ -161,7 +164,8 @@ export function computeTowerFloorRewardLt(floor) {
     const clamped = Math.min(TOWER_MAX_FLOOR, f);
     const baseLt = Math.round(1500 + ((clamped - 501) / 499) * 3000);
     const mult = clamped % 10 === 0 ? 2.0 : (clamped % 5 === 0 ? 1.5 : 1.0);
-    return Math.round(Math.round(baseLt * mult) * 1.15);
+    const v23Lt = Math.round(Math.round(baseLt * mult) * 1.15);
+    return clamped >= 600 ? Math.round(v23Lt * 0.9) : v23Lt;
   }
   const isBoss = f % 5 === 0;
   const towerWinLt = Number(getRuntimeConfig('economy_misc').towerWinLt ?? TOWER_WIN_BONUS_LT);
@@ -399,6 +403,7 @@ async function loadNormalizedQuestRow(cleanId, now = new Date(), db = supabase) 
   const sameQuestDay = row?.quest_date === todayKey;
   const sameJobDay = row?.job_date === todayKey;
   const sameTowerDay = row?.tower_attempts_date === todayKey;
+  const sameTowerResetDay = row?.tower_resets_date === todayKey;
   const sameWeek = row?.weekly_week_key === weekKey;
 
   const activeIds = (sameQuestDay && Array.isArray(row?.daily_quest_ids) && row.daily_quest_ids.length >= 5)
@@ -408,6 +413,10 @@ async function loadNormalizedQuestRow(cleanId, now = new Date(), db = supabase) 
     ? row.daily_progress
     : {};
   const rawProg = sameQuestDay ? rawJson : {};
+  const fallbackResetUsed = rawJson._tower_resets_date === todayKey ? Number(rawJson._tower_resets_used_today || 0) : 0;
+  const towerResetsUsedToday = sameTowerResetDay
+    ? Math.max(Number(row?.tower_resets_used_today || 0), fallbackResetUsed)
+    : fallbackResetUsed;
 
   return {
     exists: Boolean(row),
@@ -439,6 +448,8 @@ async function loadNormalizedQuestRow(cleanId, now = new Date(), db = supabase) 
     tower_floor: Number(row?.tower_floor || 0),
     tower_attempts_date: todayKey,
     tower_attempts_today: sameTowerDay ? Number(row?.tower_attempts_today || 0) : 0,
+    tower_resets_date: todayKey,
+    tower_resets_used_today: Math.max(0, Math.floor(towerResetsUsedToday || 0)),
     weekly_week_key: weekKey,
     weekly_jobs_done: sameWeek ? Number(row?.weekly_jobs_done || 0) : 0,
     weekly_battle_wins: sameWeek ? Number(row?.weekly_battle_wins || 0) : 0,
@@ -464,10 +475,32 @@ async function loadNormalizedQuestRow(cleanId, now = new Date(), db = supabase) 
   };
 }
 
+function isMissingTowerResetColumnError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').trim().toUpperCase();
+  if (code === '42703' || code === 'PGRST204') return true;
+  const msg = String(err.message || err || '');
+  return /tower_resets_(?:used_today|date)|column .* does not exist|could not find the .* column/i.test(msg);
+}
+
+async function upsertQuestRowSafe(payload, client = supabase) {
+  const db = client || supabase;
+  const res = await db.from('user_quests').upsert(payload, { onConflict: 'user_id' });
+  if (res?.error && isMissingTowerResetColumnError(res.error)) {
+    const fallbackPayload = { ...payload };
+    delete fallbackPayload.tower_resets_used_today;
+    delete fallbackPayload.tower_resets_date;
+    return await db.from('user_quests').upsert(fallbackPayload, { onConflict: 'user_id' });
+  }
+  return res;
+}
+
 function buildQuestUpsertPayload(cleanId, state, overrides = {}, nowIso = new Date().toISOString()) {
   const cleanOverrides = { ...overrides };
   const nextWeeklyQuanliDone = Number(cleanOverrides.weekly_quanli_done ?? state.weekly_quanli_done ?? 0);
   const nextWeeklyClaimedQuanli = Boolean(cleanOverrides.weekly_claimed_quanli ?? state.weekly_claimed_quanli ?? false);
+  const nextTowerResetsDate = cleanOverrides.tower_resets_date ?? state.tower_resets_date ?? state.quest_date;
+  const nextTowerResetsUsed = Math.max(0, Math.floor(Number(cleanOverrides.tower_resets_used_today ?? state.tower_resets_used_today ?? 0)));
   const nextTowerClaims = (cleanOverrides._tower_claims && typeof cleanOverrides._tower_claims === 'object')
     ? cleanOverrides._tower_claims
     : (state._tower_claims || {});
@@ -487,6 +520,8 @@ function buildQuestUpsertPayload(cleanId, state, overrides = {}, nowIso = new Da
     ...baseProg,
     _weekly_quanli_done: nextWeeklyQuanliDone,
     _weekly_claimed_quanli: nextWeeklyClaimedQuanli,
+    _tower_resets_date: nextTowerResetsDate,
+    _tower_resets_used_today: nextTowerResetsUsed,
     _tower_claims: nextTowerClaims,
     _unlocked_titles: nextUnlockedTitles,
     ...(nextPvpGuard ? { _pvp_guard: nextPvpGuard } : {}),
@@ -512,6 +547,8 @@ function buildQuestUpsertPayload(cleanId, state, overrides = {}, nowIso = new Da
     tower_floor: state.tower_floor,
     tower_attempts_date: state.tower_attempts_date,
     tower_attempts_today: state.tower_attempts_today,
+    tower_resets_date: nextTowerResetsDate,
+    tower_resets_used_today: nextTowerResetsUsed,
     weekly_week_key: state.weekly_week_key,
     weekly_jobs_done: state.weekly_jobs_done,
     weekly_battle_wins: state.weekly_battle_wins,
@@ -612,7 +649,7 @@ export async function trackQuestActivity(
       if (_memQuestStore) {
         _memQuestStore.quests.set(cleanId, payload);
       } else {
-        await supabase.from('user_quests').upsert(payload, { onConflict: 'user_id' });
+        await upsertQuestRowSafe(payload);
       }
 
       return {
@@ -966,12 +1003,11 @@ export async function claimDailyQuests(userId, options = {}) {
     rewardLt = (await applyAllSourceLtBonus(cleanId, rewardLt)).finalLt;
     let newBal = Number(user.linh_thach || 0) + rewardLt;
 
-    const { error: qUpErr } = await supabase.from('user_quests').upsert(
+    const { error: qUpErr } = await upsertQuestRowSafe(
       buildQuestUpsertPayload(cleanId, state, {
         ...nextFlags,
         daily_claimed_at: claimedBonus ? nowIso : state.daily_claimed_at,
       }, nowIso),
-      { onConflict: 'user_id' },
     );
     if (qUpErr) {
       throw new Error(`[QuestService:claimDailyQuests:write] ${qUpErr.message || JSON.stringify(qUpErr)}`);
@@ -1844,9 +1880,8 @@ export async function challengeTower(userId, options = {}) {
       }
       _memQuestStore.users.set(cleanId, user);
     } else {
-      const { error: qUpErr } = await supabase.from('user_quests').upsert(
+      const { error: qUpErr } = await upsertQuestRowSafe(
         buildQuestUpsertPayload(cleanId, state, questOverrides, nowIso),
-        { onConflict: 'user_id' },
       );
       if (qUpErr) {
         throw new Error(`[QuestService:challengeTower:write] ${qUpErr.message || JSON.stringify(qUpErr)}`);
@@ -2152,10 +2187,7 @@ export async function claimWeeklyQuests(userId, options = {}) {
       user.linh_thach = newBal;
       _memQuestStore.users.set(cleanId, user);
     } else {
-      const { error: wUpErr } = await db.from('user_quests').upsert(
-        weeklyUpsertPayload,
-        { onConflict: 'user_id' },
-      );
+      const { error: wUpErr } = await upsertQuestRowSafe(weeklyUpsertPayload, db);
       if (wUpErr) {
         throw new Error(`[QuestService:claimWeeklyQuests:write] ${wUpErr.message || JSON.stringify(wUpErr)}`);
       }
@@ -2236,6 +2268,17 @@ export async function resetTowerAttempts(userId, options = {}) {
         message: `${em('su_winner_trophy')} Bạn đã chinh phục đỉnh cao **Tầng ${TOWER_MAX_FLOOR}/${TOWER_MAX_FLOOR}** của Tháp Thí Luyện, không cần dùng Thẻ Làm Mới Lượt Tháp *(chưa tiêu hao thẻ)*!`,
       };
     }
+    const resetsUsedToday = Math.max(0, Math.floor(Number(state.tower_resets_used_today || 0)));
+    if (resetsUsedToday >= TOWER_RESET_DAILY_USE_CAP) {
+      return {
+        success: false,
+        status: 400,
+        error: 'TOWER_RESET_DAILY_LIMIT_REACHED',
+        resets_used_today: resetsUsedToday,
+        resets_daily_limit: TOWER_RESET_DAILY_USE_CAP,
+        message: `${em('tower_reset_card')} Bạn đã dùng tối đa **${resetsUsedToday}/${TOWER_RESET_DAILY_USE_CAP} Thẻ Reset Lượt Đi Tháp** hôm nay *(chưa tiêu hao thẻ — mở lại lúc 00:00 UTC+7)*!`,
+      };
+    }
     if (state.tower_attempts_today <= 0) {
       return {
         success: false,
@@ -2245,6 +2288,7 @@ export async function resetTowerAttempts(userId, options = {}) {
       };
     }
 
+    const nextResetsUsed = resetsUsedToday + 1;
     let remainingCards = 0;
     if (_memQuestStore) {
       const inv = _memQuestStore.inventory.get(cleanId) || {};
@@ -2254,7 +2298,7 @@ export async function resetTowerAttempts(userId, options = {}) {
           success: false,
           status: 400,
           error: 'NO_TOWER_RESET_CARD',
-          message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua trong \`/shop\` với giá **500 Linh Thạch** *(giới hạn 5 thẻ/ngày)*.`,
+          message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua ở \`/shop\` (**5.000 LT**), \`/shop_ngay\` (**4.000 LT**), \`/bet\` (**2.000 Chip**) hoặc \`/exchange\` (**650 Tinh Hoa** — dùng tối đa **15 thẻ/ngày**).`,
         };
       }
       remainingCards = await addInventoryItem(cleanId, 'tower_reset_card', 'consumable', -1);
@@ -2262,7 +2306,16 @@ export async function resetTowerAttempts(userId, options = {}) {
       const existing = _memQuestStore.quests.get(cleanId) || {};
       _memQuestStore.quests.set(
         cleanId,
-        buildQuestUpsertPayload(cleanId, { ...state, ...existing }, { tower_attempts_today: 0 }, now.toISOString()),
+        buildQuestUpsertPayload(
+          cleanId,
+          { ...state, ...existing },
+          {
+            tower_attempts_today: 0,
+            tower_resets_used_today: nextResetsUsed,
+            tower_resets_date: state.tower_resets_date,
+          },
+          now.toISOString(),
+        ),
       );
     } else {
       const cardDed = await adjustInventoryQtyAtomic(cleanId, 'tower_reset_card', 'consumable', -1, null, { client: supabase });
@@ -2272,7 +2325,7 @@ export async function resetTowerAttempts(userId, options = {}) {
             success: false,
             status: 400,
             error: 'NO_TOWER_RESET_CARD',
-            message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua trong \`/shop\` với giá **500 Linh Thạch** *(giới hạn 5 thẻ/ngày)*.`,
+            message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua ở \`/shop\` (**5.000 LT**), \`/shop_ngay\` (**4.000 LT**), \`/bet\` (**2.000 Chip**) hoặc \`/exchange\` (**650 Tinh Hoa** — dùng tối đa **15 thẻ/ngày**).`,
           };
         }
         throw new Error(`[QuestService:resetTowerAttempts:card] ${cardDed.error || 'UNKNOWN'}`);
@@ -2280,9 +2333,17 @@ export async function resetTowerAttempts(userId, options = {}) {
 
       const nowIso = now.toISOString();
       towerCooldowns.delete(cleanId);
-      const { error: resetErr } = await supabase.from('user_quests').upsert(
-        buildQuestUpsertPayload(cleanId, state, { tower_attempts_today: 0 }, nowIso),
-        { onConflict: 'user_id' },
+      const { error: resetErr } = await upsertQuestRowSafe(
+        buildQuestUpsertPayload(
+          cleanId,
+          state,
+          {
+            tower_attempts_today: 0,
+            tower_resets_used_today: nextResetsUsed,
+            tower_resets_date: state.tower_resets_date,
+          },
+          nowIso,
+        ),
       );
       if (resetErr) {
         await adjustInventoryQtyAtomic(cleanId, 'tower_reset_card', 'consumable', 1, null, { client: supabase }).catch(() => {});
@@ -2296,8 +2357,10 @@ export async function resetTowerAttempts(userId, options = {}) {
       success: true,
       attempts_used: 0,
       attempts_limit: towerDailyAttempts,
+      resets_used_today: nextResetsUsed,
+      resets_daily_limit: TOWER_RESET_DAILY_USE_CAP,
       remaining_cards: remainingCards,
-      message: `${em('tower_reset_card')} Đã tiêu **1 Thẻ Reset Lượt Đi Tháp**!\n• Lượt khiêu chiến Tháp hôm nay đã hồi đầy **0/${towerDailyAttempts}** *(sẵn sàng đánh tiếp ${towerDailyAttempts} lượt)*.\n• Thẻ còn lại trong túi: **${remainingCards}/15**`,
+      message: `${em('tower_reset_card')} Đã tiêu **1 Thẻ Reset Lượt Đi Tháp**!\n• Lượt khiêu chiến Tháp hôm nay đã hồi đầy **0/${towerDailyAttempts}** *(sẵn sàng đánh tiếp ${towerDailyAttempts} lượt)*.\n• Đã dùng hôm nay: **${nextResetsUsed}/${TOWER_RESET_DAILY_USE_CAP}** thẻ • Thẻ còn lại trong túi: **${remainingCards}/15**`,
       footer: '',
     };
   });

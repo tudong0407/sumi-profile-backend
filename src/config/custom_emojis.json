@@ -13690,5 +13690,1958 @@
     "animated": false,
     "guild_id": "1579920597146927127",
     "tag": "<:dp_linh_trieu:1580508509156548699>"
+  },
+  "wish_silk_ribbon": {
+    "id": "1581568054762938488",
+    "name": "wish_silk_ribbon",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:wish_silk_ribbon:1581568054762938488>"
+  },
+  "wish_sky_lantern": {
+    "id": "1581568067798958181",
+    "name": "wish_sky_lantern",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:wish_sky_lantern:1581568067798958181>"
+  },
+  "wish_celestial_lantern": {
+    "id": "1581568082038497300",
+    "name": "wish_celestial_lantern",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:wish_celestial_lantern:1581568082038497300>"
+  },
+  "wish_blessing_point": {
+    "id": "1581568095506669598",
+    "name": "wish_blessing_point",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:wish_blessing_point:1581568095506669598>"
+  },
+  "wish_buff_exp": {
+    "id": "1581568105954418810",
+    "name": "wish_buff_exp",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:wish_buff_exp:1581568105954418810>"
+  },
+  "wish_buff_explorer": {
+    "id": "1581568117233033387",
+    "name": "wish_buff_explorer",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:wish_buff_explorer:1581568117233033387>"
+  },
+  "wish_buff_fishing": {
+    "id": "1581568128242946090",
+    "name": "wish_buff_fishing",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:wish_buff_fishing:1581568128242946090>"
+  },
+  "wish_buff_dongphu": {
+    "id": "1581568137277608078",
+    "name": "wish_buff_dongphu",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:wish_buff_dongphu:1581568137277608078>"
+  },
+  "wish_tree_idle": {
+    "id": "1581568149004755048",
+    "name": "wish_tree_idle",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:wish_tree_idle:1581568149004755048>"
+  },
+  "wish_tree_bloom": {
+    "id": "1581568160597942312",
+    "name": "wish_tree_bloom",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:wish_tree_bloom:1581568160597942312>"
+  },
+  "thai_cuc_kim_tiem": {
+    "id": "1581568170383253554",
+    "name": "thai_cuc_kim_tiem",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:thai_cuc_kim_tiem:1581568170383253554>"
+  },
+  "thai_cuc_kim_tiem_evo": {
+    "id": "1581568185193463818",
+    "name": "thai_cuc_kim_tiem_evo",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:thai_cuc_kim_tiem_evo:1581568185193463818>"
+  },
+  "bach_luyen_kiem_duong": {
+    "id": "1581568203014930463",
+    "name": "bach_luyen_kiem_duong",
+    "animated": false,
+    "guild_id": "1579920597146927127",
+    "tag": "<:bach_luyen_kiem_duong:1581568203014930463>"
+  },
+  "bach_luyen_kiem_duong_evo": {
+    "id": "1581568212795916338",
+    "name": "bach_luyen_kiem_duong_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:bach_luyen_kiem_duong_evo:1581568212795916338>"
+  },
+  "thanh_long_van_moc": {
+    "id": "1581568226142199929",
+    "name": "thanh_long_van_moc",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:thanh_long_van_moc:1581568226142199929>"
+  },
+  "thanh_long_van_moc_evo": {
+    "id": "1581568237030604995",
+    "name": "thanh_long_van_moc_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:thanh_long_van_moc_evo:1581568237030604995>"
+  },
+  "ngoc_diep_linh_tuan": {
+    "id": "1581568248766271649",
+    "name": "ngoc_diep_linh_tuan",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:ngoc_diep_linh_tuan:1581568248766271649>"
+  },
+  "ngoc_diep_linh_tuan_evo": {
+    "id": "1581568265870774292",
+    "name": "ngoc_diep_linh_tuan_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:ngoc_diep_linh_tuan_evo:1581568265870774292>"
+  },
+  "huyen_hai_giao_long": {
+    "id": "1581568282857832529",
+    "name": "huyen_hai_giao_long",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:huyen_hai_giao_long:1581568282857832529>"
+  },
+  "huyen_hai_giao_long_evo": {
+    "id": "1581568295268655276",
+    "name": "huyen_hai_giao_long_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:huyen_hai_giao_long_evo:1581568295268655276>"
+  },
+  "huyen_suong_tuyet_cau": {
+    "id": "1581568306907713536",
+    "name": "huyen_suong_tuyet_cau",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:huyen_suong_tuyet_cau:1581568306907713536>"
+  },
+  "huyen_suong_tuyet_cau_evo": {
+    "id": "1581568318479798423",
+    "name": "huyen_suong_tuyet_cau_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:huyen_suong_tuyet_cau_evo:1581568318479798423>"
+  },
+  "xich_huyet_tam_tuc_o": {
+    "id": "1581568330412593163",
+    "name": "xich_huyet_tam_tuc_o",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:xich_huyet_tam_tuc_o:1581568330412593163>"
+  },
+  "xich_huyet_tam_tuc_o_evo": {
+    "id": "1581568340181127188",
+    "name": "xich_huyet_tam_tuc_o_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:xich_huyet_tam_tuc_o_evo:1581568340181127188>"
+  },
+  "phan_thien_diem_ky_lan": {
+    "id": "1581568351925444708",
+    "name": "phan_thien_diem_ky_lan",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:phan_thien_diem_ky_lan:1581568351925444708>"
+  },
+  "phan_thien_diem_ky_lan_evo": {
+    "id": "1581568364273209364",
+    "name": "phan_thien_diem_ky_lan_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:phan_thien_diem_ky_lan_evo:1581568364273209364>"
+  },
+  "con_lon_huyen_qui": {
+    "id": "1581568378609340527",
+    "name": "con_lon_huyen_qui",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:con_lon_huyen_qui:1581568378609340527>"
+  },
+  "con_lon_huyen_qui_evo": {
+    "id": "1581568392077254706",
+    "name": "con_lon_huyen_qui_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:con_lon_huyen_qui_evo:1581568392077254706>"
+  },
+  "hau_tho_kim_su_vuong": {
+    "id": "1581568405859995719",
+    "name": "hau_tho_kim_su_vuong",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:hau_tho_kim_su_vuong:1581568405859995719>"
+  },
+  "hau_tho_kim_su_vuong_evo": {
+    "id": "1581568415536259074",
+    "name": "hau_tho_kim_su_vuong_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:hau_tho_kim_su_vuong_evo:1581568415536259074>"
+  },
+  "tu_dien_loi_ung_vuong": {
+    "id": "1581568427745746944",
+    "name": "tu_dien_loi_ung_vuong",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:tu_dien_loi_ung_vuong:1581568427745746944>"
+  },
+  "tu_dien_loi_ung_vuong_evo": {
+    "id": "1581568548759797800",
+    "name": "tu_dien_loi_ung_vuong_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:tu_dien_loi_ung_vuong_evo:1581568548759797800>"
+  },
+  "cuu_thien_loi_giao": {
+    "id": "1581568569093914735",
+    "name": "cuu_thien_loi_giao",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:cuu_thien_loi_giao:1581568569093914735>"
+  },
+  "cuu_thien_loi_giao_evo": {
+    "id": "1581568581081108581",
+    "name": "cuu_thien_loi_giao_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:cuu_thien_loi_giao_evo:1581568581081108581>"
+  },
+  "nhat_nguyet_thien_hac": {
+    "id": "1581568594129461288",
+    "name": "nhat_nguyet_thien_hac",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:nhat_nguyet_thien_hac:1581568594129461288>"
+  },
+  "nhat_nguyet_thien_hac_evo": {
+    "id": "1581568605122859082",
+    "name": "nhat_nguyet_thien_hac_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:nhat_nguyet_thien_hac_evo:1581568605122859082>"
+  },
+  "thanh_quang_bach_ma": {
+    "id": "1581568616682491986",
+    "name": "thanh_quang_bach_ma",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:thanh_quang_bach_ma:1581568616682491986>"
+  },
+  "thanh_quang_bach_ma_evo": {
+    "id": "1581568627541418034",
+    "name": "thanh_quang_bach_ma_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:thanh_quang_bach_ma_evo:1581568627541418034>"
+  },
+  "u_minh_huyen_bao": {
+    "id": "1581568641147863127",
+    "name": "u_minh_huyen_bao",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:u_minh_huyen_bao:1581568641147863127>"
+  },
+  "u_minh_huyen_bao_evo": {
+    "id": "1581568653361676349",
+    "name": "u_minh_huyen_bao_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:u_minh_huyen_bao_evo:1581568653361676349>"
+  },
+  "da_sat_minh_vuong_lang": {
+    "id": "1581568664073801852",
+    "name": "da_sat_minh_vuong_lang",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:da_sat_minh_vuong_lang:1581568664073801852>"
+  },
+  "da_sat_minh_vuong_lang_evo": {
+    "id": "1581568676845461504",
+    "name": "da_sat_minh_vuong_lang_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:da_sat_minh_vuong_lang_evo:1581568676845461504>"
+  },
+  "hu_khong_tinh_kinh": {
+    "id": "1581568688870658048",
+    "name": "hu_khong_tinh_kinh",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:hu_khong_tinh_kinh:1581568688870658048>"
+  },
+  "hu_khong_tinh_kinh_evo": {
+    "id": "1581568698718748795",
+    "name": "hu_khong_tinh_kinh_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:hu_khong_tinh_kinh_evo:1581568698718748795>"
+  },
+  "thoi_khong_huyen_diep": {
+    "id": "1581568710085451817",
+    "name": "thoi_khong_huyen_diep",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:thoi_khong_huyen_diep:1581568710085451817>"
+  },
+  "thoi_khong_huyen_diep_evo": {
+    "id": "1581568721296560169",
+    "name": "thoi_khong_huyen_diep_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:thoi_khong_huyen_diep_evo:1581568721296560169>"
+  },
+  "hon_nguyen_thai_to_xa": {
+    "id": "1581568732323385465",
+    "name": "hon_nguyen_thai_to_xa",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:hon_nguyen_thai_to_xa:1581568732323385465>"
+  },
+  "hon_nguyen_thai_to_xa_evo": {
+    "id": "1581568743077576804",
+    "name": "hon_nguyen_thai_to_xa_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:hon_nguyen_thai_to_xa_evo:1581568743077576804>"
+  },
+  "van_co_tinh_ha_phuong": {
+    "id": "1581568755060711514",
+    "name": "van_co_tinh_ha_phuong",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:van_co_tinh_ha_phuong:1581568755060711514>"
+  },
+  "van_co_tinh_ha_phuong_evo": {
+    "id": "1581568764787425368",
+    "name": "van_co_tinh_ha_phuong_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:van_co_tinh_ha_phuong_evo:1581568764787425368>"
+  },
+  "ngoc_ho_tien_co": {
+    "id": "1581568773788409886",
+    "name": "ngoc_ho_tien_co",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:ngoc_ho_tien_co:1581568773788409886>"
+  },
+  "ngoc_ho_tien_co_evo": {
+    "id": "1581568788120346715",
+    "name": "ngoc_ho_tien_co_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:ngoc_ho_tien_co_evo:1581568788120346715>"
+  },
+  "ngoc_ho_tien_co_hon_nguyen": {
+    "id": "1581568800187490314",
+    "name": "ngoc_ho_tien_co_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:ngoc_ho_tien_co_hon_nguyen:1581568800187490314>"
+  },
+  "ngoc_ho_tien_co_hn": {
+    "id": "1581568816821837837",
+    "name": "ngoc_ho_tien_co_hn",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:ngoc_ho_tien_co_hn:1581568816821837837>"
+  },
+  "huyen_ung_nu_de": {
+    "id": "1581568831560880279",
+    "name": "huyen_ung_nu_de",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:huyen_ung_nu_de:1581568831560880279>"
+  },
+  "huyen_ung_nu_de_evo": {
+    "id": "1581568844873596999",
+    "name": "huyen_ung_nu_de_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:huyen_ung_nu_de_evo:1581568844873596999>"
+  },
+  "huyen_ung_nu_de_hon_nguyen": {
+    "id": "1581568856277778526",
+    "name": "huyen_ung_nu_de_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:huyen_ung_nu_de_hon_nguyen:1581568856277778526>"
+  },
+  "huyen_ung_nu_de_hn": {
+    "id": "1581568870244810782",
+    "name": "huyen_ung_nu_de_hn",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:huyen_ung_nu_de_hn:1581568870244810782>"
+  },
+  "bich_loc_thanh_nu": {
+    "id": "1581568885365415978",
+    "name": "bich_loc_thanh_nu",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:bich_loc_thanh_nu:1581568885365415978>"
+  },
+  "bich_loc_thanh_nu_evo": {
+    "id": "1581568897843339295",
+    "name": "bich_loc_thanh_nu_evo",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:bich_loc_thanh_nu_evo:1581568897843339295>"
+  },
+  "bich_loc_thanh_nu_hon_nguyen": {
+    "id": "1581568909943771258",
+    "name": "bich_loc_thanh_nu_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:bich_loc_thanh_nu_hon_nguyen:1581568909943771258>"
+  },
+  "bich_loc_thanh_nu_hn": {
+    "id": "1581568921364856884",
+    "name": "bich_loc_thanh_nu_hn",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:bich_loc_thanh_nu_hn:1581568921364856884>"
+  },
+  "xich_long_nu_vuong": {
+    "id": "1581568938729537567",
+    "name": "xich_long_nu_vuong",
+    "animated": false,
+    "guild_id": "1579920964022440039",
+    "tag": "<:xich_long_nu_vuong:1581568938729537567>"
+  },
+  "xich_long_nu_vuong_evo": {
+    "id": "1581568949949300777",
+    "name": "xich_long_nu_vuong_evo",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:xich_long_nu_vuong_evo:1581568949949300777>"
+  },
+  "xich_long_nu_vuong_hon_nguyen": {
+    "id": "1581568962452529234",
+    "name": "xich_long_nu_vuong_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:xich_long_nu_vuong_hon_nguyen:1581568962452529234>"
+  },
+  "xich_long_nu_vuong_hn": {
+    "id": "1581568977895952434",
+    "name": "xich_long_nu_vuong_hn",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:xich_long_nu_vuong_hn:1581568977895952434>"
+  },
+  "ngan_lang_vuong_co": {
+    "id": "1581568991820783727",
+    "name": "ngan_lang_vuong_co",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:ngan_lang_vuong_co:1581568991820783727>"
+  },
+  "ngan_lang_vuong_co_evo": {
+    "id": "1581569002218594425",
+    "name": "ngan_lang_vuong_co_evo",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:ngan_lang_vuong_co_evo:1581569002218594425>"
+  },
+  "ngan_lang_vuong_co_hon_nguyen": {
+    "id": "1581569018609930330",
+    "name": "ngan_lang_vuong_co_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:ngan_lang_vuong_co_hon_nguyen:1581569018609930330>"
+  },
+  "ngan_lang_vuong_co_hn": {
+    "id": "1581569030861488188",
+    "name": "ngan_lang_vuong_co_hn",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:ngan_lang_vuong_co_hn:1581569030861488188>"
+  },
+  "han_suong_elf": {
+    "id": "1581569042354016346",
+    "name": "han_suong_elf",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:han_suong_elf:1581569042354016346>"
+  },
+  "han_suong_elf_evo": {
+    "id": "1581569052092928134",
+    "name": "han_suong_elf_evo",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:han_suong_elf_evo:1581569052092928134>"
+  },
+  "han_suong_elf_hon_nguyen": {
+    "id": "1581569063543382028",
+    "name": "han_suong_elf_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:han_suong_elf_hon_nguyen:1581569063543382028>"
+  },
+  "han_suong_elf_hn": {
+    "id": "1581569075283361833",
+    "name": "han_suong_elf_hn",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:han_suong_elf_hn:1581569075283361833>"
+  },
+  "tram_nguyet_elf": {
+    "id": "1581569086809178276",
+    "name": "tram_nguyet_elf",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tram_nguyet_elf:1581569086809178276>"
+  },
+  "tram_nguyet_elf_evo": {
+    "id": "1581569097731285183",
+    "name": "tram_nguyet_elf_evo",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tram_nguyet_elf_evo:1581569097731285183>"
+  },
+  "tram_nguyet_elf_hon_nguyen": {
+    "id": "1581569112797352026",
+    "name": "tram_nguyet_elf_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tram_nguyet_elf_hon_nguyen:1581569112797352026>"
+  },
+  "tram_nguyet_elf_hn": {
+    "id": "1581569128206962820",
+    "name": "tram_nguyet_elf_hn",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tram_nguyet_elf_hn:1581569128206962820>"
+  },
+  "tinh_hai_elf": {
+    "id": "1581569144195780718",
+    "name": "tinh_hai_elf",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tinh_hai_elf:1581569144195780718>"
+  },
+  "tinh_hai_elf_evo": {
+    "id": "1581569153758797927",
+    "name": "tinh_hai_elf_evo",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tinh_hai_elf_evo:1581569153758797927>"
+  },
+  "tinh_hai_elf_hon_nguyen": {
+    "id": "1581569164382965882",
+    "name": "tinh_hai_elf_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tinh_hai_elf_hon_nguyen:1581569164382965882>"
+  },
+  "tinh_hai_elf_hn": {
+    "id": "1581569175564984330",
+    "name": "tinh_hai_elf_hn",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tinh_hai_elf_hn:1581569175564984330>"
+  },
+  "thanh_linh_angel": {
+    "id": "1581569187246112808",
+    "name": "thanh_linh_angel",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:thanh_linh_angel:1581569187246112808>"
+  },
+  "thanh_linh_angel_evo": {
+    "id": "1581569201401892926",
+    "name": "thanh_linh_angel_evo",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:thanh_linh_angel_evo:1581569201401892926>"
+  },
+  "thanh_linh_angel_hon_nguyen": {
+    "id": "1581569212445622303",
+    "name": "thanh_linh_angel_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:thanh_linh_angel_hon_nguyen:1581569212445622303>"
+  },
+  "thanh_linh_angel_hn": {
+    "id": "1581569223803797585",
+    "name": "thanh_linh_angel_hn",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:thanh_linh_angel_hn:1581569223803797585>"
+  },
+  "loi_phat_angel": {
+    "id": "1581569232309592104",
+    "name": "loi_phat_angel",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:loi_phat_angel:1581569232309592104>"
+  },
+  "loi_phat_angel_evo": {
+    "id": "1581569241243451422",
+    "name": "loi_phat_angel_evo",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:loi_phat_angel_evo:1581569241243451422>"
+  },
+  "loi_phat_angel_hon_nguyen": {
+    "id": "1581569252085993532",
+    "name": "loi_phat_angel_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:loi_phat_angel_hon_nguyen:1581569252085993532>"
+  },
+  "loi_phat_angel_hn": {
+    "id": "1581569269416722503",
+    "name": "loi_phat_angel_hn",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:loi_phat_angel_hn:1581569269416722503>"
+  },
+  "doa_lac_angel": {
+    "id": "1581569282133856378",
+    "name": "doa_lac_angel",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:doa_lac_angel:1581569282133856378>"
+  },
+  "doa_lac_angel_evo": {
+    "id": "1581569296348483664",
+    "name": "doa_lac_angel_evo",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:doa_lac_angel_evo:1581569296348483664>"
+  },
+  "doa_lac_angel_hon_nguyen": {
+    "id": "1581569304938283120",
+    "name": "doa_lac_angel_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:doa_lac_angel_hon_nguyen:1581569304938283120>"
+  },
+  "doa_lac_angel_hn": {
+    "id": "1581569316577611848",
+    "name": "doa_lac_angel_hn",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:doa_lac_angel_hn:1581569316577611848>"
+  },
+  "thanh_thu_angel": {
+    "id": "1581569328745156639",
+    "name": "thanh_thu_angel",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:thanh_thu_angel:1581569328745156639>"
+  },
+  "thanh_thu_angel_evo": {
+    "id": "1581569341151772773",
+    "name": "thanh_thu_angel_evo",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:thanh_thu_angel_evo:1581569341151772773>"
+  },
+  "thanh_thu_angel_hon_nguyen": {
+    "id": "1581569353000820756",
+    "name": "thanh_thu_angel_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:thanh_thu_angel_hon_nguyen:1581569353000820756>"
+  },
+  "thanh_thu_angel_hn": {
+    "id": "1581569364417576970",
+    "name": "thanh_thu_angel_hn",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:thanh_thu_angel_hn:1581569364417576970>"
+  },
+  "tinh_khong_angel": {
+    "id": "1581569374727311461",
+    "name": "tinh_khong_angel",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tinh_khong_angel:1581569374727311461>"
+  },
+  "tinh_khong_angel_evo": {
+    "id": "1581569385909190751",
+    "name": "tinh_khong_angel_evo",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tinh_khong_angel_evo:1581569385909190751>"
+  },
+  "tinh_khong_angel_hon_nguyen": {
+    "id": "1581569397217300570",
+    "name": "tinh_khong_angel_hon_nguyen",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tinh_khong_angel_hon_nguyen:1581569397217300570>"
+  },
+  "tinh_khong_angel_hn": {
+    "id": "1581569408847847465",
+    "name": "tinh_khong_angel_hn",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:tinh_khong_angel_hn:1581569408847847465>"
+  },
+  "sig_weapon_ngoc_ho_tien_co_s1": {
+    "id": "1581569420319395840",
+    "name": "sig_weapon_ngoc_ho_tien_co_s1",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:sig_weapon_ngoc_ho_tien_co_s1:1581569420319395840>"
+  },
+  "sig_weapon_ngoc_ho_tien_co_s2": {
+    "id": "1581569433330126848",
+    "name": "sig_weapon_ngoc_ho_tien_co_s2",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:sig_weapon_ngoc_ho_tien_co_s2:1581569433330126848>"
+  },
+  "sig_weapon_ngoc_ho_tien_co_s3": {
+    "id": "1581569444810072074",
+    "name": "sig_weapon_ngoc_ho_tien_co_s3",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:sig_weapon_ngoc_ho_tien_co_s3:1581569444810072074>"
+  },
+  "sig_gem_ngoc_ho_tien_co_s1": {
+    "id": "1581569456046604419",
+    "name": "sig_gem_ngoc_ho_tien_co_s1",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:sig_gem_ngoc_ho_tien_co_s1:1581569456046604419>"
+  },
+  "sig_gem_ngoc_ho_tien_co_s2": {
+    "id": "1581569468104970262",
+    "name": "sig_gem_ngoc_ho_tien_co_s2",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:sig_gem_ngoc_ho_tien_co_s2:1581569468104970262>"
+  },
+  "sig_gem_ngoc_ho_tien_co_s3": {
+    "id": "1581569479345700874",
+    "name": "sig_gem_ngoc_ho_tien_co_s3",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:sig_gem_ngoc_ho_tien_co_s3:1581569479345700874>"
+  },
+  "sig_soul_ngoc_ho_tien_co_s1": {
+    "id": "1581569488342491177",
+    "name": "sig_soul_ngoc_ho_tien_co_s1",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:sig_soul_ngoc_ho_tien_co_s1:1581569488342491177>"
+  },
+  "sig_soul_ngoc_ho_tien_co_s2": {
+    "id": "1581569499747061760",
+    "name": "sig_soul_ngoc_ho_tien_co_s2",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:sig_soul_ngoc_ho_tien_co_s2:1581569499747061760>"
+  },
+  "sig_soul_ngoc_ho_tien_co_s3": {
+    "id": "1581569515131642008",
+    "name": "sig_soul_ngoc_ho_tien_co_s3",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:sig_soul_ngoc_ho_tien_co_s3:1581569515131642008>"
+  },
+  "sig_weapon_huyen_ung_nu_de_s1": {
+    "id": "1581569527488053309",
+    "name": "sig_weapon_huyen_ung_nu_de_s1",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:sig_weapon_huyen_ung_nu_de_s1:1581569527488053309>"
+  },
+  "sig_weapon_huyen_ung_nu_de_s2": {
+    "id": "1581569539571851355",
+    "name": "sig_weapon_huyen_ung_nu_de_s2",
+    "animated": false,
+    "guild_id": "1579921459680383099",
+    "tag": "<:sig_weapon_huyen_ung_nu_de_s2:1581569539571851355>"
+  },
+  "sig_weapon_huyen_ung_nu_de_s3": {
+    "id": "1581569549235392612",
+    "name": "sig_weapon_huyen_ung_nu_de_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_huyen_ung_nu_de_s3:1581569549235392612>"
+  },
+  "sig_gem_huyen_ung_nu_de_s1": {
+    "id": "1581569558039232533",
+    "name": "sig_gem_huyen_ung_nu_de_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_huyen_ung_nu_de_s1:1581569558039232533>"
+  },
+  "sig_gem_huyen_ung_nu_de_s2": {
+    "id": "1581569567854043217",
+    "name": "sig_gem_huyen_ung_nu_de_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_huyen_ung_nu_de_s2:1581569567854043217>"
+  },
+  "sig_gem_huyen_ung_nu_de_s3": {
+    "id": "1581569577492549743",
+    "name": "sig_gem_huyen_ung_nu_de_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_huyen_ung_nu_de_s3:1581569577492549743>"
+  },
+  "sig_soul_huyen_ung_nu_de_s1": {
+    "id": "1581569591161913344",
+    "name": "sig_soul_huyen_ung_nu_de_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_huyen_ung_nu_de_s1:1581569591161913344>"
+  },
+  "sig_soul_huyen_ung_nu_de_s2": {
+    "id": "1581569603090255873",
+    "name": "sig_soul_huyen_ung_nu_de_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_huyen_ung_nu_de_s2:1581569603090255873>"
+  },
+  "sig_soul_huyen_ung_nu_de_s3": {
+    "id": "1581569613727146044",
+    "name": "sig_soul_huyen_ung_nu_de_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_huyen_ung_nu_de_s3:1581569613727146044>"
+  },
+  "sig_weapon_bich_loc_thanh_nu_s1": {
+    "id": "1581569624556830791",
+    "name": "sig_weapon_bich_loc_thanh_nu_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_bich_loc_thanh_nu_s1:1581569624556830791>"
+  },
+  "sig_weapon_bich_loc_thanh_nu_s2": {
+    "id": "1581569636523315311",
+    "name": "sig_weapon_bich_loc_thanh_nu_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_bich_loc_thanh_nu_s2:1581569636523315311>"
+  },
+  "sig_weapon_bich_loc_thanh_nu_s3": {
+    "id": "1581569644769054801",
+    "name": "sig_weapon_bich_loc_thanh_nu_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_bich_loc_thanh_nu_s3:1581569644769054801>"
+  },
+  "sig_gem_bich_loc_thanh_nu_s1": {
+    "id": "1581569654927925279",
+    "name": "sig_gem_bich_loc_thanh_nu_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_bich_loc_thanh_nu_s1:1581569654927925279>"
+  },
+  "sig_gem_bich_loc_thanh_nu_s2": {
+    "id": "1581569664541003836",
+    "name": "sig_gem_bich_loc_thanh_nu_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_bich_loc_thanh_nu_s2:1581569664541003836>"
+  },
+  "sig_gem_bich_loc_thanh_nu_s3": {
+    "id": "1581569678109581322",
+    "name": "sig_gem_bich_loc_thanh_nu_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_bich_loc_thanh_nu_s3:1581569678109581322>"
+  },
+  "sig_soul_bich_loc_thanh_nu_s1": {
+    "id": "1581569688859844719",
+    "name": "sig_soul_bich_loc_thanh_nu_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_bich_loc_thanh_nu_s1:1581569688859844719>"
+  },
+  "sig_soul_bich_loc_thanh_nu_s2": {
+    "id": "1581569700809281647",
+    "name": "sig_soul_bich_loc_thanh_nu_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_bich_loc_thanh_nu_s2:1581569700809281647>"
+  },
+  "sig_soul_bich_loc_thanh_nu_s3": {
+    "id": "1581569711928246323",
+    "name": "sig_soul_bich_loc_thanh_nu_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_bich_loc_thanh_nu_s3:1581569711928246323>"
+  },
+  "sig_weapon_xich_long_nu_vuong_s1": {
+    "id": "1581569720027578482",
+    "name": "sig_weapon_xich_long_nu_vuong_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_xich_long_nu_vuong_s1:1581569720027578482>"
+  },
+  "sig_weapon_xich_long_nu_vuong_s2": {
+    "id": "1581569730387640360",
+    "name": "sig_weapon_xich_long_nu_vuong_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_xich_long_nu_vuong_s2:1581569730387640360>"
+  },
+  "sig_weapon_xich_long_nu_vuong_s3": {
+    "id": "1581569742701854803",
+    "name": "sig_weapon_xich_long_nu_vuong_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_xich_long_nu_vuong_s3:1581569742701854803>"
+  },
+  "sig_gem_xich_long_nu_vuong_s1": {
+    "id": "1581569752197767201",
+    "name": "sig_gem_xich_long_nu_vuong_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_xich_long_nu_vuong_s1:1581569752197767201>"
+  },
+  "sig_gem_xich_long_nu_vuong_s2": {
+    "id": "1581569764025835563",
+    "name": "sig_gem_xich_long_nu_vuong_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_xich_long_nu_vuong_s2:1581569764025835563>"
+  },
+  "sig_gem_xich_long_nu_vuong_s3": {
+    "id": "1581569777418240080",
+    "name": "sig_gem_xich_long_nu_vuong_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_xich_long_nu_vuong_s3:1581569777418240080>"
+  },
+  "sig_soul_xich_long_nu_vuong_s1": {
+    "id": "1581569790990876732",
+    "name": "sig_soul_xich_long_nu_vuong_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_xich_long_nu_vuong_s1:1581569790990876732>"
+  },
+  "sig_soul_xich_long_nu_vuong_s2": {
+    "id": "1581569802365964369",
+    "name": "sig_soul_xich_long_nu_vuong_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_xich_long_nu_vuong_s2:1581569802365964369>"
+  },
+  "sig_soul_xich_long_nu_vuong_s3": {
+    "id": "1581569812981747844",
+    "name": "sig_soul_xich_long_nu_vuong_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_xich_long_nu_vuong_s3:1581569812981747844>"
+  },
+  "sig_weapon_ngan_lang_vuong_co_s1": {
+    "id": "1581569829314236519",
+    "name": "sig_weapon_ngan_lang_vuong_co_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_ngan_lang_vuong_co_s1:1581569829314236519>"
+  },
+  "sig_weapon_ngan_lang_vuong_co_s2": {
+    "id": "1581569839766573106",
+    "name": "sig_weapon_ngan_lang_vuong_co_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_ngan_lang_vuong_co_s2:1581569839766573106>"
+  },
+  "sig_weapon_ngan_lang_vuong_co_s3": {
+    "id": "1581569849640091749",
+    "name": "sig_weapon_ngan_lang_vuong_co_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_ngan_lang_vuong_co_s3:1581569849640091749>"
+  },
+  "sig_gem_ngan_lang_vuong_co_s1": {
+    "id": "1581569861618770030",
+    "name": "sig_gem_ngan_lang_vuong_co_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_ngan_lang_vuong_co_s1:1581569861618770030>"
+  },
+  "sig_gem_ngan_lang_vuong_co_s2": {
+    "id": "1581569882980360212",
+    "name": "sig_gem_ngan_lang_vuong_co_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_ngan_lang_vuong_co_s2:1581569882980360212>"
+  },
+  "sig_gem_ngan_lang_vuong_co_s3": {
+    "id": "1581569893885542401",
+    "name": "sig_gem_ngan_lang_vuong_co_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_ngan_lang_vuong_co_s3:1581569893885542401>"
+  },
+  "sig_soul_ngan_lang_vuong_co_s1": {
+    "id": "1581569902852968489",
+    "name": "sig_soul_ngan_lang_vuong_co_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_ngan_lang_vuong_co_s1:1581569902852968489>"
+  },
+  "sig_soul_ngan_lang_vuong_co_s2": {
+    "id": "1581569916874526751",
+    "name": "sig_soul_ngan_lang_vuong_co_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_ngan_lang_vuong_co_s2:1581569916874526751>"
+  },
+  "sig_soul_ngan_lang_vuong_co_s3": {
+    "id": "1581569927171538964",
+    "name": "sig_soul_ngan_lang_vuong_co_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_ngan_lang_vuong_co_s3:1581569927171538964>"
+  },
+  "sig_weapon_han_suong_elf_s1": {
+    "id": "1581569936038301829",
+    "name": "sig_weapon_han_suong_elf_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_han_suong_elf_s1:1581569936038301829>"
+  },
+  "sig_weapon_han_suong_elf_s2": {
+    "id": "1581569948164161556",
+    "name": "sig_weapon_han_suong_elf_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_han_suong_elf_s2:1581569948164161556>"
+  },
+  "sig_weapon_han_suong_elf_s3": {
+    "id": "1581569959434129428",
+    "name": "sig_weapon_han_suong_elf_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_han_suong_elf_s3:1581569959434129428>"
+  },
+  "sig_gem_han_suong_elf_s1": {
+    "id": "1581569970486251662",
+    "name": "sig_gem_han_suong_elf_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_han_suong_elf_s1:1581569970486251662>"
+  },
+  "sig_gem_han_suong_elf_s2": {
+    "id": "1581569981957677177",
+    "name": "sig_gem_han_suong_elf_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_han_suong_elf_s2:1581569981957677177>"
+  },
+  "sig_gem_han_suong_elf_s3": {
+    "id": "1581569997665468507",
+    "name": "sig_gem_han_suong_elf_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_han_suong_elf_s3:1581569997665468507>"
+  },
+  "sig_soul_han_suong_elf_s1": {
+    "id": "1581570005995233440",
+    "name": "sig_soul_han_suong_elf_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_han_suong_elf_s1:1581570005995233440>"
+  },
+  "sig_soul_han_suong_elf_s2": {
+    "id": "1581570018796249118",
+    "name": "sig_soul_han_suong_elf_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_han_suong_elf_s2:1581570018796249118>"
+  },
+  "sig_soul_han_suong_elf_s3": {
+    "id": "1581570030531772449",
+    "name": "sig_soul_han_suong_elf_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_han_suong_elf_s3:1581570030531772449>"
+  },
+  "sig_weapon_tram_nguyet_elf_s1": {
+    "id": "1581570042640994414",
+    "name": "sig_weapon_tram_nguyet_elf_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_tram_nguyet_elf_s1:1581570042640994414>"
+  },
+  "sig_weapon_tram_nguyet_elf_s2": {
+    "id": "1581570055743869020",
+    "name": "sig_weapon_tram_nguyet_elf_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_tram_nguyet_elf_s2:1581570055743869020>"
+  },
+  "sig_weapon_tram_nguyet_elf_s3": {
+    "id": "1581570066271572049",
+    "name": "sig_weapon_tram_nguyet_elf_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_weapon_tram_nguyet_elf_s3:1581570066271572049>"
+  },
+  "sig_gem_tram_nguyet_elf_s1": {
+    "id": "1581570076635824178",
+    "name": "sig_gem_tram_nguyet_elf_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_tram_nguyet_elf_s1:1581570076635824178>"
+  },
+  "sig_gem_tram_nguyet_elf_s2": {
+    "id": "1581570086559555664",
+    "name": "sig_gem_tram_nguyet_elf_s2",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_tram_nguyet_elf_s2:1581570086559555664>"
+  },
+  "sig_gem_tram_nguyet_elf_s3": {
+    "id": "1581570100216201236",
+    "name": "sig_gem_tram_nguyet_elf_s3",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_gem_tram_nguyet_elf_s3:1581570100216201236>"
+  },
+  "sig_soul_tram_nguyet_elf_s1": {
+    "id": "1581570112807247983",
+    "name": "sig_soul_tram_nguyet_elf_s1",
+    "animated": false,
+    "guild_id": "1580090823150796894",
+    "tag": "<:sig_soul_tram_nguyet_elf_s1:1581570112807247983>"
+  },
+  "sig_soul_tram_nguyet_elf_s2": {
+    "id": "1581570124152971345",
+    "name": "sig_soul_tram_nguyet_elf_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_tram_nguyet_elf_s2:1581570124152971345>"
+  },
+  "sig_soul_tram_nguyet_elf_s3": {
+    "id": "1581570133720043600",
+    "name": "sig_soul_tram_nguyet_elf_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_tram_nguyet_elf_s3:1581570133720043600>"
+  },
+  "sig_weapon_tinh_hai_elf_s1": {
+    "id": "1581570143224336384",
+    "name": "sig_weapon_tinh_hai_elf_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_tinh_hai_elf_s1:1581570143224336384>"
+  },
+  "sig_weapon_tinh_hai_elf_s2": {
+    "id": "1581570153903169568",
+    "name": "sig_weapon_tinh_hai_elf_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_tinh_hai_elf_s2:1581570153903169568>"
+  },
+  "sig_weapon_tinh_hai_elf_s3": {
+    "id": "1581570164837584956",
+    "name": "sig_weapon_tinh_hai_elf_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_tinh_hai_elf_s3:1581570164837584956>"
+  },
+  "sig_gem_tinh_hai_elf_s1": {
+    "id": "1581570175684317204",
+    "name": "sig_gem_tinh_hai_elf_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_tinh_hai_elf_s1:1581570175684317204>"
+  },
+  "sig_gem_tinh_hai_elf_s2": {
+    "id": "1581570184706269355",
+    "name": "sig_gem_tinh_hai_elf_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_tinh_hai_elf_s2:1581570184706269355>"
+  },
+  "sig_gem_tinh_hai_elf_s3": {
+    "id": "1581570195783421952",
+    "name": "sig_gem_tinh_hai_elf_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_tinh_hai_elf_s3:1581570195783421952>"
+  },
+  "sig_soul_tinh_hai_elf_s1": {
+    "id": "1581570203685359697",
+    "name": "sig_soul_tinh_hai_elf_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_tinh_hai_elf_s1:1581570203685359697>"
+  },
+  "sig_soul_tinh_hai_elf_s2": {
+    "id": "1581570212841525421",
+    "name": "sig_soul_tinh_hai_elf_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_tinh_hai_elf_s2:1581570212841525421>"
+  },
+  "sig_soul_tinh_hai_elf_s3": {
+    "id": "1581570223742394368",
+    "name": "sig_soul_tinh_hai_elf_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_tinh_hai_elf_s3:1581570223742394368>"
+  },
+  "sig_weapon_thanh_linh_angel_s1": {
+    "id": "1581570234333012018",
+    "name": "sig_weapon_thanh_linh_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_thanh_linh_angel_s1:1581570234333012018>"
+  },
+  "sig_weapon_thanh_linh_angel_s2": {
+    "id": "1581570247654248449",
+    "name": "sig_weapon_thanh_linh_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_thanh_linh_angel_s2:1581570247654248449>"
+  },
+  "sig_weapon_thanh_linh_angel_s3": {
+    "id": "1581570266100932679",
+    "name": "sig_weapon_thanh_linh_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_thanh_linh_angel_s3:1581570266100932679>"
+  },
+  "sig_gem_thanh_linh_angel_s1": {
+    "id": "1581570274296602728",
+    "name": "sig_gem_thanh_linh_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_thanh_linh_angel_s1:1581570274296602728>"
+  },
+  "sig_gem_thanh_linh_angel_s2": {
+    "id": "1581570288112640041",
+    "name": "sig_gem_thanh_linh_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_thanh_linh_angel_s2:1581570288112640041>"
+  },
+  "sig_gem_thanh_linh_angel_s3": {
+    "id": "1581570307360292914",
+    "name": "sig_gem_thanh_linh_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_thanh_linh_angel_s3:1581570307360292914>"
+  },
+  "sig_soul_thanh_linh_angel_s1": {
+    "id": "1581570319595077703",
+    "name": "sig_soul_thanh_linh_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_thanh_linh_angel_s1:1581570319595077703>"
+  },
+  "sig_soul_thanh_linh_angel_s2": {
+    "id": "1581570330663723048",
+    "name": "sig_soul_thanh_linh_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_thanh_linh_angel_s2:1581570330663723048>"
+  },
+  "sig_soul_thanh_linh_angel_s3": {
+    "id": "1581570339903766620",
+    "name": "sig_soul_thanh_linh_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_thanh_linh_angel_s3:1581570339903766620>"
+  },
+  "sig_weapon_loi_phat_angel_s1": {
+    "id": "1581570352155205682",
+    "name": "sig_weapon_loi_phat_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_loi_phat_angel_s1:1581570352155205682>"
+  },
+  "sig_weapon_loi_phat_angel_s2": {
+    "id": "1581570360162128003",
+    "name": "sig_weapon_loi_phat_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_loi_phat_angel_s2:1581570360162128003>"
+  },
+  "sig_weapon_loi_phat_angel_s3": {
+    "id": "1581570371562242121",
+    "name": "sig_weapon_loi_phat_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_loi_phat_angel_s3:1581570371562242121>"
+  },
+  "sig_gem_loi_phat_angel_s1": {
+    "id": "1581570379061792858",
+    "name": "sig_gem_loi_phat_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_loi_phat_angel_s1:1581570379061792858>"
+  },
+  "sig_gem_loi_phat_angel_s2": {
+    "id": "1581570389753073778",
+    "name": "sig_gem_loi_phat_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_loi_phat_angel_s2:1581570389753073778>"
+  },
+  "sig_gem_loi_phat_angel_s3": {
+    "id": "1581570402885308436",
+    "name": "sig_gem_loi_phat_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_loi_phat_angel_s3:1581570402885308436>"
+  },
+  "sig_soul_loi_phat_angel_s1": {
+    "id": "1581570415367692329",
+    "name": "sig_soul_loi_phat_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_loi_phat_angel_s1:1581570415367692329>"
+  },
+  "sig_soul_loi_phat_angel_s2": {
+    "id": "1581570427984027689",
+    "name": "sig_soul_loi_phat_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_loi_phat_angel_s2:1581570427984027689>"
+  },
+  "sig_soul_loi_phat_angel_s3": {
+    "id": "1581570439656898580",
+    "name": "sig_soul_loi_phat_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_loi_phat_angel_s3:1581570439656898580>"
+  },
+  "sig_weapon_doa_lac_angel_s1": {
+    "id": "1581570449744076900",
+    "name": "sig_weapon_doa_lac_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_doa_lac_angel_s1:1581570449744076900>"
+  },
+  "sig_weapon_doa_lac_angel_s2": {
+    "id": "1581570504903499907",
+    "name": "sig_weapon_doa_lac_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_doa_lac_angel_s2:1581570504903499907>"
+  },
+  "sig_weapon_doa_lac_angel_s3": {
+    "id": "1581570517641465937",
+    "name": "sig_weapon_doa_lac_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_doa_lac_angel_s3:1581570517641465937>"
+  },
+  "sig_gem_doa_lac_angel_s1": {
+    "id": "1581570527418646560",
+    "name": "sig_gem_doa_lac_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_doa_lac_angel_s1:1581570527418646560>"
+  },
+  "sig_gem_doa_lac_angel_s2": {
+    "id": "1581570542354563082",
+    "name": "sig_gem_doa_lac_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_doa_lac_angel_s2:1581570542354563082>"
+  },
+  "sig_gem_doa_lac_angel_s3": {
+    "id": "1581570552584208528",
+    "name": "sig_gem_doa_lac_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_doa_lac_angel_s3:1581570552584208528>"
+  },
+  "sig_soul_doa_lac_angel_s1": {
+    "id": "1581570562856329279",
+    "name": "sig_soul_doa_lac_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_doa_lac_angel_s1:1581570562856329279>"
+  },
+  "sig_soul_doa_lac_angel_s2": {
+    "id": "1581570573035900978",
+    "name": "sig_soul_doa_lac_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_doa_lac_angel_s2:1581570573035900978>"
+  },
+  "sig_soul_doa_lac_angel_s3": {
+    "id": "1581570584037302342",
+    "name": "sig_soul_doa_lac_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_doa_lac_angel_s3:1581570584037302342>"
+  },
+  "sig_weapon_thanh_thu_angel_s1": {
+    "id": "1581570594015813703",
+    "name": "sig_weapon_thanh_thu_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_thanh_thu_angel_s1:1581570594015813703>"
+  },
+  "sig_weapon_thanh_thu_angel_s2": {
+    "id": "1581570610079993856",
+    "name": "sig_weapon_thanh_thu_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_thanh_thu_angel_s2:1581570610079993856>"
+  },
+  "sig_weapon_thanh_thu_angel_s3": {
+    "id": "1581570622532882504",
+    "name": "sig_weapon_thanh_thu_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_thanh_thu_angel_s3:1581570622532882504>"
+  },
+  "sig_gem_thanh_thu_angel_s1": {
+    "id": "1581570634125672499",
+    "name": "sig_gem_thanh_thu_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_thanh_thu_angel_s1:1581570634125672499>"
+  },
+  "sig_gem_thanh_thu_angel_s2": {
+    "id": "1581570645765005393",
+    "name": "sig_gem_thanh_thu_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_thanh_thu_angel_s2:1581570645765005393>"
+  },
+  "sig_gem_thanh_thu_angel_s3": {
+    "id": "1581570654640021597",
+    "name": "sig_gem_thanh_thu_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_gem_thanh_thu_angel_s3:1581570654640021597>"
+  },
+  "sig_soul_thanh_thu_angel_s1": {
+    "id": "1581570668535881840",
+    "name": "sig_soul_thanh_thu_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_thanh_thu_angel_s1:1581570668535881840>"
+  },
+  "sig_soul_thanh_thu_angel_s2": {
+    "id": "1581570680137195632",
+    "name": "sig_soul_thanh_thu_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_thanh_thu_angel_s2:1581570680137195632>"
+  },
+  "sig_soul_thanh_thu_angel_s3": {
+    "id": "1581570690849579018",
+    "name": "sig_soul_thanh_thu_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_soul_thanh_thu_angel_s3:1581570690849579018>"
+  },
+  "sig_weapon_tinh_khong_angel_s1": {
+    "id": "1581570698432880670",
+    "name": "sig_weapon_tinh_khong_angel_s1",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_tinh_khong_angel_s1:1581570698432880670>"
+  },
+  "sig_weapon_tinh_khong_angel_s2": {
+    "id": "1581570709610692651",
+    "name": "sig_weapon_tinh_khong_angel_s2",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_tinh_khong_angel_s2:1581570709610692651>"
+  },
+  "sig_weapon_tinh_khong_angel_s3": {
+    "id": "1581570723888111778",
+    "name": "sig_weapon_tinh_khong_angel_s3",
+    "animated": false,
+    "guild_id": "1580261924652978308",
+    "tag": "<:sig_weapon_tinh_khong_angel_s3:1581570723888111778>"
+  },
+  "sig_gem_tinh_khong_angel_s1": {
+    "id": "1581570735489425428",
+    "name": "sig_gem_tinh_khong_angel_s1",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:sig_gem_tinh_khong_angel_s1:1581570735489425428>"
+  },
+  "sig_gem_tinh_khong_angel_s2": {
+    "id": "1581570745509617705",
+    "name": "sig_gem_tinh_khong_angel_s2",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:sig_gem_tinh_khong_angel_s2:1581570745509617705>"
+  },
+  "sig_gem_tinh_khong_angel_s3": {
+    "id": "1581570755588522074",
+    "name": "sig_gem_tinh_khong_angel_s3",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:sig_gem_tinh_khong_angel_s3:1581570755588522074>"
+  },
+  "sig_soul_tinh_khong_angel_s1": {
+    "id": "1581570765927620778",
+    "name": "sig_soul_tinh_khong_angel_s1",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:sig_soul_tinh_khong_angel_s1:1581570765927620778>"
+  },
+  "sig_soul_tinh_khong_angel_s2": {
+    "id": "1581570775410933845",
+    "name": "sig_soul_tinh_khong_angel_s2",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:sig_soul_tinh_khong_angel_s2:1581570775410933845>"
+  },
+  "sig_soul_tinh_khong_angel_s3": {
+    "id": "1581570786408271892",
+    "name": "sig_soul_tinh_khong_angel_s3",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:sig_soul_tinh_khong_angel_s3:1581570786408271892>"
+  },
+  "weapon_v27_u_1": {
+    "id": "1581570794591363082",
+    "name": "weapon_v27_u_1",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_1:1581570794591363082>"
+  },
+  "weapon_v27_u_1_evo": {
+    "id": "1581570806843052212",
+    "name": "weapon_v27_u_1_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_1_evo:1581570806843052212>"
+  },
+  "weapon_v27_u_2": {
+    "id": "1581570816791937146",
+    "name": "weapon_v27_u_2",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_2:1581570816791937146>"
+  },
+  "weapon_v27_u_2_evo": {
+    "id": "1581570825801306254",
+    "name": "weapon_v27_u_2_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_2_evo:1581570825801306254>"
+  },
+  "weapon_v27_u_3": {
+    "id": "1581570836127678594",
+    "name": "weapon_v27_u_3",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_3:1581570836127678594>"
+  },
+  "weapon_v27_u_3_evo": {
+    "id": "1581570846583955576",
+    "name": "weapon_v27_u_3_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_3_evo:1581570846583955576>"
+  },
+  "weapon_v27_u_4": {
+    "id": "1581570856864456764",
+    "name": "weapon_v27_u_4",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_4:1581570856864456764>"
+  },
+  "weapon_v27_u_4_evo": {
+    "id": "1581570865018175651",
+    "name": "weapon_v27_u_4_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_4_evo:1581570865018175651>"
+  },
+  "weapon_v27_u_5": {
+    "id": "1581570874950295642",
+    "name": "weapon_v27_u_5",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_5:1581570874950295642>"
+  },
+  "weapon_v27_u_5_evo": {
+    "id": "1581570886157475871",
+    "name": "weapon_v27_u_5_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_5_evo:1581570886157475871>"
+  },
+  "weapon_v27_u_6": {
+    "id": "1581570897112735826",
+    "name": "weapon_v27_u_6",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_6:1581570897112735826>"
+  },
+  "weapon_v27_u_6_evo": {
+    "id": "1581570907581710397",
+    "name": "weapon_v27_u_6_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_6_evo:1581570907581710397>"
+  },
+  "weapon_v27_u_7": {
+    "id": "1581570915345506334",
+    "name": "weapon_v27_u_7",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_7:1581570915345506334>"
+  },
+  "weapon_v27_u_7_evo": {
+    "id": "1581570927731417169",
+    "name": "weapon_v27_u_7_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_7_evo:1581570927731417169>"
+  },
+  "weapon_v27_u_8": {
+    "id": "1581570935004209245",
+    "name": "weapon_v27_u_8",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_8:1581570935004209245>"
+  },
+  "weapon_v27_u_8_evo": {
+    "id": "1581570945087176724",
+    "name": "weapon_v27_u_8_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_8_evo:1581570945087176724>"
+  },
+  "weapon_v27_u_9": {
+    "id": "1581570955430465647",
+    "name": "weapon_v27_u_9",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_9:1581570955430465647>"
+  },
+  "weapon_v27_u_9_evo": {
+    "id": "1581570965845053522",
+    "name": "weapon_v27_u_9_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_9_evo:1581570965845053522>"
+  },
+  "weapon_v27_u_10": {
+    "id": "1581570978620776478",
+    "name": "weapon_v27_u_10",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_10:1581570978620776478>"
+  },
+  "weapon_v27_u_10_evo": {
+    "id": "1581570989337354302",
+    "name": "weapon_v27_u_10_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:weapon_v27_u_10_evo:1581570989337354302>"
+  },
+  "gem_v27_u_1": {
+    "id": "1581571001185996920",
+    "name": "gem_v27_u_1",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_1:1581571001185996920>"
+  },
+  "gem_v27_u_1_evo": {
+    "id": "1581571016386158684",
+    "name": "gem_v27_u_1_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_1_evo:1581571016386158684>"
+  },
+  "gem_v27_u_2": {
+    "id": "1581571027077701652",
+    "name": "gem_v27_u_2",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_2:1581571027077701652>"
+  },
+  "gem_v27_u_2_evo": {
+    "id": "1581571039190585454",
+    "name": "gem_v27_u_2_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_2_evo:1581571039190585454>"
+  },
+  "gem_v27_u_3": {
+    "id": "1581571048376238100",
+    "name": "gem_v27_u_3",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_3:1581571048376238100>"
+  },
+  "gem_v27_u_3_evo": {
+    "id": "1581571057981067266",
+    "name": "gem_v27_u_3_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_3_evo:1581571057981067266>"
+  },
+  "gem_v27_u_4": {
+    "id": "1581571068794241054",
+    "name": "gem_v27_u_4",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_4:1581571068794241054>"
+  },
+  "gem_v27_u_4_evo": {
+    "id": "1581571079875600404",
+    "name": "gem_v27_u_4_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_4_evo:1581571079875600404>"
+  },
+  "gem_v27_u_5": {
+    "id": "1581571088536838278",
+    "name": "gem_v27_u_5",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_5:1581571088536838278>"
+  },
+  "gem_v27_u_5_evo": {
+    "id": "1581571096866717759",
+    "name": "gem_v27_u_5_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_5_evo:1581571096866717759>"
+  },
+  "gem_v27_u_6": {
+    "id": "1581571106652033171",
+    "name": "gem_v27_u_6",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_6:1581571106652033171>"
+  },
+  "gem_v27_u_6_evo": {
+    "id": "1581571115854078032",
+    "name": "gem_v27_u_6_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_6_evo:1581571115854078032>"
+  },
+  "gem_v27_u_7": {
+    "id": "1581571123085320283",
+    "name": "gem_v27_u_7",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_7:1581571123085320283>"
+  },
+  "gem_v27_u_7_evo": {
+    "id": "1581571137660526692",
+    "name": "gem_v27_u_7_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_7_evo:1581571137660526692>"
+  },
+  "gem_v27_u_8": {
+    "id": "1581571147286323290",
+    "name": "gem_v27_u_8",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_8:1581571147286323290>"
+  },
+  "gem_v27_u_8_evo": {
+    "id": "1581571158015352845",
+    "name": "gem_v27_u_8_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_8_evo:1581571158015352845>"
+  },
+  "gem_v27_u_9": {
+    "id": "1581571168694046823",
+    "name": "gem_v27_u_9",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_9:1581571168694046823>"
+  },
+  "gem_v27_u_9_evo": {
+    "id": "1581571179120959549",
+    "name": "gem_v27_u_9_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_9_evo:1581571179120959549>"
+  },
+  "gem_v27_u_10": {
+    "id": "1581571188570849313",
+    "name": "gem_v27_u_10",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_10:1581571188570849313>"
+  },
+  "gem_v27_u_10_evo": {
+    "id": "1581571201418137610",
+    "name": "gem_v27_u_10_evo",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:gem_v27_u_10_evo:1581571201418137610>"
+  },
+  "soul_v27_u_1": {
+    "id": "1581571212008489123",
+    "name": "soul_v27_u_1",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:soul_v27_u_1:1581571212008489123>"
+  },
+  "soul_v27_u_2": {
+    "id": "1581571223157219369",
+    "name": "soul_v27_u_2",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:soul_v27_u_2:1581571223157219369>"
+  },
+  "soul_v27_u_3": {
+    "id": "1581571233399447612",
+    "name": "soul_v27_u_3",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:soul_v27_u_3:1581571233399447612>"
+  },
+  "soul_v27_u_4": {
+    "id": "1581571246628409436",
+    "name": "soul_v27_u_4",
+    "animated": false,
+    "guild_id": "1580262222821855535",
+    "tag": "<:soul_v27_u_4:1581571246628409436>"
+  },
+  "soul_v27_u_5": {
+    "id": "1581571261207941171",
+    "name": "soul_v27_u_5",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:soul_v27_u_5:1581571261207941171>"
+  },
+  "soul_v27_u_6": {
+    "id": "1581571273526476840",
+    "name": "soul_v27_u_6",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:soul_v27_u_6:1581571273526476840>"
+  },
+  "soul_v27_u_7": {
+    "id": "1581571285811466360",
+    "name": "soul_v27_u_7",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:soul_v27_u_7:1581571285811466360>"
+  },
+  "soul_v27_u_8": {
+    "id": "1581571296632774666",
+    "name": "soul_v27_u_8",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:soul_v27_u_8:1581571296632774666>"
+  },
+  "soul_v27_u_9": {
+    "id": "1581571306858487898",
+    "name": "soul_v27_u_9",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:soul_v27_u_9:1581571306858487898>"
+  },
+  "soul_v27_u_10": {
+    "id": "1581571317306757211",
+    "name": "soul_v27_u_10",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:soul_v27_u_10:1581571317306757211>"
+  },
+  "domain_unique_26": {
+    "id": "1581571325984641044",
+    "name": "domain_unique_26",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:domain_unique_26:1581571325984641044>"
+  },
+  "domain_unique_27": {
+    "id": "1581571336537645189",
+    "name": "domain_unique_27",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:domain_unique_27:1581571336537645189>"
+  },
+  "domain_unique_28": {
+    "id": "1581571349447708743",
+    "name": "domain_unique_28",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:domain_unique_28:1581571349447708743>"
+  },
+  "domain_unique_29": {
+    "id": "1581571361329909901",
+    "name": "domain_unique_29",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:domain_unique_29:1581571361329909901>"
+  },
+  "domain_unique_30": {
+    "id": "1581571371899691058",
+    "name": "domain_unique_30",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:domain_unique_30:1581571371899691058>"
+  },
+  "domain_unique_31": {
+    "id": "1581571388257468567",
+    "name": "domain_unique_31",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:domain_unique_31:1581571388257468567>"
+  },
+  "domain_unique_32": {
+    "id": "1581571399166861323",
+    "name": "domain_unique_32",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:domain_unique_32:1581571399166861323>"
+  },
+  "domain_unique_33": {
+    "id": "1581571411397320804",
+    "name": "domain_unique_33",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:domain_unique_33:1581571411397320804>"
+  },
+  "domain_unique_34": {
+    "id": "1581571424051658803",
+    "name": "domain_unique_34",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:domain_unique_34:1581571424051658803>"
+  },
+  "domain_unique_35": {
+    "id": "1581571440229093457",
+    "name": "domain_unique_35",
+    "animated": false,
+    "guild_id": "1580889748841693196",
+    "tag": "<:domain_unique_35:1581571440229093457>"
   }
 }

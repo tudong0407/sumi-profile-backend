@@ -600,8 +600,11 @@ test('7. Unified V25_CHANGELOG gift bundle (4,000 LT + 15 TT + 1/2/1 Reset Cards
     assert.equal(item.ignore_cap, true);
   }
 
+  const v25AckUid = '900000000000250001'; // Aged Discord Snowflake (>30d)
   __resetUpdateGateTestStore({
-    u_v25_full: {
+    [v25AckUid]: {
+      level: 30,
+      updated_at: new Date().toISOString(),
       linh_thach: 1000,
       red_gold_crystals: 5,
       last_seen_update_version: '2.5',
@@ -613,7 +616,7 @@ test('7. Unified V25_CHANGELOG gift bundle (4,000 LT + 15 TT + 1/2/1 Reset Cards
     },
   });
   try {
-    const ack = await acknowledgeUpdate('u_v25_full');
+    const ack = await acknowledgeUpdate(v25AckUid);
     assert.equal(ack.success, true);
     assert.equal(ack.acknowledged_version, '2.6');
     assert.equal(ack.granted_lt, 2000);

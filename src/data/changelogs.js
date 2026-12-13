@@ -5,10 +5,106 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '2.6';
+export const LATEST_VERSION = '2.7';
 export const CURRENT_UPDATE_VERSION = LATEST_VERSION;
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Đại Cập Nhật Ver 2.7 — « Linh Thụ Ước Nguyện (/uocnguyen), Chủng Tộc Thiên Thần (Angel), 33 Linh Thú & Cân Bằng Kinh Tế 2.7B »:
+ */
+export const V27_CHANGELOG = {
+  version: '2.7',
+  title: 'ĐẠI CẬP NHẬT v2.7 — « LINH THỤ ƯỚC NGUYỆN (/uocnguyen), CHỦNG TỘC THIÊN THẦN & KINH TẾ 2.7B »',
+  released_at: '2026-12-13',
+  color: '#f472b6',
+  is_big_update: true,
+  ack_reward_lt: 0,
+  ack_reward_bundle: {
+    linh_thach: 0,
+    red_gold_crystals: 0,
+    items: [
+      {
+        item_id: 'wish_silk_ribbon',
+        item_category: 'consumable',
+        quantity: 2,
+        ignore_cap: true,
+        label: 'Dải Lụa Cầu Phúc Miễn Phí',
+      },
+    ],
+  },
+  ack_reward_summary: '+2× Dải Lụa Cầu Phúc Miễn Phí',
+  summary:
+    'Khai mở Linh Thụ Ước Nguyện (/uocnguyen — 3 nấc 2.000/6.000/18.000 LT, Mưa Hoa Tiên Giới 50/50 & Quầy Phúc Duyên), nâng kho lên 274 Linh Thú (Chủng tộc Thiên Thần 5 bé + 20 Tối Thượng + 8 Kemo/Elf), 526 Pháp Bảo / 162 Cứu Cực, 96 Linh Vực, /autoroll Cứu Cực, cân bằng Gacha/Kinh tế 2.7B, Lá Chắn Chống Clone 4 lớp & Gỡ/Gộp 6 lệnh!',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/4 — Linh Thụ Ước Nguyện (/uocnguyen), Cây Server 50/50 & Quầy Đổi Phúc Duyên (0% PvP)',
+      sections: [
+        {
+          heading: `${em('wish_tree_bloom', em('su_sparkle'))} 1. Linh Thụ Ước Nguyện & Thả Hoa Đăng (/uocnguyen — 0% PvP)`,
+          bullets: [
+            '**`3` Nấc Dâng Lễ Hàng Ngày (Reset `00:00` UTC+7 • Trần `46.000 LT/ngày`):** Nhận quà tiêu hao sinh hoạt, điểm **Phúc Duyên**, điểm **Cây Linh Thụ** và **Thiện Cảm Pet** *(tuyệt đối `0%` sức mạnh PvP & `0%` Đạo Tinh / Linh Nguyên HN)*:\n\u00A0\u00A0↳ **Nấc 1 — Treo Dải Lụa (`2.000 LT` hoặc `1` Phiếu Miễn Phí • `5/ngày`):** Quà sinh hoạt + `+1` Phúc Duyên + `+6` Thiện Cảm Pet + `+1` điểm Linh Thụ.\n\u00A0\u00A0↳ **Nấc 2 — Thả Hoa Đăng (`6.000 LT` • `3/ngày`):** Quà nấc cao + `1` Phúc Lợi sinh hoạt **`3 giờ`** + `+3` Phúc Duyên + `+3` điểm Linh Thụ.\n\u00A0\u00A0↳ **Nấc 3 — Dâng Đèn Thiên Hà (`18.000 LT` • `1/ngày`):** `3` gói quà Hoa Đăng + Phúc Lợi **`6 giờ`** *(chọn `1` hoặc Toàn Diện cả `4`)* + `+10` Phúc Duyên + `+10` điểm Linh Thụ & ghi danh **Bảng Công Đức**.',
+            '**`4` Phúc Lợi Sinh Hoạt (Tối Đa `12g`) & Rương Mốc Server `50/50`:** Hương Hoa Tĩnh Tâm (`+10% EXP` Chat/Voice) • Thuận Phong Tầm Bảo (`-12%` thời gian `/explorer`) • Ngư Thủy Đồng Điệu (`+12%` cá Hiếm/Thần Thoại) • Thanh Khí Dưỡng Thần (xả ngay `-18%` & giảm `-12%` tốc Trọc Khí). Khi **Cây Server chạm `50/50`**, kích hoạt **Mưa Hoa Tiên Giới `2 giờ`** (`+12% EXP` & `-15%` Trọc Khí toàn server) và mở **[Hái Lộc Linh Thụ]** (`1/ngày` cho người đã đóng góp).',
+            '**Quầy Đổi Phúc Duyên & Danh Hiệu:** Đổi `3` Danh hiệu độc quyền (`25 / 60 / 120` điểm), Đạo Cảnh **Linh Thụ Hoa Đăng Dạ Cảnh** (`90` điểm), Khung **Hoa Đăng Linh Thụ** (`140` điểm • `+12% EXP & LT`) và `5` vật phẩm tiện ích tuần (`1/tuần`).',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/4 — 274 Linh Thú (Chủng Tộc Thiên Thần), 526 Pháp Bảo / 162 Cứu Cực, 96 Linh Vực & /autoroll Cứu Cực',
+      sections: [
+        {
+          heading: `${em('su_realm_star')} 2. Siêu Mở Rộng: 274 Linh Thú, 526 Pháp Bảo, 96 Linh Vực & Chủng Tộc Thiên Thần`,
+          bullets: [
+            '**Mở Rộng `274` Linh Thú (+`33` Loài Độc Nhất Mới):** Bổ sung **`20` Linh Thú Tối Thượng Thuần Thú**, **`5` Nữ Thú Nhân**, **`3` Nữ Tinh Linh (Elf)** và khai sinh chủng tộc mới **Thiên Thần (Angel `5` bé)** tốc độ cao (`690–770 SPD` & HAX nhân theo SPD), nâng tổng số nhánh tiến hóa **Hồn Nguyên** lên **`54`**!\n\u00A0\u00A0↳ **Đặc Quyền Cứu Cực Thiên Thần Đa Dụng:** Vũ khí / Bảo Ngọc / Chiến Hồn của Thiên Thần khi đeo cho **bất kỳ Pet khác chủ** vẫn giữ **`1.14×`** chỉ số cơ bản và kích hoạt **Set `2/3` Thiên Sứ Vạn Tương** (**`+8% SPD & +6% Toàn Chỉ Số`**)!',
+            '**`526` Pháp Bảo (`162` Cứu Cực) & `96` Linh Vực:** Thêm **`30` Pháp Bảo Độc Nhất** (`10` Vũ Khí + `10` Bảo Ngọc + `10` Chiến Hồn), **`20` Tiến Hóa Chân Thần** (`10` Vũ Khí + `10` Bảo Ngọc), **`39` Cứu Cực** mới cho `13` Pet Hồn Nguyên mới & **`10` Linh Vực Độc Nhất** mới.',
+          ],
+        },
+        {
+          heading: `${em('ve_cau_tran', em('su_gacha_dice'))} 3. /autoroll Cứu Cực (Phí 10%) & Cân Bằng Gacha / Đài Quay Trấn`,
+          bullets: [
+            '**`/autoroll` Bể Cứu Cực (`/quaytran`):** Hỗ trợ chọn `loai:signature` (`cuu_cuc` / `quaytran`) dừng khi trúng Cứu Cực hoặc hết giới hạn lượt/LT giữ lại; phụ phí nền **`10%`** *(0% khi ưu tiên dùng Vé)*.',
+            '**Biểu Giá Gacha & Phân Tầng Độc Nhất:** `/roll` Đồ/Pet **`135 / 1.200 LT`**, Linh Vực **`150 / 1.350 LT`**; **Đài Quay Trấn (`/quaytran`)** **`200 LT/Vé • 1.800 LT/10× • 3.000 LT/15 Vé`** & **`3 TT = 15 Vé`**; **Thức Tỉnh Trấn Cứu Cực** nâng lên Dạng 2 (**`80 TT + 80.000 LT`**) & Dạng 3 (**`160 TT + 180.000 LT`**). Nổ Độc Nhất Pet ưu tiên Tối Thượng thường trước nhánh Hồn Nguyên (`15%`); Pity Độc Nhất **`450`** lượt ở mốc **`2.5%`** *(tỉ lệ tự nhiên `0.015%`)*.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 3,
+      subtitle: 'Trang 3/4 — Cân Bằng Kinh Tế 2.7B: Lò Dung Luyện, Đột Phá, Bí Cảnh Pity 36, Tháp Solo & /bet',
+      sections: [
+        {
+          heading: `${em('su_linhthach')} 4. Kinh Tế Đột Phá, Shop Chủ Nhật, Bí Cảnh F12 (Pity 36) & Tháp Solo`,
+          bullets: [
+            '**Lò Dung Luyện Độc Nhất & Đột Phá:** Lò yêu cầu **`35` phôi + `120.000 LT`**, tỉ lệ **`65%`**, CD **`14` ngày** *(thất bại đốt `10` phôi giữ `25`, hoàn `100%` ví Pet, CD `3` ngày)*; **Thẻ Tẩy Trần Dung Luyện** **`95.000 LT`** (`1/tuần`). Tiến hóa **Chân Thần** Pet **`5.000–30.000 LT`**, đột phá **Hồn Nguyên** **`60.000 LT`**.\n\u00A0\u00A0↳ **Shop Chủ Nhật (`/shop_dacbiet`) & Bí Cảnh F12:** Quy đổi **`1.200 LT = 1 TT`**; **Hồn Nguyên Đạo Tinh** **`280 TT`** (`1/14 ngày`, Lv.80+), **Hồng Mông Tiến Hóa Tinh** **`160 TT`**. Bí Cảnh **F12** rớt tự nhiên Đạo Tinh **`0.2%–0.5%`** theo Trùm kèm **bảo hiểm cứng `36` lượt**!',
+            '**Điều Chỉnh Nhẹ LT Sinh Hoạt (`-5%`) & Tháp Solo / `/bet`:** Điều chỉnh `-5%` sản lượng LT cho Động Phủ, Thú Triều, Câu Cá, Linh Ngư Trì, Nông Trại *(giữ lãi dương)*, Thám Hiểm, Bí Cảnh, Linh Mạch, Luyện Đan & `/quanli`. **Tháp Solo** giảm **`-10%` LT từ F600–F1000**; **Thẻ Reset Tháp** giá **`5.000 LT`** (`/shop`) / **`4.000 LT`** (`/shop_ngay`) / **`2.000 Chip`** (`/bet`) / **`650 Tinh Hoa`** (`/exchange`), giới hạn **`15 thẻ/ngày`**. **`/bet`** trần cược **`2.000 Chip`** & thuế rút **`15%`**.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 4,
+      subtitle: 'Trang 4/4 — Lá Chắn Chống Clone 4 Lớp, Gỡ/Gộp 6 Lệnh & Quà Xác Nhận v2.7',
+      sections: [
+        {
+          heading: `${em('su_sparkle')} 5. Lá Chắn Chống Clone 4 Lớp & Gỡ / Gộp 6 Lệnh Gọn Gàng`,
+          bullets: [
+            '**Lá Chắn Chống Clone 4 Lớp (`/tangqua` & `/updates`):** `/tangqua` áp trần phẳng **`10.000 LT/ngày`**, **`50.000 LT/tuần`** *(nhận)*, **`15.000 LT/cặp/tuần`**, thuế **`15%`**, khóa chuyển tiếp **`24h`**, điều kiện Lv≥30 + Discord ≥30d + Bot ≥14d + hoạt động ≤7d, tự động đóng băng `/tangqua` cụm rủi ro cao. Quà `/updates` yêu cầu **Lv ≥ 15 + Discord ≥ 30 ngày + hoạt động ≤ 14 ngày** *(không đủ điều kiện vẫn mở khóa gameplay bình thường)*.',
+            '**Gỡ & Gộp `6` Lệnh Cũ Gọn Khoang Lệnh:** Gỡ `/dothach`, `/blackjack`, `/slots`, `/crash` *(giữ nguyên **`/coinflip`**, `/bet`, `/thutrieu` cho nhiệm vụ Minigame)*; gộp `/thaplinhhuong` thành nút **[Thắp Linh Hương]** trong **`/gieoque`** và gộp `/divorce` thành nút **[Ly Hôn]** xác nhận `2` bước trong **`/marry`**.',
+          ],
+        },
+        {
+          heading: `${em('su_gift', em('su_sparkle'))} 6. Quà Xác Nhận Đại Cập Nhật v2.7 (+2× Dải Lụa Cầu Phúc Miễn Phí)`,
+          bullets: [
+            '**Xác Nhận Đọc Bản Cập Nhật v2.7 Nhận Ngay:** **`+2× Dải Lụa Cầu Phúc Miễn Phí`** *(trị giá `4.000 LT`, dùng trực tiếp tại `/uocnguyen` hoặc `/use` cho tài khoản đủ điều kiện)*!',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Cập Nhật Ver 2.6 — « Động Phủ Tiên Khí (/dongphu), Tổ Hợp 4 Minigame Linh Thú (/thutrieu) & Shop Linh Dược »:
@@ -902,6 +998,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V27_CHANGELOG,
   V26_CHANGELOG,
   V25_CHANGELOG,
   V24_CHANGELOG,

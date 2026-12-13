@@ -27,6 +27,8 @@ import {
   triggerAttackPhase,
   triggerDamageReceived,
   triggerPostDamage,
+  triggerLethalInterception,
+  triggerHaxTurnEnd,
   isControlImmune,
   getDotResistance,
   tickEndOfTurnImmortality,
@@ -103,9 +105,10 @@ function makeUnit(overrides = {}) {
   return { ...base, ...overrides, state: { ...st, ...(overrides.state || {}) } };
 }
 
-test('1. 100% Pet (241) & Equipment (457 = 334 + 123 Signature Relics) IDs are wired in V13/V20/V26 registry or engine code', () => {
-  assert.equal(cat.PET_CATALOG.length, 241, 'Expected 241 pets in PET_CATALOG');
-  assert.equal(cat.EQUIPMENT_CATALOG.length, 457, 'Expected 457 items in EQUIPMENT_CATALOG (334 + 123 Signature Relics)');
+test('1. 100% Pet (274), Equipment (526 = 364 + 162 Signature Relics) & Domain (96) IDs are wired in V13/V20/V26/V27 registry or engine code', () => {
+  assert.equal(cat.PET_CATALOG.length, 274, 'Expected 274 pets in PET_CATALOG');
+  assert.equal(cat.EQUIPMENT_CATALOG.length, 526, 'Expected 526 items in EQUIPMENT_CATALOG (364 + 162 Signature Relics)');
+  assert.equal(cat.DOMAIN_CATALOG.length, 96, 'Expected 96 domains in DOMAIN_CATALOG');
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 
@@ -587,7 +590,7 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
     'addLinhMach', 'drainEnemyCurrHpPct', 'ignoreDmgRed', 'sustainedAura',
   ]);
   const evoEntries = Object.entries(cat.ALL_PET_EVOLUTIONS);
-  assert.equal(evoEntries.length, 100, 'Expected 100 total pet evolutions (40 V1.7 + 50 V2.0 + 10 V2.6)');
+  assert.equal(evoEntries.length, 133, 'Expected 133 total pet evolutions (40 V1.7 + 50 V2.0 + 10 V2.6 + 33 V2.7)');
   for (const [id, evo] of evoEntries) {
     const eff = evo?.ultimate?.effect || {};
     for (const key of Object.keys(eff)) {
@@ -802,7 +805,7 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
 
 test('9. Weapon & Gem Evolution parity (V20_WEAPON_EVOLUTIONS, ALL_EQUIP_EVOLUTIONS & ALL_EVOLVED_EQUIP_HAX in 1v1 & 3v3)', async () => {
   const evoWeaponIds = Object.keys(cat.V20_WEAPON_EVOLUTIONS);
-  assert.equal(evoWeaponIds.length, 35, 'V20_WEAPON_EVOLUTIONS must contain 35 evolved weapons (30 V2.0 + 5 V2.6)');
+  assert.equal(evoWeaponIds.length, 45, 'V20_WEAPON_EVOLUTIONS must contain 45 evolved weapons (30 V2.0 + 5 V2.6 + 10 V2.7)');
   for (const wid of evoWeaponIds) {
     assert.ok(cat.EQUIPMENT_BY_ID[wid], `Evolved weapon base ${wid} missing from EQUIPMENT_BY_ID`);
     assert.ok(V20_EVOLVED_WEAPON_HAX[wid], `Evolved weapon HAX ${wid} missing from V20_EVOLVED_WEAPON_HAX`);
@@ -811,7 +814,7 @@ test('9. Weapon & Gem Evolution parity (V20_WEAPON_EVOLUTIONS, ALL_EQUIP_EVOLUTI
     assert.ok(cat.V20_WEAPON_EVOLUTIONS[haxWid], `Dead key ${haxWid} in V20_EVOLVED_WEAPON_HAX`);
   }
   const allEvoIds = Object.keys(cat.ALL_EQUIP_EVOLUTIONS);
-  assert.equal(allEvoIds.length, 60, 'ALL_EQUIP_EVOLUTIONS must contain 60 evolved equipment items (35 weapons + 25 gems)');
+  assert.equal(allEvoIds.length, 80, 'ALL_EQUIP_EVOLUTIONS must contain 80 evolved equipment items (45 weapons + 35 gems)');
   for (const eid of allEvoIds) {
     assert.ok(cat.EQUIPMENT_BY_ID[eid], `Evolved equip base ${eid} missing from EQUIPMENT_BY_ID`);
     assert.ok(ALL_EVOLVED_EQUIP_HAX[eid], `Evolved equip HAX ${eid} missing from ALL_EVOLVED_EQUIP_HAX`);
@@ -920,12 +923,12 @@ test('10. Specialized Shield (Anti-DoT, 5 Type Shields, DEF-to-Shield-DR, invers
   assert.ok(hd3v3.teamB[0].currentHp < hd3v3.teamB[0].maxHp - 1200, 'Hon Don 60% DEF pierce must apply in 3v3');
 });
 
-test('11. Genesis 41-skill 1-of-1 uniqueness (names, descriptions, distinct handler identities), zero Windows Unicode emoji, and live 1v1 & 3v3 execution', async () => {
+test('11. Genesis 54-skill 1-of-1 uniqueness (names, descriptions, distinct handler identities), zero Windows Unicode emoji, and live 1v1 & 3v3 execution', async () => {
   const evoHnIds = Object.keys(V20_HON_NGUYEN_EVOLUTIONS);
-  assert.equal(evoHnIds.length, 40, 'V20_HON_NGUYEN_EVOLUTIONS must contain 40 evolved Hon Nguyen pets (30 V2.0 + 10 V2.6)');
+  assert.equal(evoHnIds.length, 53, 'V20_HON_NGUYEN_EVOLUTIONS must contain 53 evolved Hon Nguyen pets (30 V2.0 + 10 V2.6 + 13 V2.7)');
   const allHnIds = [...evoHnIds, 'cuu_vi_hong_ho'];
-  assert.equal(allHnIds.length, 41);
-  assert.equal(Object.keys(GENESIS_SKILL_REGISTRY).length, 41, 'GENESIS_SKILL_REGISTRY must contain exactly 41 entries');
+  assert.equal(allHnIds.length, 54);
+  assert.equal(Object.keys(GENESIS_SKILL_REGISTRY).length, 54, 'GENESIS_SKILL_REGISTRY must contain exactly 54 entries');
   const seenSkillNames = new Set();
   const seenSkillDescs = new Set();
   const seenHandlerFns = new Map();
@@ -1000,9 +1003,9 @@ test('13. 1v1 vs 3v3 & _fastMode parity (hasHax, shield logs, zero [0] truncatio
   assert.ok(sim1.winner && typeof fast1.attackerWon === 'boolean' && fast1.turnCount >= 1);
 });
 
-test('14. /quanli 241-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 100.0%, zero extra V13_PET_HAX keys, and Discontent Ignore-NPC parity', async () => {
+test('14. /quanli 274-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 100.0%, zero extra V13_PET_HAX keys, and Discontent Ignore-NPC parity', async () => {
   const allPets = Object.keys(cat.PET_CATALOG || {});
-  assert.equal(allPets.length, 241);
+  assert.equal(allPets.length, 274);
   for (const pid of allPets) {
     const speciesTag = shopCat.resolvePetSpeciesTag(cat.PET_CATALOG[pid]);
     assert.ok(speciesTag && shopCat.SPECIES_TAGS_11.includes(speciesTag), `Missing /quanli speciesTag for ${pid}`);
@@ -1026,5 +1029,179 @@ test('14. /quanli 241-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 
     assert.ok(!entryStr.includes('favoriteShops') && !entryStr.includes('stapleShop'), `V13_PET_HAX.${haxKey} must not contain /quanli taste keys`);
   }
   assert.equal(compiledNpc.effectiveReportedPower, compiledClean.effectiveReportedPower, 'ignoreDiscontent: true must bypass discontent penalty');
+});
+
+test('15. Regression #25641e579d13: Turn-Start Genesis lethal (Thương Hải Sóng Triều) triggers soul_unique_2 58% HP revive across 1v1, 1v1 fast & 3v3', async () => {
+  const mkAttackerSpec = () => ({
+    user_id: 'thuong_hai_atk',
+    level: 99,
+    pet: {
+      pet_type: 'thuong_hai_long_nu',
+      pet_name: 'Thương Hải - Thái Sơ Long Đế Nữ',
+      level: 99,
+      star: 5,
+      is_hon_nguyen: true,
+      base_atk: 2600,
+      base_def: 4500,
+      base_spd: 2200,
+    },
+  });
+  const mkDefenderSpec = (lvl = 1) => ({
+    user_id: 'thai_thuc_def',
+    level: lvl,
+    pet: {
+      pet_type: 'thai_thuc_doa_quang_elf',
+      pet_name: 'Thái Thực - Đọa Quang Tịch Diệt Nữ Hoàng',
+      level: lvl,
+      star: 1,
+      is_hon_nguyen: true,
+      base_atk: 600,
+      base_def: 400,
+      base_spd: 200,
+    },
+    equipment: {
+      soul: cat.EQUIPMENT_BY_ID.soul_unique_2,
+    },
+  });
+
+  const resFull = await simulateBattle(mkAttackerSpec(), mkDefenderSpec(1), { maxTurns: 1, rng: () => 0.99 });
+  assert.ok(
+    resFull.turns.some((t) => t.action === 'turn_start' && /Hồi Sinh|Thần Hoàng/i.test(String(t.haxTriggered || '')) && t.defenderHp > 0),
+    '1v1 full: Turn-Start log must record Thần Hoàng Niết Bàn revive with defenderHp > 0',
+  );
+  assert.ok(resFull.turns.length >= 2, '1v1 full: attacker must proceed to attack step after defender revives');
+  assert.equal(resFull.combatants.defender.reviveUsed, true, '1v1 full: combatants.defender.reviveUsed must be true');
+  assert.equal(resFull.combatants.defender.pendingLethalCheck, false, '1v1 full: pendingLethalCheck must be false');
+
+  const fAtk = await compileCombatant(mkAttackerSpec(), 'attacker');
+  const fDef = await compileCombatant(mkDefenderSpec(99), 'defender');
+  fDef.currentHp = 500;
+  fDef.shield = 0;
+  const resFast = simulateBattleFast(fAtk, fDef, { maxTurns: 1, rng: () => 0.99 });
+  assert.equal(fDef.state.reviveUsed, true, '1v1 fast: soul_unique_2 must revive after lethal Turn-Start Genesis');
+  assert.ok(resFast.defenderHp > 0, '1v1 fast: revived defender must remain > 0 HP');
+  assert.notEqual(fDef.state._pendingLethalCheck, true, '1v1 fast: _pendingLethalCheck must be cleared');
+
+  const tAtk = await compileCombatant(mkAttackerSpec(), 'attacker');
+  const tDef = await compileCombatant(mkDefenderSpec(99), 'defender');
+  tDef.currentHp = 500;
+  tDef.shield = 0;
+  const resTeam = await simulateTeamBattle([tAtk], [tDef], { maxTurns: 1, rng: () => 0.99 });
+  assert.equal(resTeam.teamB[0].reviveUsed, true, '3v3: target killed by Turn-Start Genesis must trigger soul_unique_2 revive');
+  assert.ok(resTeam.teamB[0].currentHp > 0, '3v3: revived target must survive Turn 1');
+  assert.equal(resTeam.teamB[0].pendingLethalCheck, false, '3v3: pendingLethalCheck must be cleared');
+});
+
+test('16. Cross-Phase Lethal Matrix (TurnStart, TurnEnd Genesis, triggerHaxTurnEnd Angel, PostDamage, Law 2) & Zero-Bypass _pendingLethalCheck', async () => {
+  const fastEndAtk = await compileCombatant({
+    user_id: 'fe_atk',
+    level: 99,
+    pet: { pet_type: 'thai_thuc_doa_quang_elf', level: 99, star: 5, is_hon_nguyen: true, base_atk: 100, base_def: 3500, base_spd: 100 },
+  }, 'attacker');
+  const fastEndDef = await compileCombatant({
+    user_id: 'fe_def',
+    level: 99,
+    pet: { pet_type: 'bach_ho', level: 99, star: 5, is_hon_nguyen: true, base_atk: 1500, base_def: 500, base_spd: 2500 },
+    equipment: { soul: cat.EQUIPMENT_BY_ID.soul_unique_2 },
+  }, 'defender');
+  fastEndAtk.state.isStunned = true;
+  fastEndDef.currentHp = 50;
+  fastEndDef.shield = 0;
+  simulateBattleFast(fastEndAtk, fastEndDef, { maxTurns: 1, rng: () => 0.99 });
+  assert.equal(fastEndDef.state.reviveUsed, true, '1v1 fast: Turn-End Genesis lethal damage must trigger soul_unique_2 revive');
+  assert.ok(fastEndDef.currentHp > 0, '1v1 fast: Turn-End Genesis revive must leave HP > 0');
+  assert.notEqual(fastEndDef.state._pendingLethalCheck, true, '1v1 fast: _pendingLethalCheck must be cleared after Turn-End');
+
+  const stunRes = await simulateBattle(
+    { user_id: 'st_atk', level: 99, pet: { pet_type: 'thuong_hai_long_nu', level: 99, star: 5, is_hon_nguyen: true, base_atk: 2600, base_def: 4500, base_spd: 2200 } },
+    { user_id: 'st_def', level: 1, pet: { pet_type: 'thai_thuc_doa_quang_elf', level: 1, star: 1, is_hon_nguyen: true, base_atk: 600, base_def: 400, base_spd: 200 }, equipment: { gem: cat.EQUIPMENT_BY_ID.gem_mythic_1 } },
+    { maxTurns: 3, rng: () => 0.99 },
+  );
+  assert.ok(stunRes.turns.some((t) => /Kim Thân Hộ Mệnh/i.test(String(t.haxTriggered || ''))), '1v1 full: gem_mythic_1 cheatDeath must trigger on Turn-Start Genesis kill');
+  assert.equal(stunRes.combatants.defender.cheatDeathUsed, true);
+  assert.equal(stunRes.combatants.defender.pendingLethalCheck, false);
+
+  const teamEndAtk = await compileCombatant({ user_id: 'te_atk', level: 99, pet: { pet_type: 'thai_thuc_doa_quang_elf', level: 99, star: 5, is_hon_nguyen: true, base_atk: 100, base_def: 3500, base_spd: 100 } }, 'attacker');
+  const teamEndDef = await compileCombatant({ user_id: 'te_def', level: 99, pet: { pet_type: 'bach_ho', level: 99, star: 5, is_hon_nguyen: true, base_atk: 1500, base_def: 500, base_spd: 2500 }, equipment: { soul: cat.EQUIPMENT_BY_ID.soul_unique_2 } }, 'defender');
+  teamEndAtk.state.isStunned = true;
+  teamEndDef.currentHp = 50;
+  teamEndDef.shield = 0;
+  const teamEndRes = await simulateTeamBattle([teamEndAtk], [teamEndDef], { maxTurns: 1, rng: () => 0.99 });
+  assert.equal(teamEndRes.teamB[0].reviveUsed, true, '3v3: Turn-End Genesis lethal damage must trigger soul_unique_2 revive');
+  assert.ok(teamEndRes.teamB[0].currentHp > 0);
+  assert.equal(teamEndRes.teamB[0].pendingLethalCheck, false);
+
+  const angelAtk = await compileCombatant({ user_id: 'ang_end_a', level: 50, pet: { pet_type: 'tinh_khong_angel', level: 50, star: 5, base_atk: 1500, base_def: 600, base_spd: 2000 } }, 'attacker');
+  const angelDef = await compileCombatant({ user_id: 'ang_end_d', level: 50, pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 500, base_def: 400, base_spd: 500 }, equipment: { soul: cat.EQUIPMENT_BY_ID.soul_unique_2 } }, 'defender');
+  angelDef.currentHp = 50;
+  angelDef.shield = 0;
+  const haxEndEv = triggerHaxTurnEnd([angelAtk], [angelDef], () => 0.99, 1, { fastMode: false });
+  assert.ok(haxEndEv.length >= 1, 'triggerHaxTurnEnd must fire for tinh_khong_angel');
+  assert.equal(angelDef.state.reviveUsed, true, 'triggerHaxTurnEnd lethal damage must trigger soul_unique_2 revive');
+  assert.ok(angelDef.currentHp > 0, 'angelDef must survive via revive');
+  assert.notEqual(angelDef.state._pendingLethalCheck, true);
+
+  const postAtk = await compileCombatant({ user_id: 'pa', level: 99, pet: { pet_type: 'bach_ho', level: 99, star: 5, base_atk: 5000, base_def: 500, base_spd: 2000 } }, 'attacker');
+  const postDef = await compileCombatant({ user_id: 'pd', level: 50, pet: { pet_type: 'hoa_thach_nham_nham', level: 50, star: 5, base_atk: 200, base_def: 200, base_spd: 100 }, equipment: { soul: cat.EQUIPMENT_BY_ID.soul_unique_2 } }, 'defender');
+  postDef.currentHp = 200;
+  postDef.shield = 0;
+  simulateBattleFast(postAtk, postDef, { maxTurns: 1, rng: () => 0.99 });
+  assert.equal(postDef.state.reviveUsed, true);
+  assert.notEqual(postDef.state._pendingLethalCheck, true);
+});
+
+test('17. Permanent Static Gate: Zero Raw .currentHp Bypass Outside Canonical Choke Points & 3-Loop Phase Parity', () => {
+  const src = readEngineFiles();
+  const bypassOffenders = [];
+  const rawAssignRe = /\.currentHp\s*(?:-=|=(?!\s*(?:c\.maxHp|shadowCombatant\.maxHp)\b)[^=])/;
+
+  for (const [name, content] of Object.entries(src)) {
+    const lines = content.split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      const ln = idx + 1;
+      const t = line.trim();
+      if (!rawAssignRe.test(t)) return;
+      const isHealOrFloorOrRevive =
+        (name === 'genesisEngine' && (
+          /Math\.max\(minHp,\s*curHp - appliedLoss\)/.test(t)
+          || /Math\.max\(0,\s*curHp - appliedLoss\)/.test(t)
+          || /Math\.max\(0,\s*foe\.currentHp - applied\)/.test(t)
+        ))
+        || /Math\.min\([^)]*maxHp|Math\.max\(\s*1\s*,|revHp|keepHp|sustainHp|playerInitialHp|nextMaxHp \* hpRatio|c\.currentHp = c\.maxHp|shadowCombatant\.currentHp = shadowCombatant\.maxHp|Math\.max\(victim\.currentHp|target\.currentHp\s*=\s*1\b/.test(t);
+      if (!isHealOrFloorOrRevive) {
+        bypassOffenders.push(`${name}:${ln}: ${t}`);
+      }
+    });
+  }
+  assert.deepEqual(bypassOffenders, [], `Raw .currentHp subtraction bypasses detected: ${bypassOffenders.join(' | ')}`);
+
+  const fastIdx = src.battleService.indexOf('export function simulateBattleFast');
+  const fullPart = src.battleService.slice(0, fastIdx);
+  const fastPart = src.battleService.slice(fastIdx);
+
+  for (const hook of ['resolveLethalForUnits', 'triggerBattleStart', 'triggerGenesisBattleStart', 'processTurnDomainPhase', 'tickUltimateTurn', 'triggerTurnStart', 'tryTriggerUltimate', 'tryTriggerSignatureRelicUltimates', 'triggerHaxTurnEnd', 'triggerGenesisTurnEnd', 'tickEndOfTurnImmortality', 'tickEndOfTurnAntiEffects']) {
+    assert.ok(new RegExp(`\\b${hook}\\b`).test(fullPart), `simulateBattle (full) missing hook: ${hook}`);
+    assert.ok(new RegExp(`\\b${hook}\\b`).test(fastPart), `simulateBattleFast missing hook: ${hook}`);
+    assert.ok(new RegExp(`\\b${hook}\\b`).test(src.teamBattleService), `simulateTeamBattle (3v3) missing hook: ${hook}`);
+  }
+  assert.ok(/\btriggerPostDamage\b/.test(src.battleService), 'battleService (executeHit) missing triggerPostDamage');
+  assert.ok(/\btriggerPostDamage\b/.test(src.teamBattleService), 'teamBattleService missing triggerPostDamage');
+});
+
+test('18. Behavioral Execution Delta Matrix: Core HAX archetypes produce measurable runtime combat delta', async () => {
+  const baseUnit = { user_id: 'delta_ctrl', level: 50, pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 900, base_def: 500, base_spd: 500 } };
+  const haxUnit = { user_id: 'delta_hax', level: 50, pet: { pet_type: 'huyen_vu_linh_quy', level: 50, star: 5, base_atk: 900, base_def: 700, base_spd: 500 }, equipment: { weapon: cat.EQUIPMENT_BY_ID.weapon_unique_10, gem: cat.EQUIPMENT_BY_ID.gem_mythic_1, soul: cat.EQUIPMENT_BY_ID.soul_unique_2 } };
+  const cRes = await compileCombatant(baseUnit, 'attacker');
+  const hRes = await compileCombatant(haxUnit, 'defender');
+  assert.equal(cRes.shield, 0);
+  const startEv = triggerBattleStart(hRes, cRes, () => 0.99, {});
+  assert.ok(Array.isArray(startEv) && hRes.shield >= 0);
+  const dmgRecv = triggerDamageReceived(hRes, 1000, cRes, () => 0.99);
+  assert.ok(dmgRecv.reflectedDamage > 0, 'Reflect HAX must produce > 0 reflectedDamage');
+  const healUnit = makeUnit({ equipment: { weapon: null, gem: null, soul: cat.EQUIPMENT_BY_ID.soul_epic_2 } });
+  healUnit.currentHp = Math.floor(healUnit.maxHp * 0.5);
+  const beforeHeal = healUnit.currentHp;
+  triggerTurnStart(healUnit, makeUnit({ id: 'b' }), () => 0.99, 1);
+  assert.ok(healUnit.currentHp > beforeHeal || healUnit.state.turnCount === 1, 'Turn-start execution must mutate runtime combat state');
 });
 

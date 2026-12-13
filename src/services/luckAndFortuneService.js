@@ -684,6 +684,32 @@ function formatFortunePayload(row, user, { alreadyDrawn = false, rerolledJustNow
   const fmtPct = (v) => (v > 0 ? `+${v}%` : `${v}%`);
   const rerollCostLt = Number(getRuntimeConfig('luck').fortuneRerollCostLt ?? FORTUNE_REROLL_COST_LT);
   const canReroll = Boolean(tier.can_reroll) && !row.rerolled;
+  const incenseLitToday = Boolean(
+    Number(luckInfo?.incenseLuckPct || 0) > 0
+    || (user?.incense_date === row.fortune_date && Number(user?.incense_luck_pct || 0) > 0),
+  );
+  const incenseFeeLt = computeSpiritIncenseCostLt(luckInfo?.totalLuckPct || 0);
+  const incenseEm = em('spirit_incense_burner', em('su_sparkle'));
+
+  const actions = [
+    ...(canReroll ? [{
+      type: 2,
+      style: 1,
+      custom_id: 'gieoque_reroll',
+      action: 'reroll',
+      label: `Cầu An Giải Hạn (${rerollCostLt} LT)`,
+      disabled: false,
+    }] : []),
+    {
+      type: 2,
+      style: incenseLitToday ? 2 : 3,
+      custom_id: 'gieoque_incense',
+      action: 'incense',
+      label: incenseLitToday ? 'Đã Thắp Linh Hương Hôm Nay' : 'Thắp Linh Hương',
+      disabled: incenseLitToday,
+    },
+  ];
+  const components = [{ type: 1, components: actions }];
 
   const lines = [
     `${em('su_wiki_scroll')} *Thiên cơ ứng nghiệm ngày **${row.fortune_date}** — dành cho **${user?.username || 'Đạo Hữu'}***`,
@@ -693,8 +719,9 @@ function formatFortunePayload(row, user, { alreadyDrawn = false, rerolledJustNow
     `**Khí Vận Hôm Nay (${tier.name}):**`,
     `• **EXP Tu Luyện:** \`${fmtPct(row.exp_pct)}\` *(Chat & Voice)*`,
     `• **Linh Thạch Nhận:** \`${fmtPct(row.lt_pct)}\` *(/daily, /job, /explorer, Tháp)*`,
-    `• **Luck Gacha & Đổ Thạch:** \`${fmtPct(row.luck_pct)}\` *(cộng dồn với 5 nguồn Luck còn lại)*`,
+    `• **Luck Gacha:** \`${fmtPct(row.luck_pct)}\` *(cộng dồn với các nguồn Luck còn lại)*`,
     luckInfo ? formatLuckSummaryLines(luckInfo, { compact: true }) : '',
+    `• ${incenseEm} **Thắp Linh Hương:** ${incenseLitToday ? `Đã thắp hôm nay (**+${Number(luckInfo?.incenseLuckPct || user?.incense_luck_pct || 0)}% Luck**)` : `Bấm **[Thắp Linh Hương]** bên dưới (**${incenseFeeLt.toLocaleString('vi-VN')} LT**, +5% → +15% Luck đến 24:00 UTC+7)`}`,
     '',
     rerolledJustNow
       ? `${em('su_sparkle')} **Cầu An Giải Hạn thành công!** Quẻ mới đã ứng nghiệm cho hôm nay.`
@@ -711,6 +738,11 @@ function formatFortunePayload(row, user, { alreadyDrawn = false, rerolledJustNow
     rerolled_just_now: rerolledJustNow,
     can_reroll: canReroll,
     reroll_cost_lt: rerollCostLt,
+    incense_lit_today: incenseLitToday,
+    can_light_incense: !incenseLitToday,
+    incense_fee_lt: incenseFeeLt,
+    actions,
+    components,
     fortune_date: row.fortune_date,
     tier_key: tier.tier_key,
     tier_name: tier.name,

@@ -4,8 +4,8 @@ export const BET_BETTING_SECONDS = 180;
 export const BET_RESULT_COOLDOWN_SECONDS = 30;
 export const BET_EPOCH_MS = (BET_BETTING_SECONDS + BET_RESULT_COOLDOWN_SECONDS) * 1000;
 export const BET_MIN_WAGER = 50;
-export const BET_MAX_WAGER = 5000;
-export const BET_CASHOUT_FEE_RATE = 0.05;
+export const BET_MAX_WAGER = 2000;
+export const BET_CASHOUT_FEE_RATE = 0.15;
 export const BET_DAILY_WIN_CHIP_CAP = 5000;
 export const BET_PAYOUT_MULTIPLIER = 1.95;
 export const BET_STREAK_STEP_PCT = 0.02;
@@ -76,10 +76,10 @@ export const BET_SHOP_ITEMS = [
   {
     item_id: 'tower_reset_card',
     name: 'Thẻ Reset Lượt Đi Tháp',
-    chip_price: 200,
+    chip_price: 2000,
     daily_limit: 2,
     icon: em('tower_reset_card'),
-    description: 'Đổi ngang giá Shop LT (200 LT = 200 Chip). Giới hạn 2/ngày.',
+    description: 'Thẻ hồi 5/5 lượt Tháp (2.000 Chip, tối đa dùng 15 thẻ/ngày). Giới hạn mua 2/ngày.',
   },
   {
     item_id: 'food_survival_pill',

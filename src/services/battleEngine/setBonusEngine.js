@@ -232,14 +232,22 @@ export function evaluateSignatureSetBonus({ pet = null, equipment = {} } = {}) {
 
   const matchedSlots = [];
   const dormantSlots = [];
+  let angelOffOwnerCount = 0;
   for (const { key, item } of slots) {
     if (!item || !item.item_id) continue;
     const meta = V26_SIGNATURE_BY_ID[item.item_id] || (item.is_signature ? item : null);
     if (!meta) continue;
     const ownerPet = String(meta.signature_pet_type || meta.owner_pet_id || '').trim();
     const isOffOwner = Boolean(!petType || item.signature_off_owner || item.signature_dormant || (ownerPet && ownerPet !== petType));
+    const isAngelUniversal = Boolean(meta.is_angel_universal_relic || item.is_angel_universal_relic) && !Boolean(meta.is_exclusive_fuyumi || item.is_exclusive_fuyumi);
     if (isOffOwner) {
-      dormantSlots.push({ slot: key, item_id: item.item_id, owner_pet_id: ownerPet });
+      if (isAngelUniversal) angelOffOwnerCount += 1;
+      dormantSlots.push({
+        slot: key,
+        item_id: item.item_id,
+        owner_pet_id: ownerPet,
+        is_angel_universal_relic: isAngelUniversal,
+      });
       continue;
     }
     if (petType && ownerPet === petType) {
@@ -251,9 +259,13 @@ export function evaluateSignatureSetBonus({ pet = null, equipment = {} } = {}) {
     }
   }
 
+  const angelUniversalSetActive = angelOffOwnerCount >= 2;
+  const angelStatBonusPct = angelUniversalSetActive ? 6 : 0;
+  const angelSpdBonusPct = angelUniversalSetActive ? 8 : 0;
+
   const count = matchedSlots.length;
   const tierCfg = SIGNATURE_SET_TIERS[count] || null;
-  if (!tierCfg) {
+  if (!tierCfg && !angelUniversalSetActive) {
     return {
       active: false,
       tier: null,
@@ -263,7 +275,12 @@ export function evaluateSignatureSetBonus({ pet = null, equipment = {} } = {}) {
       maxCount: 3,
       matchedSlots: [],
       dormantSlots,
+      angelUniversalSetActive: false,
+      angelUniversalCount: angelOffOwnerCount,
+      angelStatBonusPct: 0,
+      angelSpdBonusPct: 0,
       statBonusPct: 0,
+      spdBonusPct: 0,
       unlockFullRelicSkills: false,
       bondResonancePct: 0,
       defPiercePct: 0,
@@ -276,6 +293,35 @@ export function evaluateSignatureSetBonus({ pet = null, equipment = {} } = {}) {
     };
   }
 
+  if (!tierCfg && angelUniversalSetActive) {
+    const angelLabel = `Cộng Hưởng Thiên Sứ Vạn Tương (${angelOffOwnerCount}/3)`;
+    return {
+      active: true,
+      tier: `angel_universal_${angelOffOwnerCount}`,
+      label: angelLabel,
+      petType: petType || null,
+      count: 0,
+      maxCount: 3,
+      matchedSlots: [],
+      dormantSlots,
+      angelUniversalSetActive: true,
+      angelUniversalCount: angelOffOwnerCount,
+      angelStatBonusPct,
+      angelSpdBonusPct,
+      statBonusPct: angelStatBonusPct,
+      spdBonusPct: angelSpdBonusPct,
+      unlockFullRelicSkills: false,
+      bondResonancePct: 0,
+      defPiercePct: 0,
+      bonusStartingLinhMach: 0,
+      skillPowerBonusPct: 0,
+      truTienMaxLockTurns: 3,
+      daoHoTuyetDoi: false,
+      synchronizedAll3: false,
+      badgeText: `${angelLabel}: +8% SPD & +6% Toàn Chỉ Số (Khác Chủ)`,
+    };
+  }
+
   const bondResonancePct = resolveSignatureBondResonancePct(pet);
   const realmTag = bondResonancePct === 20 ? 'Hồn Nguyên' : (bondResonancePct === 15 ? 'Chân Thần' : 'Tối Thượng');
   const extras = [`Cộng Hưởng ${realmTag} +${bondResonancePct}%`];
@@ -284,7 +330,9 @@ export function evaluateSignatureSetBonus({ pet = null, equipment = {} } = {}) {
   if (tierCfg.skillPowerBonusPct > 0) extras.push(`+${tierCfg.skillPowerBonusPct}% Skill Power`);
   if (tierCfg.daoHoTuyetDoi) extras.push('Đạo Hộ Tuyệt Đối (Khóa Tru Tiên tối đa 1h)');
   else if (tierCfg.truTienMaxLockTurns < 3) extras.push(`Giảm khóa Tru Tiên còn ${tierCfg.truTienMaxLockTurns}h`);
+  if (angelUniversalSetActive) extras.push(`Thiên Sứ Vạn Tương (${angelOffOwnerCount}/3) +8% SPD & +6% Toàn Chỉ Số`);
 
+  const totalStatBonusPct = tierCfg.statBonusPct + angelStatBonusPct;
   const label = `Set Chuyên Vũ Cứu Cực (${count}/3)`;
   return {
     active: true,
@@ -295,7 +343,12 @@ export function evaluateSignatureSetBonus({ pet = null, equipment = {} } = {}) {
     maxCount: 3,
     matchedSlots,
     dormantSlots,
-    statBonusPct: tierCfg.statBonusPct,
+    angelUniversalSetActive,
+    angelUniversalCount: angelOffOwnerCount,
+    angelStatBonusPct,
+    angelSpdBonusPct,
+    statBonusPct: totalStatBonusPct,
+    spdBonusPct: angelSpdBonusPct,
     unlockFullRelicSkills: true,
     bondResonancePct,
     defPiercePct: tierCfg.defPiercePct,
@@ -304,6 +357,6 @@ export function evaluateSignatureSetBonus({ pet = null, equipment = {} } = {}) {
     truTienMaxLockTurns: tierCfg.truTienMaxLockTurns,
     daoHoTuyetDoi: tierCfg.daoHoTuyetDoi,
     synchronizedAll3: tierCfg.synchronizedAll3,
-    badgeText: `${label}: +${tierCfg.statBonusPct}% Chỉ Số • ${extras.join(' • ')}`,
+    badgeText: `${label}: +${totalStatBonusPct}% Chỉ Số • ${extras.join(' • ')}`,
   };
 }

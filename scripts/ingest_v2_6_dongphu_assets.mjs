@@ -43,6 +43,59 @@ const ROOT = path.resolve(__dirname, '..');
 
 export const BOT_APP_ID = '916469360401453067';
 
+export const EMOJI_VAULT_NAME_RE =
+  /(?:emoji\s*vault|vault\s*emoji)(?:\s*\([^)]*\)|\s+[^#]{1,40})?\s*#\s*(\d+)/i;
+
+export function parseEmojiVaultGuildName(name = '') {
+  const cleanName = String(name || '').trim();
+  const match = cleanName.match(EMOJI_VAULT_NAME_RE);
+  if (!match) return null;
+  const order = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(order) || order < 1) return null;
+  return { order, name: cleanName };
+}
+
+export async function discoverEmojiVaultGuildsViaBotGhostCdp(
+  discordProxy,
+  { fallbackGuilds = EMOJI_VAULT_GUILDS, maxPages = 10 } = {},
+) {
+  if (typeof discordProxy !== 'function') {
+    return fallbackGuilds;
+  }
+  const byId = new Map();
+  let afterId = null;
+
+  for (let pageIdx = 0; pageIdx < maxPages; pageIdx += 1) {
+    const query = afterId ? `/users/@me/guilds?limit=200&after=${encodeURIComponent(afterId)}` : '/users/@me/guilds?limit=200';
+    const res = await discordProxy('GET', query);
+    const list = Array.isArray(res?.response) ? res.response : [];
+    for (const g of list) {
+      const gid = String(g?.id || '').trim();
+      if (!gid) continue;
+      const parsed = parseEmojiVaultGuildName(g?.name || '');
+      if (!parsed) continue;
+      byId.set(gid, Object.freeze({
+        order: parsed.order,
+        id: gid,
+        name: parsed.name,
+        staticLimit: 50,
+        animatedLimit: 50,
+      }));
+    }
+    if (list.length < 200) break;
+    const lastId = String(list[list.length - 1]?.id || '').trim();
+    if (!lastId || lastId === afterId) break;
+    afterId = lastId;
+  }
+
+  if (byId.size === 0) {
+    return fallbackGuilds;
+  }
+  return Array.from(byId.values()).sort(
+    (a, b) => a.order - b.order || String(a.id).localeCompare(String(b.id)),
+  );
+}
+
 export const EMOJI_VAULT_GUILDS = Object.freeze([
   Object.freeze({ order: 1, id: '1579920597146927127', name: 'Vault Emoji #1', staticLimit: 50, animatedLimit: 50 }),
   Object.freeze({ order: 2, id: '1579920964022440039', name: 'Vault Emoji #2', staticLimit: 50, animatedLimit: 50 }),
@@ -50,6 +103,10 @@ export const EMOJI_VAULT_GUILDS = Object.freeze([
   Object.freeze({ order: 4, id: '1580090823150796894', name: 'Emoji Vault #4', staticLimit: 50, animatedLimit: 50 }),
   Object.freeze({ order: 5, id: '1580261924652978308', name: 'Emoji Vault #5', staticLimit: 50, animatedLimit: 50 }),
   Object.freeze({ order: 6, id: '1580262222821855535', name: 'Emoji Vault #6', staticLimit: 50, animatedLimit: 50 }),
+  Object.freeze({ order: 7, id: '1580889748841693196', name: 'Vault Emoji #7', staticLimit: 50, animatedLimit: 50 }),
+  Object.freeze({ order: 8, id: '1581540497149923370', name: 'Emoji Vault #8', staticLimit: 50, animatedLimit: 50 }),
+  Object.freeze({ order: 9, id: '1581540751421210666', name: 'Emoji Vault #9', staticLimit: 50, animatedLimit: 50 }),
+  Object.freeze({ order: 10, id: '1581556765735133235', name: 'Emoji Vault #10', staticLimit: 50, animatedLimit: 50 }),
 ]);
 
 export const DEFAULT_PROMPTS_JSON_PATH = V26_PROMPT_PACK_OUTPUT_PATHS.packJsonPath;
@@ -737,6 +794,7 @@ export async function uploadVaultEmojisViaBotGhostCdp(
   {
     customEmojisPath = path.join(ROOT, 'src', 'config', 'custom_emojis.json'),
     vaultGuilds = EMOJI_VAULT_GUILDS,
+    autoDiscoverVaults = true,
     forceReplace = false,
   } = {},
 ) {
@@ -904,13 +962,27 @@ export async function uploadVaultEmojisViaBotGhostCdp(
   };
 
   try {
+    let activeVaultGuilds = Array.isArray(vaultGuilds) && vaultGuilds.length > 0 ? vaultGuilds : EMOJI_VAULT_GUILDS;
+    if (autoDiscoverVaults) {
+      try {
+        activeVaultGuilds = await discoverEmojiVaultGuildsViaBotGhostCdp(discordProxy, {
+          fallbackGuilds: activeVaultGuilds,
+        });
+      } catch (discErr) {
+        console.warn(`[VAULT DISCOVERY] Fallback to configured vault list: ${discErr?.message || discErr}`);
+      }
+    }
+    console.log(
+      `[VAULT DISCOVERY] Using ${activeVaultGuilds.length} Vault guild(s): ${activeVaultGuilds.map((g) => `#${g.order} ${g.name} (${g.id})`).join(', ')}`,
+    );
+
     const customEmojis = fs.existsSync(customEmojisPath)
       ? JSON.parse(fs.readFileSync(customEmojisPath, 'utf8'))
       : {};
-    const preExistingIds = collectNonVaultPreExistingEmojiIds(customEmojis, vaultGuilds);
+    const preExistingIds = collectNonVaultPreExistingEmojiIds(customEmojis, activeVaultGuilds);
 
     const guildEmojiListsById = {};
-    for (const g of vaultGuilds) {
+    for (const g of activeVaultGuilds) {
       const listRes = await discordProxy('GET', `/guilds/${g.id}/emojis`);
       guildEmojiListsById[g.id] = Array.isArray(listRes?.response) ? listRes.response : [];
       const sCount = guildEmojiListsById[g.id].filter((e) => !e?.animated).length;
@@ -926,7 +998,7 @@ export async function uploadVaultEmojisViaBotGhostCdp(
         animated: e.payload.animated,
       })),
       guildEmojiListsById,
-      { vaultGuilds, preExistingIds, forceReplace },
+      { vaultGuilds: activeVaultGuilds, preExistingIds, forceReplace },
     );
 
     const payloadByKey = new Map(entriesWithPayloads.map((e) => [e.emoji_key, e.payload]));
@@ -961,12 +1033,12 @@ export async function uploadVaultEmojisViaBotGhostCdp(
       }
 
       // Attempt upload to planned Vault Guild with automatic runtime spillover across remaining Vault Guilds if 30008/30018 occurs
-      const startIdx = Math.max(0, vaultGuilds.findIndex((g) => g.id === pl.guild_id));
+      const startIdx = Math.max(0, activeVaultGuilds.findIndex((g) => g.id === pl.guild_id));
       let created = null;
       let landedGuildId = null;
 
-      for (let gIdx = startIdx; gIdx < vaultGuilds.length; gIdx += 1) {
-        const candidateGuild = vaultGuilds[gIdx];
+      for (let gIdx = startIdx; gIdx < activeVaultGuilds.length; gIdx += 1) {
+        const candidateGuild = activeVaultGuilds[gIdx];
         const postOut = await discordProxy(
           'POST',
           `/guilds/${candidateGuild.id}/emojis`,
@@ -996,7 +1068,7 @@ export async function uploadVaultEmojisViaBotGhostCdp(
       }
 
       if (!created || !landedGuildId) {
-        throw new Error(`EMOJI_VAULT_CAPACITY_EXCEEDED while uploading '${pl.emoji_api_name}' across all 6 Vault Guilds`);
+        throw new Error(`EMOJI_VAULT_CAPACITY_EXCEEDED while uploading '${pl.emoji_api_name}' across all ${activeVaultGuilds.length} Vault Guilds`);
       }
 
       customEmojis[pl.emoji_key] = formatCustomEmojiRecord({
@@ -1021,6 +1093,7 @@ export async function uploadVaultEmojisViaBotGhostCdp(
       uploaded,
       replaced,
       adopted,
+      vaultGuilds: activeVaultGuilds.map((g) => ({ order: g.order, id: g.id, name: g.name })),
     };
   } finally {
     try {

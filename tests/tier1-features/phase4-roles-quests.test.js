@@ -274,22 +274,24 @@ describe('Tier 1 - Phase 4+ Multi-Perk Roles, Role Gacha, Quests/Tower, Leaderbo
     assert.equal(cappedTower.status, 400);
   });
 
-  it('6. /tangqua enforces Lv.10+, 5% tax, +5000 LT/day per 10 levels scaling & 5 items/day cap', async () => {
+  it('6. /tangqua enforces Lv.30+, 15% tax, flat 10,000 LT/day cap, bot age >= 14d & 5 items/day cap (Ver 2.7)', async () => {
     if (!supabase) return;
     assert.equal(getDailyLtGiftLimitByLevel(9), 0);
-    assert.equal(getDailyLtGiftLimitByLevel(10), 5000);
-    assert.equal(getDailyLtGiftLimitByLevel(19), 5000);
-    assert.equal(getDailyLtGiftLimitByLevel(20), 10000);
-    assert.equal(getDailyLtGiftLimitByLevel(100), 50000);
+    assert.equal(getDailyLtGiftLimitByLevel(29), 0);
+    assert.equal(getDailyLtGiftLimitByLevel(30), 10000);
+    assert.equal(getDailyLtGiftLimitByLevel(100), 10000);
 
-    // Lower USER_A below Lv.10 -> blocked!
-    await supabase.from('users').update({ level: 5, linh_thach: 20000 }).eq('user_id', USER_A);
+    const agedCreatedAt = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000).toISOString();
+    const freshActiveAt = new Date().toISOString();
+
+    // Lower USER_A below Lv.30 -> blocked!
+    await supabase.from('users').update({ level: 25, linh_thach: 20000, created_at: agedCreatedAt, updated_at: freshActiveAt }).eq('user_id', USER_A);
     const lowRes = await sendGift(USER_A, USER_B, 'linh_thach', 100);
     assert.equal(lowRes.success, false);
     assert.equal(lowRes.error, 'LEVEL_TOO_LOW');
 
-    // Raise USER_A to Lv.10 -> daily cap 5,000 LT (send 1000 ok, another 4001 fails!)
-    await supabase.from('users').update({ level: 10, linh_thach: 20000 }).eq('user_id', USER_A);
+    // Raise USER_A to Lv.30 -> flat daily cap 10,000 LT, 15% tax (send 1000 ok: 150 tax, 850 net; another 9001 fails!)
+    await supabase.from('users').update({ level: 30, linh_thach: 20000, created_at: agedCreatedAt, updated_at: freshActiveAt }).eq('user_id', USER_A);
     const { data: recBefore } = await supabase.from('users').select('linh_thach').eq('user_id', USER_B).single();
     const okRes = await testServer.fetch('/api/economy/gift', {
       method: 'POST',
@@ -298,23 +300,23 @@ describe('Tier 1 - Phase 4+ Multi-Perk Roles, Role Gacha, Quests/Tower, Leaderbo
     });
     assert.equal(okRes.status, 200);
     const gj = await okRes.json();
-    assert.equal(gj.tax_amount, 50);
-    assert.equal(gj.received_amount, 950);
-    assert.equal(gj.daily_limit, 5000);
+    assert.equal(gj.tax_amount, 150);
+    assert.equal(gj.received_amount, 850);
+    assert.equal(gj.daily_limit, 10000);
     assert.equal(gj.sender_balance, 19000);
-    assert.equal(gj.receiver_balance, Number(recBefore.linh_thach) + 950);
+    assert.equal(gj.receiver_balance, Number(recBefore.linh_thach) + 850);
 
-    const overLt = await sendGift(USER_A, USER_B, 'linh_thach', 4001);
+    const overLt = await sendGift(USER_A, USER_B, 'linh_thach', 9001);
     assert.equal(overLt.success, false);
     assert.equal(overLt.error, 'DAILY_LT_GIFT_LIMIT');
-    assert.equal(overLt.daily_limit, 5000);
+    assert.equal(overLt.daily_limit, 10000);
 
-    // Raise USER_A to Lv.20 -> cap increases to 10,000 LT/day -> sending another 5,000 succeeds (6,000/10,000)
-    await supabase.from('users').update({ level: 20 }).eq('user_id', USER_A);
-    const lv20Ok = await sendGift(USER_A, USER_B, 'linh_thach', 5000);
-    assert.equal(lv20Ok.success, true);
-    assert.equal(lv20Ok.daily_limit, 10000);
-    assert.equal(lv20Ok.sent_today, 6000);
+    // Raise USER_A to Lv.60 -> cap stays flat 10,000 LT/day -> sending another 5,000 succeeds (6,000/10,000)
+    await supabase.from('users').update({ level: 60 }).eq('user_id', USER_A);
+    const lv60Ok = await sendGift(USER_A, USER_B, 'linh_thach', 5000);
+    assert.equal(lv60Ok.success, true);
+    assert.equal(lv60Ok.daily_limit, 10000);
+    assert.equal(lv60Ok.sent_today, 6000);
 
     // Item gift: give USER_A 6 star stones, send 5 succeeds, 1 more hits DAILY_ITEM_GIFT_LIMIT
     await supabase.from('user_inventory').upsert({

@@ -3,7 +3,7 @@
  * Danh mục chuẩn Hệ Thống Hồ Nuôi Cá « Linh Ngư Trì » (8 Ô) & /exchange fish (SuMi Ver 2.3 — Track 6):
  * - 8 Ô nuôi (Mở miễn phí Ô #1–2 khi đạt Lv.10+ & total_catches >= 5; mở thêm Ô #3..#8 tổng 116.000 LT + 1.150 Ngư Phù + 6 Vảy Hải Vương)
  * - 3 Loại Thức Ăn Hồ Cá (+35% bán trong /shop SHOP_CONSUMABLES, max_stack: 200, cấm /tangqua)
- * - Bảng tốc độ sinh sản gốc theo bậc hiếm (calibrated cho 1.000 - 12.000 LT/ngày Net + 120 Ngư Phù/ngày Cap)
+ * - Bảng tốc độ sinh sản gốc theo bậc hiếm (hiệu chuẩn cho 600 - 3.100 LT/ngày Net + 120 Ngư Phù/ngày Cap)
  * - Quy tắc Bỏ Đói 0..48h tạm ngưng, >48h giảm -25%/24h Thích Nghi -> 0% chết sạch ô (KHÔNG có vacation_mode)
  * Tuyệt đối KHÔNG dùng ký tự emoji Unicode Windows.
  */
@@ -34,10 +34,10 @@ export const POND_ACCLIMATION_RECOVER_PCT_PER_HOUR = POND_ACCLIMATION_RECOVER_PC
 export const POND_SEASON_MATCH_BONUS_PCT = 15;
 export const POND_SEASON_MATCH_MULT = 1 + POND_SEASON_MATCH_BONUS_PCT / 100;
 
-export const POND_EXCHANGE_LT_SELL_MULT = 1.65;
+export const POND_EXCHANGE_LT_SELL_MULT = 1.25;
 export const POND_EXCHANGE_NP_SELL_MULT = 0.45;
 export const POND_EXCHANGE_SHIMMER_MULT = 1.5;
-export const POND_EXCHANGE_DAILY_LT_HARD_CAP = 17800;
+export const POND_EXCHANGE_DAILY_LT_HARD_CAP = 11500;
 export const POND_EXCHANGE_DAILY_NP_HARD_CAP = 120;
 
 export const POND_FEED_MAX_STACK = 200;
@@ -64,7 +64,7 @@ export const POND_SLOT_UNLOCK_BY_INDEX = Object.fromEntries(
  * - Ngày 1-2 khởi đầu (2 ô Phàm/Linh + Cám Linh Thảo): ~-150 đến +220 LT/ngày Net
  * - Đầu game (3-4 ô Hồ I-II + Cám Linh Thảo): ~1.000 - 1.800 LT/ngày Net
  * - Trung game (5-6 ô Hồ III-V + Tiên Tảo): ~2.900 - 5.500 LT/ngày Net
- * - Cuối game (8/8 ô Top 4 Vương Giả + Top 4 Thần Thoại + Long Tủy Hoàn): chạm trần 17.800 LT/ngày Gross (~10.200 - 12.096 LT/ngày Net)
+ * - Cuối game (8/8 ô Top 4 Vương Giả + Top 4 Thần Thoại + Long Tủy Hoàn): chạm trần 11.500 LT/ngày Gross (~+3.100 LT/ngày Net)
  * - Tốc độ thực chiến mỗi ô <= ~5.32 con/ngày để gom 1-2 lần/ngày không chạm trần 6 con/ô.
  */
 export const POND_BASE_OFFSPRING_PER_DAY = {
@@ -83,7 +83,7 @@ export const POND_FEEDS = [
     short_name: 'Cám Linh Thảo',
     rarity_key: 'common',
     rarity: 'Phàm Phẩm',
-    price: 165,
+    price: 195,
     max_stack: POND_FEED_MAX_STACK,
     hours_per_bag: POND_FEED_HOURS_PER_BAG,
     max_hours_per_slot: POND_MAX_FEED_HOURS_PER_SLOT,
@@ -106,7 +106,7 @@ export const POND_FEEDS = [
     short_name: 'Tiên Tảo',
     rarity_key: 'epic',
     rarity: 'Tiên Phẩm',
-    price: 475,
+    price: 550,
     max_stack: POND_FEED_MAX_STACK,
     hours_per_bag: POND_FEED_HOURS_PER_BAG,
     max_hours_per_slot: POND_MAX_FEED_HOURS_PER_SLOT,
@@ -129,7 +129,7 @@ export const POND_FEEDS = [
     short_name: 'Long Tủy Hoàn',
     rarity_key: 'mythic',
     rarity: 'Thần Thoại',
-    price: 950,
+    price: 1050,
     max_stack: POND_FEED_MAX_STACK,
     hours_per_bag: POND_FEED_HOURS_PER_BAG,
     max_hours_per_slot: POND_MAX_FEED_HOURS_PER_SLOT,
@@ -184,7 +184,7 @@ export function resolvePondFeedInput(raw) {
 
 /**
  * Tính đơn giá quy đổi 1 con cá thu hoạch từ Linh Ngư Trì tại /exchange fish.
- * - LT: Math.round(fishMeta.base_lt * 1.65 * (isShimmer ? 1.5 : 1))
+ * - LT: Math.round(fishMeta.base_lt * 1.25 * (isShimmer ? 1.5 : 1))
  * - Ngư Phù: Math.max(1, Math.round(fishMeta.base_ngu_phu * 0.45 * (isShimmer ? 1.5 : 1)))
  */
 export function computePondFishSellUnitPrice(fishOrId, { currency = 'lt', isShimmer = false } = {}) {

@@ -28,6 +28,7 @@ import { getEffectiveLuckAndFortune, getAbsEnchantCharmRuns } from './luckAndFor
 import { getActivePetBondBuffs } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { getActiveSouvenirBuffsForUser } from './quanliService.js';
+import { getActiveWishMultipliers } from './wishTreeService.js';
 import { computeAquariumBuffs } from '../data/v22FishingCatalog.js';
 import {
   sanitizeUserId,
@@ -284,7 +285,7 @@ async function resolveUserAquariumBuffs(userId, fortuneInfo = null) {
   return computeAquariumBuffs([]);
 }
 
-async function computeExpMultiplier(userId, roleIdSet, userRow = null, now = new Date()) {
+export async function computeExpMultiplier(userId, roleIdSet, userRow = null, now = new Date()) {
   // Chống bypass: Khi có Supabase, chỉ tính Buff từ Role do Bot cấp trong bảng user_roles (không đọc roleIdSet tự gắn ngoài Discord)
   const fallbackRoles = supabase ? [] : [...roleIdSet];
   const roleBuffs = await computeRoleBuffTotals(userId, Number(userRow?.level || 1), fallbackRoles, now);
@@ -329,6 +330,10 @@ async function computeExpMultiplier(userId, roleIdSet, userRow = null, now = new
   // Quà Mang Về Phố Thương Mại (/quanli): Trà Sữa Full Topping (+8% EXP Chat/Voice trong 2h)
   const souvenirBuffs = await getActiveSouvenirBuffsForUser(userId, now).catch(() => null);
   bonus += Number(souvenirBuffs?.expPct || 0) / 100;
+
+  // Phúc Lợi /uocnguyen (+10% EXP) & Mưa Hoa Tiên Giới toàn server (+12% EXP)
+  const wishMultipliers = await getActiveWishMultipliers(userId, { now, supabase }).catch(() => null);
+  bonus += Number(wishMultipliers?.totalExpPct || 0) / 100;
 
   return Number(Math.max(0.5, 1 + bonus).toFixed(2));
 }
@@ -968,17 +973,21 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   const totalLuckPct = Number(fortuneInfo?.totalLuckPct || 0);
   const luckMultiplier = Number(fortuneInfo?.luckMultiplier || 1);
 
-  const [souvenirBuffs, aquariumInfo] = skipExt
-    ? [null, { activeSlots: 0, expPct: 0, luckPct: 0 }]
+  const [souvenirBuffs, aquariumInfo, wishMultipliers] = skipExt
+    ? [null, { activeSlots: 0, expPct: 0, luckPct: 0 }, null]
     : await Promise.all([
         getActiveSouvenirBuffsForUser(cleanId, now).catch(() => null),
         resolveUserAquariumBuffs(cleanId, fortuneInfo),
+        getActiveWishMultipliers(cleanId, { now, supabase }).catch(() => null),
       ]);
   const souvenirExpPct = Number(souvenirBuffs?.expPct || 0);
   const aquariumSlots = Number(aquariumInfo?.activeSlots || 0);
   const aquariumExpPct = Number(aquariumInfo?.expPct || 0);
   const aquariumLuckPct = Number(aquariumInfo?.luckPct || 0);
-  const totalChatBoostPct = levelExpPct + equippedRolesExpPct + marriageExpPct + clanExpPct + cosmeticExpPct + fortuneExpPct + bondExpPct + souvenirExpPct + aquariumExpPct;
+  const wishPersonalExpPct = Number(wishMultipliers?.expPct || 0);
+  const wishServerRainExpPct = Number(wishMultipliers?.serverRainExpPct || 0);
+  const wishExpPct = wishPersonalExpPct + wishServerRainExpPct;
+  const totalChatBoostPct = levelExpPct + equippedRolesExpPct + marriageExpPct + clanExpPct + cosmeticExpPct + fortuneExpPct + bondExpPct + souvenirExpPct + aquariumExpPct + wishExpPct;
   const totalVoiceBoostPct = totalChatBoostPct;
   const chatMultiplier = Number((1 + totalChatBoostPct / 100).toFixed(2));
   const voiceMultiplier = Number((1 + totalVoiceBoostPct / 100).toFixed(2));
@@ -1065,6 +1074,15 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       : null,
     souvenirExpPct > 0
       ? `• **Quà Mang Về (\`/quanli\`):** **+${souvenirExpPct}% EXP** *(${souvenirBuffs?.teaBuff?.name || 'Trà Sữa Full Topping'})*`
+      : null,
+    wishExpPct > 0
+      ? `• **Linh Thụ Ước Nguyện (\`/uocnguyen\`):** **+${wishExpPct}% EXP**`
+      : null,
+    wishPersonalExpPct > 0
+      ? `${indent1} ${em('wish_buff_exp')} Hương Hoa Tĩnh Tâm: **+${wishPersonalExpPct}% EXP**`
+      : null,
+    wishServerRainExpPct > 0
+      ? `${indent1} ${em('wish_tree_bloom')} Mưa Hoa Tiên Giới: **+${wishServerRainExpPct}% EXP**`
       : null,
     '',
     `**${em('su_linhthach')} 3. LINH THẠCH, CHIẾN LỰC & GIẢM GIÁ**`,

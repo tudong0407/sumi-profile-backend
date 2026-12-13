@@ -31,6 +31,10 @@ export const V26_DONGPHU_USER_CHILD_TABLES = Object.freeze([
   'user_pet_minigames',
 ]);
 
+export const V27_WISH_USER_CHILD_TABLES = Object.freeze([
+  'user_wish_profiles',
+]);
+
 // Tables with unconditional secondary UNIQUE constraints outside PK
 export const SECONDARY_UNIQUE_COLS_BY_TABLE = {
   user_shop_staff: [['pet_id']],

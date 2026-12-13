@@ -43,6 +43,17 @@ import { getActivePetDiscontentState, registerDungeonCacheInvalidator } from './
 import { withGlobalUserLock } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
+export const DUNGEON_F12_DAO_TINH_HARD_PITY = 36;
+export const DUNGEON_F12_DAO_TINH_NATURAL_RATES = Object.freeze({
+  dg_boss_1: 0.002,   // 0.20%
+  dg_boss_2: 0.0035,  // 0.35%
+  dg_boss_3: 0.005,   // 0.50%
+});
+
+export function resolveDungeonDaoTinhNaturalRate(bossId) {
+  return DUNGEON_F12_DAO_TINH_NATURAL_RATES[String(bossId || '')] ?? DUNGEON_F12_DAO_TINH_NATURAL_RATES.dg_boss_1;
+}
+
 const PLAYER_PROFILE_CACHE_TTL_MS = 3 * 60 * 1000;
 const ACTIVE_RUN_CACHE_TTL_MS = 2 * 60 * 1000;
 const TERMINAL_RESULT_TTL_MS = 25 * 1000;
@@ -1189,7 +1200,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
   const cfg = getRuntimeConfig('dungeon');
   const totalFloors = resolveDungeonTotalFloors(cfg);
   const maxCpCapRef = Number(cfg.maxCpLtCap ?? DUNGEON_MAX_CP_LT_CAP);
-  const passiveCapCfg = Number(cfg.passiveLtCap ?? 2000);
+  const passiveCapCfg = Number(cfg.passiveLtCap ?? 1500);
   const defeatKeepRate = Number(cfg.defeatKeepPct ?? 0.5);
   const chestStoneChance = Number(cfg.chestStoneChance ?? 0.14);
   const mbBaseScale = Number(cfg.minibossStoneBaseChance ?? 0.24) / 0.24;
@@ -1254,16 +1265,16 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
       if (rng() < 0.55) {
         items.push('chan_than_binh_manh');
       }
-      // Ver 2.0 F12 Hồn Nguyên Đạo Tinh (3%/4%/5% Boss 1/2/3, bắt buộc >= 3 Tinh Anh, tối đa 1/tuần, bảo hiểm 15 lượt)
+      // Ver 2.7 F12 Hồn Nguyên Đạo Tinh (0.2%/0.35%/0.5% Boss 1/2/3, bắt buộc >= 3 Tinh Anh, tối đa 1/tuần, bảo hiểm 36 lượt)
       let droppedDaoTinh = false;
       let droppedCrossResetCard = null;
       if (Number(run.miniboss_kills || 0) >= 3) {
-        const bossRate = boss.id === 'dg_boss_3' ? 0.05 : boss.id === 'dg_boss_2' ? 0.04 : 0.03;
+        const bossRate = resolveDungeonDaoTinhNaturalRate(boss.id);
         const weekKey = getVnWeekKey(now);
         const claims = await loadDungeonPityClaims(userId, { db: useDbOpt });
         if (claims.hon_nguyen_weekly_drop_key !== weekKey) {
           const nextPity = Number(claims.hon_nguyen_dungeon_pity || 0) + 1;
-          const pityHit = nextPity >= 15;
+          const pityHit = nextPity >= DUNGEON_F12_DAO_TINH_HARD_PITY;
           if (pityHit || rng() < bossRate) {
             items.push('hon_nguyen_dao_tinh');
             droppedDaoTinh = true;

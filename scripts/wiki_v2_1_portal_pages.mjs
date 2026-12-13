@@ -18,7 +18,7 @@ export function buildSharedHeader({ active = 'codex', base = '.' } = {}) {
         <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
         <span class="brand-text">
           <strong>SuMi Codex</strong>
-          <small>Ver 2.6 Portal</small>
+          <small>Ver 2.7 Portal</small>
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
@@ -40,15 +40,19 @@ export function buildSharedHeader({ active = 'codex', base = '.' } = {}) {
   </header>`;
 }
 
-export function buildGuidesHtml(cssHash, jsHash, dataHash) {
+export function buildGuidesHtml(cssHash, jsHash, dataHash, opts = {}) {
+  const faqCount = Number(opts.faqCount || 92);
+  const itemCount = Number(opts.itemGuideCount || 77);
+  const cmdCount = Number(opts.commandCount || 70);
+  const guideCount = Number(opts.guideCount || 16);
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Cẩm Nang, 88 FAQ &amp; 76 HDSD Đồ — SuMi Wiki Ver 2.6</title>
-  <meta name="description" content="Cẩm nang tu tiên SuMi Ver 2.6 với Tìm Kiếm Thông Minh 1–2 chữ: 88 Hỏi Đáp FAQ, 76 HDSD Đồ &amp; Tiền Tệ, 75 Lệnh Discord, Lộ Trình 4 Giai Đoạn và Nhật Ký /updates.">
+  <title>Cẩm Nang, ${faqCount} FAQ &amp; ${itemCount} HDSD Đồ — SuMi Wiki Ver 2.7</title>
+  <meta name="description" content="Cẩm nang tu tiên SuMi Ver 2.7 với Tìm Kiếm Thông Minh 1–2 chữ: ${faqCount} Hỏi Đáp FAQ, ${itemCount} HDSD Đồ &amp; Tiền Tệ, ${cmdCount} Lệnh Discord, Lộ Trình 4 Giai Đoạn và Nhật Ký /updates.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -61,17 +65,19 @@ export function buildGuidesHtml(cssHash, jsHash, dataHash) {
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Cẩm Nang Tu Tiên, Hỏi Đáp FAQ &amp; HDSD Đồ</h1>
-        <p>Tìm Kiếm Thông Minh 1–2 chữ tức thì trên 88 Hỏi Đáp FAQ, 76 Hướng Dẫn Sử Dụng Đồ &amp; Tiền Tệ, 75 Lệnh Discord, 15 Cẩm Nang Lộ Trình và Nhật Ký /updates (Ver 2.6).</p>
+        <p>Tìm Kiếm Thông Minh 1–2 chữ tức thì trên ${faqCount} Hỏi Đáp FAQ, ${itemCount} Hướng Dẫn Sử Dụng Đồ &amp; Tiền Tệ, ${cmdCount} Lệnh Discord, ${guideCount} Cẩm Nang Lộ Trình và Nhật Ký /updates (Ver 2.7).</p>
       </div>
     </section>
     <section class="guides-search-hub" aria-label="Tìm kiếm thông minh cẩm nang">
       <div class="guides-search-shell">
         <svg class="ic guides-search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input id="guides-smart-search" class="guides-search-input" type="search" autocomplete="off" aria-label="Tìm nhanh FAQ, HDSD đồ, lệnh và lộ trình" placeholder="Gõ 1–2 chữ: nâng cần, hn, hồng mông, thương mại, cám, chết cá, thẻ reset, nổ lò...">
+        <input id="guides-smart-search" class="guides-search-input" type="search" autocomplete="off" aria-label="Tìm nhanh FAQ, HDSD đồ, lệnh và lộ trình" placeholder="Gõ 1–2 chữ: ước nguyện, thiên thần, nâng cần, hn, hồng mông, thương mại, thẻ reset, nổ lò...">
         <button type="button" id="guides-search-clear" class="btn-ghost btn-sm hidden" aria-label="Xóa từ khóa tìm kiếm">Xóa</button>
         <kbd class="kbd hide-xs">Ctrl+K</kbd>
       </div>
       <div id="guides-starter-chips" class="starter-chips" aria-label="Từ khóa tìm nhanh">
+        <button type="button" class="starter-chip" data-q="ước nguyện">ước nguyện</button>
+        <button type="button" class="starter-chip" data-q="thiên thần">thiên thần</button>
         <button type="button" class="starter-chip" data-q="nâng cần">nâng cần</button>
         <button type="button" class="starter-chip" data-q="hồn nguyên">hồn nguyên</button>
         <button type="button" class="starter-chip" data-q="hồng mông">hồng mông</button>
@@ -80,16 +86,14 @@ export function buildGuidesHtml(cssHash, jsHash, dataHash) {
         <button type="button" class="starter-chip" data-q="chết cá">chết cá</button>
         <button type="button" class="starter-chip" data-q="thẻ reset">thẻ reset</button>
         <button type="button" class="starter-chip" data-q="nổ lò">nổ lò</button>
-        <button type="button" class="starter-chip" data-q="bị thương">bị thương</button>
-        <button type="button" class="starter-chip" data-q="bộ 2">bộ 2</button>
       </div>
       <div id="guides-search-meta" class="guides-search-meta" role="status" aria-live="polite"></div>
     </section>
     <div id="guides-tabs" class="guides-tabs" role="tablist" aria-label="Chuyển mục cẩm nang">
       <button type="button" class="guides-tab active" role="tab" aria-selected="true" data-gtab="all">Tất Cả</button>
-      <button type="button" class="guides-tab" role="tab" aria-selected="false" data-gtab="faq">Hỏi Đáp FAQ <span class="tab-badge" id="badge-gtab-faq">88</span></button>
-      <button type="button" class="guides-tab" role="tab" aria-selected="false" data-gtab="items">HDSD Đồ &amp; Tiền Tệ <span class="tab-badge" id="badge-gtab-items">76</span></button>
-      <button type="button" class="guides-tab" role="tab" aria-selected="false" data-gtab="roadmap">Cẩm Nang Lộ Trình <span class="tab-badge" id="badge-gtab-roadmap">15</span></button>
+      <button type="button" class="guides-tab" role="tab" aria-selected="false" data-gtab="faq">Hỏi Đáp FAQ <span class="tab-badge" id="badge-gtab-faq">${faqCount}</span></button>
+      <button type="button" class="guides-tab" role="tab" aria-selected="false" data-gtab="items">HDSD Đồ &amp; Tiền Tệ <span class="tab-badge" id="badge-gtab-items">${itemCount}</span></button>
+      <button type="button" class="guides-tab" role="tab" aria-selected="false" data-gtab="roadmap">Cẩm Nang Lộ Trình <span class="tab-badge" id="badge-gtab-roadmap">${guideCount}</span></button>
       <button type="button" class="guides-tab" role="tab" aria-selected="false" data-gtab="updates">Nhật Ký (/updates)</button>
     </div>
     <div id="guides-root" class="portal-stack"><div class="portal-loading">Đang tải dữ liệu cẩm nang...</div></div>
@@ -120,8 +124,8 @@ export function buildGlossaryHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Thuật Ngữ &amp; Cơ Chế Chiến Đấu — SuMi Wiki Ver 2.6</title>
-  <meta name="description" content="Từ điển thuật ngữ và cơ chế chiến đấu SuMi Ver 2.5: Giáp Hyperbolic, Xuyên Giáp 72% nhân giảm dần, Xuyên Khiên 65%, 4 loại Sát Thương, Khiên Chuyên Biệt, Ngũ Hành &amp; Tứ Đại Dị Tố, Thanh Tẩy, Đạo Áp và Quy Tắc Hồn Nguyên.">
+  <title>Thuật Ngữ &amp; Cơ Chế Chiến Đấu — SuMi Wiki Ver 2.7</title>
+  <meta name="description" content="Từ điển thuật ngữ và cơ chế chiến đấu SuMi Ver 2.7: Giáp Hyperbolic, Xuyên Giáp 72% nhân giảm dần, Xuyên Khiên 65%, 4 loại Sát Thương, Thiên Thần Vạn Tương 1.14x, Linh Thụ /uocnguyen, Ngũ Hành &amp; Đạo Áp.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -189,15 +193,16 @@ export function buildGlossaryHtml(cssHash, jsHash, dataHash) {
 </html>`;
 }
 
-export function buildCommandsHtml(cssHash, jsHash, dataHash) {
+export function buildCommandsHtml(cssHash, jsHash, dataHash, opts = {}) {
+  const cmdCount = Number(opts.commandCount || 70);
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Danh Bạ 75 Lệnh Discord — SuMi Wiki Ver 2.6</title>
-  <meta name="description" content="Danh bạ 75 lệnh Discord chính thức của SuMi Ver 2.6 (gồm /dongphu, /thutrieu và trợ lý @Nhiễm Nhiễm AI) kèm Cách Chơi Nhanh 2–3 bước, thông số KPI, tham số, nút tương tác và lưu ý chi tiết.">
+  <title>Danh Bạ ${cmdCount} Lệnh Discord — SuMi Wiki Ver 2.7</title>
+  <meta name="description" content="Danh bạ ${cmdCount} lệnh Discord chính thức của SuMi Ver 2.7 (gồm /uocnguyen, /dongphu, /thutrieu và trợ lý @Nhiễm Nhiễm AI) kèm Cách Chơi Nhanh 2–3 bước, thông số KPI, tham số, nút tương tác và lưu ý chi tiết.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -209,8 +214,8 @@ export function buildCommandsHtml(cssHash, jsHash, dataHash) {
   <main class="wrap portal-main">
     <section class="hero-strip">
       <div class="hero-copy">
-        <h1>Danh Bạ 75 Lệnh Discord &amp; @Nhiễm Nhiễm AI</h1>
-        <p>Tra cứu 75 lệnh tiếng Việt (kèm trợ lý @Nhiễm Nhiễm AI) theo nhóm hoặc từ khóa, nhấn vào từng thẻ để mở Cách Chơi Nhanh 2–3 bước, KPI, tham số, nút bấm Discord, lưu ý và lệnh liên quan.</p>
+        <h1>Danh Bạ ${cmdCount} Lệnh Discord &amp; @Nhiễm Nhiễm AI</h1>
+        <p>Tra cứu ${cmdCount} lệnh tiếng Việt (kèm trợ lý @Nhiễm Nhiễm AI) theo nhóm hoặc từ khóa, nhấn vào từng thẻ để mở Cách Chơi Nhanh 2–3 bước, KPI, tham số, nút bấm Discord, lưu ý và lệnh liên quan.</p>
       </div>
     </section>
     <div class="portal-toolbar">
@@ -263,7 +268,7 @@ export function buildMeHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Tiên Phủ Cá Nhân (/me) — SuMi Wiki Ver 2.6</title>
+  <title>Tiên Phủ Cá Nhân (/me) — SuMi Wiki Ver 2.7</title>
   <meta name="description" content="Tiên Phủ Cá Nhân (/me) — Bảng điều khiển chỉ đọc đồng bộ qua Discord OAuth2: Nông Trại, Thám Hiểm, Luyện Đan, Phố /quanli, Bộ Trang Bị, % Codex và Cố Vấn Tháp.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

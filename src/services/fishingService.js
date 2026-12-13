@@ -6,7 +6,7 @@
  * - 2 Bước Đọc Phao Chiến Thuật (85% tín hiệu thật / 15% nhử giả, cast_nonce TTL 60s chống replay)
  * - Linh Thú xuất trận (Bậc Thiện Cảm >= 5 hoặc hệ/tộc Thủy • Rồng • Hồ) có 15-30% lao xuống vớt cá sẩy
  * - 6 Thủy Quái Hải Vương Boss (1v1 simulateBattle an toàn 100% cho Pet, 0.6% Thẻ Tẩy Trần, 2.5% Khung Hải Vương)
- * - Ngư Lung Bát Quái 6h (2 lượt/ngày), Chợ Cá trần cứng 1.200 LT/ngày SAU BUFF (dư tự chuyển sang Ngư Phù)
+ * - Ngư Lung Bát Quái 6h (2 lượt/ngày), Chợ Cá trần cứng 800 LT/ngày SAU BUFF (dư tự chuyển sang Ngư Phù)
  * - Tiên Trù 5 món ăn liên thông, Đút Cá tăng Thiện Cảm Pet (+10..+35đ), Bể Thủy Cung 6 ô (+1%/ô, 0% PvP)
  * Tuyệt đối KHÔNG dùng emoji Unicode Windows và KHÔNG dùng Map khóa cục bộ.
  */
@@ -33,6 +33,7 @@ import {
   isActivePetFrozenFromDiscontent,
 } from './quanliService.js';
 import { applyAllSourceLtBonus } from './petBondService.js';
+import { getActiveWishMultipliers } from './wishTreeService.js';
 import {
   PET_BOND_GIFT_DAILY_CAP,
   computeBondTierState,
@@ -162,7 +163,7 @@ import { simulateBattle } from './battleEngine/battleService.js';
 
 const VALID_REEL_ACTIONS = ['pull_hard', 'slack_line', 'steady_reel'];
 const SPECIAL_BAIT_IDS = ['bait_ngu_sac', 'bait_dan_huong', 'bait_huyet_long'];
-const UNIQUE_FORGE_RESET_CARD_MAX_STACK = 10;
+const UNIQUE_FORGE_RESET_CARD_MAX_STACK = 5;
 const SEA_BOSS_CONSOLATION_NGU_PHU = 8;
 const EXCLUDED_FISHING_RECORD_IDS = new Set([FUYUMI_USER_ID, NHIEM_NHIEM_BOT_ID]);
 
@@ -750,11 +751,13 @@ function pickWeightedCandidate(candidates, rng) {
   return valid[valid.length - 1].item;
 }
 
-function rollFishFromGroundAndSeason({ groundId, seasonId, rodMeta, baitMeta, goldenHour, rng }) {
+export function rollFishFromGroundAndSeason({ groundId, seasonId, rodMeta, baitMeta, goldenHour, wishRareBonusPct = 0, rng }) {
   const groundFish = FISH_CATALOG.filter((f) => f.ground_id === groundId);
   const seasonalFish = FISH_CATALOG.filter((f) => f.season_id === seasonId);
   const pool = [...groundFish, ...seasonalFish];
-  const rareBonusMult = 1 + ((Number(rodMeta?.rare_bonus_pct || 0) + Number(baitMeta?.rare_bonus_pct || 0)) / 100);
+  const safeWishRarePct = Math.max(0, Number(wishRareBonusPct || 0));
+  const rareTierBonusMult = 1 + (safeWishRarePct / 100);
+  const rareBonusMult = 1 + ((Number(rodMeta?.rare_bonus_pct || 0) + Number(baitMeta?.rare_bonus_pct || 0) + safeWishRarePct) / 100);
   const pearlBonusMult = 1 + (Number(baitMeta?.pearl_bonus_pct || 0) / 100);
 
   const weighted = pool.map((fish) => {
@@ -762,7 +765,9 @@ function rollFishFromGroundAndSeason({ groundId, seasonId, rodMeta, baitMeta, go
     if (fish.is_seasonal) {
       w *= 0.85;
     }
-    if (fish.rarity_key === 'epic') {
+    if (fish.rarity_key === 'rare') {
+      w *= rareTierBonusMult;
+    } else if (fish.rarity_key === 'epic') {
       w *= rareBonusMult;
     } else if (fish.rarity_key === 'mythic' || fish.rarity_key === 'sovereign') {
       w *= rareBonusMult * pearlBonusMult;
@@ -1483,12 +1488,14 @@ export async function castFishingLine(userId, opts = {}) {
     }
 
     // Pre-roll cá (4 loài Ngư Trường + 3 loài Mùa hiện tại) & tín hiệu phao (85% thật / 15% nhử giả)
+    const wishMultipliers = await getActiveWishMultipliers(cleanId, { now, supabase: db }).catch(() => null);
     const rolled = rollFishFromGroundAndSeason({
       groundId: groundMeta.ground_id,
       seasonId: currentSeason.season_id,
       rodMeta,
       baitMeta,
       goldenHour,
+      wishRareBonusPct: Number(wishMultipliers?.fishingRareBonusPct || 0),
       rng,
     });
 
@@ -2246,8 +2253,8 @@ export async function fightSeaBoss(userId, opts = {}) {
       `\u00A0\u00A0↳ ${em(goldenFishMeta.emoji_key, em('su_sparkle'))} **1× ${goldenFishMeta.name} (Hoàng Kim Vương Giả • ${sovereignWeightKg.toFixed(2)} kg)**`,
       `\u00A0\u00A0↳ **+${scalesGained} Vảy Hải Vương** *(Tổng: ${nextScales})* • **+${nguPhuGained} Ngư Phù** *(Tổng: ${nextNguPhu.toLocaleString('vi-VN')})*`,
       droppedResetCard
-        ? `• ${em('unique_forge_reset_card', em('su_sparkle'))} **ĐẠI CƠ DUYÊN (0.6%):** Rớt ngay **1× Thẻ Tẩy Trần Dung Luyện** (trị giá 30.000 LT) vào túi đồ!`
-        : (resetCardCapped ? `• **Ghi Chú Túi Đồ:** Túi đã đầy **10/10 Thẻ Tẩy Trần Dung Luyện**.` : ''),
+        ? `• ${em('unique_forge_reset_card', em('su_sparkle'))} **ĐẠI CƠ DUYÊN (0.6%):** Rớt ngay **1× Thẻ Tẩy Trần Dung Luyện** (trị giá 95.000 LT) vào túi đồ!`
+        : (resetCardCapped ? `• **Ghi Chú Túi Đồ:** Túi đã đầy **5/5 Thẻ Tẩy Trần Dung Luyện**.` : ''),
       droppedFrame
         ? `• ${em('su_winner_trophy')} **MỞ KHÓA NGOẠI TRANG HIẾM (2.5%):** Nhận vĩnh viễn **Khung Hải Vương Thùy Điếu (+12% EXP & +12% LT)** tại \`/frames\`!`
         : '',
@@ -2427,6 +2434,8 @@ export async function manageFishTraps(userId, { mode } = {}, opts = {}) {
     }
 
     const bag = normalizeFishBag(profile.fish_bag_json);
+    const wishTrapMultipliers = await getActiveWishMultipliers(cleanId, { now, supabase: db }).catch(() => null);
+    const wishTrapRareBonusPct = Number(wishTrapMultipliers?.fishingRareBonusPct || 0);
     const caughtList = [];
     let nextTotalCatches = Math.max(0, Math.floor(Number(profile.total_catches || 0)));
     let nextBestWeightKg = Number(profile.best_weight_kg || 0);
@@ -2441,6 +2450,7 @@ export async function manageFishTraps(userId, { mode } = {}, opts = {}) {
           rodMeta,
           baitMeta: FISHING_BAIT_BY_ID.bait_linh_thao,
           goldenHour: false,
+          wishRareBonusPct: wishTrapRareBonusPct,
           rng,
         });
         const isGolden = rng() < 0.04;
@@ -2508,7 +2518,7 @@ export async function manageFishTraps(userId, { mode } = {}, opts = {}) {
 
 /**
  * 7. POST /api/fishing/sell — Bán Cá tại Chợ Linh Ngư
- * CRITICAL ANTI-INFLATION: Nhân applyAllSourceLtBonus TRƯỚC, sau đó kẹp cứng 1.200 LT/ngày POST-BUFF HARD CAP!
+ * CRITICAL ANTI-INFLATION: Nhân applyAllSourceLtBonus TRƯỚC, sau đó kẹp cứng 800 LT/ngày POST-BUFF HARD CAP!
  * Giá trị vượt trần tự động quy đổi sang Ngư Phù (ngu_phu). Bảo toàn cá đang trưng bày trong Bể Thủy Cung.
  */
 export async function sellFishMarket(userId, { fishId, sellAll = false, qty = null } = {}, opts = {}) {
@@ -2634,11 +2644,11 @@ export async function sellFishMarket(userId, { fishId, sellAll = false, qty = nu
     const ltBonusRes = await computeEffectiveAllSourceLt(cleanId, rawBaseLt, db);
     const boostedLt = Math.max(0, Math.round(Number(ltBonusRes.finalLt || rawBaseLt)));
 
-    // 2. Kẹp cứng trần 1.200 LT/ngày SAU BUFF (Post-Buff Hard Cap)
+    // 2. Kẹp cứng trần 800 LT/ngày SAU BUFF (Post-Buff Hard Cap)
     const allowedLt = Math.max(0, Math.min(FISHING_MARKET_DAILY_LT_HARD_CAP - marketLtToday, boostedLt));
     const excessLt = Math.max(0, boostedLt - allowedLt);
 
-    // 3. Cá vượt trần 1.200 LT/ngày tự động quy đổi sang Ngư Phù theo mốc base_ngu_phu
+    // 3. Cá vượt trần 800 LT/ngày tự động quy đổi sang Ngư Phù theo mốc base_ngu_phu
     let gainedNguPhu = 0;
     if (excessLt > 0 && boostedLt > 0) {
       const excessRatio = excessLt / boostedLt;

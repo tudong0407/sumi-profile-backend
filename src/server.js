@@ -14,6 +14,7 @@ import {
   getWikiPetDetail,
   getWikiDomainDetail,
   getWikiDongPhuDetail,
+  getPublicUniqueOwnersMap,
   resolveMythicPetOwner,
 } from './services/wikiService.js';
 import {
@@ -225,8 +226,15 @@ import {
   proposeMarriage,
   respondMarriage,
   upgradeMarriageRing,
+  requestDivorceConfirmation,
+  cancelDivorceConfirmation,
   divorceMarriage,
 } from './services/marryService.js';
+import {
+  scanCloneClusters,
+  listAntiCloneFlags,
+  resolveAntiCloneFlag,
+} from './services/antiCloneService.js';
 import {
   getClanInfo,
   getClanLeaderboard,
@@ -368,6 +376,14 @@ import {
   harvestHoDao,
 } from './services/thuTrieuService.js';
 import {
+  getWishHub,
+  makeWishOffering,
+  claimWishTreeBloom,
+  buyWishShopItem,
+  equipWishTitle,
+  getWishDonors,
+} from './services/wishTreeService.js';
+import {
   getQuanliHub,
   performQuanliAction,
   getQuanliLogs,
@@ -477,7 +493,8 @@ app.use((req, res, next) => {
   }
   const isWikiMe = normLower === '/api/wiki/me' || normLower.startsWith('/api/wiki/me/');
   const isLiveMeta = normLower === '/api/quanli/live-meta';
-  if (isWikiMe || isLiveMeta) {
+  const isUniqueOwners = normLower === '/api/wiki/unique-owners';
+  if (isWikiMe || isLiveMeta || isUniqueOwners) {
     const allowed = applyExpressWikiCors(req, res);
     if (isWikiMe) {
       res.setHeader('Cache-Control', 'no-store');
@@ -486,13 +503,13 @@ app.use((req, res, next) => {
       if (allowed) res.setHeader('Access-Control-Max-Age', '600');
       return res.status(204).end();
     }
-    if (isWikiMe && req.method !== 'GET') {
+    if ((isWikiMe || isUniqueOwners) && req.method !== 'GET') {
       return res.status(405).json({ ok: false, error: 'METHOD_NOT_ALLOWED_READ_ONLY' });
     }
     if (isWikiMe && normLower !== '/api/wiki/me') {
       return res.status(404).json({ ok: false, error: 'NOT_FOUND' });
     }
-    const canonicalPath = isWikiMe ? '/api/wiki/me' : '/api/quanli/live-meta';
+    const canonicalPath = isWikiMe ? '/api/wiki/me' : (isUniqueOwners ? '/api/wiki/unique-owners' : '/api/quanli/live-meta');
     if (req.path !== canonicalPath) {
       const qIdx = req.url.indexOf('?');
       const qs = qIdx >= 0 ? req.url.slice(qIdx) : '';
@@ -1128,6 +1145,12 @@ app.get('/', (req, res) => {
       tournament_reroll: 'POST /api/tournament/reroll',
       tournament_advance: 'POST /api/tournament/advance',
       tournament_cashout: 'POST /api/tournament/cashout',
+      uocnguyen_hub: 'GET /api/uocnguyen/hub/:userId',
+      uocnguyen_offer: 'POST /api/uocnguyen/offer',
+      uocnguyen_claim_bloom: 'POST /api/uocnguyen/claim-bloom',
+      uocnguyen_shop_buy: 'POST /api/uocnguyen/shop-buy',
+      uocnguyen_equip_title: 'POST /api/uocnguyen/equip-title',
+      uocnguyen_donors: 'GET /api/uocnguyen/donors',
       ai_mention: 'POST /api/ai/mention',
       ai_reset_memory: 'POST /api/ai/reset-memory',
     },
@@ -1385,6 +1408,19 @@ app.get('/api/wiki/live-owners', async (_req, res) => {
     return res.status(200).json(payload);
   } catch (err) {
     return res.status(200).json({ ok: false, top50: [], error: err.message });
+  }
+});
+
+app.get('/api/wiki/unique-owners', async (req, res) => {
+  applyExpressWikiCors(req, res);
+  try {
+    const payload = await getPublicUniqueOwnersMap();
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    return res.status(200).json(payload);
+  } catch (err) {
+    console.error('[Server] /api/wiki/unique-owners error:', err);
+    return res.status(500).json({ ok: false, error: 'UNIQUE_OWNERS_FAILED', message: 'Không thể tải danh sách chủ sở hữu Độc Nhất.' });
   }
 });
 
@@ -2874,14 +2910,76 @@ app.post('/api/marry/upgrade-ring', requireBackendApiKey, requireUpdateAck, asyn
   }
 });
 
+app.post('/api/marry/divorce-confirm', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const uid = getCleanParam(body.userId, body.user_id) || body.userId;
+    const result = await requestDivorceConfirmation(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${uiEm('ui_warn')} XÁC NHẬN LY HÔN TIÊN LỮ`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ YÊU CẦU LY HÔN`,
+      okColor: '#f59e0b',
+    });
+  } catch (err) {
+    console.error('[Server] /api/marry/divorce-confirm error:', err);
+    return sendBotGhostCatchError(req, res, 'MARRY_DIVORCE_CONFIRM_FAILED', err, `${uiEm('ui_warn')} LỖI XÁC NHẬN LY HÔN`);
+  }
+});
+
+app.post('/api/marry/divorce-cancel', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const uid = getCleanParam(body.userId, body.user_id) || body.userId;
+    const result = cancelDivorceConfirmation(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_sparkle')} ĐÃ HỦY LY HÔN`,
+      err: `${uiEm('ui_warn')} LỖI HỦY LY HÔN`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/marry/divorce-cancel error:', err);
+    return sendBotGhostCatchError(req, res, 'MARRY_DIVORCE_CANCEL_FAILED', err, `${uiEm('ui_warn')} LỖI HỦY LY HÔN`);
+  }
+});
+
+app.post('/api/marry/divorce-execute', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const uid = getCleanParam(body.userId, body.user_id) || body.userId;
+    const result = await divorceMarriage(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${uiEm('ui_heart_broken')} ĐOẠN TUYỆT NHÂN DUYÊN`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ LY HÔN`,
+      okColor: '#ef4444',
+    });
+  } catch (err) {
+    console.error('[Server] /api/marry/divorce-execute error:', err);
+    return sendBotGhostCatchError(req, res, 'MARRY_DIVORCE_FAILED', err, `${uiEm('ui_warn')} LỖI LY HÔN`);
+  }
+});
+
 app.post('/api/marry/divorce', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const result = await divorceMarriage(body.userId);
-    return respondSafe200(res, result, 'Đoạn Tuyệt Nhân Duyên');
+    const uid = getCleanParam(body.userId, body.user_id) || body.userId;
+    const rawAction = String(body.action || '').trim().toLowerCase();
+    let result;
+    if (rawAction === 'confirm' || rawAction === 'divorce_confirm' || rawAction === 'request') {
+      result = await requestDivorceConfirmation(uid);
+    } else if (rawAction === 'cancel' || rawAction === 'divorce_cancel') {
+      result = cancelDivorceConfirmation(uid);
+    } else {
+      result = await divorceMarriage(uid);
+    }
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${uiEm('ui_heart_broken')} ĐOẠN TUYỆT NHÂN DUYÊN`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ LY HÔN`,
+      okColor: rawAction === 'cancel' || rawAction === 'divorce_cancel' ? '#10b981' : '#f59e0b',
+      always200On4xx: true,
+    });
   } catch (err) {
     console.error('[Server] /api/marry/divorce error:', err);
-    return respondSafe200(res, { success: false, error: 'MARRY_DIVORCE_FAILED', message: err.message }, 'Lỗi Ly Hôn');
+    return sendBotGhostCatchError(req, res, 'MARRY_DIVORCE_FAILED', err, `${uiEm('ui_warn')} LỖI LY HÔN`);
   }
 });
 
@@ -4044,33 +4142,82 @@ app.post('/api/potion/use', requireBackendApiKey, requireUpdateAck, async (req, 
   }
 });
 
-app.post('/api/fortune/draw', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+const handleGieoQueIncense = async (req, res) => {
   try {
     const body = req.body || {};
-    const result = await drawDailyFortune(body.userId, {
+    const uid = getCleanParam(body.userId, body.user_id) || body.userId;
+    const result = await lightSpiritIncense(uid, {
       username: getCleanParam(body.username),
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('spirit_incense_burner', em('su_sparkle'))} THẮP LINH HƯƠNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ THẮP LINH HƯƠNG`,
+      okColor: '#ec4899',
+    });
+  } catch (err) {
+    console.error('[Server] /api/gieoque/incense error:', err);
+    return sendBotGhostCatchError(req, res, 'LUCK_INCENSE_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ THẮP LINH HƯƠNG`);
+  }
+};
+
+const handleGieoQueMain = async (req, res) => {
+  try {
+    const body = req.body || {};
+    const uid = getCleanParam(body.userId, body.user_id) || body.userId;
+    const rawAction = String(body.action || '').trim().toLowerCase();
+    const userOpts = {
+      username: getCleanParam(body.username),
+      fallbackUsername: getCleanParam(body.fallbackUsername),
+      avatarUrl: getCleanParam(body.avatarUrl),
+    };
+    if (rawAction === 'incense' || rawAction === 'thaplinhhuong' || rawAction === 'light_incense') {
+      const result = await lightSpiritIncense(uid, userOpts);
+      return sendBotGhostCompatibleJson(req, res, result, {
+        ok: `${em('spirit_incense_burner', em('su_sparkle'))} THẮP LINH HƯƠNG`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ THẮP LINH HƯƠNG`,
+        okColor: '#ec4899',
+      });
+    }
+    if (rawAction === 'reroll') {
+      const result = await rerollDailyFortune(uid, userOpts);
+      return sendBotGhostCompatibleJson(req, res, result, {
+        ok: `${em('su_realm_star')} CẦU AN GIẢI HẠN`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ CẦU AN GIẢI HẠN`,
+      });
+    }
+    const result = await drawDailyFortune(uid, userOpts);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_realm_star')} GIEO QUẺ ĐẦU NGÀY`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ GIEO QUẺ`,
+    });
   } catch (err) {
     console.error('[Server] /api/fortune/draw error:', err);
-    return res.status(500).json({ success: false, error: 'FORTUNE_DRAW_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'FORTUNE_DRAW_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ GIEO QUẺ`);
   }
-});
+};
+
+app.post('/api/fortune/draw', requireBackendApiKey, requireUpdateAck, handleGieoQueMain);
+app.post('/api/gieoque', requireBackendApiKey, requireUpdateAck, handleGieoQueMain);
+app.post('/api/gieoque/incense', requireBackendApiKey, requireUpdateAck, handleGieoQueIncense);
+app.post('/api/fortune/incense', requireBackendApiKey, requireUpdateAck, handleGieoQueIncense);
 
 app.post('/api/fortune/reroll', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const result = await rerollDailyFortune(body.userId, {
+    const result = await rerollDailyFortune(body.userId || body.user_id, {
       username: getCleanParam(body.username),
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_realm_star')} CẦU AN GIẢI HẠN`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ CẦU AN GIẢI HẠN`,
+    });
   } catch (err) {
     console.error('[Server] /api/fortune/reroll error:', err);
-    return res.status(500).json({ success: false, error: 'FORTUNE_REROLL_FAILED', message: err.message });
+    return sendBotGhostCatchError(req, res, 'FORTUNE_REROLL_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ CẦU AN GIẢI HẠN`);
   }
 });
 
@@ -4433,7 +4580,7 @@ function sendBotGhostCompatibleJson(req, res, result, defaultTitle = {}) {
   };
   sanitizePayloadErrorFieldsInPlace(enriched);
   const rawStatus = Number(safeRes.status || 200);
-  const isBg = String(req.query?.bg || '') === '1';
+  const isBg = defaultTitle.always200On4xx === true || String(req.query?.bg || '') === '1';
   const httpStatus = isBg && rawStatus >= 400 && rawStatus < 500 ? 200 : rawStatus;
   return res.status(httpStatus).json(enriched);
 }
@@ -5053,6 +5200,120 @@ const handleHoDaoHarvestRoute = async (req, res) => {
 };
 app.post('/api/thutrieu/hodao/harvest', requireBackendApiKey, requireUpdateAck, handleHoDaoHarvestRoute);
 app.post('/api/thutrieu/hodao/claim', requireBackendApiKey, requireUpdateAck, handleHoDaoHarvestRoute);
+
+// =========================================================================
+// LINH THỤ ƯỚC NGUYỆN & THẢ HOA ĐĂNG (/uocnguyen — SuMi Ver 2.7)
+// =========================================================================
+const handleWishHubRoute = async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(req.params?.userId)
+      || getCleanParam(b.userId, b.user_id)
+      || getCleanParam(req.query?.userId, req.query?.user_id);
+    const result = await getWishHub(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('wish_tree_idle')} LINH THỤ ƯỚC NGUYỆN & THẢ HOA ĐĂNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ MỞ LINH THỤ ƯỚC NGUYỆN`,
+      okColor: '#f472b6',
+    });
+  } catch (err) {
+    console.error('[Server] /api/uocnguyen/hub error:', err);
+    return sendBotGhostCatchError(req, res, 'UOC_NGUYEN_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ LINH THỤ ƯỚC NGUYỆN`);
+  }
+};
+app.get('/api/uocnguyen/hub', requireUpdateAck, handleWishHubRoute);
+app.get('/api/uocnguyen/hub/:userId', requireUpdateAck, handleWishHubRoute);
+app.post('/api/uocnguyen/hub', requireBackendApiKey, requireUpdateAck, handleWishHubRoute);
+
+app.post('/api/uocnguyen/offer', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const tier = getCleanParam(b.tier, b.tier_id) ?? getCleanParam(b.tierId, b.loai) ?? getCleanParam(b.offering);
+    const buffType = getCleanParam(b.buffType, b.buff_type) ?? getCleanParam(b.buff, b.phuc_loi);
+    const payWith = getCleanParam(b.payWith, b.pay_with);
+    const username = getCleanParam(b.username, b.displayName) ?? getCleanParam(b.display_name);
+    const result = await makeWishOffering(uid, tier, {
+      buffType,
+      payWith,
+      username,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('wish_sky_lantern')} DÂNG LỄ ƯỚC NGUYỆN THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ DÂNG LỄ ƯỚC NGUYỆN`,
+      okColor: '#f472b6',
+    });
+  } catch (err) {
+    console.error('[Server] /api/uocnguyen/offer error:', err);
+    return sendBotGhostCatchError(req, res, 'UOC_NGUYEN_OFFER_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ DÂNG LỄ ƯỚC NGUYỆN`);
+  }
+});
+
+app.post('/api/uocnguyen/claim-bloom', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await claimWishTreeBloom(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('wish_tree_bloom')} HÁI LỘC LINH THỤ THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} CHƯA THỂ HÁI LỘC LINH THỤ`,
+      okColor: '#ec4899',
+    });
+  } catch (err) {
+    console.error('[Server] /api/uocnguyen/claim-bloom error:', err);
+    return sendBotGhostCatchError(req, res, 'UOC_NGUYEN_CLAIM_BLOOM_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ HÁI LỘC LINH THỤ`);
+  }
+});
+
+app.post('/api/uocnguyen/shop-buy', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const shopId = getCleanParam(b.shopId, b.shop_id) ?? getCleanParam(b.itemId, b.item_id) ?? getCleanParam(b.targetId);
+    const result = await buyWishShopItem(uid, shopId);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('wish_blessing_point')} ĐỔI QUẦY PHÚC DUYÊN THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ ĐỔI QUẦY PHÚC DUYÊN`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/uocnguyen/shop-buy error:', err);
+    return sendBotGhostCatchError(req, res, 'UOC_NGUYEN_SHOP_BUY_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ ĐỔI QUẦY PHÚC DUYÊN`);
+  }
+});
+
+app.post('/api/uocnguyen/equip-title', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const titleId = getCleanParam(b.titleId, b.title_id) ?? getCleanParam(b.equippedTitle, b.equipped_title) ?? getCleanParam(b.targetId, b.danh_hieu);
+    const result = await equipWishTitle(uid, titleId);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('wish_blessing_point')} ĐEO DANH HIỆU LINH THỤ`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ ĐEO DANH HIỆU`,
+      okColor: '#ec4899',
+    });
+  } catch (err) {
+    console.error('[Server] /api/uocnguyen/equip-title error:', err);
+    return sendBotGhostCatchError(req, res, 'UOC_NGUYEN_EQUIP_TITLE_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ ĐEO DANH HIỆU`);
+  }
+});
+
+const handleWishDonorsRoute = async (req, res) => {
+  try {
+    const result = await getWishDonors();
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('wish_celestial_lantern')} BẢNG CÔNG ĐỨC ĐÈN THIÊN HÀ`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ TẢI BẢNG CÔNG ĐỨC`,
+      okColor: '#a855f7',
+    });
+  } catch (err) {
+    console.error('[Server] /api/uocnguyen/donors error:', err);
+    return sendBotGhostCatchError(req, res, 'UOC_NGUYEN_DONORS_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ TẢI BẢNG CÔNG ĐỨC`);
+  }
+};
+app.get('/api/uocnguyen/donors', requireUpdateAck, handleWishDonorsRoute);
+app.get('/api/uocnguyen/donors/:userId', requireUpdateAck, handleWishDonorsRoute);
 
 // ==================== DUNG LUYỆN ĐỘC NHẤT (/tienhoa Tab 5 — Ver 2.2) ====================
 let _uniqueForgeServiceMod = null;
@@ -6259,7 +6520,7 @@ function stripAutorollPlaceholder(val) {
   return val;
 }
 
-app.post('/api/roll/autoroll', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+const handleAutorollRequest = async (req, res) => {
   const abortController = new AbortController();
   const onPrematureClose = () => {
     if (!res.writableEnded) {
@@ -6284,7 +6545,12 @@ app.post('/api/roll/autoroll', requireBackendApiKey, requireUpdateAck, async (re
     if (rawMaxRolls !== null) {
       const parsedMax = parsePositiveSafeInt(rawMaxRolls, { min: 1 });
       if (parsedMax === null) {
-        return res.status(400).json({ success: false, status: 400, error: 'INVALID_MAX_ROLLS', message: 'Giá trị số lượt quay tối đa không hợp lệ.' });
+        return sendBotGhostCompatibleJson(req, res, {
+          success: false,
+          status: 400,
+          error: 'INVALID_MAX_ROLLS',
+          message: 'Giá trị số lượt quay tối đa không hợp lệ.',
+        }, { err: `${uiEm('ui_warn')} LỖI AUTO-ROLL` });
       }
       maxRolls = parsedMax;
     }
@@ -6294,7 +6560,12 @@ app.post('/api/roll/autoroll', requireBackendApiKey, requireUpdateAck, async (re
     if (rawReserveLt !== null) {
       const parsedReserve = parsePositiveSafeInt(rawReserveLt, { min: 0 });
       if (parsedReserve === null) {
-        return res.status(400).json({ success: false, status: 400, error: 'INVALID_RESERVE_LT', message: 'Giá trị giữ lại Linh Thạch không hợp lệ.' });
+        return sendBotGhostCompatibleJson(req, res, {
+          success: false,
+          status: 400,
+          error: 'INVALID_RESERVE_LT',
+          message: 'Giá trị giữ lại Linh Thạch không hợp lệ.',
+        }, { err: `${uiEm('ui_warn')} LỖI AUTO-ROLL` });
       }
       reserveLt = parsedReserve;
     }
@@ -6311,31 +6582,46 @@ app.post('/api/roll/autoroll', requireBackendApiKey, requireUpdateAck, async (re
     }
 
     const poolVal = stripAutorollPlaceholder(b.pool) ?? stripAutorollPlaceholder(b.loai) ?? 'equipment';
-    const targetVal = stripAutorollPlaceholder(b.target) ?? stripAutorollPlaceholder(b.muc_tieu) ?? 'mythic';
+    const targetVal = stripAutorollPlaceholder(b.target) ?? stripAutorollPlaceholder(b.muc_tieu);
     const autosellVal = stripAutorollPlaceholder(b.autosellPreset) ?? stripAutorollPlaceholder(b.tu_ban_rac) ?? 'default';
+    const wishlistVal = stripAutorollPlaceholder(b.wishlistPet)
+      ?? stripAutorollPlaceholder(b.wishlist_pet)
+      ?? stripAutorollPlaceholder(b.signature_wishlist)
+      ?? stripAutorollPlaceholder(b.petType)
+      ?? stripAutorollPlaceholder(b.pet_type);
 
     const result = await autoRollGacha(uid, {
       pool: typeof poolVal === 'string' ? poolVal : 'equipment',
-      target: typeof targetVal === 'string' ? targetVal : 'mythic',
+      ...(typeof targetVal === 'string' && targetVal ? { target: targetVal } : {}),
       maxRolls,
       reserveLt,
       autosellPreset: typeof autosellVal === 'string' ? autosellVal : 'default',
       useTicket,
+      ...(typeof wishlistVal === 'string' && wishlistVal ? { wishlistPet: wishlistVal } : {}),
       username: getCleanParam(b.username),
       fallbackUsername: getCleanParam(b.fallbackUsername),
       avatarUrl: getCleanParam(b.avatarUrl),
       signal: abortController.signal,
     });
-    return respondSafe200(res, result, 'Auto-Roll Gacha');
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_sparkle')} KẾT QUẢ AUTO-ROLL GACHA`,
+      err: `${uiEm('ui_warn')} CHƯA THỂ AUTO-ROLL`,
+      okColor: '#10b981',
+      always200On4xx: true,
+    });
   } catch (err) {
     console.error('[Server] /api/roll/autoroll error:', err);
-    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Auto-Roll');
+    return sendBotGhostCatchError(req, res, 'AUTOROLL_FAILED', err, `${uiEm('ui_warn')} LỖI AUTO-ROLL`);
   } finally {
     req.off?.('aborted', onPrematureClose);
     req.off?.('close', onReqClose);
     res.off?.('close', onPrematureClose);
   }
-});
+};
+
+app.post('/api/roll/autoroll', requireBackendApiKey, requireUpdateAck, handleAutorollRequest);
+app.post('/api/autoroll', requireBackendApiKey, requireUpdateAck, handleAutorollRequest);
+app.post('/api/gacha/autoroll', requireBackendApiKey, requireUpdateAck, handleAutorollRequest);
 
 // =========================================================================
 // VER 2.0 ROUTES: /quanli, Ví Tiêu Vặt Pet & fuyumi-admin /quanli Sync
@@ -6453,6 +6739,66 @@ app.post('/api/admin/quanli/user/:userId', requireBackendApiKey, async (req, res
     return res.status(result.status || 200).json(result);
   } catch (err) {
     return res.status(500).json({ ok: false, success: false, error: 'ADMIN_QUANLI_UPDATE_FAILED', message: err.message });
+  }
+});
+
+// =========================================================================
+// VER 2.7 ADMIN SECURITY ROUTES: 4-Layer Anti-Clone Cluster Radar
+// =========================================================================
+app.get('/api/admin/anti-clone/flags', requireBackendApiKey, async (req, res) => {
+  try {
+    const result = await listAntiCloneFlags({
+      status: getCleanParam(req.query.status),
+      frozenOnly: req.query.frozenOnly ?? req.query.frozen_only,
+      minScore: req.query.minScore ?? req.query.min_score,
+      limit: req.query.limit,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${uiEm('ui_shield')} DANH SÁCH ANTI-CLONE FLAGS`,
+      err: `${uiEm('ui_warn')} LỖI TẢI ANTI-CLONE FLAGS`,
+    });
+  } catch (err) {
+    console.error('[Server] /api/admin/anti-clone/flags error:', err);
+    return sendBotGhostCatchError(req, res, 'ANTI_CLONE_LIST_FAILED', err, `${uiEm('ui_warn')} LỖI TẢI ANTI-CLONE FLAGS`);
+  }
+});
+
+app.post('/api/admin/anti-clone/scan', requireBackendApiKey, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const result = await scanCloneClusters({
+      lookbackDays: b.lookbackDays ?? b.lookback_days,
+      dryRun: b.dryRun === true || b.dry_run === true || b.persist === false,
+      forceReopen: b.forceReopen === true || b.force_reopen === true,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${uiEm('ui_shield')} QUÉT ANTI-CLONE HOÀN TẤT`,
+      err: `${uiEm('ui_warn')} LỖI QUÉT ANTI-CLONE`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/admin/anti-clone/scan error:', err);
+    return sendBotGhostCatchError(req, res, 'ANTI_CLONE_SCAN_FAILED', err, `${uiEm('ui_warn')} LỖI QUÉT ANTI-CLONE`);
+  }
+});
+
+app.post('/api/admin/anti-clone/resolve', requireBackendApiKey, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const clusterKey = getCleanParam(b.clusterKey, b.cluster_key) || '';
+    const result = await resolveAntiCloneFlag(clusterKey, {
+      action: getCleanParam(b.action) || 'unfreeze',
+      resolvedBy: getCleanParam(b.resolvedBy, b.resolved_by) || 'admin',
+      note: getCleanParam(b.note) || '',
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${uiEm('ui_shield')} ĐÃ XỬ LÝ CỜ ANTI-CLONE`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ XỬ LÝ CỜ ANTI-CLONE`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/admin/anti-clone/resolve error:', err);
+    return sendBotGhostCatchError(req, res, 'ANTI_CLONE_RESOLVE_FAILED', err, `${uiEm('ui_warn')} LỖI XỬ LÝ ANTI-CLONE`);
   }
 });
 

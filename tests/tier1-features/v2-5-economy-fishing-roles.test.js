@@ -652,8 +652,8 @@ test('3.1 Quests (Daily ~1,000 LT + Weekly 8,500 LT) & tower_reset_card (500 LT 
   assert.equal(wc.bonus.rewardLt, 2300);
   assert.equal(weeklyContractsSum + wc.bonus.rewardLt, 8500);
 
-  assert.equal(cat.SHOP_CONSUMABLE_BY_ID.tower_reset_card.price, 500);
-  assert.equal(cat.EXCHANGE_ITEM_BY_ID.tower_reset_card.cost_essence, 180);
+  assert.equal(cat.SHOP_CONSUMABLE_BY_ID.tower_reset_card.price, 5000);
+  assert.equal(cat.EXCHANGE_ITEM_BY_ID.tower_reset_card.cost_essence, 650);
 });
 
 test('3.2 Pet Bond first daily /pet interact tier scaling (farm_harvest untouched)', async () => {

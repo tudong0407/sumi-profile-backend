@@ -299,14 +299,26 @@ export function getSoloTowerBand(floor) {
   return V22_SOLO_TOWER_BANDS.find((b) => f >= b.min_floor && f <= b.max_floor) || V22_SOLO_TOWER_BANDS[0];
 }
 
+const HIGH_FLOOR_SCALE_START = 850;
+
+function computeHighFloorPowerScale(floor) {
+  if (floor < HIGH_FLOOR_SCALE_START) return 1.0;
+  const ratio = Math.min(1, Math.max(0, (floor - HIGH_FLOOR_SCALE_START) / (V22_SOLO_TOWER_MAX_FLOOR - HIGH_FLOOR_SCALE_START)));
+  return 1.12 + ratio * 0.38;
+}
+
 export function getSoloTowerTargetPower(floor) {
   const f = normalizeFixedFloor(floor);
   const band = getSoloTowerBand(f);
-  if (f === 1000) return 1_280_000;
-  const span = Math.max(1, band.max_floor - band.min_floor);
-  const progress = (f - band.min_floor) / span;
-  const rawMax = band.id === 'hon_nguyen_ultimate' ? 1_250_000 : band.max_power;
-  return Math.round(band.min_power + progress * (rawMax - band.min_power));
+  const basePower = f === 1000
+    ? 1_280_000
+    : (() => {
+        const span = Math.max(1, band.max_floor - band.min_floor);
+        const progress = (f - band.min_floor) / span;
+        const rawMax = band.id === 'hon_nguyen_ultimate' ? 1_250_000 : band.max_power;
+        return Math.round(band.min_power + progress * (rawMax - band.min_power));
+      })();
+  return Math.round(basePower * computeHighFloorPowerScale(f));
 }
 
 function selectArchetypeForFloor(floor) {

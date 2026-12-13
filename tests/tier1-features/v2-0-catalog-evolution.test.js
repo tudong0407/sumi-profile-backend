@@ -409,7 +409,7 @@ test('3. evolutionService: craftChanThanBinhTinh, evolveWeapon & evolveHonNguyen
       [uid]: {
         username: 'EvoTester',
         level: 100,
-        linh_thach: 100000,
+        linh_thach: 200000,
         pets: [
           {
             pet_id: 101,
@@ -450,7 +450,7 @@ test('3. evolutionService: craftChanThanBinhTinh, evolveWeapon & evolveHonNguyen
       [fuyumiUid]: {
         username: 'Fuyumi',
         level: 99,
-        linh_thach: 50000,
+        linh_thach: 100000,
         pets: [
           {
             pet_id: 1,
@@ -480,7 +480,7 @@ test('3. evolutionService: craftChanThanBinhTinh, evolveWeapon & evolveHonNguyen
     assert.equal(okCraft.success, true);
     assert.equal(okCraft.chan_than_binh_tinh, 2);
     assert.equal(okCraft.chan_than_binh_manh, 0);
-    assert.equal(okCraft.linh_thach, 100000 - CRAFT_BINH_TINH_LT);
+    assert.equal(okCraft.linh_thach, 200000 - CRAFT_BINH_TINH_LT);
 
     // Evolve weapon fails on Grade C -> upgrade grade to B -> succeeds in-place using remaining spare weapon_mythic_50
     const lowGradeRes = await evolveWeapon(uid, 1);
@@ -527,7 +527,7 @@ test('3. evolutionService: craftChanThanBinhTinh, evolveWeapon & evolveHonNguyen
     assert.equal(fuyumiOk.success, true);
     assert.equal(fuyumiOk.evolved, true);
     assert.equal(fuyumiOk.hon_nguyen_name, '« Hồng - Nguyên Sơ Thánh Nữ »');
-    assert.equal(100000 - CRAFT_BINH_TINH_LT - WEAPON_EVO_LT_COST - HON_NGUYEN_LT_COST * 2, hnOk.linh_thach);
+    assert.equal(200000 - CRAFT_BINH_TINH_LT - WEAPON_EVO_LT_COST - HON_NGUYEN_LT_COST * 2, hnOk.linh_thach);
 
     // Guard edge cases: quantity > 1 blocks evolveWeapon, and user_loadouts protects quantity=1 weapon sacrifice
     __resetEvolutionTestStore({
@@ -627,14 +627,14 @@ test('4. Economy Sources: Dungeon F8-F12 & F12 Boss Pity/Weekly Cap, Tower F500 
     await chooseDungeonDoor(uid, 0, { rng: () => 0.001, forceBossWon: true, now: nowMon });
     assert.equal(__getDungeonTestState(uid).inventory.hon_nguyen_dao_tinh || 0, 0, 'Weekly cap must block 2nd Dao Tinh same week');
 
-    // Pity 14 -> 15 guarantees 100% drop on next week even with rng=0.99
+    // Pity 24 -> 25 guarantees 100% drop on next week even with rng=0.99 (Ver 2.7: 15 -> 25)
     __resetDungeonTestStore({
       users: { [uid]: { user_id: uid, linh_thach: 0 } },
       runs: [mkRun('r_pity', 12, 3, 'dg_boss_1')],
-      pityClaims: { [uid]: { hon_nguyen_dungeon_pity: 14, hon_nguyen_weekly_drop_key: sameWeekKey } },
+      pityClaims: { [uid]: { hon_nguyen_dungeon_pity: 24, hon_nguyen_weekly_drop_key: sameWeekKey } },
     });
     await chooseDungeonDoor(uid, 0, { rng: () => 0.99, forceBossWon: true, now: nextWeek });
-    assert.equal(__getDungeonTestState(uid).inventory.hon_nguyen_dao_tinh, 1, 'Pity 15 must guarantee drop at rng=0.99');
+    assert.equal(__getDungeonTestState(uid).inventory.hon_nguyen_dao_tinh, 1, 'Pity 25 must guarantee drop at rng=0.99');
     assert.equal(__getDungeonTestState(uid).pityClaims.hon_nguyen_dungeon_pity, 0);
   } finally {
     __resetDungeonTestStore(null);
@@ -675,13 +675,13 @@ test('4. Economy Sources: Dungeon F8-F12 & F12 Boss Pity/Weekly Cap, Tower F500 
     const lowUser = '900888777666555446';
     const noEvoUser = '900888777666555447';
     __resetSpecialShopTestStore({
-      [lowUser]: { level: 79, red_gold_crystals: 500, pets: [{ pet_type: 'linh_tieu_ngan_hac_co', is_evolved: true }] },
-      [noEvoUser]: { level: 90, red_gold_crystals: 500, pets: [{ pet_type: 'linh_tieu_ngan_hac_co', is_evolved: false }] },
-      [uid]: { level: 85, red_gold_crystals: 500, pets: [{ pet_type: 'linh_tieu_ngan_hac_co', is_evolved: true }] },
+      [lowUser]: { level: 79, red_gold_crystals: 700, pets: [{ pet_type: 'linh_tieu_ngan_hac_co', is_evolved: true }] },
+      [noEvoUser]: { level: 90, red_gold_crystals: 700, pets: [{ pet_type: 'linh_tieu_ngan_hac_co', is_evolved: false }] },
+      [uid]: { level: 85, red_gold_crystals: 700, pets: [{ pet_type: 'linh_tieu_ngan_hac_co', is_evolved: true }] },
     });
 
     const catRes = await getSpecialShopCatalog(uid, { now: sunOpen });
-    assert.ok(catRes.items.some((x) => x.item_id === 'hon_nguyen_dao_tinh' && x.price_tt === 180));
+    assert.ok(catRes.items.some((x) => x.item_id === 'hon_nguyen_dao_tinh' && x.price_tt === 280));
     assert.ok(catRes.items.some((x) => x.item_id === 'chan_than_binh_manh' && x.weekly_limit === 5));
 
     const rLow = await buySpecialShopItem(lowUser, 'hon_nguyen_dao_tinh', 1, { now: sunOpen });
@@ -694,7 +694,7 @@ test('4. Economy Sources: Dungeon F8-F12 & F12 Boss Pity/Weekly Cap, Tower F500 
 
     const rOk = await buySpecialShopItem(uid, 'hon_nguyen_dao_tinh', 1, { now: sunOpen });
     assert.equal(rOk.success, true);
-    assert.equal(rOk.cost_tt, 180);
+    assert.equal(rOk.cost_tt, 280);
     assert.equal(__getSpecialShopTestState(uid).inventory.hon_nguyen_dao_tinh, 1);
 
     const rCd = await buySpecialShopItem(uid, 'hon_nguyen_dao_tinh', 1, { now: new Date(sunOpen.getTime() + 7 * 86400_000) });
@@ -726,7 +726,7 @@ test('5. HTTP Endpoints registered & BotGhost HTTP 200 contract verified', async
       [uid]: {
         username: 'RouteTester',
         level: 100,
-        linh_thach: 50000,
+        linh_thach: 120000,
         pets: [{ pet_id: 1, pet_type: 'linh_tieu_ngan_hac_co', level: 100, star: 10, is_evolved: true, affection_tier: 9, status: 'ready' }],
         items: [
           { id: 10, item_id: 'weapon_v20_ct_kim', enchant_grade: 'A', is_unique: true, is_evolved: false, quantity: 1 },

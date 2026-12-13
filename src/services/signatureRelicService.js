@@ -1,25 +1,25 @@
 /**
  * src/services/signatureRelicService.js
  * Đài Quay Trấn Bể Mở (Open-Pool Signature Gacha), Tâm Nguyện Định Hướng (PA A),
- * Trọng Số 4:1:0 & Tự Động Tinh Luyện R1-R5, ACID RPC & Thức Tỉnh Trấn Bảo 3 Dạng (SuMi Ver 2.5B / 2.6):
+ * Trọng Số 4:1:0 & Tự Động Tinh Luyện R1-R5, ACID RPC & Thức Tỉnh Trấn Bảo 3 Dạng (SuMi Ver 2.7):
  * - Quy đổi 2 chiều thanh toán linh hoạt (không bị trần 200 TT Chủ Nhật cản trở):
- *   + Từ TT đã tích (`users.red_gold_crystals`): 2 TT = 15 Vé Cầu Trấn (1 chiều TT -> Vé).
- *   + Từ LT trực tiếp (`users.linh_thach`) theo đúng 1.45x giá /roll 80 LT:
- *     1 Vé = 116 LT • 10x (9 Vé) = 1.044 LT • Gói 15 Vé = 1.740 LT.
+ *   + Từ TT đã tích (`users.red_gold_crystals`): 3 TT = 15 Vé Cầu Trấn (1 chiều TT -> Vé).
+ *   + Từ LT trực tiếp (`users.linh_thach`) theo đúng ~1.50x giá /roll 135/1.200 LT:
+ *     1 Vé = 200 LT • 10x (9 Vé) = 1.800 LT • Gói 15 Vé = 3.000 LT.
  * - Tỉ lệ & Bảo hiểm:
- *   + Pool Thần Thoại nâng lên 1.00% (0.03% Độc Nhất + 0.97% Thần Thoại thường).
+ *   + Pool Thần Thoại 1.00% (0.015% Độc Nhất + 0.985% Thần Thoại thường).
  *   + Cứu Cực Trấn Bảo: 0.0065% / lượt (TUYỆT ĐỐI miễn nhiễm mọi buff Luck!).
  *   + Bảo hiểm cận trần (Soft Guarantee): 8.500 - 9.580 lượt -> 100% đúng Pet Tâm Nguyện & GIỮ NGUYÊN Ấn Định Mệnh (PA A).
  *   + Bảo hiểm cứng (Hard Pity): 9.580 lượt (chắc chắn nổ Cứu Cực ở lượt 9.580 và reset pity = 0).
- *   + Nổ sớm (< 8.500 lượt): 40% đúng Pet Tâm Nguyện / 60% lệch bể 117 món công khai (nhận 1/1 Ấn Định Mệnh).
- * - Bể Mở 120 món công khai & Trọng số 4 : 1 : 0:
- *   + Ai cũng có thể quay (không khóa sở hữu Pet). Chỉ cần chọn 1 trong 40 Pet Tâm Nguyện công khai (loại trừ cuu_vi_hong_ho).
+ *   + Nổ sớm (< 8.500 lượt): 40% đúng Pet Tâm Nguyện / 60% lệch bể 156 món công khai còn lại (nhận 1/1 Ấn Định Mệnh).
+ * - Bể Mở 159 món công khai & Trọng số 4 : 1 : 0:
+ *   + Ai cũng có thể quay (không khóa sở hữu Pet). Chỉ cần chọn 1 trong 53 Pet Tâm Nguyện công khai (loại trừ cuu_vi_hong_ho).
  *   + Trọng số chọn món: Chưa sở hữu = 4 • Đã có R1-R4 = 1 (tự động Tinh Luyện +1, giữ bậc Khắc Ấn cao nhất, quantity=1) • R5 MAX = 0.
- *   + Chặn quay nếu Pet Tâm Nguyện đã đạt 3/3 R5 hoặc toàn bộ 120/120 món công khai đạt R5 (0 mất Vé/LT/TT).
+ *   + Chặn quay nếu Pet Tâm Nguyện đã đạt 3/3 R5 hoặc toàn bộ 159/159 món công khai đạt R5 (0 mất Vé/LT/TT).
  * - Thức Tỉnh 3 Dạng:
- *   + Dạng 1 (0 TT): Nguyên Bản Cứu Cực.
- *   + Dạng 2 (20 TT, cần Pet chủ nhân Chân Thần+): Thức Tỉnh Chân Thần (mở Tuyệt Kỹ Trấn Bảo v1).
- *   + Dạng 3 (40 TT, cần Pet chủ nhân Hồn Nguyên): Đỉnh Cao Hồn Nguyên (MAX chỉ số +35%+, Tuyệt Kỹ v2, Thần Kỹ Sáng Thế 3 trục).
+ *   + Dạng 1 (0 TT / 0 LT): Nguyên Bản Cứu Cực.
+ *   + Dạng 2 (80 TT + 80.000 LT, cần Pet chủ nhân Chân Thần+): Thức Tỉnh Chân Thần (mở Tuyệt Kỹ Trấn Bảo v1).
+ *   + Dạng 3 (160 TT + 180.000 LT, cần Pet chủ nhân Hồn Nguyên): Đỉnh Cao Hồn Nguyên (MAX chỉ số +35%+, Tuyệt Kỹ v2, Thần Kỹ Sáng Thế 3 trục).
  * - Tuyệt đối 0 Unicode pictograph emojis.
  */
 
@@ -60,13 +60,13 @@ export function __setSupabaseMockForSignatureRelics(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
 }
 
-export const SIGNATURE_TT_PER_BUNDLE = 2;
+export const SIGNATURE_TT_PER_BUNDLE = 3;
 export const SIGNATURE_TICKETS_PER_TT_BUNDLE = 15;
 export const SIGNATURE_TICKET_COST_1X = 1;
 export const SIGNATURE_TICKET_COST_10X = 9;
-export const SIGNATURE_LT_PER_TICKET = 116; // 80 * 1.45
-export const SIGNATURE_LT_10X_COST = 1044; // 720 * 1.45 = 9 * 116
-export const SIGNATURE_LT_15_BUNDLE_COST = 1740; // 116 * 15
+export const SIGNATURE_LT_PER_TICKET = 200; // ~1.50x giá 135 LT
+export const SIGNATURE_LT_10X_COST = 1800; // 1.50x giá 1.200 LT = 9 * 200
+export const SIGNATURE_LT_15_BUNDLE_COST = 3000; // 200 * 15
 
 export const SIGNATURE_HARD_PITY = 9580;
 export const SIGNATURE_SOFT_GUARANTEE_PITY = 8500;
@@ -75,8 +75,8 @@ export const SIGNATURE_DROP_WEIGHTS = Object.freeze({ unowned: 4, ownedSubMax: 1
 
 export const SIGNATURE_RATES = Object.freeze({
   cuuCuc: 0.000065, // 0.0065% — strictly immune to Luck buffs
-  uniqueMythic: 0.0003, // 0.03%
-  standardMythic: 0.0097, // 0.97% (total Mythic pool = 1.00%)
+  uniqueMythic: 0.00015, // 0.015%
+  standardMythic: 0.00985, // 0.985% (total Mythic pool = 1.00%)
   mythicTotal: 0.01,
   epic: 0.14,
   rare: 0.25,
@@ -84,8 +84,12 @@ export const SIGNATURE_RATES = Object.freeze({
 });
 
 export const SIGNATURE_AWAKEN_FEES = Object.freeze({
-  2: 20,
-  3: 40,
+  2: 80,
+  3: 160,
+});
+export const SIGNATURE_AWAKEN_LT_FEES = Object.freeze({
+  2: 80000,
+  3: 180000,
 });
 
 const ENCHANT_GRADE_RANK = Object.freeze({ D: 0, C: 1, B: 2, A: 3, S: 4 });
@@ -130,7 +134,7 @@ export function assertValidPublicWishlistPet(rawPetType) {
       ok: false,
       status: 400,
       error: 'MISSING_WISHLIST_PET',
-      message: 'Hãy chọn **Pet Tâm Nguyện** (1 trong 40 Kemonomimi / Nữ Tinh Linh công khai) trước khi quay Đài Quay Trấn.',
+      message: `Hãy chọn **Pet Tâm Nguyện** (1 trong ${V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Thú Nhân / Tinh Linh / Thiên Thần công khai) trước khi quay Đài Quay Trấn.`,
     };
   }
   if (petType === 'cuu_vi_hong_ho') {
@@ -146,7 +150,7 @@ export function assertValidPublicWishlistPet(rawPetType) {
       ok: false,
       status: 400,
       error: 'INVALID_WISHLIST_PET',
-      message: `Pet Tâm Nguyện không hợp lệ: \`${petType}\`. Chỉ hỗ trợ 40 Kemonomimi / Nữ Tinh Linh công khai.`,
+      message: `Pet Tâm Nguyện không hợp lệ: \`${petType}\`. Chỉ hỗ trợ ${V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Hồn Nguyên công khai.`,
     };
   }
   return {
@@ -316,7 +320,7 @@ export function rollSingleSignatureTier(rng = Math.random, nextPity = 1) {
 }
 
 /**
- * Tính hoàn trả pro-rata khi quay 10x (9 Vé hoặc 1.044 LT) nhưng dừng sớm ở lượt k < 10.
+ * Tính hoàn trả pro-rata khi quay 10x (9 Vé hoặc 1.800 LT) nhưng dừng sớm ở lượt k < 10.
  */
 export function computeMid10xUnusedRefund(rollsExecuted, { paidWith = 'tickets', totalPaidTickets = SIGNATURE_TICKET_COST_10X, totalPaidLt = SIGNATURE_LT_10X_COST } = {}) {
   const k = Math.max(0, Math.min(10, Math.floor(Number(rollsExecuted) || 0)));
@@ -529,7 +533,7 @@ export async function getSignatureGachaHub(userId) {
   const wishPetName = wishPetMeta?.name || wishlistPool.wishlistPetType;
   const wishHeader = wishlistPool.wishlistPetType
     ? `**${wishPetName}**${wishlistPool.isOwnedWishlistPet ? ' [Đang Sở Hữu]' : ''} (${wishlistPool.slotsProgress.map((s) => `${s.slot.toUpperCase()}: ${s.refine_code}`).join(' • ')})`
-    : '*Chưa chọn — hãy chọn 1 trong 40 Kemonomimi / Nữ Tinh Linh công khai!*';
+    : `*Chưa chọn — hãy chọn 1 trong ${V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Hồn Nguyên công khai!*`;
 
   const ownedPreview = wishlistOptions
     .filter((o) => o.owned)
@@ -538,20 +542,20 @@ export async function getSignatureGachaHub(userId) {
     .join(', ');
 
   const lines = [
-    `${tierEmoji('cuu_cuc')} **ĐÀI QUAY TRẤN BỂ MỞ — CỨU CỰC CHUYÊN VŨ (VER 2.5B)**`,
+    `${tierEmoji('cuu_cuc')} **ĐÀI QUAY TRẤN BỂ MỞ — CỨU CỰC CHUYÊN VŨ (VER 2.7)**`,
     `• **Tài sản hiện có:** **${tickets.toLocaleString('vi-VN')} Vé Cầu Trấn** • **${crystals.toLocaleString('vi-VN')} TT** ${em('red_gold_crystal')} • **${linhThach.toLocaleString('vi-VN')} LT** ${em('su_linhthach')}`,
-    `• **Pet Tâm Nguyện (Bể Mở 120 món công khai):** ${wishHeader}`,
+    `• **Pet Tâm Nguyện (Bể Mở ${V26_PUBLIC_SIGNATURE_RELICS.length} món công khai):** ${wishHeader}`,
     `• **Ấn Định Mệnh:** \`${fatePoints}/1\` • **Bảo hiểm cứng:** \`${pity.toLocaleString('vi-VN')} / ${SIGNATURE_HARD_PITY.toLocaleString('vi-VN')}\` *(còn ${remainingPity.toLocaleString('vi-VN')} lượt)*`,
     `• **Cơ chế Định Hướng Tâm Nguyện & Trọng số 4 : 1 : 0:**`,
     `\u00A0\u00A0↳ Cận trần **${SIGNATURE_SOFT_GUARANTEE_PITY.toLocaleString('vi-VN')}–${SIGNATURE_HARD_PITY.toLocaleString('vi-VN')} lượt:** 100% đúng Pet Tâm Nguyện & **giữ nguyên Ấn Định Mệnh 1/1**`,
-    `\u00A0\u00A0↳ Nổ sớm **(< ${SIGNATURE_SOFT_GUARANTEE_PITY.toLocaleString('vi-VN')} lượt):** **40%** đúng Tâm Nguyện / **60%** lệch 117 món công khai *(tích **1/1 Ấn Định Mệnh** bảo đảm lần nổ sớm kế tiếp)*`,
+    `\u00A0\u00A0↳ Nổ sớm **(< ${SIGNATURE_SOFT_GUARANTEE_PITY.toLocaleString('vi-VN')} lượt):** **40%** đúng Tâm Nguyện / **60%** lệch ${Math.max(0, V26_PUBLIC_SIGNATURE_RELICS.length - 3)} món công khai *(tích **1/1 Ấn Định Mệnh** bảo đảm lần nổ sớm kế tiếp)*`,
     `\u00A0\u00A0↳ Ưu tiên món thiếu **4 : 1 : 0:** Chưa có (**4**) • Đã có R1–R4 (**1**, tự động Tinh Luyện +1) • R5 MAX (**0**) • Tiến độ toàn bể: \`${wishlistPool.totalPublicMaxedCount}/${wishlistPool.totalPublicCount} R5\``,
     `• **Tỉ lệ rớt Đài Quay Trấn:**`,
     `\u00A0\u00A0↳ Cứu Cực Chuyên Vũ: **0.0065%** *(miễn nhiễm hoàn toàn buff Luck)*`,
-    `\u00A0\u00A0↳ Thần Thoại nâng cấp: **1.00%** *(0.03% Độc Nhất + 0.97% Thần Thoại thường)*`,
+    `\u00A0\u00A0↳ Thần Thoại nâng cấp: **1.00%** *(0.015% Độc Nhất + 0.985% Thần Thoại thường)*`,
     `• **Quy đổi Vé & Thanh toán (không bị trần 200 TT Chủ Nhật cản trở):**`,
     `\u00A0\u00A0↳ Từ TT tích trữ (1 chiều): **${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé Cầu Trấn**`,
-    `\u00A0\u00A0↳ Trả thẳng LT (1.45× giá /roll): **1 Vé = ${SIGNATURE_LT_PER_TICKET} LT** • **10× (9 Vé) = ${SIGNATURE_LT_10X_COST.toLocaleString('vi-VN')} LT** • **Gói 15 Vé = ${SIGNATURE_LT_15_BUNDLE_COST.toLocaleString('vi-VN')} LT**`,
+    `\u00A0\u00A0↳ Trả thẳng LT (1.50× giá /roll): **1 Vé = ${SIGNATURE_LT_PER_TICKET} LT** • **10× (9 Vé) = ${SIGNATURE_LT_10X_COST.toLocaleString('vi-VN')} LT** • **Gói 15 Vé = ${SIGNATURE_LT_15_BUNDLE_COST.toLocaleString('vi-VN')} LT**`,
     ...(ownedPreview ? [`• **Linh Thú đang sở hữu (ghim đầu danh sách):** ${ownedPreview}`] : []),
   ];
 
@@ -607,7 +611,7 @@ export async function buySignatureTickets(userId, payload = {}) {
       success: false,
       status: 400,
       error: 'INVALID_PAYMENT_METHOD',
-      message: 'Chỉ hỗ trợ quy đổi Vé Cầu Trấn bằng `tt` (2 TT = 15 Vé) hoặc `lt` (1 Vé = 116 LT • 15 Vé = 1.740 LT).',
+      message: `Chỉ hỗ trợ quy đổi Vé Cầu Trấn bằng \`tt\` (${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé) hoặc \`lt\` (1 Vé = ${SIGNATURE_LT_PER_TICKET} LT • ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé = ${SIGNATURE_LT_15_BUNDLE_COST.toLocaleString('vi-VN')} LT).`,
     };
   }
 
@@ -633,7 +637,7 @@ export async function buySignatureTickets(userId, payload = {}) {
         red_gold_crystals: Number(user.red_gold_crystals || 0),
         linh_thach: Number(user.linh_thach || 0),
         signature_tickets: Number(user.signature_tickets || 0),
-        message: `${uiEm('ui_lock')} Bạn đã đạt **R5 MAX cho toàn bộ 120/120 Trấn Bảo Cứu Cực công khai**! Hệ thống đã **chặn mua thêm Vé Cầu Trấn (0 mất TT/LT)**.`,
+        message: `${uiEm('ui_lock')} Bạn đã đạt **R5 MAX cho toàn bộ ${V26_PUBLIC_SIGNATURE_RELICS.length}/${V26_PUBLIC_SIGNATURE_RELICS.length} Trấn Bảo Cứu Cực công khai**! Hệ thống đã **chặn mua thêm Vé Cầu Trấn (0 mất TT/LT)**.`,
       };
     }
 
@@ -672,11 +676,11 @@ export async function buySignatureTickets(userId, payload = {}) {
         tickets_gained: ticketsGain,
         red_gold_crystals: Number(ttRes.newBalance ?? (Number(user.red_gold_crystals || 0) - ttCost)),
         signature_tickets: Number(tktRes.newBalance ?? (Number(user.signature_tickets || 0) + ticketsGain)),
-        message: `${tierEmoji('cuu_cuc')} Đổi thành công **+${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** từ **-${ttCost.toLocaleString('vi-VN')} TT** ${em('red_gold_crystal')} *(tỉ lệ 2 TT = 15 Vé)*!`,
+        message: `${tierEmoji('cuu_cuc')} Đổi thành công **+${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** từ **-${ttCost.toLocaleString('vi-VN')} TT** ${em('red_gold_crystal')} *(tỉ lệ ${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé)*!`,
       };
     }
 
-    // Direct unbounded LT conversion (1 Vé = 116 LT; 15 Vé bundle = 1,740 LT)
+    // Direct unbounded LT conversion (1 Vé = 200 LT; 15 Vé bundle = 3,000 LT)
     let ticketsGain = 0;
     if (payload.tickets !== undefined && payload.tickets !== null) {
       ticketsGain = parsePositiveSafeInt(payload.tickets);
@@ -697,7 +701,7 @@ export async function buySignatureTickets(userId, payload = {}) {
         error: ltRes.error || 'INSUFFICIENT_LT',
         spent_tt: 0,
         spent_lt: 0,
-        message: `Cần **${ltCost.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} để mua **${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** *(116 LT/Vé — hiện có: **${Number(user.linh_thach || 0).toLocaleString('vi-VN')} LT**)*.`,
+        message: `Cần **${ltCost.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} để mua **${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** *(${SIGNATURE_LT_PER_TICKET} LT/Vé — hiện có: **${Number(user.linh_thach || 0).toLocaleString('vi-VN')} LT**)*.`,
       };
     }
 
@@ -715,7 +719,7 @@ export async function buySignatureTickets(userId, payload = {}) {
       tickets_gained: ticketsGain,
       linh_thach: Number(ltRes.newBalance ?? (Number(user.linh_thach || 0) - ltCost)),
       signature_tickets: Number(tktRes.newBalance ?? (Number(user.signature_tickets || 0) + ticketsGain)),
-      message: `${tierEmoji('cuu_cuc')} Mua thành công **+${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** với giá **-${ltCost.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} *(116 LT/Vé)*!`,
+      message: `${tierEmoji('cuu_cuc')} Mua thành công **+${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** với giá **-${ltCost.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} *(${SIGNATURE_LT_PER_TICKET} LT/Vé)*!`,
     };
   });
 }
@@ -966,7 +970,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
   const rawCount = Number(payload.count ?? 1);
   const count = rawCount === 10 ? 10 : (rawCount === 1 ? 1 : 0);
   if (!count) {
-    return { success: false, status: 400, error: 'INVALID_ROLL_COUNT', message: 'Đài Quay Trấn chỉ hỗ trợ quay `1` lượt (1 Vé / 116 LT) hoặc `10` lượt (9 Vé / 1.044 LT).' };
+    return { success: false, status: 400, error: 'INVALID_ROLL_COUNT', message: `Đài Quay Trấn chỉ hỗ trợ quay \`1\` lượt (1 Vé / ${SIGNATURE_LT_PER_TICKET} LT) hoặc \`10\` lượt (9 Vé / ${SIGNATURE_LT_10X_COST.toLocaleString('vi-VN')} LT).` };
   }
   const payWithPref = String(payload.payWith || payload.payment || 'auto').trim().toLowerCase();
   if (!['auto', 'tickets', 'lt'].includes(payWithPref)) {
@@ -1013,7 +1017,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
         spent_tt: 0,
         signature_tickets: curTickets,
         linh_thach: curLt,
-        message: `${uiEm('ui_lock')} Hãy chọn **Pet Tâm Nguyện** (1 trong 40 Kemonomimi / Nữ Tinh Linh công khai) trước khi quay Đài Quay Trấn! Hệ thống đã **chặn trước khi quay (0 mất Vé / LT / TT)**.`,
+        message: `${uiEm('ui_lock')} Hãy chọn **Pet Tâm Nguyện** (1 trong ${V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Hồn Nguyên công khai) trước khi quay Đài Quay Trấn! Hệ thống đã **chặn trước khi quay (0 mất Vé / LT / TT)**.`,
       };
     } else {
       const storedCheck = assertValidPublicWishlistPet(storedWishlist);
@@ -1047,7 +1051,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
         spent_tt: 0,
         signature_tickets: curTickets,
         linh_thach: curLt,
-        message: `${uiEm('ui_lock')} Bạn đã đạt **R5 MAX cho toàn bộ 120/120 Trấn Bảo Cứu Cực công khai**! Hệ thống đã **chặn trước khi quay (0 mất Vé / LT / TT)**.`,
+        message: `${uiEm('ui_lock')} Bạn đã đạt **R5 MAX cho toàn bộ ${V26_PUBLIC_SIGNATURE_RELICS.length}/${V26_PUBLIC_SIGNATURE_RELICS.length} Trấn Bảo Cứu Cực công khai**! Hệ thống đã **chặn trước khi quay (0 mất Vé / LT / TT)**.`,
       };
     }
 
@@ -1112,7 +1116,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
           spent_lt: 0,
           signature_tickets: curTickets,
           linh_thach: curLt,
-          message: `Cần **${ticketNeed} Vé Cầu Trấn** để quay ${count}× *(hiện có: **${curTickets} Vé** — đổi 2 TT = 15 Vé hoặc trả thẳng ${ltNeed.toLocaleString('vi-VN')} LT)*.`,
+          message: `Cần **${ticketNeed} Vé Cầu Trấn** để quay ${count}× *(hiện có: **${curTickets} Vé** — đổi ${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé hoặc trả thẳng ${ltNeed.toLocaleString('vi-VN')} LT)*.`,
         };
       }
       spentTickets = ticketNeed;
@@ -1585,19 +1589,64 @@ export async function awakenSignatureRelic(userId, payload = {}) {
     }
 
     const ttFee = SIGNATURE_AWAKEN_FEES[nextStage];
+    const ltFee = SIGNATURE_AWAKEN_LT_FEES[nextStage];
+    const curLt = Number(user.linh_thach || 0);
+    const curTt = Number(user.red_gold_crystals || 0);
+    if (curLt < ltFee) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INSUFFICIENT_LINH_THACH',
+        required_lt: ltFee,
+        required_tt: ttFee,
+        linh_thach: curLt,
+        red_gold_crystals: curTt,
+        message: `Cần **${ltFee.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} *(và **${ttFee} TT** ${em('red_gold_crystal')})* để thức tỉnh **${relicMeta.item_name}** lên **Dạng ${nextStage}** *(hiện có: **${curLt.toLocaleString('vi-VN')} LT** • **${curTt} TT**)*.`,
+      };
+    }
+    if (curTt < ttFee) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INSUFFICIENT_CRYSTALS',
+        required_lt: ltFee,
+        required_tt: ttFee,
+        linh_thach: curLt,
+        red_gold_crystals: curTt,
+        message: `Cần **${ttFee} TT** ${em('red_gold_crystal')} *(và **${ltFee.toLocaleString('vi-VN')} LT** ${em('su_linhthach')})* để thức tỉnh **${relicMeta.item_name}** lên **Dạng ${nextStage}** *(hiện có: **${curTt} TT** • **${curLt.toLocaleString('vi-VN')} LT**)*.`,
+      };
+    }
+
+    const ltRes = await adjustUserLinhThachAtomic(cleanId, -ltFee, { client: supabase });
+    if (!ltRes.ok) {
+      return {
+        success: false,
+        status: 400,
+        error: ltRes.error || 'INSUFFICIENT_LINH_THACH',
+        required_lt: ltFee,
+        required_tt: ttFee,
+        linh_thach: curLt,
+        red_gold_crystals: curTt,
+        message: `Cần **${ltFee.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} *(và **${ttFee} TT** ${em('red_gold_crystal')})* để thức tỉnh **${relicMeta.item_name}** lên **Dạng ${nextStage}** *(hiện có: **${curLt.toLocaleString('vi-VN')} LT**)*.`,
+      };
+    }
+
     const ttRes = await adjustUserRedGoldCrystalsAtomic(cleanId, -ttFee, { client: supabase });
     if (!ttRes.ok) {
+      await adjustUserLinhThachAtomic(cleanId, ltFee, { client: supabase }).catch(() => {});
       return {
         success: false,
         status: 400,
         error: ttRes.error || 'INSUFFICIENT_CRYSTALS',
+        required_lt: ltFee,
         required_tt: ttFee,
-        red_gold_crystals: Number(user.red_gold_crystals || 0),
-        message: `Cần **${ttFee} TT** ${em('red_gold_crystal')} để thức tỉnh **${relicMeta.item_name}** lên **Dạng ${nextStage}** *(hiện có: **${Number(user.red_gold_crystals || 0)} TT**)*.`,
+        linh_thach: curLt,
+        red_gold_crystals: curTt,
+        message: `Cần **${ttFee} TT** ${em('red_gold_crystal')} *(và **${ltFee.toLocaleString('vi-VN')} LT** ${em('su_linhthach')})* để thức tỉnh **${relicMeta.item_name}** lên **Dạng ${nextStage}** *(hiện có: **${curTt} TT**)*.`,
       };
     }
 
-    // [RT2-06] Optimistic CAS on signature_stage so concurrent multi-node awakenings NEVER double-charge TT!
+    // [RT2-06] Optimistic CAS on signature_stage so concurrent multi-node awakenings NEVER double-charge LT/TT!
     let updQuery = supabase
       .from('user_pet_items')
       .update({ signature_stage: nextStage })
@@ -1608,16 +1657,19 @@ export async function awakenSignatureRelic(userId, payload = {}) {
     }
     const { data: updatedRows, error: updErr } = await updQuery;
     if (updErr || (Array.isArray(updatedRows) && updatedRows.length === 0)) {
-      await adjustUserRedGoldCrystalsAtomic(cleanId, ttFee, { client: supabase }).catch(() => {});
+      await Promise.all([
+        adjustUserRedGoldCrystalsAtomic(cleanId, ttFee, { client: supabase }).catch(() => {}),
+        adjustUserLinhThachAtomic(cleanId, ltFee, { client: supabase }).catch(() => {}),
+      ]);
       if (!updErr) {
         return {
           success: false,
           status: 409,
           error: 'CONCURRENT_AWAKEN_CONFLICT',
-          message: 'Trấn Bảo vừa được thức tỉnh ở tiến trình khác — đã hoàn trả TT an toàn.',
+          message: 'Trấn Bảo vừa được thức tỉnh ở tiến trình khác — đã hoàn trả LT & TT an toàn.',
         };
       }
-      return { success: false, status: 500, error: 'AWAKEN_UPDATE_FAILED', message: 'Lỗi cập nhật trạng thái thức tỉnh Trấn Bảo, đã hoàn trả TT.' };
+      return { success: false, status: 500, error: 'AWAKEN_UPDATE_FAILED', message: 'Lỗi cập nhật trạng thái thức tỉnh Trấn Bảo, đã hoàn trả LT & TT.' };
     }
 
     try {
@@ -1636,10 +1688,12 @@ export async function awakenSignatureRelic(userId, payload = {}) {
     const stageCfg = SIGNATURE_STAGE_CONFIG[nextStage];
     const refCfg = SIGNATURE_REFINEMENT_CONFIG[currentRefine];
 
+    const nextLtBalance = Number(ltRes.newBalance ?? Math.max(0, curLt - ltFee));
+    const nextTtBalance = Number(ttRes.newBalance ?? Math.max(0, curTt - ttFee));
     const lines = [
       `${tierEmoji('cuu_cuc')} **THỨC TỈNH TRẤN BẢO THÀNH CÔNG!**`,
       `• **Trấn Bảo:** **${relicMeta.item_name}** (\`Dạng ${currentStage} → Dạng ${nextStage}\` • **${stageCfg.label}** • **${refCfg.code}**)`,
-      `• **Tiêu hao:** **-${ttFee} TT** ${em('red_gold_crystal')} *(còn **${Number(ttRes.newBalance ?? 0).toLocaleString('vi-VN')} TT**)*`,
+      `• **Tiêu hao:** **-${ltFee.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} & **-${ttFee} TT** ${em('red_gold_crystal')} *(còn **${nextLtBalance.toLocaleString('vi-VN')} LT** • **${nextTtBalance} TT**)*`,
       `• **Chỉ số mới (${refCfg.code}):** ATK +${nextStats.bonus_atk} • DEF +${nextStats.bonus_def} • SPD +${nextStats.bonus_spd}${nextStats.bonus_hp ? ` • HP +${nextStats.bonus_hp.toLocaleString('vi-VN')}` : ''}${nextStats.bonus_crit ? ` • CRIT +${nextStats.bonus_crit}%` : ''}`,
       ...(unlockedUlt ? [`• **Tuyệt Kỹ Trấn Bảo:** **${unlockedUlt.name}** — *${unlockedUlt.description}*`] : []),
       ...(unlockedGenesis ? [`• **Thần Kỹ Sáng Thế (Dạng 3):** **${unlockedGenesis.name}** — *${unlockedGenesis.desc}*`] : []),
@@ -1655,8 +1709,10 @@ export async function awakenSignatureRelic(userId, payload = {}) {
       signature_refine: currentRefine,
       stage_label: stageCfg.label,
       asset_path: getSignatureRelicAssetPath(itemId, nextStage),
+      spent_lt: ltFee,
+      linh_thach: nextLtBalance,
       spent_tt: ttFee,
-      red_gold_crystals: Number(ttRes.newBalance ?? (Number(user.red_gold_crystals || 0) - ttFee)),
+      red_gold_crystals: nextTtBalance,
       stats: nextStats,
       ultimate: unlockedUlt,
       genesis: unlockedGenesis,

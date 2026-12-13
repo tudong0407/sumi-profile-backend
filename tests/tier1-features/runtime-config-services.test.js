@@ -149,8 +149,8 @@ test('5. minigames config & slots outcome react to runtime overrides', () => {
 });
 
 test('6. dungeon computeDungeonLtCap reacts to minCpLtCap & maxCpLtCap overrides', () => {
-  assert.equal(computeDungeonLtCap(0), 1000);
-  assert.equal(computeDungeonLtCap(1_000_000), 4000);
+  assert.equal(computeDungeonLtCap(0), 800);
+  assert.equal(computeDungeonLtCap(1_000_000), 3000);
 
   __setRuntimeConfigForTest('dungeon', { minCpLtCap: 1500, maxCpLtCap: 6000 });
   assert.equal(computeDungeonLtCap(0), 1500);
@@ -159,7 +159,7 @@ test('6. dungeon computeDungeonLtCap reacts to minCpLtCap & maxCpLtCap overrides
 
 test('7. evolution resolveEvolutionLtTier reacts to tier LT & probability overrides', () => {
   const defTier1 = resolveEvolutionLtTier(1);
-  assert.equal(defTier1.lt, 1000);
+  assert.equal(defTier1.lt, 5000);
   assert.equal(defTier1.chance, 0.6);
 
   __setRuntimeConfigForTest('evolution', { tier1Lt: 1500, tier1Prob: 0.75 });

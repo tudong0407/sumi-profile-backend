@@ -863,9 +863,9 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
       assert.ok(BET_SHOP_BY_ID[itemId].chip_price >= minPrice, `${itemId} chip_price must be >= ${minPrice} LT parity`);
     }
 
-    // Real _memStore verification for w = 50 and w = 5000 opposite-side wagers using Math.floor payout
+    // Real _memStore verification for w = 50 and w = 2000 (Ver 2.7 BET_MAX_WAGER) opposite-side wagers using Math.floor payout
     const baseInfo = getBetEpochInfo(1_910_000_000_000);
-    for (const stake of [50, 5000]) {
+    for (const stake of [50, 2000]) {
       try {
         __resetBetTestStore({
           users: {

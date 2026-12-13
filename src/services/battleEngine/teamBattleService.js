@@ -20,6 +20,8 @@ import {
   applyPostShieldReflect,
   triggerPostDamage,
   triggerLethalInterception,
+  resolveLethalForUnits,
+  triggerHaxTurnEnd,
   applyHeal,
   hasPet,
   hasItem,
@@ -590,6 +592,11 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       startHaxLines.push(`  • ${em('su_sparkle')} **[${synergyLabel}]** ${u.name} nhận **+${bonusShield.toLocaleString('en-US')} Khiên** (${startShieldPct}% HP)!`);
     }
   }
+  for (const liStart of resolveLethalForUnits([...teamA, ...teamB], (u) => (u.side === 'A' ? teamB[0] : teamA[0]), rng, 1, gCtxOpts)) {
+    if (liStart?.skill) {
+      startHaxLines.push(`  • ${em('su_shield_def')} **[Bất Tử]** **${liStart.unit.name}**: ${liStart.skill}`);
+    }
+  }
   if (startHaxLines.length > 0) {
     turnDetailLines.push('• **Khai Trận HAX (Đầu Trận):**');
     turnDetailLines.push(...startHaxLines);
@@ -625,6 +632,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   let turnCount = 0;
 
   const isTeamAlive = (team) => team.some((u) => u.currentHp > 0);
+  const resolveTeamKiller = (u) => u?.state?._lethalKiller || pickFrontlineTarget(u?.side === 'A' ? teamB : teamA) || (u?.side === 'A' ? teamB[0] : teamA[0]) || null;
 
   for (let turn = 1; turn <= maxTurns; turn += 1) {
     if (!isTeamAlive(teamA) || !isTeamAlive(teamB)) break;
@@ -695,6 +703,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           }
         }
       }
+      for (const liDom of resolveLethalForUnits([...teamA, ...teamB], resolveTeamKiller, rng, turn, gCtxOpts)) {
+        if (liDom?.skill) {
+          thisTurnLines.push(`  • ${em('su_shield_def')} **[Bất Tử]** **${liDom.unit.name}**: ${liDom.skill}`);
+          highlights.push(`**Hiệp ${turn}:** ${liDom.unit.name} kích hoạt **${liDom.skill}**!`);
+        }
+      }
     }
 
     // 2. Sắp xếp tất cả đấu thủ còn sống theo SPD giảm dần (Tiên Thủ Hồn Nguyên & Lôi Quang Tốc ưu tiên đầu)
@@ -728,6 +742,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       for (const aLog of ultTick?.auraLogs || []) {
         thisTurnLines.push(`  • ${em('su_sparkle')} **[Đầu lượt ${actor.name}]** ${aLog}`);
       }
+      for (const liUltTick of resolveLethalForUnits([...teamA, ...teamB], resolveTeamKiller, rng, turn, gCtxOpts)) {
+        if (liUltTick?.skill) {
+          thisTurnLines.push(`  • ${em('su_shield_def')} **[Bất Tử]** **${liUltTick.unit.name}**: ${liUltTick.skill}`);
+          highlights.push(`**Hiệp ${turn}:** ${liUltTick.unit.name} kích hoạt **${liUltTick.skill}**!`);
+        }
+      }
       if (target.currentHp <= 0) {
         target = pickFrontlineTarget(enemies);
         if (!target) break;
@@ -742,10 +762,10 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           thisTurnLines.push(`  • ${em('su_sparkle')} **[Đầu lượt ${actor.name}]** ${ev.desc || ev.skill}`);
         }
       }
-      if (actor.currentHp <= 0) {
-        const liSelf = triggerLethalInterception(actor, target, rng, turn, gCtxOpts);
-        if (liSelf.survived && liSelf.skill) {
-          thisTurnLines.push(`  • ${em('su_shield_def')} **[Bất Tử]** **${actor.name}**: ${liSelf.skill}`);
+      for (const liTs of resolveLethalForUnits([actor, target, ...enemies, ...alliesTeam], (u) => (u === actor ? target : actor), rng, turn, gCtxOpts)) {
+        if (liTs?.skill) {
+          thisTurnLines.push(`  • ${em('su_shield_def')} **[Bất Tử]** **${liTs.unit.name}**: ${liTs.skill}`);
+          highlights.push(`**Hiệp ${turn}:** ${liTs.unit.name} kích hoạt **${liTs.skill}**!`);
         }
       }
       if (actor.currentHp <= 0 || turnStartRes?.skipTurn) {
@@ -1044,11 +1064,11 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           for (const pev of postEvents) {
             if (pev?.skill) notes.push(pev.skill);
           }
-        } else {
-          const lethalInterception = triggerLethalInterception(defender, striker, rng, turn, gCtxOpts);
-          if (lethalInterception.survived && lethalInterception.skill) {
-            notes.push(lethalInterception.skill);
-            highlights.push(`**Hiệp ${turn}:** ${defender.name} kích hoạt **${lethalInterception.skill}**!`);
+        }
+        for (const liPost of resolveLethalForUnits([defender, striker, ...strikerEnemies, ...strikerAllies], (u) => (u === defender ? striker : defender), rng, turn, gCtxOpts)) {
+          if (liPost?.skill) {
+            notes.push(liPost.skill);
+            highlights.push(`**Hiệp ${turn}:** ${liPost.unit.name} kích hoạt **${liPost.skill}**!`);
           }
         }
 
@@ -1280,11 +1300,31 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       }
     }
 
+    const haxEndEvents = triggerHaxTurnEnd(teamA, teamB, rng, turn, gCtxOpts) || [];
+    for (const hev of haxEndEvents) {
+      if (hev?.skill) {
+        thisTurnLines.push(`  • ${em('su_sparkle')} ${hev.skill}`);
+        turnEvents.push({ actor: hev.actor, action: 'hax_turn_end', skill: hev.skill, damage: hev.damage || 0 });
+      }
+    }
+    for (const liHaxEnd of resolveLethalForUnits([...teamA, ...teamB], resolveTeamKiller, rng, turn, gCtxOpts)) {
+      if (liHaxEnd?.skill) {
+        thisTurnLines.push(`  • ${em('su_shield_def')} **[Bất Tử]** **${liHaxEnd.unit.name}**: ${liHaxEnd.skill}`);
+        highlights.push(`**Hiệp ${turn}:** ${liHaxEnd.unit.name} kích hoạt **${liHaxEnd.skill}**!`);
+      }
+    }
+
     const genEndEvents = triggerGenesisTurnEnd(teamA, teamB, rng, turn, gCtxOpts) || [];
     for (const gev of genEndEvents) {
       if (gev?.skill) {
         thisTurnLines.push(`  • ${gev.skill}`);
         turnEvents.push({ actor: gev.actor, action: 'genesis_phase', skill: gev.skill });
+      }
+    }
+    for (const liEnd of resolveLethalForUnits([...teamA, ...teamB], resolveTeamKiller, rng, turn, gCtxOpts)) {
+      if (liEnd?.skill) {
+        thisTurnLines.push(`  • ${em('su_shield_def')} **[Bất Tử]** **${liEnd.unit.name}**: ${liEnd.skill}`);
+        highlights.push(`**Hiệp ${turn}:** ${liEnd.unit.name} kích hoạt **${liEnd.skill}**!`);
       }
     }
 
@@ -1466,6 +1506,9 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
       phapTuong: u.phapTuong || u.pet?.phap_tuong || null,
       phapTuongEffects: u.phapTuongEffects || null,
+      reviveUsed: Boolean(u.state?.reviveUsed),
+      cheatDeathUsed: Boolean(u.state?.cheatDeathUsed),
+      pendingLethalCheck: Boolean(u.state?._pendingLethalCheck),
     })),
     teamB: teamB.map((u) => ({
       id: u.id,
@@ -1498,6 +1541,9 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
       phapTuong: u.phapTuong || u.pet?.phap_tuong || null,
       phapTuongEffects: u.phapTuongEffects || null,
+      reviveUsed: Boolean(u.state?.reviveUsed),
+      cheatDeathUsed: Boolean(u.state?.cheatDeathUsed),
+      pendingLethalCheck: Boolean(u.state?._pendingLethalCheck),
     })),
     leaderDomainA: leaderDomA
       ? {

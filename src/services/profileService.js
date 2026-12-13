@@ -44,6 +44,7 @@ import { LATEST_VERSION } from '../data/changelogs.js';
 import { computeMarriageBuffs } from './marryService.js';
 import { evaluateSetBonus, evaluateSignatureSetBonus } from './battleEngine/setBonusEngine.js';
 import { em, uiEm, petEmoji, itemEmoji } from '../config/emojiHelper.js';
+import { getActiveWishMultipliers, formatWishProfileLines } from './wishTreeService.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
 import {
   DISCONTENT_PENALTY_THRESHOLDS,
@@ -824,6 +825,7 @@ export async function getProfileData(userId, overrides = {}) {
         { data: equippedDomains, error: domainsErr },
         { data: activeExp },
         { data: quanliProfile },
+        wishInfo,
       ] = await Promise.all([
         sb.from('users').select('*').eq('user_id', cleanId).single(),
         sb.from('user_pets').select('*').eq('user_id', cleanId).eq('is_active', true).limit(1).maybeSingle(),
@@ -835,6 +837,7 @@ export async function getProfileData(userId, overrides = {}) {
         sb.from('user_domains').select('*').eq('user_id', cleanId).eq('is_equipped', true),
         sb.from('explorer_expeditions').select('pet_id, pet_type, locked_equip_ids, locked_domain_ids').eq('user_id', cleanId).eq('status', 'active').limit(1).maybeSingle(),
         sb.from('user_quanli_profiles').select('user_id, vacation_mode, locked_pet_wallet_lt, merchant_score, unlocked_merchant_titles, peak_active_rarity_key, peak_active_date').eq('user_id', cleanId).maybeSingle(),
+        getActiveWishMultipliers(cleanId, { supabase: sb }).catch(() => null),
       ]);
 
       const isUserNotFound = Boolean(userErr && String(userErr.code || '').trim().toUpperCase() === 'PGRST116');
@@ -910,6 +913,7 @@ export async function getProfileData(userId, overrides = {}) {
               const sigRefine = isSigItem ? normalizeSignatureRefine(item.signature_refine ?? sigStageRow?.signature_refine ?? 1) : 0;
               const sigOffOwner = isSigItem && Boolean(pet?.pet_type && isSignatureRelicOffOwner(item.item_id, pet.pet_type));
               const isFuyumiOffOwner = sigOffOwner && Boolean(catEquip?.is_exclusive_fuyumi);
+              const isAngelUniversalSig = Boolean(catEquip?.is_angel_universal_relic || item.is_angel_universal_relic) && !Boolean(catEquip?.is_exclusive_fuyumi);
               const sigStats = isSigItem ? getSignatureRelicStageStats(catEquip || item, sigStage, sigOffOwner, sigRefine) : null;
               const isEquipEvolved = !isSigItem && Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
               const wEvo = isEquipEvolved ? (ALL_EQUIP_EVOLUTIONS[item.item_id] || null) : null;
@@ -924,7 +928,9 @@ export async function getProfileData(userId, overrides = {}) {
               const baseItemName = wEvo ? wEvo.evolved_name : (catEquip?.item_name || item.item_name);
               const sigOffOwnerDesc = isFuyumiOffOwner
                 ? `${SIGNATURE_OFF_OWNER_LABEL} Trấn Bảo độc quyền Cửu Vĩ Hồng Hồ — giữ 100% chỉ số Dạng 1 × Tinh Luyện, khóa HAX/Ultimate/Genesis/Set khi đeo khác chủ.`
-                : `${SIGNATURE_OFF_OWNER_LABEL} Đeo khác chủ nhân: giữ 100% chỉ số Dạng 1 × Tinh Luyện và nội tại HAX Bậc 1 (tắt Ultimate/Genesis/Set Chuyên Vũ).`;
+                : (isAngelUniversalSig
+                  ? `${SIGNATURE_OFF_OWNER_LABEL} [Thiên Thần Vạn Tương] Đeo khác chủ nhân: hưởng 1.14× chỉ số Dạng 1 × Tinh Luyện và giữ 100% HAX Bậc 1 (2–3 món kích hoạt Set +8% SPD & +6% Toàn Chỉ Số; Dạng 2/3 & Ultimate/Genesis mở cho chủ nhân).`
+                  : `${SIGNATURE_OFF_OWNER_LABEL} Đeo khác chủ nhân: giữ 100% chỉ số Dạng 1 × Tinh Luyện và nội tại HAX Bậc 1 (tắt Ultimate/Genesis/Set Chuyên Vũ).`);
               equipment[slotKey] = {
                 item_id: item.item_id,
                 item_name: sigOffOwner ? `${baseItemName} ${SIGNATURE_OFF_OWNER_LABEL}` : baseItemName,
@@ -939,6 +945,7 @@ export async function getProfileData(userId, overrides = {}) {
                 element: catEquip?.element || item.element,
                 is_evolved: isEquipEvolved,
                 is_signature: isSigItem,
+                is_angel_universal_relic: isAngelUniversalSig,
                 signature_pet_type: catEquip?.signature_pet_type || null,
                 signature_stage: isSigItem ? sigStage : undefined,
                 signature_effective_stage: isSigItem ? (sigOffOwner ? 1 : sigStage) : undefined,
@@ -1167,7 +1174,10 @@ export async function getProfileData(userId, overrides = {}) {
           avatar_frame: user.avatar_frame,
           background_url: user.background_url,
           bio: user.bio,
-          custom_title: user.custom_title,
+          custom_title: user.custom_title || wishInfo?.equippedTitleLabel || null,
+          wish_title: wishInfo?.equippedTitleMeta || null,
+          wish_buffs: wishInfo || null,
+          wish_summary_text: formatWishProfileLines(wishInfo || {}).join('\n'),
           realm: getRealmByLevel(userLvlNum),
           level: userLvlNum,
           exp: Number(user.exp) || 0,

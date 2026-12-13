@@ -194,11 +194,11 @@ test('3. [RT1-01] onDodgeAtkBuffMax fixed to decimal caps 0.40 & 0.48 across all
   }
 });
 
-test('4. ACID Migration SQL, 123 pet_items seed before Fuyumi grant, zero item_type on user_pet_items, 0 emojis', () => {
+test('4. ACID Migration SQL, 162 pet_items seed before Fuyumi grant, zero item_type on user_pet_items, 0 emojis', () => {
   assert.equal(typeof mig.buildSignatureCatalogSeedSql, 'function', 'buildSignatureCatalogSeedSql must be exported');
 
   const seedStmts = mig.buildSignatureCatalogSeedSql();
-  assert.equal(seedStmts.length, 123, 'Expected 123 pet_items seed statements');
+  assert.equal(seedStmts.length, 162, 'Expected 162 pet_items seed statements (123 v2.6 + 39 v2.7)');
   for (const stmt of seedStmts) {
     assert.match(stmt, /INSERT\s+INTO\s+public\.pet_items\s*\(/i);
     assert.match(stmt, /ON\s+CONFLICT\s*\(item_id\)\s+DO\s+UPDATE\s+SET/i);
@@ -249,12 +249,12 @@ test('4. ACID Migration SQL, 123 pet_items seed before Fuyumi grant, zero item_t
   assert.match(fullSql, /SIGNATURE_RELIC_ALREADY_MAX_REFINE/);
   assert.match(fullSql, /ON\s+CONFLICT\s*\(user_id,\s*item_id\)\s+WHERE\s*\(item_id::text\s+LIKE\s+'sig_%'\)\s+DO\s+UPDATE\s+SET/i);
 
-  // 7. All 123 pet_items seeds appear BEFORE Fuyumi user_pet_items insert
+  // 7. All 162 pet_items seeds appear BEFORE Fuyumi user_pet_items insert
   const petItemsMatches = fullSql.match(/INSERT\s+INTO\s+public\.pet_items\s*\(/gi) || [];
-  assert.equal(petItemsMatches.length, 123, 'Full migration must contain all 123 pet_items seed upserts');
+  assert.equal(petItemsMatches.length, 162, 'Full migration must contain all 162 pet_items seed upserts');
   const lastSeedIdx = fullSql.lastIndexOf('INSERT INTO public.pet_items');
   const fuyumiGrantIdx = fullSql.indexOf("'fuyumi_exclusive'");
-  assert.ok(lastSeedIdx > 0 && fuyumiGrantIdx > lastSeedIdx, 'All 123 pet_items seeds MUST run before Fuyumi grant');
+  assert.ok(lastSeedIdx > 0 && fuyumiGrantIdx > lastSeedIdx, 'All 162 pet_items seeds MUST run before Fuyumi grant');
 
   // 8. ZERO illegal item_type in ANY INSERT INTO public.user_pet_items
   const upiInserts = fullSql.match(/INSERT\s+INTO\s+public\.user_pet_items\s*\([^)]+\)/gi) || [];
@@ -1657,20 +1657,23 @@ test('20. [RT2-06, RT2-10, RT3-07] buySignatureTickets 120/120 R5 block, awakenS
     assert.equal(blkExp.error, 'ITEM_BUSY_EXPLORING');
     assert.equal(dbWhale.__tables.users[0].red_gold_crystals, 200);
 
-    // 20c. Clear expedition -> awakenSignatureRelic Stage 1 -> 2 returns Stage 2 x R5 stats! [RT2-10]
+    // 20c. Clear expedition -> awakenSignatureRelic Stage 1 -> 2 returns Stage 2 x R5 stats! [RT2-10] (-80 TT, -80k LT)
     dbWhale.__tables.explorer_expeditions = [];
     const wId = 'sig_weapon_bach_de_kiem_ho_quan';
     const wMeta = cat.V26_SIGNATURE_BY_ID[wId];
     const okAw = await sigSvc.awakenSignatureRelic('whale120', { itemId: wId });
     assert.equal(okAw.success, true);
+    assert.equal(okAw.spent_tt, 80);
+    assert.equal(okAw.spent_lt, 80000);
     assert.equal(okAw.signature_refine, 5);
     assert.equal(okAw.stats.bonus_atk, Math.round(wMeta.bonus_atk * 1.2 * 1.25));
     assert.equal(okAw.stats.bonus_crit, Number((wMeta.bonus_crit + 4).toFixed(2)));
-    assert.equal(dbWhale.__tables.users[0].red_gold_crystals, 180);
+    assert.equal(dbWhale.__tables.users[0].red_gold_crystals, 120);
+    assert.equal(dbWhale.__tables.users[0].linh_thach, 999999 - 80000);
 
-    // 20d. CAS conflict on awakenSignatureRelic (simulate concurrent Stage 2 -> 3 update landing before CAS) -> 409 + TT refunded!
+    // 20d. CAS conflict on awakenSignatureRelic (simulate concurrent Stage 2 -> 3 update landing before CAS) -> 409 + LT & TT refunded!
     const casDb = createStrictPgGachaMock({
-      users: [{ user_id: 'u_cas', red_gold_crystals: 100 }],
+      users: [{ user_id: 'u_cas', linh_thach: 250000, red_gold_crystals: 200 }],
       user_pets: [{ pet_id: 2, user_id: 'u_cas', pet_type: 'bach_de_kiem_ho_quan', is_evolved: true, is_hon_nguyen: true }],
       user_pet_items: [{ id: 'sig-cas-1', user_id: 'u_cas', item_id: wId, quantity: 1, signature_stage: 2, signature_refine: 3 }],
       enableRpc: true,
@@ -1689,7 +1692,8 @@ test('20. [RT2-06, RT2-10, RT3-07] buySignatureTickets 120/120 R5 block, awakenS
     assert.equal(casRes.success, false);
     assert.equal(casRes.status, 409);
     assert.equal(casRes.error, 'CONCURRENT_AWAKEN_CONFLICT');
-    assert.equal(casDb.__tables.users[0].red_gold_crystals, 100, 'TT must be atomically refunded on 409 CAS conflict');
+    assert.equal(casDb.__tables.users[0].red_gold_crystals, 200, 'TT must be atomically refunded on 409 CAS conflict');
+    assert.equal(casDb.__tables.users[0].linh_thach, 250000, 'LT must be atomically refunded on 409 CAS conflict');
   } finally {
     sigSvc.__setSupabaseMockForSignatureRelics(undefined);
   }

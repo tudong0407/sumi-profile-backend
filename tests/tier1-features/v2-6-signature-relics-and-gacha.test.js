@@ -241,12 +241,12 @@ function createInMemorySupabase(seed = {}) {
   };
 }
 
-test('1. 123 Signature Relics match Pack 2 JSON 1:1 (120 public + 3 Fuyumi exclusive) & old Tru Tien remains drop_rate: 0', () => {
-  assert.equal(cat.V26_SIGNATURE_RELICS.length, 123, 'Expected 123 Signature Relics');
-  assert.equal(cat.V26_PUBLIC_SIGNATURE_RELICS.length, 120, 'Expected 120 public Signature Relics');
+test('1. 162 Signature Relics include all 123 Pack 2 relics (159 public + 3 Fuyumi exclusive) & old Tru Tien remains drop_rate: 0', () => {
+  assert.equal(cat.V26_SIGNATURE_RELICS.length, 162, 'Expected 162 Signature Relics');
+  assert.equal(cat.V26_PUBLIC_SIGNATURE_RELICS.length, 159, 'Expected 159 public Signature Relics');
   assert.equal(cat.V26_FUYUMI_SIGNATURE_RELICS.length, 3, 'Expected 3 Fuyumi exclusive Signature Relics');
-  assert.equal(cat.V26_SIGNATURE_OWNER_PET_IDS.size, 41, 'Expected 41 owner Pets');
-  assert.equal(cat.V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size, 40, 'Expected 40 public owner Pets');
+  assert.equal(cat.V26_SIGNATURE_OWNER_PET_IDS.size, 54, 'Expected 54 owner Pets');
+  assert.equal(cat.V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size, 53, 'Expected 53 public owner Pets');
 
   // Verify 1:1 parity against Pack 2 Art Prompt JSON (369 prompts = 123 x 3 stages)
   const pack = JSON.parse(fs.readFileSync(PACK2_JSON_PATH, 'utf8'));
@@ -295,7 +295,7 @@ test('1. 123 Signature Relics match Pack 2 JSON 1:1 (120 public + 3 Fuyumi exclu
   }
 });
 
-test('2. Stage 1 (0 TT) -> Stage 2 (20 TT, Chân Thần+) -> Stage 3 (40 TT, Hồn Nguyên): +35%+ stats, Relic Ult, Genesis & 3-box Wiki card', async () => {
+test('2. Stage 1 (0 TT) -> Stage 2 (80 TT + 80k LT, Chân Thần+) -> Stage 3 (160 TT + 180k LT, Hồn Nguyên): +35%+ stats, Relic Ult, Genesis & 3-box Wiki card', async () => {
   // Compute strongest Chan Than relic stats across all non-signature relics
   const topChanThan = { weapon: { atk: 0 }, gem: { def: 0, hp: 0 }, soul: { atk: 0, def: 0, spd: 0 } };
   for (const it of cat.EQUIPMENT_CATALOG.filter((e) => !e.is_signature)) {
@@ -340,10 +340,10 @@ test('2. Stage 1 (0 TT) -> Stage 2 (20 TT, Chân Thần+) -> Stage 3 (40 TT, H�
     assert.equal(gen.axis, expectedAxis);
   }
 
-  // Awakening flow test: Stage 1 (0 TT) -> Stage 2 (20 TT, Chân Thần+) -> Stage 3 (40 TT, Hồn Nguyên)
+  // Awakening flow test: Stage 1 (0 TT / 0 LT) -> Stage 2 (80 TT + 80k LT, Chân Thần+) -> Stage 3 (160 TT + 180k LT, Hồn Nguyên)
   const uid = '900000000000000001';
   const db = createInMemorySupabase({
-    users: [{ user_id: uid, linh_thach: 50000, red_gold_crystals: 100, signature_tickets: 0, signature_pity: 0 }],
+    users: [{ user_id: uid, linh_thach: 300000, red_gold_crystals: 300, signature_tickets: 0, signature_pity: 0 }],
     user_pets: [{ pet_id: 1, user_id: uid, pet_type: 'bach_de_kiem_ho_quan', pet_name: 'Bạch Đế Kiếm Hổ Quân', is_evolved: false, is_hon_nguyen: false }],
     user_pet_items: [{ id: 10, user_id: uid, item_id: 'sig_weapon_bach_de_kiem_ho_quan', quantity: 1, enchant_grade: 'S', signature_stage: 1, signature_refine: 1 }],
   });
@@ -353,16 +353,19 @@ test('2. Stage 1 (0 TT) -> Stage 2 (20 TT, Chân Thần+) -> Stage 3 (40 TT, H�
     const blockedS2 = await awakenSignatureRelic(uid, { itemId: 'sig_weapon_bach_de_kiem_ho_quan' });
     assert.equal(blockedS2.success, false);
     assert.equal(blockedS2.error, 'OWNER_PET_REQUIRES_CHAN_THAN');
-    assert.equal(db.tables.users[0].red_gold_crystals, 100);
+    assert.equal(db.tables.users[0].red_gold_crystals, 300);
+    assert.equal(db.tables.users[0].linh_thach, 300000);
 
-    // Upgrade owner Pet to Chân Thần -> Stage 1 -> 2 succeeds (-20 TT)
+    // Upgrade owner Pet to Chân Thần -> Stage 1 -> 2 succeeds (-80 TT, -80.000 LT)
     db.tables.user_pets[0].is_evolved = true;
     const okS2 = await awakenSignatureRelic(uid, { itemId: 'sig_weapon_bach_de_kiem_ho_quan' });
     assert.equal(okS2.success, true);
     assert.equal(okS2.from_stage, 1);
     assert.equal(okS2.to_stage, 2);
-    assert.equal(okS2.spent_tt, 20);
-    assert.equal(db.tables.users[0].red_gold_crystals, 80);
+    assert.equal(okS2.spent_tt, 80);
+    assert.equal(okS2.spent_lt, 80000);
+    assert.equal(db.tables.users[0].red_gold_crystals, 220);
+    assert.equal(db.tables.users[0].linh_thach, 220000);
     assert.equal(db.tables.user_pet_items[0].signature_stage, 2);
     assert.ok(okS2.ultimate && okS2.ultimate.name);
     assert.equal(okS2.genesis, null);
@@ -371,16 +374,19 @@ test('2. Stage 1 (0 TT) -> Stage 2 (20 TT, Chân Thần+) -> Stage 3 (40 TT, H�
     const blockedS3 = await awakenSignatureRelic(uid, { itemId: 'sig_weapon_bach_de_kiem_ho_quan' });
     assert.equal(blockedS3.success, false);
     assert.equal(blockedS3.error, 'OWNER_PET_REQUIRES_HON_NGUYEN');
-    assert.equal(db.tables.users[0].red_gold_crystals, 80);
+    assert.equal(db.tables.users[0].red_gold_crystals, 220);
+    assert.equal(db.tables.users[0].linh_thach, 220000);
 
-    // Upgrade owner Pet to Hồn Nguyên -> Stage 2 -> 3 succeeds (-40 TT)
+    // Upgrade owner Pet to Hồn Nguyên -> Stage 2 -> 3 succeeds (-160 TT, -180.000 LT)
     db.tables.user_pets[0].is_hon_nguyen = true;
     const okS3 = await awakenSignatureRelic(uid, { itemId: 'sig_weapon_bach_de_kiem_ho_quan' });
     assert.equal(okS3.success, true);
     assert.equal(okS3.from_stage, 2);
     assert.equal(okS3.to_stage, 3);
-    assert.equal(okS3.spent_tt, 40);
-    assert.equal(db.tables.users[0].red_gold_crystals, 40);
+    assert.equal(okS3.spent_tt, 160);
+    assert.equal(okS3.spent_lt, 180000);
+    assert.equal(db.tables.users[0].red_gold_crystals, 60);
+    assert.equal(db.tables.users[0].linh_thach, 40000);
     assert.equal(db.tables.user_pet_items[0].signature_stage, 3);
     assert.ok(okS3.ultimate && okS3.ultimate.stage === 3);
     assert.ok(okS3.genesis && okS3.genesis.axis === 'offensive');
@@ -603,24 +609,24 @@ test('4. 1/3, 2/3, 3/3 Signature Set Bonus (+15% / +28% / +45%, DEF Pierce <= 72
 });
 
 test('5. Đài Quay Trấn math, 0.0065% Luck immunity, Hard Pity 9,580, owned-pet 0%-dupe filter, 0-loss blocks & mid-10x refund', async () => {
-  // Exact pricing & rate constants
-  assert.equal(SIGNATURE_TT_PER_BUNDLE, 2);
+  // Exact pricing & rate constants (Ver 2.7B)
+  assert.equal(SIGNATURE_TT_PER_BUNDLE, 3);
   assert.equal(SIGNATURE_TICKETS_PER_TT_BUNDLE, 15);
   assert.equal(SIGNATURE_TICKET_COST_1X, 1);
   assert.equal(SIGNATURE_TICKET_COST_10X, 9);
-  assert.equal(SIGNATURE_LT_PER_TICKET, 116);
-  assert.equal(SIGNATURE_LT_10X_COST, 1044);
-  assert.equal(SIGNATURE_LT_15_BUNDLE_COST, 1740);
+  assert.equal(SIGNATURE_LT_PER_TICKET, 200);
+  assert.equal(SIGNATURE_LT_10X_COST, 1800);
+  assert.equal(SIGNATURE_LT_15_BUNDLE_COST, 3000);
   assert.equal(SIGNATURE_HARD_PITY, 9580);
   assert.equal(SIGNATURE_RATES.cuuCuc, 0.000065);
-  assert.equal(SIGNATURE_RATES.uniqueMythic, 0.0003);
-  assert.equal(SIGNATURE_RATES.standardMythic, 0.0097);
+  assert.equal(SIGNATURE_RATES.uniqueMythic, 0.00015);
+  assert.equal(SIGNATURE_RATES.standardMythic, 0.00985);
   assert.ok(Math.abs((SIGNATURE_RATES.uniqueMythic + SIGNATURE_RATES.standardMythic) - 0.01) < 1e-12);
 
   // Strict Luck immunity + Hard Pity 9,580
   assert.equal(rollSingleSignatureTier(() => 0.0000649, 1).tier, 'cuu_cuc');
   assert.equal(rollSingleSignatureTier(() => 0.0000651, 1).tier, 'unique_mythic');
-  assert.equal(rollSingleSignatureTier(() => 0.0003651, 1).tier, 'mythic');
+  assert.equal(rollSingleSignatureTier(() => 0.00022, 1).tier, 'mythic');
   assert.equal(rollSingleSignatureTier(() => 0.9999, 9579).tier, 'common');
   const pityHit = rollSingleSignatureTier(() => 0.9999, 9580);
   assert.equal(pityHit.tier, 'cuu_cuc');
@@ -634,8 +640,8 @@ test('5. Đài Quay Trấn math, 0.0065% Luck immunity, Hard Pity 9,580, owned-p
   // Mid-10x pro-rata refund math
   const refAt1 = computeMid10xUnusedRefund(1, { paidWith: 'tickets', totalPaidTickets: 9 });
   assert.equal(refAt1.refundTickets, 8);
-  const refAt4Lt = computeMid10xUnusedRefund(4, { paidWith: 'lt', totalPaidLt: 1044 });
-  assert.equal(refAt4Lt.refundLt, Math.floor(0.6 * 1044));
+  const refAt4Lt = computeMid10xUnusedRefund(4, { paidWith: 'lt', totalPaidLt: 1800 });
+  assert.equal(refAt4Lt.refundLt, Math.floor(0.6 * 1800));
 
   const uid = '900000000000000005';
   const db = createInMemorySupabase({
@@ -645,19 +651,19 @@ test('5. Đài Quay Trấn math, 0.0065% Luck immunity, Hard Pity 9,580, owned-p
   });
   __setSupabaseMockForSignatureRelics(db);
   try {
-    // 5a. Dual payment ticket conversion: 2 TT = 15 Vé & 15 Vé = 1,740 LT
+    // 5a. Dual payment ticket conversion: 3 TT = 15 Vé & 15 Vé = 3,000 LT
     const buyTt = await buySignatureTickets(uid, { method: 'tt', bundles: 1 });
     assert.equal(buyTt.success, true);
-    assert.equal(buyTt.spent_tt, 2);
+    assert.equal(buyTt.spent_tt, 3);
     assert.equal(buyTt.tickets_gained, 15);
-    assert.equal(db.tables.users[0].red_gold_crystals, 8);
+    assert.equal(db.tables.users[0].red_gold_crystals, 7);
     assert.equal(db.tables.users[0].signature_tickets, 15);
 
     const buyLt = await buySignatureTickets(uid, { method: 'lt', bundles: 1 });
     assert.equal(buyLt.success, true);
-    assert.equal(buyLt.spent_lt, 1740);
+    assert.equal(buyLt.spent_lt, 3000);
     assert.equal(buyLt.tickets_gained, 15);
-    assert.equal(db.tables.users[0].linh_thach, 50000 - 1740);
+    assert.equal(db.tables.users[0].linh_thach, 50000 - 3000);
     assert.equal(db.tables.users[0].signature_tickets, 30);
 
     // 5b. No Wishlist Pet selected yet -> WISHLIST_PET_REQUIRED block with 0 ticket/LT/TT loss!
@@ -714,7 +720,7 @@ test('5. Đài Quay Trấn math, 0.0065% Luck immunity, Hard Pity 9,580, owned-p
 
   const catSummary = getSignatureRelicCatalogSummary({ ownerPetId: 'cuu_vi_hong_ho' });
   assert.equal(catSummary.total, 3);
-  assert.equal(catSummary.public_total, 120);
+  assert.equal(catSummary.public_total, 159);
   assert.equal(catSummary.fuyumi_exclusive_total, 3);
 });
 

@@ -15,6 +15,11 @@ import {
   buildV20HonNguyenBackgrounds,
   V20_MERCHANT_AVATAR_FRAMES,
 } from './v18BondFrameCatalog.js';
+import {
+  V27_WISH_AVATAR_FRAMES,
+  V27_WISH_BACKGROUNDS,
+  WISH_SILK_RIBBON_VOUCHER,
+} from './v27WishCatalog.js';
 import { getRuntimeConfig } from '../services/runtimeConfigService.js';
 import {
   V13_DOMAIN_ELEMENTS,
@@ -85,9 +90,34 @@ import {
   V26_HON_NGUYEN_EVOLUTIONS,
 } from './v26ExpansionCatalog.js';
 import {
+  V27_PLACEHOLDER_EMOJI_FALLBACKS,
+  V27_SUPREME_PETS,
+  V27_HN_LINE_PETS,
+  V27_KEMO_PETS,
+  V27_ELF_PETS,
+  V27_ANGEL_PETS,
+  V27_NEW_PETS,
+  V27_PET_HAX,
+  V27_PET_ULTIMATES,
+  V27_PET_EVOLUTIONS,
+  V27_HON_NGUYEN_EVOLUTIONS,
+  V27_UNIQUE_WEAPONS,
+  V27_UNIQUE_GEMS,
+  V27_UNIQUE_SOULS,
+  V27_NEW_EQUIPMENT,
+  V27_EQUIP_HAX,
+  V27_WEAPON_EVOLUTIONS,
+  V27_EVOLVED_WEAPON_HAX,
+  V27_GEM_EVOLUTIONS,
+  V27_EVOLVED_GEM_HAX,
+  V27_EVOLVED_EQUIP_HAX,
+  V27_DOMAINS,
+} from './v27ExpansionCatalog.js';
+import {
   FUYUMI_LEGACY_TRU_TIEN_IDS,
   SIGNATURE_MAX_REFINE,
   SIGNATURE_OFF_OWNER_STAT_MULT,
+  SIGNATURE_ANGEL_OFF_OWNER_STAT_MULT,
   SIGNATURE_WRONG_PET_STAT_MULT,
   SIGNATURE_OFF_OWNER_LABEL,
   SIGNATURE_WRONG_PET_LABEL,
@@ -115,6 +145,19 @@ import {
   getSignatureRelicUltimateForStage,
   getSignatureRelicGenesisForStage,
 } from './v26SignatureRelicsCatalog.js';
+import {
+  V27_SIGNATURE_RELICS,
+  V27_ANGEL_SIGNATURE_RELICS,
+  V27_SIGNATURE_EQUIP_HAX,
+  V27_SIGNATURE_STAGE_HAX,
+  V27_SIGNATURE_OFF_OWNER_HAX,
+  V27_SIGNATURE_ULTIMATES,
+  V27_SIGNATURE_GENESIS,
+  V27_SIGNATURE_BY_PET,
+  V27_SIGNATURE_BY_ID,
+  V27_SIGNATURE_OWNER_PET_IDS,
+  V27_PUBLIC_SIGNATURE_OWNER_PET_IDS,
+} from './v27SignatureRelicsCatalog.js';
 import {
   PHAP_TUONG_MAX_UPGRADE_LEVEL,
   THAI_SO_MAX_UPGRADE_LEVEL,
@@ -201,28 +244,37 @@ export const ALL_PET_EVOLUTIONS = {
   ...V17_PET_EVOLUTIONS,
   ...V20_PET_EVOLUTIONS,
   ...V26_PET_EVOLUTIONS,
+  ...V27_PET_EVOLUTIONS,
 };
 
 export const ALL_WEAPON_EVOLUTIONS = {
   ...V20_WEAPON_EVOLUTIONS_RAW,
   ...V26_NEW_WEAPON_EVOLUTIONS,
+  ...V27_WEAPON_EVOLUTIONS,
 };
 
 export const V20_WEAPON_EVOLUTIONS = ALL_WEAPON_EVOLUTIONS;
 
+export const ALL_GEM_EVOLUTIONS = {
+  ...V26_GEM_EVOLUTIONS,
+  ...V27_GEM_EVOLUTIONS,
+};
+
 export const ALL_EQUIP_EVOLUTIONS = {
   ...ALL_WEAPON_EVOLUTIONS,
-  ...V26_GEM_EVOLUTIONS,
+  ...ALL_GEM_EVOLUTIONS,
 };
 
 export const V20_EVOLVED_WEAPON_HAX = {
   ...V20_EVOLVED_WEAPON_HAX_RAW,
   ...V26_EVOLVED_NEW_WEAPON_HAX,
+  ...V27_EVOLVED_WEAPON_HAX,
 };
 
 export const ALL_EVOLVED_EQUIP_HAX = {
   ...V20_EVOLVED_WEAPON_HAX,
   ...V26_EVOLVED_GEM_HAX,
+  ...V27_EVOLVED_GEM_HAX,
 };
 
 export {
@@ -268,9 +320,32 @@ export {
   V26_PET_ULTIMATES,
   V26_PET_EVOLUTIONS,
   V26_HON_NGUYEN_EVOLUTIONS,
+  V27_PLACEHOLDER_EMOJI_FALLBACKS,
+  V27_SUPREME_PETS,
+  V27_HN_LINE_PETS,
+  V27_KEMO_PETS,
+  V27_ELF_PETS,
+  V27_ANGEL_PETS,
+  V27_NEW_PETS,
+  V27_PET_HAX,
+  V27_PET_ULTIMATES,
+  V27_PET_EVOLUTIONS,
+  V27_HON_NGUYEN_EVOLUTIONS,
+  V27_UNIQUE_WEAPONS,
+  V27_UNIQUE_GEMS,
+  V27_UNIQUE_SOULS,
+  V27_NEW_EQUIPMENT,
+  V27_EQUIP_HAX,
+  V27_WEAPON_EVOLUTIONS,
+  V27_EVOLVED_WEAPON_HAX,
+  V27_GEM_EVOLUTIONS,
+  V27_EVOLVED_GEM_HAX,
+  V27_EVOLVED_EQUIP_HAX,
+  V27_DOMAINS,
   FUYUMI_LEGACY_TRU_TIEN_IDS,
   SIGNATURE_MAX_REFINE,
   SIGNATURE_OFF_OWNER_STAT_MULT,
+  SIGNATURE_ANGEL_OFF_OWNER_STAT_MULT,
   SIGNATURE_WRONG_PET_STAT_MULT,
   SIGNATURE_OFF_OWNER_LABEL,
   SIGNATURE_WRONG_PET_LABEL,
@@ -297,6 +372,17 @@ export {
   getSignatureRelicHaxForStage,
   getSignatureRelicUltimateForStage,
   getSignatureRelicGenesisForStage,
+  V27_SIGNATURE_RELICS,
+  V27_ANGEL_SIGNATURE_RELICS,
+  V27_SIGNATURE_EQUIP_HAX,
+  V27_SIGNATURE_STAGE_HAX,
+  V27_SIGNATURE_OFF_OWNER_HAX,
+  V27_SIGNATURE_ULTIMATES,
+  V27_SIGNATURE_GENESIS,
+  V27_SIGNATURE_BY_PET,
+  V27_SIGNATURE_BY_ID,
+  V27_SIGNATURE_OWNER_PET_IDS,
+  V27_PUBLIC_SIGNATURE_OWNER_PET_IDS,
   PHAP_TUONG_MAX_UPGRADE_LEVEL,
   THAI_SO_MAX_UPGRADE_LEVEL,
   PHAP_TUONG_BASE_POWER_PCT,
@@ -417,8 +503,10 @@ function resolvePlaceholderFallbackAsset(normalized) {
     if (lower.includes('soul_')) return 'assets/items/soul_mythic_1.webp';
     return 'assets/items/weapon_mythic_1.webp';
   }
+  if (lower.startsWith('assets/domains/')) return 'assets/domains/domain_mythic_1.webp';
+  if (lower.startsWith('assets/badges/')) return 'assets/badges/su_sparkle.webp';
   if (lower.startsWith('assets/frames/')) return 'assets/frames/frame_van_thu_chi_ton.png';
-  if (lower.startsWith('assets/backgrounds/')) return 'assets/default_background.png';
+  if (lower.startsWith('assets/backgrounds/')) return 'assets/default_background.webp';
   return null;
 }
 
@@ -588,6 +676,7 @@ export const MYTHIC_UNIQUE_ITEM_IDS = new Set([
   ...V17_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
   ...V20_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
   ...V26_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
+  ...V27_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
 ]);
 
 export const MYTHIC_UNIQUE_PET_TYPES = new Set([
@@ -595,12 +684,14 @@ export const MYTHIC_UNIQUE_PET_TYPES = new Set([
   ...V17_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
   ...V20_UNIQUE_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
   ...V26_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
+  ...V27_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
 ]);
 
 export const MYTHIC_UNIQUE_DOMAIN_IDS = new Set([
   ...V13_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
   ...V17_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
   ...V20_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
+  ...V27_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
 ]);
 
 export const MYTHIC_UNIQUE_SENSE_IDS = new Set([
@@ -703,6 +794,7 @@ export const EQUIPMENT_CATALOG = [
   ...V17_NEW_EQUIPMENT,
   ...V20_NEW_EQUIPMENT,
   ...V26_NEW_EQUIPMENT,
+  ...V27_NEW_EQUIPMENT,
   ...V26_SIGNATURE_RELICS,
 ].map((item) => {
   const isSig = Boolean(item.is_signature);
@@ -780,6 +872,7 @@ export const PET_CATALOG = [
   ...V20_UNIQUE_PETS,
   ...V20_MYTHIC_PETS,
   ...V26_NEW_PETS,
+  ...V27_NEW_PETS,
 
   // Bộ Tối Thượng Thần Thoại Độc Nhất
   { pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ Hồng Hồ', element: 'Hỗn Độn', rarity: 'Tối Thượng Thần Thoại', rarity_key: 'supreme', base_atk: 99999, base_def: 99999, base_spd: 99999, hax_skill: 'Cửu Vĩ Hộ Thể', hax_description: 'Bất tử trước 3 đòn đầu và phản lại 100% sát thương gốc (xuyên 30% Khiên).', image_file: 'pets/cuu_vi_hong_ho_transparent.png', is_starter: false, is_exclusive_fuyumi: true },
@@ -876,11 +969,11 @@ export const SHOP_EQUIPMENT = EQUIPMENT_CATALOG
  * Vật phẩm tiêu hao / nâng cấp bán thẳng trong /shop Tab 5 ('consumables' — 17 món)
  */
 export const SHOP_CONSUMABLES = [
-  { item_id: 'gacha_ticket_equip', name: 'Vé Rèn Pháp Bảo', category: 'consumable', price: 80, icon: em('gacha_ticket_equip'), description: 'Dùng thay 80 Linh Thạch khi quay Gacha Pháp Bảo (/roll).' },
-  { item_id: 'gacha_ticket_pet', name: 'Vé Triệu Hồi Linh Thú', category: 'consumable', price: 80, icon: em('gacha_ticket_pet'), description: 'Dùng thay 80 Linh Thạch khi quay Gacha Linh Thú (/roll).' },
-  { item_id: 'gacha_ticket_domain', name: 'Vé Khai Mở Linh Vực', category: 'consumable', price: 90, icon: em('gacha_ticket_domain', em('su_gacha_dice')), description: 'Dùng thay 90 Linh Thạch khi quay Gacha Linh Vực • Thần Thức • Thần Cảnh (/roll loai:domain).' },
+  { item_id: 'gacha_ticket_equip', name: 'Vé Rèn Pháp Bảo', category: 'consumable', price: 135, icon: em('gacha_ticket_equip'), description: 'Dùng thay 135 Linh Thạch khi quay Gacha Pháp Bảo (/roll).' },
+  { item_id: 'gacha_ticket_pet', name: 'Vé Triệu Hồi Linh Thú', category: 'consumable', price: 135, icon: em('gacha_ticket_pet'), description: 'Dùng thay 135 Linh Thạch khi quay Gacha Linh Thú (/roll).' },
+  { item_id: 'gacha_ticket_domain', name: 'Vé Khai Mở Linh Vực', category: 'consumable', price: 150, icon: em('gacha_ticket_domain', em('su_gacha_dice')), description: 'Dùng thay 150 Linh Thạch khi quay Gacha Linh Vực • Thần Thức • Thần Cảnh (/roll loai:domain).' },
   { item_id: 'pet_star_stone', name: 'Tinh Thạch Nâng Sao', category: 'consumable', price: 100, icon: em('pet_star_stone'), description: 'Nguyên liệu đột phá cấp Sao (1 -> 10 Sao) cho Linh Thú (/linhthu).' },
-  { item_id: 'tower_reset_card', name: 'Thẻ Reset Lượt Đi Tháp', category: 'consumable', price: 500, daily_limit: 5, max_stack: 15, icon: em('tower_reset_card'), description: 'Hồi ngay 5/5 lượt khiêu chiến Tháp Thí Luyện trong ngày (/nhiemvu hanh_dong:reset). Giới hạn mua 5/ngày, tối đa 15 thẻ trong túi.' },
+  { item_id: 'tower_reset_card', name: 'Thẻ Reset Lượt Đi Tháp', category: 'consumable', price: 5000, daily_limit: 5, max_stack: 15, icon: em('tower_reset_card'), description: 'Hồi ngay 5/5 lượt khiêu chiến Tháp Thí Luyện trong ngày (/nhiemvu hanh_dong:reset). Giới hạn mua 5/ngày, dùng tối đa 15 thẻ/ngày, tối đa 15 thẻ trong túi.' },
   { item_id: 'enchant_stone', name: 'Đá Khắc Ấn', category: 'consumable', price: 150, daily_limit: 5, max_stack: 99, icon: em('enchant_stone'), description: 'Đá Khắc Ấn dùng để cường hóa Phẩm Chất D→C→B→A→S cho Linh Thú & Pháp Bảo (/enchant). Giới hạn mua 5/ngày trong Shop; săn thêm tại Boss Tháp mỗi 5 tầng.' },
   { item_id: 'title_rename_card', name: 'Thẻ Đổi Danh Hiệu Tu Tiên', category: 'consumable', price: 300, icon: em('title_rename_card'), description: 'Đổi danh hiệu hiển thị tùy chỉnh trên /profile.' },
   { item_id: 'food_survival_pill', name: 'Hộ Mệnh Linh Đan', category: 'consumable', price: 180, daily_limit: 10, max_stack: 99, icon: em('food_survival_pill'), description: 'Thức ăn khám phá Loại A (/explorer): Tăng +8% tỉ lệ sống sót cho Linh Thú trong suốt chuyến thám hiểm.' },
@@ -891,12 +984,12 @@ export const SHOP_CONSUMABLES = [
     item_id: 'unique_forge_reset_card',
     name: 'Thẻ Tẩy Trần Dung Luyện',
     category: 'consumable',
-    price: 30000,
-    weekly_limit: 2,
-    max_stack: 10,
+    price: 95000,
+    weekly_limit: 1,
+    max_stack: 5,
     icon: em('unique_forge_reset_card'),
     file: 'assets/items/unique_forge_reset_card.webp',
-    description: 'Xóa ngay hồi chiêu 7 ngày của lò Dung Luyện Độc Nhất (/tienhoa hoặc /use). Bán tại /shop (30.000 LT, giới hạn mua 2 thẻ/tuần, trần túi 10) và rớt hiếm tại Tháp F501+, Tam Thú F200+, Hải Vương & /Tournament.',
+    description: 'Xóa ngay hồi chiêu 14 ngày của lò Dung Luyện Độc Nhất (/tienhoa hoặc /use). Bán tại /shop (95.000 LT, giới hạn mua 1 thẻ/tuần, trần túi 5) và rớt hiếm tại Tháp F501+, Tam Thú F200+, Hải Vương & /Tournament.',
   },
   ...buildV17ShopConsumables(),
   ...buildShopPondFeedConsumables(),
@@ -1050,6 +1143,10 @@ export const SPECIAL_CONSUMABLES = [
     file: 'assets/consumables/supreme_role_box_30d.webp',
     description: 'Mở bằng /use để nhận +30 ngày cho 1 Role Chí Tôn ngẫu nhiên, ưu tiên Role chưa sở hữu.',
   },
+  {
+    ...WISH_SILK_RIBBON_VOUCHER,
+    icon: em('wish_silk_ribbon'),
+  },
 ];
 
 export const SHOP_CONSUMABLE_BY_ID = Object.fromEntries(
@@ -1117,6 +1214,7 @@ export const AVATAR_FRAMES = [
     unlock_desc: 'Đánh bại Thủy Quái Hải Vương tại Tiên Hồ Thùy Điếu (/cauca).',
     description: 'Khung Avatar độc quyền rơi từ Thủy Quái Hải Vương (/cauca): +12% EXP Chat/Voice & +12% LT /daily + /job.',
   },
+  ...V27_WISH_AVATAR_FRAMES,
 ];
 
 export const AVATAR_FRAME_BY_ID = Object.fromEntries(AVATAR_FRAMES.map((f) => [f.frame_id, f]));
@@ -1271,6 +1369,7 @@ export const BACKGROUND_CATALOG = [
   { bg_id: 'bg_pin_3_celestial_moon.jpg', name: 'Ngân Hà Trăng Sáng Pastel', rarity: 'Tiên Phẩm', rarity_key: 'epic', price: 1500, file: 'backgrounds/bg_pin_3_celestial_moon.jpg', available: true },
   { bg_id: 'bg_pin_4_lantern_blossom.jpg', name: 'Hoa Đăng Tiên Cảnh Ấm Áp', rarity: 'Linh Phẩm', rarity_key: 'rare', price: 800, file: 'backgrounds/bg_pin_4_lantern_blossom.jpg', available: true },
   { bg_id: 'bg_pin_5_witch_spirit.jpg', name: 'Linh Hồn Ma Nhỏ Bí Ngô', rarity: 'Linh Phẩm', rarity_key: 'rare', price: 700, file: 'backgrounds/bg_pin_5_witch_spirit.jpg', available: true },
+  ...V27_WISH_BACKGROUNDS,
   ...buildV20HonNguyenBackgrounds(ALL_V20_HON_NGUYEN_BY_PET, PET_BY_TYPE),
 ];
 
@@ -1335,7 +1434,7 @@ export function computeCosmeticBuffTotals(avatarFrame = 'default', backgroundUrl
       frameLtPct = 0;
       frameName = fMeta.name;
       frameRarity = fMeta.rarity || 'Tối Thượng Chí Tôn';
-    } else if (fMeta && (Number(fMeta.price || 0) > 0 || Number(fMeta.price_tt || 0) > 0 || fMeta.source === 'special_shop')) {
+    } else if (fMeta && (Number(fMeta.price || 0) > 0 || Number(fMeta.price_tt || 0) > 0 || fMeta.source === 'special_shop' || fMeta.source === 'uocnguyen_shop')) {
       const b = getCosmeticBuffByRarity(fMeta.rarity_key, true);
       frameExpPct = b.expPct;
       frameLtPct = b.ltPct;
@@ -1360,7 +1459,7 @@ export function computeCosmeticBuffTotals(avatarFrame = 'default', backgroundUrl
     const bgMeta = BACKGROUND_BY_ID[rawBg]
       || BACKGROUND_BY_ID[strippedBg]
       || BACKGROUND_CATALOG.find((b) => b.file === rawBg || `assets/${b.file}` === rawBg);
-    if (bgMeta && (Number(bgMeta.price || 0) > 0 || bgMeta.is_hon_nguyen_exclusive)) {
+    if (bgMeta && (Number(bgMeta.price || 0) > 0 || bgMeta.is_hon_nguyen_exclusive || bgMeta.source === 'uocnguyen_shop')) {
       const b = getCosmeticBuffByRarity(bgMeta.rarity_key, true);
       bgExpPct = b.expPct;
       bgLtPct = b.ltPct;
@@ -1575,7 +1674,7 @@ export const WEEKLY_CONTRACTS_CONFIG = {
 // =========================================================================
 export const DOMAIN_ELEMENTS = V13_DOMAIN_ELEMENTS;
 
-export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS, ...V20_DOMAINS].map((d) => ({
+export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS, ...V20_DOMAINS, ...V27_DOMAINS].map((d) => ({
   ...d,
   entity_kind: 'domain',
   id: d.domain_id,
@@ -1622,22 +1721,22 @@ export const DIVINE_REALM_BY_ID = Object.fromEntries(DIVINE_REALM_CATALOG.map((r
 // =========================================================================
 const FARM_SEED_PRICING = {
   seed_linh_thao: {
-    plot_type: 'linh_dien', plot_label: 'Linh Điền', cost_lt: 88, growth_hours: 6, care_interval_hours: 2, wilt_hours: 4.5, reward_lt: 145, reward_essence: 15, min_care_recommended: 1,
+    plot_type: 'linh_dien', plot_label: 'Linh Điền', cost_lt: 115, growth_hours: 6, care_interval_hours: 2, wilt_hours: 4.5, reward_lt: 135, reward_essence: 15, min_care_recommended: 1,
   },
   seed_tien_thao: {
-    plot_type: 'linh_dien', plot_label: 'Linh Điền', cost_lt: 220, growth_hours: 12, care_interval_hours: 4, wilt_hours: 7, reward_lt: 390, reward_essence: 40, min_care_recommended: 2,
+    plot_type: 'linh_dien', plot_label: 'Linh Điền', cost_lt: 295, growth_hours: 12, care_interval_hours: 4, wilt_hours: 7, reward_lt: 360, reward_essence: 40, min_care_recommended: 2,
   },
   seed_than_moc: {
-    plot_type: 'linh_dien', plot_label: 'Linh Điền', cost_lt: 550, growth_hours: 24, care_interval_hours: 6, wilt_hours: 12, reward_lt: 1050, reward_essence: 110, min_care_recommended: 2,
+    plot_type: 'linh_dien', plot_label: 'Linh Điền', cost_lt: 760, growth_hours: 24, care_interval_hours: 6, wilt_hours: 12, reward_lt: 950, reward_essence: 110, min_care_recommended: 2,
   },
   egg_linh_thu: {
-    plot_type: 'linh_cac', plot_label: 'Linh Các', cost_lt: 132, growth_hours: 6, care_interval_hours: 2, wilt_hours: 4.5, reward_lt: 220, reward_essence: 22, min_care_recommended: 1,
+    plot_type: 'linh_cac', plot_label: 'Linh Các', cost_lt: 175, growth_hours: 6, care_interval_hours: 2, wilt_hours: 4.5, reward_lt: 205, reward_essence: 22, min_care_recommended: 1,
   },
   egg_tien_thu: {
-    plot_type: 'linh_cac', plot_label: 'Linh Các', cost_lt: 330, growth_hours: 12, care_interval_hours: 4, wilt_hours: 7, reward_lt: 580, reward_essence: 60, min_care_recommended: 2,
+    plot_type: 'linh_cac', plot_label: 'Linh Các', cost_lt: 445, growth_hours: 12, care_interval_hours: 4, wilt_hours: 7, reward_lt: 535, reward_essence: 60, min_care_recommended: 2,
   },
   egg_than_thu: {
-    plot_type: 'linh_cac', plot_label: 'Linh Các', cost_lt: 825, growth_hours: 24, care_interval_hours: 6, wilt_hours: 12, reward_lt: 1600, reward_essence: 165, min_care_recommended: 2,
+    plot_type: 'linh_cac', plot_label: 'Linh Các', cost_lt: 1150, growth_hours: 24, care_interval_hours: 6, wilt_hours: 12, reward_lt: 1450, reward_essence: 165, min_care_recommended: 2,
   },
 };
 
@@ -1662,7 +1761,7 @@ export const EXCHANGE_ITEMS = [
   { exchange_id: 'exchange_lt_500', name: 'Túi 500 Linh Thạch', cost_essence: 120, reward_kind: 'linh_thach', reward_amount: 500, icon: em('su_linhthach'), description: 'Quy đổi 120 Linh Quả Tiên Giới lấy ngay 500 Linh Thạch.' },
   { exchange_id: 'enchant_stone', name: 'Đá Khắc Ấn', cost_essence: 35, reward_kind: 'inventory', item_id: 'enchant_stone', reward_amount: 1, max_stack: 99, icon: em('enchant_stone'), description: 'Cường hóa Khắc Ấn D→S cho Linh Thú & Pháp Bảo (túi tối đa 99).' },
   { exchange_id: 'pet_star_stone', name: 'Tinh Thạch Nâng Sao', cost_essence: 45, reward_kind: 'inventory', item_id: 'pet_star_stone', reward_amount: 1, icon: em('pet_star_stone'), description: 'Nguyên liệu đột phá cấp Sao cho Linh Thú.' },
-  { exchange_id: 'tower_reset_card', name: 'Thẻ Tẩy Tủy Tháp Thí Luyện', cost_essence: 180, reward_kind: 'inventory', item_id: 'tower_reset_card', reward_amount: 1, max_stack: 15, icon: em('tower_reset_card'), description: 'Hồi đầy 5/5 lượt khiêu chiến Tháp trong ngày (túi tối đa 15).' },
+  { exchange_id: 'tower_reset_card', name: 'Thẻ Tẩy Tủy Tháp Thí Luyện', cost_essence: 650, reward_kind: 'inventory', item_id: 'tower_reset_card', reward_amount: 1, max_stack: 15, icon: em('tower_reset_card'), description: 'Hồi đầy 5/5 lượt khiêu chiến Tháp trong ngày (tối đa dùng 15 thẻ/ngày, túi tối đa 15).' },
   { exchange_id: 'gacha_ticket_equip', name: 'Vé Triệu Hồi Pháp Bảo', cost_essence: 50, reward_kind: 'inventory', item_id: 'gacha_ticket_equip', reward_amount: 1, icon: em('gacha_ticket_equip'), description: 'Dùng miễn phí 1 lượt /roll loai:equipment.' },
   { exchange_id: 'gacha_ticket_pet', name: 'Vé Triệu Hồi Linh Thú', cost_essence: 50, reward_kind: 'inventory', item_id: 'gacha_ticket_pet', reward_amount: 1, icon: em('gacha_ticket_pet'), description: 'Dùng miễn phí 1 lượt /roll loai:pet.' },
   { exchange_id: 'gacha_ticket_domain', name: 'Vé Khai Mở Linh Vực', cost_essence: 65, reward_kind: 'inventory', item_id: 'gacha_ticket_domain', reward_amount: 1, icon: em('su_gacha_dice'), description: 'Dùng miễn phí 1 lượt /roll loai:domain.' },

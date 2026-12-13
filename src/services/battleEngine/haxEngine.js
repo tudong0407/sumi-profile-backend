@@ -1863,6 +1863,14 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
         if (!fastMode) pushEv({ actor: actor.id, action: 'shield', skill: `${h.label || h.source} (+${gained.toLocaleString('vi-VN')} Khiên)` });
       }
     }
+    if (h.spdToTurnShieldPct > 0 && (!h.turnShieldInterval || turnNumber % h.turnShieldInterval === 0)) {
+      const maxCap = Math.floor((actor.maxHp || 1000) * 0.25);
+      const rawSpdShield = Math.floor(getEffectiveCombatSpd(actor) * h.spdToTurnShieldPct);
+      const gained = addShield(actor, Math.min(maxCap, rawSpdShield));
+      if (gained > 0 && !fastMode) {
+        pushEv({ actor: actor.id, action: 'shield', skill: `${h.label || h.source} (+${gained.toLocaleString('vi-VN')} Khiên Tốc)` });
+      }
+    }
     if (h.turnDefBuffInterval && h.turnDefBuffPct && (turnNumber % h.turnDefBuffInterval === 0)) {
       actor.def += Math.floor(actor.def * h.turnDefBuffPct);
       if (!fastMode) pushEv({ actor: actor.id, action: 'buff', skill: `${h.label || h.source} (+${Math.round(h.turnDefBuffPct * 100)}% DEF)` });
@@ -1969,8 +1977,17 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
   else if (hasItem(actor, 'gem_common_4')) { totalHealPct += 0.02; if (healSources) healSources.push('Lam Thủy 2%'); }
   if (hasItem(actor, 'soul_mythic_5')) { totalHealPct += 0.10; if (healSources) healSources.push('Tinh Quang 10%'); }
 
+  const spdHealFactor = Math.min(0.65, sumV13Prop(activeV13, 'spdToHealBonusPct'));
+  const spdHealBoost = spdHealFactor > 0
+    ? Math.min(0.65, (getEffectiveCombatSpd(actor) / 1000) * spdHealFactor)
+    : 0;
   if (totalHealPct > 0) {
-    const healCap = actor.bossConfig?.turnHealPct ? 0.35 : 0.22;
+    if (spdHealBoost > 0) {
+      totalHealPct *= (1 + spdHealBoost);
+      if (healSources) healSources.push(`+${Math.round(spdHealBoost * 100)}% Tốc Dược`);
+    }
+    const baseCap = actor.bossConfig?.turnHealPct ? 0.35 : 0.22;
+    const healCap = spdHealBoost > 0 ? Math.max(baseCap, 0.30) : baseCap;
     const healed = applyHeal(actor, actor.maxHp * Math.min(healCap, totalHealPct));
     if (healed > 0 && !fastMode) {
       result.events.push({ actor: actor.id, action: 'heal', skill: `Hồi +${healed.toLocaleString('vi-VN')} HP (${healSources.join(' + ')})` });
@@ -2298,6 +2315,24 @@ export function getConvertedBonusAtk(actor) {
 }
 
 /**
+ * Tính tổng DEF chuyển hóa từ SPD thực chiến (spdToDefPct <= 0.65).
+ * Nếu statsCompiler đã cộng khi compile chỉ số nền, chỉ cộng phần SPD thực chiến vượt thêm trong trận.
+ */
+export function getConvertedBonusDef(target) {
+  if (!target) return 0;
+  const targetV13 = getActiveV13List(target);
+  const spdToDefPct = Math.min(0.65, sumV13Prop(targetV13, 'spdToDefPct'));
+  if (spdToDefPct <= 0) return 0;
+  const effSpd = getEffectiveCombatSpd(target);
+  if (target.state?._compiledSpdToDefApplied) {
+    const baseCompiledSpd = Number(target.baseSpd ?? target.spd ?? 0);
+    const excessSpd = Math.max(0, effSpd - baseCompiledSpd);
+    return excessSpd > 0 ? Math.floor(excessSpd * spdToDefPct) : 0;
+  }
+  return Math.floor(effSpd * spdToDefPct);
+}
+
+/**
  * Kiểm tra điều kiện kích hoạt đòn đánh bổ sung (extraStrike):
  * hỗ trợ always, spdLeadThreshold (SPD hơn địch >= X% -> tất định 2 đòn/hiệp), everyNTurns, và chance.
  */
@@ -2450,7 +2485,8 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   const convertedBonusAtk = getConvertedBonusAtk(actor);
   const effectiveAtk = Math.max(50, Math.round((actor.atk + convertedBonusAtk) * (1 - Math.min(0.65, actor.state.atkDebuffPct || 0))));
   const totalDefRed = Math.min(0.75, (target.state.defDebuffPct || 0) + Number(targetDomInDeb.defReductionPct || 0));
-  const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round(target.def * (1 - totalDefRed)));
+  const convertedBonusDef = elemData.isTrueDamage ? 0 : getConvertedBonusDef(target);
+  const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round((target.def + convertedBonusDef) * (1 - totalDefRed)));
 
   const targetAntiPierceCut = getGenesisAntiPierceCut(target, actor, turnNumber, opts);
   const defPierceRes = computeEffectiveDefPiercePct(actor, {
@@ -2526,6 +2562,17 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     }
     if (h.bonusTrueAtkPct) {
       damage += Math.floor(effectiveAtk * h.bonusTrueAtkPct * (1 + domHaxDmgBonus) * (1 - targetTrueRes));
+    }
+    if (h.spdAdvShockTrueDmgPct > 0) {
+      const spdLead = Math.max(0, effActorSpd - effTargetSpd);
+      if (spdLead > 0) {
+        const rawShock = Math.min(Math.floor(effectiveAtk * 0.95), Math.floor(spdLead * h.spdAdvShockTrueDmgPct));
+        const shockDmg = Math.max(0, Math.floor(rawShock * (1 + domHaxDmgBonus) * (1 - targetTrueRes)));
+        if (shockDmg > 0) {
+          damage += shockDmg;
+          if (!fastMode) pushNote(`Lôi Tốc Chênh +${shockDmg.toLocaleString('vi-VN')}`);
+        }
+      }
     }
     if (h.bonusMaxHpDmgPct) {
       const turnNum = Number(opts?.turnNumber || 1);
@@ -2994,6 +3041,10 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
   for (const h of targetV13) {
     if (h.dmgRedPct) applyRed(h.dmgRedPct);
   }
+  const spdDmgRedFactor = sumV13Prop(targetV13, 'spdToDmgRedPct');
+  if (spdDmgRedFactor > 0) {
+    applyRed(Math.min(0.30, (getEffectiveCombatSpd(target) / 1000) * spdDmgRedFactor));
+  }
   if (target.element && (target.element.includes('Hỗn Độn') || target.element.includes('Hư Không'))) applyRed(0.15);
   if (dmgOpts.isTrueDamage) {
     const trueRes = getTrueDamageResistPct(target, attacker, turnNumber, dmgOpts);
@@ -3081,6 +3132,18 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
         counterStrikeShieldPierce = Math.max(counterStrikeShieldPierce, Number(h.counterOnHitShieldPierce ?? 0.25));
         if (!fastMode) {
           events.push({ actor: target.id, action: 'counter_strike', skill: `${h.label || h.source} (Phản Trảm)` });
+        }
+      }
+      if (h.spdToCounterTrueDmgPct > 0 && target.currentHp > 0) {
+        const ptCounterAmp = Number(targetPtMods.counterStrikeScalePct || 0);
+        const rawSpdCtr = Math.min(
+          Math.floor((target.atk || 500) * 1.15),
+          Math.max(80, Math.floor(getEffectiveCombatSpd(target) * h.spdToCounterTrueDmgPct)),
+        );
+        counterStrikeDamage += Math.floor(rawSpdCtr * (1 + ptCounterAmp));
+        counterStrikeShieldPierce = Math.max(counterStrikeShieldPierce, Number(h.counterOnHitShieldPierce ?? 0.46));
+        if (!fastMode) {
+          events.push({ actor: target.id, action: 'counter_strike', skill: `${h.label || h.source} (Huyết Phản Tốc)` });
         }
       }
     }
@@ -3407,6 +3470,7 @@ export function triggerPostDamage(target, attacker, opts = {}) {
  * Giai đoạn 5: Kích hoạt khi chịu đòn chí mạng (onLethalDamage, currentHp <= 0)
  */
 export function triggerLethalInterception(target, attacker, rng, turnNumber = 1, opts = {}) {
+  if (target?.state) target.state._pendingLethalCheck = false;
   if (target?.state?.dungeonNoRevive) return { survived: false, skill: null };
   if (isLaw2ImmortalitySuppressed(target, attacker, turnNumber, opts)) {
     return { survived: false, skill: null, desc: null };
@@ -3558,4 +3622,104 @@ export function triggerLethalInterception(target, attacker, rng, turnNumber = 1,
   }
 
   return { survived: false, skill: null, desc: null };
+}
+
+/**
+ * Cổng kiểm tra Bất Tử / Hồi Sinh hợp nhất cho mọi pha chiến đấu.
+ * Chỉ tiêu thụ các đơn vị vừa tụt về <= 0 HP qua choke point sát thương (`_pendingLethalCheck === true`),
+ * đảm bảo không bao giờ bỏ sót revive/cheat-death ở Đầu Lượt, Linh Vực, Phản Đòn, Ultimate hay Cuối Hiệp.
+ */
+export function resolveLethalForUnits(units = [], fallbackKillerResolver = null, rng = Math.random, turnNumber = 1, opts = {}) {
+  const list = Array.isArray(units) ? units : [units];
+  const seen = new Set();
+  const survivors = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const unit = list[i];
+    if (!unit || seen.has(unit)) continue;
+    seen.add(unit);
+    if (unit.currentHp > 0) {
+      if (unit.state?._pendingLethalCheck) unit.state._pendingLethalCheck = false;
+      continue;
+    }
+    if (unit.state?._pendingLethalCheck !== true) continue;
+    const fallbackKiller = typeof fallbackKillerResolver === 'function'
+      ? fallbackKillerResolver(unit)
+      : fallbackKillerResolver;
+    const killer = unit.state._lethalKiller || fallbackKiller || null;
+    const res = triggerLethalInterception(unit, killer, rng, turnNumber, opts);
+    if (res?.survived) {
+      survivors.push({ unit, killer, ...res });
+    }
+  }
+  return survivors;
+}
+
+/**
+ * Giai đoạn cuối hiệp HAX (v2.7 Angel & Thời Không Burst):
+ * Kích hoạt spdEndTurnBurstPct & spdEndTurnExecuteThreshold đồng nhất cho 1v1 và 3v3.
+ */
+export function triggerHaxTurnEnd(sideA = [], sideB = [], rng = Math.random, turnNumber = 1, opts = {}) {
+  const unitsA = Array.isArray(sideA) ? sideA : [sideA];
+  const unitsB = Array.isArray(sideB) ? sideB : [sideB];
+  const fastMode = Boolean(opts?.fastMode);
+  const events = [];
+
+  for (const [allies, enemies] of [[unitsA, unitsB], [unitsB, unitsA]]) {
+    for (const actor of allies) {
+      if (!actor || actor.currentHp <= 0) continue;
+      const target = enemies.find((e) => e && e.currentHp > 0) || null;
+      if (!target) continue;
+      const activeV13 = getActiveV13List(actor);
+      const burstPct = sumV13Prop(activeV13, 'spdEndTurnBurstPct');
+      if (burstPct <= 0) continue;
+      if (isCombatantImmortal(target)) continue;
+
+      const execThresh = activeV13.reduce((m, e) => Math.max(m, Number(e.spdEndTurnExecuteThreshold || 0)), 0);
+      const effSpd = getEffectiveCombatSpd(actor);
+      const cappedBurstPct = Math.min(1.65, burstPct);
+      const trueRes = getTrueDamageResistPct(target, actor, turnNumber, opts);
+      const targetHpRatio = target.maxHp > 0 ? target.currentHp / target.maxHp : 1;
+      const execMult = (execThresh > 0 && targetHpRatio <= execThresh) ? 1.65 : 1.0;
+      const rawBurst = Math.min(
+        Math.floor((actor.atk || 500) * 1.45 * execMult),
+        Math.max(80, Math.floor(effSpd * cappedBurstPct * execMult)),
+      );
+      const burstDmg = Math.max(1, Math.floor(rawBurst * (1 - trueRes)));
+      const res = absorbDamageWithShield(target, burstDmg, {
+        damageType: 'true',
+        ignoresShield: false,
+        attacker: actor,
+        turnNumber,
+        channel: 'hax_turn_end',
+        mode: opts?.mode,
+        dungeonRules: opts?.dungeonRules,
+      });
+
+      if (actor.state?.ultimate?.active && (res.hpLoss > 0 || res.absorbed > 0)) {
+        actor.state.ultimate.dmgDealt = (actor.state.ultimate.dmgDealt || 0) + res.hpLoss + res.absorbed;
+      }
+
+      let lethalSaveDesc = null;
+      const lethalList = resolveLethalForUnits([target], actor, rng, turnNumber, opts);
+      if (lethalList[0]) {
+        lethalSaveDesc = lethalList[0].desc || lethalList[0].skill || null;
+      }
+
+      if (!fastMode && (res.hpLoss > 0 || res.absorbed > 0)) {
+        const shieldNote = res.absorbed > 0 ? `, khiên chặn ${res.absorbed.toLocaleString('vi-VN')}` : '';
+        const execNote = execMult > 1 ? ` (×1.65 Ngưỡng ${Math.round(execThresh * 100)}% HP)` : '';
+        const saveNote = lethalSaveDesc ? ` • ${lethalSaveDesc}` : '';
+        events.push({
+          actor: actor.id,
+          target: target.id,
+          action: 'hax_turn_end',
+          damage: res.hpLoss,
+          absorbedByShield: res.absorbed,
+          skill: `Thời Tốc Dư Chấn Cuối Hiệp${execNote}: -${res.hpLoss.toLocaleString('vi-VN')} HP${shieldNote}${saveNote}`,
+        });
+      }
+    }
+  }
+
+  return events;
 }

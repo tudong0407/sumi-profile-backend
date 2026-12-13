@@ -25,6 +25,7 @@ import { activateQuanliSeaSupplyBox, settleActivePetShoppingAndDiscontent } from
 import { reduceUserVeinFatiguePct } from './spiritVeinService.js';
 import { DONG_PHU_POTION_BY_ID } from '../data/v26DongPhuCatalog.js';
 import { useDongPhuPotion } from './dongPhuService.js';
+import { makeWishOffering } from './wishTreeService.js';
 import { getVnDateKey } from './luckAndFortuneService.js';
 import { em, uiEm, roleIconEmoji, roleTierEmoji, LEGACY_TO_UID_ALIAS } from '../config/emojiHelper.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
@@ -58,6 +59,7 @@ export const USABLE_ITEM_IDS = new Set([
   'dish_tuyet_lien_hai_sam',
   'item_ngu_linh_chau',
   'supreme_role_box_30d',
+  'wish_silk_ribbon',
 ]);
 
 const BATCH_USABLE_ITEM_IDS = new Set([
@@ -182,6 +184,7 @@ export function normalizeUseItemId(raw) {
   if (folded === 'dish_tuyet_lien_hai_sam' || folded.includes('canh hai sam') || folded.includes('tuyet lien hai sam')) return 'dish_tuyet_lien_hai_sam';
   if (folded === 'item_ngu_linh_chau' || folded.includes('ngu linh chau')) return 'item_ngu_linh_chau';
   if (folded === 'supreme_role_box_30d' || folded.includes('hop role chi ton')) return 'supreme_role_box_30d';
+  if (folded === 'wish_silk_ribbon' || folded.includes('dai lua cau phuc')) return 'wish_silk_ribbon';
   if (folded === 'potion_dp_calm_minor' || folded.includes('thanh tam tan')) return 'potion_dp_calm_minor';
   if (folded === 'potion_dp_calm_major' || folded.includes('tinh the ngoc lo')) return 'potion_dp_calm_major';
   if (folded === 'potion_dp_nirvana' || folded.includes('cuu chuyen dinh than dan')) return 'potion_dp_nirvana';
@@ -743,6 +746,9 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
   if (cleanItem === 'supreme_role_box_30d') {
     return finalize(await useSupremeRoleBox30d(uid, effectiveOpts));
   }
+  if (cleanItem === 'wish_silk_ribbon') {
+    return finalize(await makeWishOffering(uid, 'silk_ribbon', { ...effectiveOpts, payWith: 'voucher' }));
+  }
   if (DONG_PHU_POTION_BY_ID[cleanItem]) {
     return finalize(await useDongPhuPotion(uid, cleanItem, effectiveOpts));
   }
@@ -763,7 +769,7 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
     });
   }
   if (cleanItem === 'tower_reset_card') {
-    return finalize(await resetTowerAttempts(uid));
+    return finalize(await resetTowerAttempts(uid, opts));
   }
   if (cleanItem === 'title_rename_card') {
     const cleanTitle = typeof extraText === 'string' ? extraText.trim() : '';

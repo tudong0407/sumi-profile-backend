@@ -343,7 +343,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         ? 'Xem Dạng Chân Thần'
         : (nextToggleForm === 'hn' ? 'Xem Dạng Hồn Nguyên' : 'Xem Bản Thường');
       const lines = [
-        `• **Mã UID:** \`${p.pet_type}\`${canToggleForm ? ` • **Dạng:** ${formLabel}` : ''}`,
+        `• **Mã UID:** \`${p.pet_type}\`${p.species_label ? ` • **Chủng Tộc:** **${p.species_label}**` : ''}${canToggleForm ? ` • **Dạng:** ${formLabel}` : ''}`,
         ...(isHnForm && hnBoostSummary
           ? [
               `• ${tierEmoji('hon_nguyen')} **Bổ Trợ Hồn Nguyên:** *(${hnBoostSummary})*`,
@@ -445,12 +445,14 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         const lines = [
           `• **Mã UID:** \`${it.item_id}\` • **Ô trang bị:** **${slotLabel}** • **Dạng:** ${tierEmoji('cuu_cuc')} **${stCfg.label}**`,
           `• **Chủ Nhân Chuyên Vũ:** **${it.owner_pet_name || it.signature_pet_type}** (\`${it.signature_pet_type}\`)`,
-          `\u00A0\u00A0↳ *Đeo khác chủ (**${SIGNATURE_OFF_OWNER_LABEL}**): giữ nguyên **100% Chỉ Số & 100% Nội Tại HAX Dạng 1** (khóa Dạng 2/3, Tuyệt Kỹ Trấn, Thần Kỹ Sáng Thế & Set Chuyên Vũ cho đúng chủ nhân).*`,
+          it.is_angel_universal_relic && !it.is_exclusive_fuyumi
+            ? `\u00A0\u00A0↳ *Đeo khác chủ (**${SIGNATURE_OFF_OWNER_LABEL} — Thiên Thần Vạn Tương**): hưởng **1.14× Chỉ Số (×Tinh Luyện)** & giữ **100% HAX Dạng 1**; mặc **2–3 món** kích hoạt Set **+8% SPD & +6% Toàn Chỉ Số** (Dạng 2/3, Tuyệt Kỹ & Thần Kỹ mở khóa cho Thiên Thần chủ nhân).*`
+            : `\u00A0\u00A0↳ *Đeo khác chủ (**${SIGNATURE_OFF_OWNER_LABEL}**): giữ nguyên **100% Chỉ Số & 100% Nội Tại HAX Dạng 1** (khóa Dạng 2/3, Tuyệt Kỹ Trấn, Thần Kỹ Sáng Thế & Set Chuyên Vũ cho đúng chủ nhân).*`,
           `• **Chỉ Số (${stCfg.shortLabel}):** ${statParts}`,
           `• **Nội Tại Dạng 1 (HAX):** **${it.hax_skill}** — *${it.hax_description}*`,
           ...(stUlt ? [`• ${tierEmoji('evolved_supreme')} **Tuyệt Kỹ Trấn Bảo (Dạng ${stageNum}):** **${stUlt.name}** — *${stUlt.description}*`] : []),
           ...(stGen ? [`• ${tierEmoji('hon_nguyen')} **Thần Kỹ Sáng Thế (Dạng 3):** **${stGen.name}** — *${stGen.desc}*`] : []),
-          `• **Thức Tỉnh 3 Dạng:** Dạng 1 (\`0 TT\`) → Dạng 2 (\`20 TT\`, Chân Thần+) → Dạng 3 (\`40 TT\`, Hồn Nguyên)`,
+          `• **Thức Tỉnh 3 Dạng:** Dạng 1 (\`0 LT / 0 TT\`) → Dạng 2 (\`80 TT + 80.000 LT\`, Chân Thần+) → Dạng 3 (\`160 TT + 180.000 LT\`, Hồn Nguyên)`,
           '• **Tinh Luyện (`R1 → R5`):** Bản trùng tự động hợp nhất nâng chỉ số trang bị (**+0% / +6% / +12% / +18% / +25%**) & Crit (**+0% → +4%** cho Vũ Khí/Chiến Hồn), giữ phẩm cao nhất (`D → S`), khóa rơi `0%` khi đạt **R5 MAX**.',
           `• **Nguồn sở hữu:** ${sourceText}`,
           '• **Khóa Bảo Vệ:** Không thể `/dismantle` Trấn Bảo Cứu Cực hoặc Linh Thú chủ nhân tương ứng; tử trận tại `/explorer` tự quay về túi (giống Pháp Bảo Độc Nhất, tuyệt đối không rơi).',
@@ -728,6 +730,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     }
 
     const isCrossModeResetCard = ['team_tower_reset_card', 'dungeon_reset_card', 'tournament_reset_card'].includes(c.item_id);
+    const isWishVoucher = Boolean(c.is_wish_voucher);
     return {
       success: true,
       category: 'consumable',
@@ -738,26 +741,33 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         `• **Mã UID:** \`${c.item_id}\``,
         c.price_tt > 0
           ? `• **Giá bán (\`/shop_dacbiet\`):** **${c.price_tt} TT** ${em('red_gold_crystal')}`
-          : isCrossModeResetCard
-            ? '• **Nguồn kiếm:** Rơi chéo chế độ từ hoạt động *(Không bán tại `/shop` hay `/exchange`)*'
-            : `• **Giá bán (\`/shop\`):** **${c.price.toLocaleString('vi-VN')}** ${lt}`,
+          : isWishVoucher
+            ? '• **Nguồn kiếm:** Quà gói cập nhật `/updates` Ver 2.7 hoặc sự kiện (`/uocnguyen` • Không bán tại `/shop`)'
+            : isCrossModeResetCard
+              ? '• **Nguồn kiếm:** Rơi chéo chế độ từ hoạt động *(Không bán tại `/shop` hay `/exchange`)*'
+              : `• **Giá bán (\`/shop\`):** **${c.price.toLocaleString('vi-VN')}** ${lt}`,
         `• **Công dụng:** ${c.description}`,
         isTowerCard
-          ? `• **Giới hạn:** Mua tối đa **5 thẻ/ngày** • Tích trữ tối đa **15 thẻ** trong túi • Dùng qua \`/nhiemvu hanh_dong:reset\`.`
+          ? `• **Giới hạn:** Mua tối đa **5 thẻ/ngày** • Tích trữ tối đa **15 thẻ** trong túi • Dùng tối đa **15 thẻ/ngày** qua \`/nhiemvu hanh_dong:reset\`.`
           : isEnchantStone
             ? `• **Giới hạn & Nguồn:** Mua tối đa **5 viên/ngày** tại \`/shop\` (túi tối đa **99 viên**), rơi thêm tại **Boss Tháp mỗi 5 tầng** & **Hợp Đồng Tuần**. Dùng qua \`/enchant\`.`
-            : isCrossModeResetCard
+            : isWishVoucher
               ? [
                   limitParts.length > 0 ? `• **Giới hạn:** ${limitParts.join(' • ')}` : null,
-                  `• **Cách dùng:** \`/use vat_pham:${c.item_id}\``,
+                  `• **Cách dùng:** \`/use vat_pham:${c.item_id}\` hoặc chọn tại \`/uocnguyen\``,
                 ].filter(Boolean).join('\n')
-              : [
-                  limitParts.length > 0 ? `• **Giới hạn:** ${limitParts.join(' • ')}` : null,
-                  c.price_tt > 0
-                    ? '• **Nguồn kiếm:** Mua tại `/shop_dacbiet` bằng Tinh Thạch (TT).'
-                    : '• **Nguồn kiếm:** Mua tại `/shop` (hoặc thưởng `/nhiemvu` / Tháp Thí Luyện).',
-                  c.usable ? `• **Cách dùng:** \`/use vat_pham:${c.item_id}\`` : null,
-                ].filter(Boolean).join('\n'),
+              : isCrossModeResetCard
+                ? [
+                    limitParts.length > 0 ? `• **Giới hạn:** ${limitParts.join(' • ')}` : null,
+                    `• **Cách dùng:** \`/use vat_pham:${c.item_id}\``,
+                  ].filter(Boolean).join('\n')
+                : [
+                    limitParts.length > 0 ? `• **Giới hạn:** ${limitParts.join(' • ')}` : null,
+                    c.price_tt > 0
+                      ? '• **Nguồn kiếm:** Mua tại `/shop_dacbiet` bằng Tinh Thạch (TT).'
+                      : '• **Nguồn kiếm:** Mua tại `/shop` (hoặc thưởng `/nhiemvu` / Tháp Thí Luyện).',
+                    c.usable ? `• **Cách dùng:** \`/use vat_pham:${c.item_id}\`` : null,
+                  ].filter(Boolean).join('\n'),
       ].join('\n'),
       color: '#38bdf8',
       image_url: consImageUrl,
@@ -923,7 +933,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   if (matchedBg) {
     const b = matchedBg;
     const isHnBg = Boolean(b.is_hon_nguyen_exclusive);
-    const bgBuff = getCosmeticBuffByRarity(b.rarity_key, b.price > 0 || isHnBg);
+    const bgBuff = getCosmeticBuffByRarity(b.rarity_key, b.price > 0 || isHnBg || b.source === 'uocnguyen_shop');
     return {
       success: true,
       category: 'background',
@@ -932,7 +942,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       title: `${em('frame_unlock_token')} ẢNH NỀN: ${b.name}`,
       description: [
         `• **Mã UID:** \`${b.bg_id}\` • ${tierEmoji(b.rarity_key)} **${b.rarity}**`,
-        (b.price > 0 || isHnBg)
+        (b.price > 0 || isHnBg || b.source === 'uocnguyen_shop')
           ? `• **Buff khi trang bị:** **+${bgBuff.expPct}% EXP & +${bgBuff.ltPct}% Linh Thạch** *(Áp dụng cho /daily, /job, /explorer & Tháp; cộng dồn với Viền Avatar)*`
           : '• **Buff khi trang bị:** Không có (Mặc định)',
         b.price > 0
@@ -954,7 +964,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     const customExpPct = Number(f.exp_bonus_pct || 0);
     const customLtPct = Number(f.lt_bonus_pct || 0);
     const hasCustomBonus = customExpPct > 0 || customLtPct > 0;
-    const isPaidFrame = Number(f.price || 0) > 0 || Number(f.price_tt || 0) > 0 || f.source === 'special_shop';
+    const isPaidFrame = Number(f.price || 0) > 0 || Number(f.price_tt || 0) > 0 || f.source === 'special_shop' || f.source === 'uocnguyen_shop';
     const frBuff = getCosmeticBuffByRarity(f.rarity_key, isPaidFrame || isMerchant);
     const tierIconKey = (isHn || f.rarity_key === 'hon_nguyen') ? 'hon_nguyen' : isBond ? 'supreme' : f.rarity_key;
     return {
@@ -1099,7 +1109,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         `• **Mã UID:** \`${f.fish_id}\` • ${tierEmoji(tierKeyForIcon)} **${f.rarity}**`,
         `• **Vùng xuất hiện:** ${habitatText}`,
         `• **Khung cân nặng:** \`${f.min_kg} – ${f.max_kg} kg\` • **Thế kéo ưa thích:** **${tensionMeta.label}**`,
-        `• **Giá trị gốc:** **${f.base_lt}** ${lt} *(trần Chợ Cá 1.200 LT/ngày; vượt trần tự quy đổi theo mốc **${f.base_ngu_phu}** ${em('fish_token_ngu_phu', em('su_sparkle'))} **Ngư Phù**)*`,
+        `• **Giá trị gốc:** **${f.base_lt}** ${lt} *(trần Chợ Cá 800 LT/ngày; vượt trần tự quy đổi theo mốc **${f.base_ngu_phu}** ${em('fish_token_ngu_phu', em('su_sparkle'))} **Ngư Phù**)*`,
         tasteNames ? `• **Khẩu vị Linh Thú ưa thích (\`/pet\`):** ${tasteNames}` : null,
         `• **Bể Thủy Cung:** Thả vào bể cộng **+1% EXP Chat/Voice • +1% Luck • +1% Quán Hải Sản** *(tối đa 6 ô = +6%, 0% PvP)*`,
         `• **Mô tả:** ${f.desc}`,
