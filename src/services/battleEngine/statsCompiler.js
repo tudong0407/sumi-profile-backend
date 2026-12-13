@@ -177,9 +177,10 @@ function enrichEquipItem(rawItem, slot, petType = '') {
  */
 export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   if (userOrId?.currentHp !== undefined && userOrId?.maxHp !== undefined && userOrId?.petName !== undefined) {
+    const suppressFuyumiSupreme = Boolean(userOrId.suppressFuyumiSupreme || userOrId.pet?.suppress_fuyumi_supreme);
     const isEv = Boolean(userOrId.isEvolved || userOrId.pet?.is_evolved);
     const isHn = Boolean(userOrId.isHonNguyen || userOrId.pet?.is_hon_nguyen || userOrId.pet?.isHonNguyen);
-    const isFuyumiFox = userOrId.petType === 'cuu_vi_hong_ho' || userOrId.pet?.pet_type === 'cuu_vi_hong_ho';
+    const isFuyumiFox = (userOrId.petType === 'cuu_vi_hong_ho' || userOrId.pet?.pet_type === 'cuu_vi_hong_ho') && !suppressFuyumiSupreme;
     const evoMeta = isFuyumiFox
       ? FUYUMI_SUPREME_EVOLUTION
       : (isEv && userOrId.petType ? ALL_PET_EVOLUTIONS[userOrId.petType] : null);
@@ -188,6 +189,7 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     const ultActive = Boolean(ultDef && (isEv || isFuyumiFox || userOrId.ultimateActive));
     userOrId.isEvolved = isEv;
     userOrId.isHonNguyen = isHn;
+    userOrId.suppressFuyumiSupreme = suppressFuyumiSupreme;
     userOrId.tierRank = getTierRank(userOrId);
     userOrId.genesisSkill = userOrId.genesisSkill || getGenesisSkillMeta(userOrId);
     userOrId.ultimateDef = ultDef;
@@ -251,7 +253,8 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
 
   const petType = pet.type || pet.pet_type || 'hoa_thach_nham_nham';
   const catalogPet = PET_BY_TYPE[petType] || null;
-  const isFuyumiFox = petType === 'cuu_vi_hong_ho';
+  const suppressFuyumiSupreme = Boolean(pet.suppress_fuyumi_supreme);
+  const isFuyumiFox = petType === 'cuu_vi_hong_ho' && !suppressFuyumiSupreme;
   const isEvolved = Boolean(pet.is_evolved || pet.isEvolved);
   const isHonNguyen = Boolean(pet.is_hon_nguyen || pet.isHonNguyen);
   const honNguyenAt = pet.hon_nguyen_at || null;
@@ -268,10 +271,14 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   const petName = isHonNguyen && hnEntry
     ? hnEntry.hon_nguyen_name
     : (isEvolved && evoEntry ? evoEntry.evolved_name : (pet.name || pet.pet_name || catalogPet?.pet_name || 'Hóa Thạch Nham Nham Thú'));
-  const petRarity = isHonNguyen
-    ? 'Tối Thượng Hồn Nguyên'
-    : (isEvolved && evoEntry && !isFuyumiFox ? 'Tối Thượng Chân Thần' : (pet.rarity || pet.pet_rarity || catalogPet?.rarity || 'Phàm Phẩm'));
-  const petRarityKey = resolveEntityDisplayRarityKey(catalogPet || pet, isEvolved, isHonNguyen);
+  const petRarity = suppressFuyumiSupreme
+    ? (pet.rarity || 'Tối Thượng Độc Nhất')
+    : (isHonNguyen
+      ? 'Tối Thượng Hồn Nguyên'
+      : (isEvolved && evoEntry && !isFuyumiFox ? 'Tối Thượng Chân Thần' : (pet.rarity || pet.pet_rarity || catalogPet?.rarity || 'Phàm Phẩm')));
+  const petRarityKey = suppressFuyumiSupreme
+    ? 'mythic'
+    : resolveEntityDisplayRarityKey(catalogPet || pet, isEvolved, isHonNguyen);
   const petIcon = pet.icon || petEmoji(petType, em('su_pet_paw'), isEvolved, isHonNguyen);
   const element = pet.element || catalogPet?.element || 'Thổ';
   const level = Math.max(1, Number(pet.level) || 1);
@@ -572,9 +579,10 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     petType,
     isEvolved,
     isHonNguyen,
+    suppressFuyumiSupreme,
     petRarity,
     petRarityKey,
-    tierRank: getTierRank({ petType, petRarityKey, isEvolved, isHonNguyen, pet }),
+    tierRank: getTierRank({ petType, petRarityKey, isEvolved, isHonNguyen, pet, suppressFuyumiSupreme }),
     genesisSkill: isHonNguyen ? getGenesisSkillMeta({ petType, petRarityKey, isHonNguyen, pet }) : null,
     ultimateDef: effectiveUltDef,
     petIcon,

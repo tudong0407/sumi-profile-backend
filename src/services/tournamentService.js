@@ -47,6 +47,7 @@ import {
   TOURNAMENT_BANNER_FILE,
   TOURNAMENT_CREST_FILE,
   TOURNAMENT_GRAND_CHEST_FILE,
+  TOURNAMENT_F1_HONG_HO_SUPPRESSED_STATS,
   getTournamentChapter,
   getTournamentChapterNumber,
   getTournamentPartyScaling,
@@ -453,13 +454,24 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
   const rawPet = pJson.pet || {};
   const petType = rawPet.pet_type || 'bach_kim_ho_tu';
   const catPet = PET_BY_TYPE[petType] || {};
-  const level = Math.max(1, Math.min(100, Number(rawPet.level || 50)));
-  const star = Math.max(1, Math.min(10, Number(rawPet.star || 5)));
+  const level = Math.max(1, Number(rawPet.level || 60));
+  const star = Math.max(1, Number(rawPet.star || 6));
   const isEvolved = Boolean(rawPet.is_evolved);
   const isHonNguyen = Boolean(rawPet.is_hon_nguyen);
-  const enchantGrade = String(rawPet.enchant_grade || 'C').toUpperCase();
+  const enchantGrade = String(rawPet.enchant_grade || 'B').toUpperCase();
+  const isSuppressedFuyumi = petType === 'cuu_vi_hong_ho' && !isHonNguyen && Boolean(rawPet.suppress_fuyumi_supreme);
 
-  const scaled = computeScaledPetBaseStats(catPet, level, star, isEvolved, isHonNguyen);
+  const statSourceCat = isSuppressedFuyumi
+    ? {
+        ...catPet,
+        ...TOURNAMENT_F1_HONG_HO_SUPPRESSED_STATS,
+        rarity_key: 'mythic',
+        is_unique: true,
+        is_exclusive_fuyumi: false,
+      }
+    : catPet;
+
+  const scaled = computeScaledPetBaseStats(statSourceCat, level, star, isEvolved, isHonNguyen);
   const baseAtk = scaled.atk;
   const baseDef = scaled.def;
   const baseSpd = scaled.spd;
@@ -470,12 +482,20 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
     if (!piece?.item_id) return null;
     const cat = EQUIPMENT_BY_ID[piece.item_id];
     if (!cat) return null;
+    const isSig = Boolean(cat.is_signature);
     return {
       ...cat,
       ...piece,
       slot,
-      enchant_grade: String(piece.enchant_grade || 'C').toUpperCase(),
-      is_evolved: slot === 'weapon' ? Boolean(piece.is_evolved) : false,
+      enchant_grade: String(piece.enchant_grade || 'B').toUpperCase(),
+      is_evolved: (!isSig && (slot === 'weapon' || slot === 'gem')) ? Boolean(piece.is_evolved) : false,
+      ...(isSig
+        ? {
+            is_signature: true,
+            signature_stage: Math.max(1, Math.min(3, Number(piece.signature_stage || 1))),
+            signature_refine: Math.max(1, Math.min(5, Number(piece.signature_refine || 1))),
+          }
+        : {}),
     };
   };
 
@@ -508,8 +528,15 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
     pet: {
       pet_type: petType,
       pet_name: rawPet.pet_name || catPet.pet_name || 'Linh Thú',
-      rarity: rawPet.rarity || catPet.rarity || 'Tiên Phẩm',
-      rarity_key: isHonNguyen ? 'hon_nguyen' : (rawPet.rarity_key || catPet.rarity_key || 'epic'),
+      rarity: isSuppressedFuyumi ? 'Tối Thượng Độc Nhất' : (rawPet.rarity || catPet.rarity || 'Thần Thoại'),
+      rarity_key: isSuppressedFuyumi
+        ? 'mythic'
+        : (isHonNguyen
+            ? (petType === 'cuu_vi_hong_ho' ? 'supreme' : 'hon_nguyen')
+            : (rawPet.rarity_key || catPet.rarity_key || 'mythic')),
+      is_unique: isSuppressedFuyumi ? true : Boolean(rawPet.is_unique ?? catPet.is_unique),
+      is_exclusive_fuyumi: isSuppressedFuyumi ? false : Boolean(catPet.is_exclusive_fuyumi),
+      suppress_fuyumi_supreme: isSuppressedFuyumi,
       element: rawPet.element || catPet.element || 'Kim',
       level,
       star,
@@ -541,6 +568,7 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
   unit.id = virtualUserId;
   unit.ownerUserId = cleanUid;
   unit.slotIndex = Number(opts.slotIndex ?? pJson.slot_index ?? 0);
+  unit.suppressFuyumiSupreme = isSuppressedFuyumi;
 
   // Apply accumulated Roguelike Blessings & Stacking Mythic Seals
   const bl = { ...createEmptyTournamentBlessings(), ...(pJson.blessings || {}) };
@@ -663,20 +691,29 @@ export async function compileTournamentEnemyWave(stage, partySize = 1) {
     unit.tournamentBoss = isBoss;
 
     // Apply Party Scaling:
-    // Boss stage (1 unit): full hpMult (1.0 / 1.85 / 2.65) & atkMult (1.0 / 1.15 / 1.28).
-    // Multi-unit normal wave (2v2 / 3v3): total wave HP matches hpMult across enemyCount units!
-    const baseSoloHp = isBoss ? Math.round(unit.maxHp * 1.35) : unit.maxHp;
+    // Boss stage (1 unit): full hpMult (1.0 / 1.85 / 2.65) & atkMult (1.0 / 1.15 / 1.28) + AoE splash.
+    // Multi-unit normal wave (2v2 / 3v3): smooth early ATK/AoE so 2p/3p do not get AoE-wiped in Ch. I-III!
+    const bossHpFactor = isBoss ? (scaling.partySize === 1 ? 1.0 : 1.35) : 1.0;
+    const soloEarlyMult = scaling.partySize === 1
+      ? (stage <= 5 ? 0.56 : (stage <= 15 ? 0.62 : 1.0))
+      : 1.0;
+    const baseSoloHp = Math.round(unit.maxHp * bossHpFactor);
     const perUnitHpMult = scaling.hpMult / enemyCount;
-    unit.maxHp = Math.max(500, Math.round(baseSoloHp * perUnitHpMult));
+    unit.maxHp = Math.max(500, Math.round(baseSoloHp * perUnitHpMult * soloEarlyMult));
     unit.initialMaxHp = unit.maxHp;
     unit.currentHp = unit.maxHp;
 
-    unit.atk = Math.max(25, Math.round(unit.atk * scaling.atkMult));
+    const effAtkMult = isBoss
+      ? scaling.atkMult * soloEarlyMult
+      : (scaling.partySize === 1
+          ? soloEarlyMult
+          : (stage <= 15 ? 0.92 : (scaling.partySize === 3 ? 1.12 : 1.05)));
+    unit.atk = Math.max(25, Math.round(unit.atk * effAtkMult));
     unit.baseAtk = unit.atk;
 
-    const splash = scaling.aoeSplashPct > 0
-      ? scaling.aoeSplashPct
-      : (isBoss && scaling.partySize >= 2 ? 0.20 : 0);
+    const splash = isBoss
+      ? (scaling.aoeSplashPct > 0 ? scaling.aoeSplashPct : (scaling.partySize >= 2 ? 0.20 : 0))
+      : (scaling.partySize >= 2 && stage >= 16 ? (scaling.partySize === 3 ? 0.18 : 0.10) : 0);
     unit.aoeSplashPct = splash;
     unit.bossAoeSplashPct = splash;
 

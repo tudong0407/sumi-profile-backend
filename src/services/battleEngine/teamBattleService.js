@@ -118,7 +118,8 @@ function normalizeUnitPetAndPower(u) {
   const petType = p.pet_type || u.petType || 'hoa_thach_nham_nham';
   const isEvolved = Boolean(u.isEvolved || u.is_evolved || p.is_evolved);
   const isHonNguyen = Boolean(u.isHonNguyen || u.is_hon_nguyen || p.is_hon_nguyen || p.isHonNguyen || p.hon_nguyen_at || u.hon_nguyen_at);
-  const isFuyumiFox = petType === 'cuu_vi_hong_ho';
+  const suppressFuyumiSupreme = Boolean(u.suppressFuyumiSupreme || p.suppress_fuyumi_supreme);
+  const isFuyumiFox = petType === 'cuu_vi_hong_ho' && !suppressFuyumiSupreme;
   const rawUltDef = u.ultimateDef
     || u.state?.ultimate?.ultDef
     || (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION.ultimate : (isEvolved ? ALL_PET_EVOLUTIONS[petType]?.ultimate : null))
@@ -134,6 +135,7 @@ function normalizeUnitPetAndPower(u) {
     evolved_at: p.evolved_at || u.evolved_at || null,
     is_hon_nguyen: isHonNguyen,
     hon_nguyen_at: p.hon_nguyen_at || u.hon_nguyen_at || null,
+    suppress_fuyumi_supreme: suppressFuyumiSupreme,
     element: p.element || u.element || 'Thổ',
     rarity: p.rarity || u.petRarity || 'Phàm Phẩm',
     rarity_key: p.rarity_key || u.petRarityKey || 'common',
@@ -150,6 +152,7 @@ function normalizeUnitPetAndPower(u) {
     petType,
     isEvolved,
     isHonNguyen,
+    suppressFuyumiSupreme,
     petRarityKey: u.petRarityKey || normalizedPet.rarity_key,
     ultimateDef,
     phapTuong: u.phapTuong || u.phap_tuong || p.phap_tuong || null,
@@ -228,7 +231,7 @@ export function applyFatigueToCombatant(combatant, fatigueInput = 0) {
   const ultDef = baseUnit.ultimateDef || baseUnit.state?.ultimate?.ultDef || null;
   const ultActive = Boolean(
     baseUnit.state?.ultimate?.active
-    || (ultDef && (baseUnit.isEvolved || baseUnit.petType === 'cuu_vi_hong_ho' || baseUnit.ultimateActive)),
+    || (ultDef && (baseUnit.isEvolved || (baseUnit.petType === 'cuu_vi_hong_ho' && !baseUnit.suppressFuyumiSupreme) || baseUnit.ultimateActive)),
   );
   const preservedState = createInitialCombatState(ultDef, ultActive);
   if (baseUnit.state?.ultimate) {
@@ -292,7 +295,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     const ultDef = u.ultimateDef || u.state?.ultimate?.ultDef || null;
     const ultActive = Boolean(
       u.state?.ultimate?.active
-      || (ultDef && (u.isEvolved || u.petType === 'cuu_vi_hong_ho' || u.ultimateActive)),
+      || (ultDef && (u.isEvolved || (u.petType === 'cuu_vi_hong_ho' && !u.suppressFuyumiSupreme) || u.ultimateActive)),
     );
     const baseState = createInitialCombatState(ultDef, ultActive);
     const mergedUltimate = u.state?.ultimate
@@ -1747,13 +1750,14 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
       fatiguePct: Number(u.fatiguePenaltyPct || 0),
       petHax: catPet?.hax_skill ? { name: catPet.hax_skill, desc: catPet.hax_description || '' } : null,
       ultimate: (() => {
+        const isFuyumiFox = p.pet_type === 'cuu_vi_hong_ho' && !u.suppressFuyumiSupreme && !p.suppress_fuyumi_supreme;
         const rawUDef = u.ultimateDef
-          || (p.pet_type === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION.ultimate : null)
+          || (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION.ultimate : null)
           || (p.is_evolved ? ALL_PET_EVOLUTIONS[p.pet_type]?.ultimate : null);
         const uDef = !u.ultimateDef && (p.is_hon_nguyen || u.isHonNguyen) && rawUDef
           ? upgradeHonNguyenUltimateDef(rawUDef)
           : rawUDef;
-        return uDef && (p.is_evolved || p.pet_type === 'cuu_vi_hong_ho' || u.state?.ultimate?.enabled)
+        return uDef && (p.is_evolved || isFuyumiFox || u.state?.ultimate?.enabled)
           ? {
               name: uDef.name,
               desc: uDef.desc || '',

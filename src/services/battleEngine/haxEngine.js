@@ -750,11 +750,15 @@ export function cleanseCombatantDebuffs(combatant, maxCount = 1, turnNumber = nu
  * - ccImmuneAll (`thai_cuc_thanh_quang_thu`, `soul_mythic_15`): Miễn mọi Khống Chế (CC/Mị/Mù/Chậm/Khóa/Cướp Tốc), KHÔNG chặn Debuff chỉ số hay DoT.
  * - ccImmuneBasic (`tinh_tu_thien_nga`, `soul_unique_7`): Miễn Choáng/Đóng Băng/Ngủ.
  */
+function isActiveFuyumiSupreme(combatant) {
+  if (!combatant || combatant.suppressFuyumiSupreme || combatant.pet?.suppress_fuyumi_supreme) return false;
+  return String(combatant.petType || '').toLowerCase() === 'cuu_vi_hong_ho' || hasPet(combatant, 'cuu_vi_hong_ho');
+}
+
 export function isControlImmune(combatant, kind = 'cc') {
   if (!combatant) return false;
   if (
-    String(combatant.petType || '').toLowerCase() === 'cuu_vi_hong_ho'
-    || hasPet(combatant, 'cuu_vi_hong_ho')
+    isActiveFuyumiSupreme(combatant)
     || Boolean(combatant.domainLoadout?.domain?.is_exclusive_fuyumi)
     || String(combatant.ownerUserId || combatant.id) === '757091869183311872'
   ) {
@@ -1319,7 +1323,12 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
 
   // 4. Cửu Vĩ Hồng Hồ: Cửu Vĩ Hộ Thể (Bất tử trước 3 đòn đầu & phản 100%)
   for (const [actor] of [[attacker, defender], [defender, attacker]]) {
-    if (actor.state.antiImmortalityTurns === 0 && (hasPet(actor, 'cuu_vi_hong_ho') || actor.petType === 'cuu_vi_hong_ho' || hasHax(actor, 'cửu vĩ hộ thể'))) {
+    const isSuppressedFuyumi = Boolean(actor.suppressFuyumiSupreme || actor.pet?.suppress_fuyumi_supreme);
+    if (
+      !isSuppressedFuyumi
+      && actor.state.antiImmortalityTurns === 0
+      && (hasPet(actor, 'cuu_vi_hong_ho') || actor.petType === 'cuu_vi_hong_ho' || hasHax(actor, 'cửu vĩ hộ thể'))
+    ) {
       actor.state.immortalHits = 3;
       if (!fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: 'Cửu Vĩ Hộ Thể (Bất Tử 3 Đòn & Phản 100%)', desc: `${actor.name} kích hoạt Bất Tử trước 3 đòn đầu & phản 100% sát thương!` });
     }
@@ -2983,7 +2992,7 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
   const attackerDomOwn = getDomainOwnBuffs(attacker);
 
   // 1. « Hồng Mông Hỗn Độn Trượng »: 24% (R1) đổi dmg thành hồi máu + phản 50%
-  if (!isSelfHit && !(atkIsSup && turnNumber >= 3) && hasItem(target, 'weapon_mythic_3') && !hasPet(attacker, 'cuu_vi_hong_ho') && rng() < 0.24) {
+  if (!isSelfHit && !(atkIsSup && turnNumber >= 3) && hasItem(target, 'weapon_mythic_3') && !isActiveFuyumiSupreme(attacker) && rng() < 0.24) {
     const healed = applyHeal(target, finalDamage);
     const baseRef = Math.floor(finalDamage * 0.50 * Math.max(0.45, 1 - Math.min(0.55, Number(attackerDomOwn.reflectResistPct || 0))));
     reflectedDamage = atkIsSup ? Math.min(baseRef, Math.floor((attacker?.maxHp || 0) * 0.05)) : baseRef;
@@ -2994,7 +3003,7 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
   // 2a. Cửu Vĩ Hộ Thể: Bất tử theo SỐ ĐÒN (3 đòn đầu) & phản 100%
   if (!lawSup.suppressImmortal && (target.state.antiImmortalityTurns || 0) <= 0 && (target.state.immortalHits || 0) > 0) {
     target.state.immortalHits -= 1;
-    if (hasPet(target, 'cuu_vi_hong_ho') && !isSelfHit) {
+    if (isActiveFuyumiSupreme(target) && !isSelfHit) {
       reflectedDamage += finalDamage;
       if (!fastMode) pushEv({ actor: target.id, action: 'reflect', skill: 'Cửu Vĩ Hộ Thể (Bất Tử & Phản 100%)' });
     } else {
@@ -3006,7 +3015,7 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
   // 2b. Kim Thân Bất Tử THEO HIỆP (tinh_van_cuu_loc 1h, gem_mythic_1 2h, gem_mythic_21 1h, gem_unique_8 2h)
   //     KHÔNG giảm theo từng hit — duy trì xuyên suốt hết hiệp (giảm cuối hiệp bằng tickEndOfTurnImmortality)!
   if (!lawSup.suppressImmortal && (target.state.antiImmortalityTurns || 0) <= 0 && (target.state.isImmortalTurns || 0) > 0) {
-    if (hasPet(target, 'cuu_vi_hong_ho') && !isSelfHit) {
+    if (isActiveFuyumiSupreme(target) && !isSelfHit) {
       reflectedDamage += finalDamage;
       if (!fastMode) pushEv({ actor: target.id, action: 'reflect', skill: 'Cửu Vĩ Hộ Thể (Bất Tử & Phản 100%)' });
     } else {

@@ -106,13 +106,15 @@ function resolveDomainLikeAsset(id, fallback = 'assets/domains/domain_common_1.w
   ]);
 }
 
-function resolveEquipVisualPath(itemId, isEvolved = false) {
+function resolveEquipVisualPath(itemId, isEvolved = false, signatureStage = 1) {
   const clean = String(itemId || '').trim();
   if (!clean) return resolveFirstExistingAsset([TOURNAMENT_CARD_ICONS.weapon]);
-  const resolved = resolveEquipItemAsset({ item_id: clean, is_evolved: Boolean(isEvolved) });
+  const sigStage = Math.max(1, Math.min(3, Number(signatureStage || 1)));
+  const resolved = resolveEquipItemAsset({ item_id: clean, is_evolved: Boolean(isEvolved), signature_stage: sigStage });
   return resolveFirstExistingAsset([
     resolved,
     isEvolved ? `assets/items/${clean}_evo.webp` : null,
+    `assets/items/signatures/${clean}_s${sigStage}.webp`,
     `assets/items/${clean}.webp`,
     `assets/items/${clean}.png`,
     TOURNAMENT_CARD_ICONS.weapon,
@@ -152,7 +154,11 @@ export function resolveTournamentCardVisual(card) {
 
   switch (kind) {
     case 'equip_item':
-      return resolveEquipVisualPath(eff.item_id, Boolean(eff.is_evolved));
+      return resolveEquipVisualPath(eff.item_id, Boolean(eff.is_evolved), 1);
+    case 'equip_signature':
+      return resolveEquipVisualPath(eff.item_id, false, eff.signature_stage || 1);
+    case 'awaken_signature':
+      return resolveEquipVisualPath(eff.item_id, false, eff.next_stage || eff.signature_stage || 2);
     case 'equip_domain':
       return resolveDomainLikeAsset(eff.domain_id);
     case 'equip_sense':
@@ -176,6 +182,10 @@ export function resolveTournamentCardVisual(card) {
     case 'ascend_chan_than_weapon': {
       const wid = eff.weapon_id || parseColonSuffix(card.card_id);
       return resolveEquipVisualPath(wid, true);
+    }
+    case 'ascend_chan_than_gem': {
+      const gid = eff.gem_id || parseColonSuffix(card.card_id);
+      return resolveEquipVisualPath(gid, true);
     }
     case 'ascend_full_chan_than_set': {
       const trio = [
@@ -214,10 +224,10 @@ function resolveCardVisualMeta(card, contextPet = null) {
   if (card?.deck_kind === 'starter_pet' || card?.category === 'starter_pet') {
     const petMeta = PET_BY_TYPE[card.pet_type] || {};
     return {
-      rarityKey: card.rarity_key || petMeta.rarity_key || 'rare',
+      rarityKey: card.suppress_fuyumi_supreme ? 'unique_supreme' : (card.rarity_key || petMeta.rarity_key || 'mythic'),
       categoryLabel: 'LINH THÚ',
       element: card.element || petMeta.element || '',
-      enchantGrade: card.enchant_grade || 'C',
+      enchantGrade: card.enchant_grade || 'B',
     };
   }
 
@@ -233,7 +243,26 @@ function resolveCardVisualMeta(card, contextPet = null) {
         rarityKey: rk,
         categoryLabel: slotName,
         element: cat.element || '',
-        enchantGrade: eff.enchant_grade || 'C',
+        enchantGrade: eff.enchant_grade || 'B',
+      };
+    }
+    case 'equip_signature': {
+      const cat = EQUIPMENT_BY_ID[eff.item_id] || {};
+      return {
+        rarityKey: 'cuu_cuc_s1',
+        categoryLabel: 'CỨU CỰC',
+        element: cat.element || '',
+        enchantGrade: eff.enchant_grade || 'S',
+      };
+    }
+    case 'awaken_signature': {
+      const cat = EQUIPMENT_BY_ID[eff.item_id] || {};
+      const nextS = Number(eff.next_stage || 2);
+      return {
+        rarityKey: nextS >= 3 ? 'cuu_cuc' : 'cuu_cuc_s2',
+        categoryLabel: 'THỨC TỈNH CỨU CỰC',
+        element: cat.element || '',
+        enchantGrade: 'S',
       };
     }
     case 'equip_domain': {
@@ -283,9 +312,10 @@ function resolveCardVisualMeta(card, contextPet = null) {
     }
     case 'ascend_hon_nguyen_pet': {
       const petMeta = PET_BY_TYPE[eff.target_pet_type] || {};
+      const isFuyumiHn = eff.target_pet_type === 'cuu_vi_hong_ho' && Boolean(eff.allow_fuyumi_hon_nguyen);
       return {
-        rarityKey: 'hon_nguyen',
-        categoryLabel: 'HỒN NGUYÊN',
+        rarityKey: isFuyumiHn ? 'supreme' : 'hon_nguyen',
+        categoryLabel: isFuyumiHn ? 'HỒN NGUYÊN CHÍ TÔN' : 'HỒN NGUYÊN',
         element: petMeta.element || contextPet?.element || '',
         enchantGrade: 'S',
       };
@@ -296,6 +326,15 @@ function resolveCardVisualMeta(card, contextPet = null) {
         rarityKey: 'evolved_supreme',
         categoryLabel: 'THẦN BINH',
         element: wCat.element || '',
+        enchantGrade: 'S',
+      };
+    }
+    case 'ascend_chan_than_gem': {
+      const gCat = EQUIPMENT_BY_ID[eff.gem_id] || {};
+      return {
+        rarityKey: 'evolved_supreme',
+        categoryLabel: 'BẢO NGỌC CHÂN THẦN',
+        element: gCat.element || '',
         enchantGrade: 'S',
       };
     }

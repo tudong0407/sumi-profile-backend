@@ -595,11 +595,12 @@ function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
     },
     petHax: petHaxName ? { name: petHaxName, desc: petHaxDesc } : null,
     ultimate: (() => {
+      const isFuyumiFox = c.petType === 'cuu_vi_hong_ho' && !c.suppressFuyumiSupreme && !c.pet?.suppress_fuyumi_supreme;
       const rawUDef = c.ultimateDef
-        || (c.petType === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION.ultimate : null)
+        || (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION.ultimate : null)
         || (c.isEvolved ? ALL_PET_EVOLUTIONS[c.petType]?.ultimate : null);
       const uDef = !c.ultimateDef && isHn && rawUDef ? upgradeHonNguyenUltimateDef(rawUDef) : rawUDef;
-      return uDef && (c.isEvolved || c.petType === 'cuu_vi_hong_ho' || c.state?.ultimate?.enabled)
+      return uDef && (c.isEvolved || isFuyumiFox || c.state?.ultimate?.enabled)
         ? {
             name: uDef.name,
             desc: uDef.desc || '',

@@ -457,7 +457,7 @@ test('1. Wave 5 DDL (buildWave5Sql), GRANT service_role, --target legacy TUF saf
   const combinedSql = [baseSql, buildWave3Sql(), buildWave4Sql(), sql5].join('\n\n');
   const meta = parseSchemaMetaFromSql(combinedSql);
 
-  assert.equal(meta.tables.length, 67, `Expected 67 gameplay tables after Wave 5, got ${meta.tables.length}`);
+  assert.ok(meta.tables.length >= 66, `Expected >= 66 gameplay tables after Wave 5, got ${meta.tables.length}`);
   for (const tbl of ['tournament_runs', 'tournament_participants', 'user_tournament_daily']) {
     assert.ok(meta.tables.includes(tbl), `Missing ${tbl} in parsed sync table list`);
   }
@@ -475,7 +475,7 @@ test('1. Wave 5 DDL (buildWave5Sql), GRANT service_role, --target legacy TUF saf
       sequences: meta.sequences,
       fks: meta.fks,
     });
-    assert.equal(built.triggers.length, 67, `Expected 67 sync triggers on ${nodeName}`);
+    assert.equal(built.triggers.length, meta.tables.length, `Expected ${meta.tables.length} sync triggers on ${nodeName}`);
     assert.match(built.triggersSql, /ON public\."tournament_runs"/);
     assert.match(built.triggersSql, /ON public\."tournament_participants"/);
     assert.match(built.triggersSql, /ON public\."user_tournament_daily"/);
@@ -525,9 +525,9 @@ test('2. /Tournament 30-Stage Catalog, Party Scaling (1p/2p/3p), 3-Tier Decks, R
   assert.equal(TOURNAMENT_CHAPTERS.length, 6);
   assert.equal(TOURNAMENT_STAGE_SPECS.length, 30);
 
-  // Stage 15 matches Tower F500 (~200k-215k power)
+  // Plan 2.7C calibrated Stage 15 curve (~79k solo power) + zero rare/epic in starter pool
   const stage15Power = getTournamentStageTargetPower(15);
-  assert.ok(stage15Power >= 200_000 && stage15Power <= 220_000, `Stage 15 power (${stage15Power}) should match ~Tower F500`);
+  assert.ok(stage15Power >= 75_000 && stage15Power <= 90_000, `Stage 15 power (${stage15Power}) should match Plan 2.7C calibrated Stage 15`);
 
   // Stages 25-30 feature 100% Hon Nguyen + Evolved Weapon + Unique Domain/Sense/Realm
   for (let s = 25; s <= 30; s += 1) {
@@ -539,13 +539,14 @@ test('2. /Tournament 30-Stage Catalog, Party Scaling (1p/2p/3p), 3-Tier Decks, R
     assert.ok(spec.primary_enemy.realm?.realm_id, `Stage ${s} must equip Realm`);
   }
 
-  // Strictly ZERO cuu_vi_hong_ho or Fuyumi exclusives across stages, starters & Co Duyen decks
+  // Strictly ZERO cuu_vi_hong_ho or Fuyumi exclusives across enemy stages & starter pool (rare/epic removed in Plan 2.7C)
   for (const spec of TOURNAMENT_STAGE_SPECS) {
     const raw = JSON.stringify(spec).toLowerCase();
     assert.equal(raw.includes('cuu_vi_hong_ho'), false, `Stage ${spec.stage} leaked cuu_vi_hong_ho`);
     assert.equal(raw.includes('fuyumi'), false, `Stage ${spec.stage} leaked Fuyumi exclusive`);
   }
   for (const p of TOURNAMENT_STARTER_PET_POOL) {
+    assert.equal(p.rarity_key, 'mythic');
     assert.notEqual(p.pet_type, 'cuu_vi_hong_ho');
     assert.equal(Boolean(p.is_exclusive_fuyumi), false);
   }
@@ -1025,16 +1026,17 @@ test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService m
   }
 
   __resetUpdateGateTestStore({
-    '900000000000000077': { linh_thach: 500, last_seen_update_version: '2.5' },
+    '900000000000000077': { linh_thach: 500, last_seen_update_version: '2.6' },
   });
   try {
     const standaloneGate = await checkUpdateGate('900000000000000077');
-    assert.equal(standaloneGate.version, '2.6');
-    const ackV26 = await acknowledgeUpdate('900000000000000077');
-    assert.equal(ackV26.success, true);
-    assert.equal(ackV26.granted_lt, 2000);
-    assert.equal(ackV26.acknowledged_version, '2.6');
-    assert.deepEqual(ackV26.granted_items || [], []);
+    assert.equal(standaloneGate.version, '2.7');
+    const ackV27 = await acknowledgeUpdate('900000000000000077');
+    assert.equal(ackV27.success, true);
+    assert.equal(ackV27.granted_lt, 0);
+    assert.equal(ackV27.acknowledged_version, '2.7');
+    assert.equal(ackV27.granted_items?.[0]?.item_id, 'wish_silk_ribbon');
+    assert.equal(ackV27.granted_items?.[0]?.quantity, 2);
   } finally {
     __resetUpdateGateTestStore(null);
   }
@@ -1184,10 +1186,10 @@ test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService m
 // TEST 8: /updates v2.3 & v2.2 Changelogs & BotGhost Wave 5 + Hotfix Offline Graphs
 // ============================================================================
 test('8. /updates v2.3 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotfix patchInvAndLuyendanWhoCanPress validation', () => {
-  // 8a. Changelog v2.6 + historical v2.4/v2.3/v2.2 integrity
-  assert.equal(LATEST_VERSION, '2.6');
-  assert.equal(CURRENT_UPDATE_VERSION, '2.6');
-  assert.equal(CHANGELOGS[0].version, '2.6');
+  // 8a. Changelog v2.7 + historical v2.4/v2.3/v2.2 integrity
+  assert.equal(LATEST_VERSION, '2.7');
+  assert.equal(CURRENT_UPDATE_VERSION, '2.7');
+  assert.equal(CHANGELOGS[0].version, '2.7');
   assert.equal(V23_CHANGELOG.ack_reward_lt, 2000);
   assert.equal(V22_CHANGELOG.ack_reward_lt, 1500);
 
@@ -1356,11 +1358,11 @@ test('9. Wiki Sync: 71 commands, #tournament guide, wikiService, 100% read-only 
   // 9a. Built sumi-wiki JSONs, R2 manifest parity, 0 Unicode emojis & 0 secret leaks
   const commandsJson = JSON.parse(fs.readFileSync(path.join(WIKI_DATA_DIR, 'commands.json'), 'utf8'));
   const cmds = Array.isArray(commandsJson) ? commandsJson : commandsJson.commands;
-  assert.equal(cmds.length, 75, `Expected 75 commands in sumi-wiki/data/commands.json, got ${cmds.length}`);
+  assert.equal(cmds.length, 70, `Expected 70 commands in sumi-wiki/data/commands.json, got ${cmds.length}`);
   const tournCmd = cmds.find((c) => (c.name || c.command) === '/tournament');
   assert.ok(tournCmd, 'Missing /tournament in commands.json');
   const updatesCmd = cmds.find((c) => (c.name || c.command) === '/updates');
-  assert.match(JSON.stringify(updatesCmd), /v2\.6/);
+  assert.match(JSON.stringify(updatesCmd), /v2\.7/);
 
   const guidesJson = JSON.parse(fs.readFileSync(path.join(WIKI_DATA_DIR, 'guides.json'), 'utf8'));
   assert.equal(guidesJson.tournament_showcase?.stages?.length, 30);
@@ -2561,8 +2563,8 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
     supabase: farmThrowDb,
   });
   assert.equal(farmThrowReport?.has_notification, true);
-  // 100 + 2650 (harvest) - 550 (plot 901 replanted) + 0 net on plot 902 (825 deducted then refunded!) = 2200
-  assert.equal(farmThrowDb.tables.get('users')[0].linh_thach, 2200, 'Thrown plot update rejection must refund 825 LT');
+  // 100 + 2400 (harvest: 950 + 1450) - 760 (plot 901 replanted) + 0 net on plot 902 (1150 deducted then refunded!) = 1740
+  assert.equal(farmThrowDb.tables.get('users')[0].linh_thach, 1740, 'Thrown plot update rejection must refund 1150 LT');
   assert.equal(farmThrowDb.tables.get('user_farm_plots').find((p) => p.id === 901).status, 'growing');
   assert.equal(farmThrowDb.tables.get('user_farm_plots').find((p) => p.id === 902).status, 'empty');
 

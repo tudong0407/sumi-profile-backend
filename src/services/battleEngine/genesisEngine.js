@@ -61,11 +61,17 @@ export function getTierRank(combatant) {
   if (!combatant || typeof combatant !== 'object') return 0;
   const petType = String(combatant.petType || combatant.pet?.pet_type || '').trim();
   const rawRk = String(combatant.petRarityKey || combatant.pet?.rarity_key || '').trim().toLowerCase();
+  const suppressFuyumi = Boolean(
+    combatant.suppressFuyumiSupreme
+    || combatant.pet?.suppress_fuyumi_supreme,
+  );
   const isExclusiveFuyumi = Boolean(
-    combatant.pet?.is_exclusive_fuyumi
-    || combatant.is_exclusive_fuyumi
-    || petType === 'cuu_vi_hong_ho'
-    || rawRk === 'supreme',
+    !suppressFuyumi && (
+      combatant.pet?.is_exclusive_fuyumi
+      || combatant.is_exclusive_fuyumi
+      || petType === 'cuu_vi_hong_ho'
+      || rawRk === 'supreme'
+    ),
   );
   if (isExclusiveFuyumi) return TIER_RANK.supreme; // 6
 
@@ -86,6 +92,7 @@ export function getTierRank(combatant) {
   if (
     normRk === 'evolved_supreme'
     || normRk === 'unique_supreme'
+    || Boolean(combatant.is_unique || combatant.pet?.is_unique)
     || Boolean(combatant.isEvolved || combatant.is_evolved || combatant.pet?.is_evolved || combatant.pet?.isEvolved)
     || Boolean(PET_BY_TYPE[petType]?.is_unique)
   ) {

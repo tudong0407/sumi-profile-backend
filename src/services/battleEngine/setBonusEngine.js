@@ -213,7 +213,8 @@ export function resolveSignatureBondResonancePct(pet = null) {
   if (!pet) return 10;
   const pt = String(pet.pet_type || pet.type || pet.petType || '').trim();
   const rk = String(pet.rarity_key || pet.petRarityKey || '').toLowerCase();
-  if (pet.is_hon_nguyen || pet.isHonNguyen || pt === 'cuu_vi_hong_ho' || rk === 'hon_nguyen' || rk === 'supreme') {
+  const isFuyumiSup = pt === 'cuu_vi_hong_ho' && !pet.suppress_fuyumi_supreme;
+  if (pet.is_hon_nguyen || pet.isHonNguyen || isFuyumiSup || rk === 'hon_nguyen' || rk === 'supreme') {
     return 20;
   }
   if (pet.is_evolved || pet.isEvolved || rk === 'evolved_supreme') {

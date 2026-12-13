@@ -133,10 +133,10 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
     const minPower = TOURNAMENT_STAGE_SPECS?.[ch.minStage - 1]?.target_power || 0;
     const maxPower = bossSpec?.target_power || 0;
     const tierNote = ch.cardTier === 'tier1'
-      ? 'Thẻ Pháp Bảo Linh/Tiên/Thần Thoại thường, Linh Vực + Thần Thức, Đá Thức Tỉnh (+10 Lv, +1 Sao, Ấn C->B->A)'
+      ? 'Thẻ Pháp Bảo Tiên/Thần Thoại, Linh Vực + Thần Thức, Đá Thức Tỉnh (+10 Lv, +1 Sao, Ấn B->A)'
       : ch.cardTier === 'tier2'
-        ? 'Thẻ Đồ Độc Nhất ảo, Thần Cảnh, Ấn S, Đột Phá Chân Thần Pet & Vũ Khí Chân Thần'
-        : 'Đột Phá Hồn Nguyên Đỉnh Phong ảo, Bộ Chân Thần Full Set, Tam Vị Lãnh Địa Độc Nhất & Ấn Thần Thoại cộng dồn';
+        ? 'Thẻ Đồ Độc Nhất, Chuyên Vũ Cứu Cực RNG, Thần Cảnh, Đột Phá Chân Thần (Pet/Vũ Khí/Bảo Ngọc) & cơ hội Hồn Nguyên từ Ải 16'
+        : 'Đột Phá Hồn Nguyên (bảo chứng 100% tại Ải 25), Chuyên Vũ & Thức Tỉnh Cứu Cực D1–D3, Tam Vị Lãnh Địa & Ấn Thần Thoại cộng dồn';
     return {
       chapter: ch.chapter,
       roman: ch.roman,

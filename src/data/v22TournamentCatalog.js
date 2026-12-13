@@ -20,6 +20,7 @@ import {
   DIVINE_REALM_BY_ID,
   ALL_PET_EVOLUTIONS,
   V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   normalizeEnchantGrade,
 } from './catalog.js';
@@ -129,20 +130,34 @@ function isFuyumiExclusiveEntity(entity) {
   return rawIds.some((id) => id === 'cuu_vi_hong_ho' || id.includes('fuyumi'));
 }
 
-// Public non-exclusive catalog pools (guaranteed 0 cuu_vi_hong_ho & 0 Fuyumi exclusives)
+// Public non-exclusive catalog pools (guaranteed 0 cuu_vi_hong_ho & 0 Fuyumi exclusives in enemy/public pools)
+export const TOURNAMENT_F1_HONG_HO_SUPPRESSED_STATS = Object.freeze({
+  base_atk: 640,
+  base_def: 615,
+  base_spd: 635,
+  base_hp: 6400,
+});
+export const TOURNAMENT_STARTER_HONG_HO_RATE = 0.015;
+export const TOURNAMENT_F25_HONG_HO_RATE = 0.14;
+
 const PUBLIC_PETS = Object.freeze(
   PET_CATALOG.filter((p) => !isFuyumiExclusiveEntity(p) && !p.is_hon_nguyen_only),
 );
 
 export const TOURNAMENT_STARTER_PET_POOL = Object.freeze(
-  (() => {
-    const starterPool = PUBLIC_PETS.filter(
-      (p) => !p.is_unique && ['rare', 'epic', 'mythic'].includes(p.rarity_key),
-    );
-    return starterPool.length >= 3
-      ? starterPool
-      : PUBLIC_PETS.filter((p) => ['rare', 'epic', 'mythic'].includes(p.rarity_key));
-  })(),
+  PUBLIC_PETS.filter((p) => p.rarity_key === 'mythic'),
+);
+
+const STARTER_MYTHIC_NORMAL = Object.freeze(
+  TOURNAMENT_STARTER_PET_POOL.filter((p) => !p.is_unique),
+);
+
+const STARTER_MYTHIC_UNIQUE_HN = Object.freeze(
+  TOURNAMENT_STARTER_PET_POOL.filter((p) => p.is_unique && Boolean(ALL_V20_HON_NGUYEN_BY_PET[p.pet_type])),
+);
+
+const STARTER_MYTHIC_UNIQUE_OTHER = Object.freeze(
+  TOURNAMENT_STARTER_PET_POOL.filter((p) => p.is_unique && !ALL_V20_HON_NGUYEN_BY_PET[p.pet_type]),
 );
 
 const NON_FUYUMI_EVO_PET_TYPES = Object.freeze(
@@ -160,13 +175,38 @@ const NON_FUYUMI_HN_PET_TYPES = Object.freeze(
 );
 
 const PUBLIC_EQUIPMENT = Object.freeze(
-  EQUIPMENT_CATALOG.filter((e) => !isFuyumiExclusiveEntity(e) && !e.is_hon_nguyen_only),
+  EQUIPMENT_CATALOG.filter((e) => !isFuyumiExclusiveEntity(e) && !e.is_hon_nguyen_only && !e.is_signature),
 );
+
+const PUBLIC_SIGNATURE_RELICS = Object.freeze(
+  EQUIPMENT_CATALOG.filter((e) => Boolean(e.is_signature) && !isFuyumiExclusiveEntity(e) && e.owner_pet_id !== 'cuu_vi_hong_ho'),
+);
+
+const FUYUMI_SIGNATURE_RELICS = Object.freeze(
+  EQUIPMENT_CATALOG.filter((e) => Boolean(e.is_signature) && e.owner_pet_id === 'cuu_vi_hong_ho'),
+);
+
+const SIGNATURES_BY_OWNER = (() => {
+  const map = new Map();
+  for (const sig of [...PUBLIC_SIGNATURE_RELICS, ...FUYUMI_SIGNATURE_RELICS]) {
+    const owner = String(sig.owner_pet_id || sig.signature_pet_type || '').trim();
+    if (!owner) continue;
+    if (!map.has(owner)) map.set(owner, []);
+    map.get(owner).push(sig);
+  }
+  return map;
+})();
 
 const EVOLVED_WEAPON_POOL = Object.freeze(
   Object.keys(V20_WEAPON_EVOLUTIONS)
     .map((id) => EQUIPMENT_BY_ID[id])
-    .filter((eq) => Boolean(eq) && !isFuyumiExclusiveEntity(eq)),
+    .filter((eq) => Boolean(eq) && !isFuyumiExclusiveEntity(eq) && !eq.is_signature),
+);
+
+const EVOLVED_GEM_POOL = Object.freeze(
+  Object.keys(ALL_EQUIP_EVOLUTIONS)
+    .map((id) => EQUIPMENT_BY_ID[id])
+    .filter((eq) => Boolean(eq) && (eq.item_type || eq.slot) === 'gem' && !isFuyumiExclusiveEntity(eq) && !eq.is_signature),
 );
 
 const PUBLIC_DOMAINS = Object.freeze(
@@ -262,28 +302,29 @@ export function getTournamentPartyScaling(partySize = 1) {
   return TOURNAMENT_PARTY_SCALING[n] || TOURNAMENT_PARTY_SCALING[1];
 }
 
-// Target solo power curve across 30 stages:
-// Stage 1: ~24,000 -> Stage 5: ~52,000 -> Stage 10: ~115,000 -> Stage 15: ~208,000 (~Tower F500!)
-// -> Stage 20: ~385,000 -> Stage 25: ~680,000 -> Stage 30: ~1,150,000
+// Calibrated target solo power curve across 30 stages (Plan 2.7C):
+// Stage 1-5: 11,500 -> 20,500 (smooth starter clearance >= 95%)
+// Stage 15: 79,000 | Stage 16-20: 110,000 -> 285,000 (Unlucky 0 HN & 0 Sig ceiling: F15-F20)
+// Stage 25-30: 525,000 -> 880,000 (100% Hon Nguyen + Evolved Weapon + Domain/Sense/Realm!)
 const STAGE_TARGET_SOLO_POWERS = Object.freeze([
   0,
   // Ch. I (1-5)
-  24_000, 30_000, 36_500, 43_500, 52_000,
+  11_500, 13_500, 15_500, 18_000, 20_500,
   // Ch. II (6-10)
-  63_000, 75_000, 88_000, 101_000, 115_000,
-  // Ch. III (11-15: Stage 15 = 208,000 ~ Tower F500!)
-  132_000, 150_000, 169_000, 188_000, 208_000,
+  23_500, 27_000, 30_500, 34_500, 39_000,
+  // Ch. III (11-15)
+  45_000, 52_000, 60_000, 69_000, 79_000,
   // Ch. IV (16-20)
-  238_000, 272_000, 308_000, 345_000, 385_000,
+  110_000, 145_000, 185_000, 232_000, 285_000,
   // Ch. V (21-25: Stage 25 starts 100% Hon Nguyen + Evolved Weapon + Domain!)
-  435_000, 490_000, 550_000, 615_000, 685_000,
+  325_000, 370_000, 420_000, 470_000, 525_000,
   // Ch. VI (26-30: 100% Hon Nguyen + Evolved Weapon + Full Unique Domain/Sense/Realm!)
-  765_000, 855_000, 950_000, 1_045_000, 1_160_000,
+  585_000, 650_000, 720_000, 795_000, 880_000,
 ]);
 
 export function getTournamentStageTargetPower(stage) {
   const s = Math.max(1, Math.min(TOURNAMENT_MAX_STAGE, Math.floor(Number(stage) || 1)));
-  return STAGE_TARGET_SOLO_POWERS[s] || 24_000;
+  return STAGE_TARGET_SOLO_POWERS[s] || 11_500;
 }
 
 function buildSingleStageEnemyUnitSpec(stage, unitIdx = 0, isBoss = false) {
@@ -292,9 +333,10 @@ function buildSingleStageEnemyUnitSpec(stage, unitIdx = 0, isBoss = false) {
   const targetPower = getTournamentStageTargetPower(s);
 
   // Stages 25-30 MUST feature full Hon Nguyen + Evolved Weapon + Domain synergies!
+  // Chan Than enemies begin at Stage 16 so Ch. I-III ramp smoothly for starter Mythic/Unique picks.
   const isHonNguyen = s >= 25;
-  const isEvolvedPet = isHonNguyen || s >= 15 || (s === 10 && isBoss);
-  const isWeaponEvolved = s >= 25 || (s >= 18 && isBoss) || s >= 21;
+  const isEvolvedPet = isHonNguyen || s >= 16;
+  const isWeaponEvolved = s >= 21;
 
   const level = s >= 16 ? 100 : Math.min(100, Math.round(50 + ((s - 1) / 15) * 50));
   const star = s >= 18 ? 10 : Math.min(10, Math.max(5, Math.round(5 + ((s - 1) / 17) * 5)));
@@ -315,7 +357,8 @@ function buildSingleStageEnemyUnitSpec(stage, unitIdx = 0, isBoss = false) {
   }
   if (!petTypePool || petTypePool.length === 0) petTypePool = NON_FUYUMI_EVO_PET_TYPES;
 
-  const pickedPetType = pickSeededFrom(petTypePool, s, `enemy_pet_${unitIdx}`) || NON_FUYUMI_EVO_PET_TYPES[0];
+  const petSalt = (s === 5 && isBoss && unitIdx === 0) ? 'enemy_pet_boss5_0' : `enemy_pet_${unitIdx}`;
+  const pickedPetType = pickSeededFrom(petTypePool, s, petSalt) || NON_FUYUMI_EVO_PET_TYPES[0];
   const petMeta = PET_BY_TYPE[pickedPetType];
   const petEvo = isEvolvedPet ? (ALL_PET_EVOLUTIONS[pickedPetType] || null) : null;
   const petHn = isHonNguyen ? (ALL_V20_HON_NGUYEN_BY_PET[pickedPetType] || null) : null;
@@ -349,22 +392,22 @@ function buildSingleStageEnemyUnitSpec(stage, unitIdx = 0, isBoss = false) {
   const gemMeta = pickSeededFrom(elemGems.length > 0 ? elemGems : gemPool, s, `enemy_g_${unitIdx}`) || gemPool[0];
   const soulMeta = pickSeededFrom(elemSouls.length > 0 ? elemSouls : soulPool, s, `enemy_s_${unitIdx}`) || soulPool[0];
 
-  // 4. Domain + Sense + Realm (Unlocked on leader unitIdx === 0 from Stage 6+, 100% matched synergy at 25-30)
+  // 4. Domain + Sense + Realm (Domain from Stage 10+, Sense 15+, Realm 20+; 100% unique synergy at 25-30)
   let domainMeta = null;
   let senseMeta = null;
   let realmMeta = null;
-  if (unitIdx === 0 && (s >= 6 || isBoss)) {
-    const domRarities = s <= 10 ? ['epic', 'mythic'] : ['mythic'];
-    const domUniqueMode = s >= 25 ? 'only_unique' : s >= 15 ? 'any' : 'non_unique';
+  if (unitIdx === 0 && s >= 10) {
+    const domRarities = s <= 15 ? ['epic', 'mythic'] : ['mythic'];
+    const domUniqueMode = s >= 25 ? 'only_unique' : s >= 16 ? 'any' : 'non_unique';
     const dPool = filterDomainLikePool(PUBLIC_DOMAINS, domRarities, domUniqueMode);
     const matchedDoms = dPool.filter((d) => doesDomainMatchElement(d, petMeta.element));
     domainMeta = pickSeededFrom(matchedDoms.length > 0 ? matchedDoms : dPool, s, 'enemy_dom') || dPool[0];
 
-    if (s >= 10) {
+    if (s >= 15) {
       const sPool = filterDomainLikePool(PUBLIC_SENSES, ['epic', 'mythic'], s >= 25 ? 'only_unique' : (s >= 18 ? 'any' : 'non_unique'));
       senseMeta = pickSeededFrom(sPool, s, 'enemy_sense') || sPool[0];
     }
-    if (s >= 15) {
+    if (s >= 20) {
       const rPool = filterDomainLikePool(PUBLIC_REALMS, ['epic', 'mythic'], s >= 25 ? 'only_unique' : (s >= 21 ? 'any' : 'non_unique'));
       realmMeta = pickSeededFrom(rPool, s, 'enemy_realm') || rPool[0];
     }
@@ -506,9 +549,9 @@ export function buildTournamentEnemyWaveSpecs(stage, partySize = 1) {
 // ============================================================================
 
 function buildStarterEquipmentForElement(element, seedTag) {
-  const starterWeapons = filterEquipPool('weapon', ['common', 'rare'], 'non_unique');
-  const starterGems = filterEquipPool('gem', ['common', 'rare'], 'non_unique');
-  const starterSouls = filterEquipPool('soul', ['common', 'rare'], 'non_unique');
+  const starterWeapons = filterEquipPool('weapon', ['mythic'], 'non_unique');
+  const starterGems = filterEquipPool('gem', ['epic'], 'non_unique');
+  const starterSouls = filterEquipPool('soul', ['epic'], 'non_unique');
 
   const pickSlot = (pool, slotTag) => {
     const matched = pool.filter((it) => it.element === element);
@@ -520,7 +563,7 @@ function buildStarterEquipmentForElement(element, seedTag) {
       slot: chosen.item_type || chosen.slot,
       rarity_key: chosen.rarity_key,
       element: chosen.element,
-      enchant_grade: 'C',
+      enchant_grade: 'B',
       is_evolved: false,
       is_unique: false,
     };
@@ -551,23 +594,44 @@ export function createEmptyTournamentBlessings() {
 
 export function drawTournamentStarterChoices(rng = Math.random, opts = {}) {
   const excludeTypes = new Set(Array.isArray(opts.excludePetTypes) ? opts.excludePetTypes : []);
-  let candidates = TOURNAMENT_STARTER_PET_POOL.filter((p) => !excludeTypes.has(p.pet_type));
-  if (candidates.length < 3) {
-    candidates = [...TOURNAMENT_STARTER_PET_POOL];
-  }
-
   const picked = [];
   const usedTypes = new Set();
-  const poolCopy = [...candidates];
 
-  while (picked.length < 3 && poolCopy.length > 0) {
+  const pickUnusedFrom = (subPool) => {
+    const avail = subPool.filter((p) => !usedTypes.has(p.pet_type) && !excludeTypes.has(p.pet_type));
+    if (avail.length > 0) return pickRngFrom(avail, rng);
+    const fallbackAvail = TOURNAMENT_STARTER_PET_POOL.filter((p) => !usedTypes.has(p.pet_type) && !excludeTypes.has(p.pet_type));
+    if (fallbackAvail.length > 0) return pickRngFrom(fallbackAvail, rng);
+    const allAvail = TOURNAMENT_STARTER_PET_POOL.filter((p) => !usedTypes.has(p.pet_type));
+    return allAvail.length > 0 ? pickRngFrom(allAvail, rng) : null;
+  };
+
+  while (picked.length < 3) {
     const r = Math.max(0, Math.min(0.9999999, Number(rng()) || 0));
-    const idx = Math.floor(r * poolCopy.length);
-    const [petMeta] = poolCopy.splice(idx, 1);
-    if (!petMeta || usedTypes.has(petMeta.pet_type) || isFuyumiExclusiveEntity(petMeta)) continue;
+    let petMeta = null;
+    let isF1SuppressedHongHo = false;
+
+    if (!usedTypes.has('cuu_vi_hong_ho') && !excludeTypes.has('cuu_vi_hong_ho') && PET_BY_TYPE.cuu_vi_hong_ho && r < TOURNAMENT_STARTER_HONG_HO_RATE) {
+      petMeta = PET_BY_TYPE.cuu_vi_hong_ho;
+      isF1SuppressedHongHo = true;
+    } else if (r < 0.48) {
+      const subRoll = Math.max(0, Math.min(0.9999999, Number(rng()) || 0));
+      const uniqueBucket = subRoll < 0.60 ? STARTER_MYTHIC_UNIQUE_HN : STARTER_MYTHIC_UNIQUE_OTHER;
+      petMeta = pickUnusedFrom(uniqueBucket) || pickUnusedFrom(STARTER_MYTHIC_UNIQUE_HN) || pickUnusedFrom(TOURNAMENT_STARTER_PET_POOL);
+    } else {
+      petMeta = pickUnusedFrom(STARTER_MYTHIC_NORMAL) || pickUnusedFrom(TOURNAMENT_STARTER_PET_POOL);
+    }
+
+    if (!petMeta || usedTypes.has(petMeta.pet_type)) break;
     usedTypes.add(petMeta.pet_type);
 
     const starterEquip = buildStarterEquipmentForElement(petMeta.element, `${petMeta.pet_type}:${picked.length}`);
+    const displayRarity = isF1SuppressedHongHo ? 'Tối Thượng Độc Nhất' : petMeta.rarity;
+    const displayHaxSkill = isF1SuppressedHongHo ? 'Hồng Hồ Tàn Ảnh (Phong Ấn Tới Ải 25)' : (petMeta.hax_skill || 'Linh Kỹ Bẩm Sinh');
+    const displayHaxDesc = isF1SuppressedHongHo
+      ? 'Phong ấn Chí Tôn ở dạng Tối Thượng (~36k); vượt qua Ải 24 chạm mốc F25 sẽ thức tỉnh 100% thành Hồng - Nguyên Sơ Thánh Nữ!'
+      : (petMeta.hax_description || '');
+
     picked.push({
       choice_index: picked.length,
       card_id: `starter_pet:${petMeta.pet_type}`,
@@ -578,17 +642,25 @@ export function drawTournamentStarterChoices(rng = Math.random, opts = {}) {
       pet_type: petMeta.pet_type,
       pet_name: petMeta.pet_name,
       element: petMeta.element,
-      rarity: petMeta.rarity,
-      rarity_key: petMeta.rarity_key,
-      level: 50,
-      star: 5,
-      enchant_grade: 'C',
-      hax_skill: petMeta.hax_skill || 'Linh Kỹ Bẩm Sinh',
-      hax_description: petMeta.hax_description || '',
+      rarity: displayRarity,
+      rarity_key: isF1SuppressedHongHo ? 'mythic' : petMeta.rarity_key,
+      is_unique: isF1SuppressedHongHo ? true : Boolean(petMeta.is_unique),
+      suppress_fuyumi_supreme: isF1SuppressedHongHo,
+      level: 60,
+      star: 6,
+      enchant_grade: 'B',
+      hax_skill: displayHaxSkill,
+      hax_description: displayHaxDesc,
       starter_equipment: starterEquip,
-      title: `${petMeta.pet_name} (Hệ ${petMeta.element})`,
-      subtitle: 'Lv.50 • 5 Sao • Khắc Ấn C + Bộ Trang Bị Khởi Đầu',
-      description: `Linh Thú tinh anh khởi đầu Lv.50 • 5 Sao • Khắc Ấn C. HAX: ${petMeta.hax_skill || 'Nội tại chiến đấu'}.`,
+      title: isF1SuppressedHongHo
+        ? `${petMeta.pet_name} (Ảo • Phong Ấn F25)`
+        : `${petMeta.pet_name} (Hệ ${petMeta.element})`,
+      subtitle: isF1SuppressedHongHo
+        ? 'Tối Thượng (Phong Ấn) • Lv.60 • 6 Sao • Ấn B + Vũ Khí Thần Thoại'
+        : `${petMeta.is_unique ? 'Tối Thượng' : 'Thần Thoại'} • Lv.60 • 6 Sao • Ấn B + Vũ Khí Thần Thoại`,
+      description: isF1SuppressedHongHo
+        ? 'Khởi đầu ở ngưỡng Tối Thượng Độc Nhất (~36k). Sống sót tới mốc Ải 25 sẽ mở khóa 100% Hồn Nguyên Chí Tôn Hồng - Nguyên Sơ Thánh Nữ!'
+        : `${petMeta.is_unique ? 'Tối Thượng Độc Nhất' : 'Thần Thoại'} khởi đầu Lv.60 • 6 Sao • Ấn B. HAX: ${displayHaxSkill}.`,
     });
   }
 
@@ -601,17 +673,24 @@ export function drawTournamentStarterChoices(rng = Math.random, opts = {}) {
 
 const ENCHANT_STEP_NEXT = Object.freeze({ D: 'C', C: 'B', B: 'A', A: 'S', S: 'S' });
 
-function buildWeaponOrDomainCard(tierBand, participantState, rng, usedCardIds) {
-  const petEl = participantState?.pet?.element || 'Kim';
+function getSignatureStageDescLabel(stage) {
+  const s = Math.max(1, Math.min(3, Number(stage || 1)));
+  if (s >= 3) return 'Dạng 3 • Sáng Thế';
+  if (s === 2) return 'Dạng 2 • Cường Hóa';
+  return 'Dạng 1 • Nguyên Bản';
+}
+
+function buildWeaponOrDomainCard(tierBand, participantState, rng, usedCardIds, nextStage = 2) {
+  const pet = participantState?.pet || {};
+  const petEl = pet.element || 'Kim';
   const curEquip = participantState?.equipment || {};
   const curDom = participantState?.domain_loadout || {};
 
   if (tierBand === 'tier1') {
-    // Stages 1-10: Rare/Epic/Mythic normal equipment & Domains/Senses
     const rollKind = rng();
-    if (rollKind < 0.35 && (!curDom.domain || !curDom.sense)) {
+    if (rollKind < 0.36 && (!curDom.domain || (nextStage >= 8 && !curDom.sense))) {
       if (!curDom.domain) {
-        const dPool = filterDomainLikePool(PUBLIC_DOMAINS, ['rare', 'epic', 'mythic'], 'non_unique');
+        const dPool = filterDomainLikePool(PUBLIC_DOMAINS, ['epic', 'mythic'], 'non_unique');
         const matched = dPool.filter((d) => doesDomainMatchElement(d, petEl));
         const dom = pickRngFrom(matched.length > 0 ? matched : dPool, rng) || dPool[0];
         const cardId = `t1_dom:${dom.domain_id}`;
@@ -629,7 +708,7 @@ function buildWeaponOrDomainCard(tierBand, participantState, rng, usedCardIds) {
           };
         }
       } else {
-        const sPool = filterDomainLikePool(PUBLIC_SENSES, ['rare', 'epic', 'mythic'], 'non_unique');
+        const sPool = filterDomainLikePool(PUBLIC_SENSES, ['epic', 'mythic'], 'non_unique');
         const sense = pickRngFrom(sPool, rng) || sPool[0];
         const cardId = `t1_sense:${sense.sense_id}`;
         if (!usedCardIds.has(cardId)) {
@@ -648,12 +727,13 @@ function buildWeaponOrDomainCard(tierBand, participantState, rng, usedCardIds) {
       }
     }
 
-    const slots = ['weapon', 'gem', 'soul'];
-    const slot = slots[Math.floor(rng() * slots.length)];
-    const eqPool = filterEquipPool(slot, ['rare', 'epic', 'mythic'], 'non_unique');
+    const slots = ['weapon', 'gem', 'soul'].filter((sl) => !EQUIPMENT_BY_ID[curEquip[sl]?.item_id]?.is_signature && !curEquip[sl]?.is_evolved);
+    const activeSlots = slots.length > 0 ? slots : ['weapon', 'gem', 'soul'];
+    const slot = activeSlots[Math.floor(Math.max(0, Math.min(0.9999999, Number(rng()) || 0)) * activeSlots.length)];
+    const eqPool = filterEquipPool(slot, nextStage >= 6 ? ['mythic'] : ['epic', 'mythic'], 'any');
     const matchedEq = eqPool.filter((e) => e.element === petEl && e.item_id !== curEquip[slot]?.item_id);
     const item = pickRngFrom(matchedEq.length > 0 ? matchedEq : eqPool, rng) || eqPool[0];
-    const grade = item.rarity_key === 'mythic' ? 'B' : item.rarity_key === 'epic' ? 'B' : 'C';
+    const targetGrade = nextStage >= 6 ? 'A' : 'B';
     return {
       card_id: `t1_eq:${item.item_id}`,
       tier_band: 'tier1',
@@ -661,18 +741,87 @@ function buildWeaponOrDomainCard(tierBand, participantState, rng, usedCardIds) {
       icon_key: 'tourn_card_weapon',
       icon_file: TOURNAMENT_CARD_ICONS.weapon,
       title: `Pháp Bảo Ảo: ${item.item_name}`,
-      subtitle: `${slot.toUpperCase()} • Hệ ${item.element} • Khắc Ấn ${grade}`,
+      subtitle: `${slot.toUpperCase()} • Hệ ${item.element} • Khắc Ấn ${targetGrade}`,
       description: item.hax_skill
         ? `${item.hax_skill}: ${item.hax_description || 'Cường hóa HAX chiến đấu.'}`
-        : `Trang bị Pháp Bảo ${item.item_name} (Khắc Ấn ${grade}).`,
-      effect: { kind: 'equip_item', slot, item_id: item.item_id, enchant_grade: grade, is_evolved: false },
+        : `Trang bị Pháp Bảo ${item.item_name} (Khắc Ấn ${targetGrade}).`,
+      effect: { kind: 'equip_item', slot, item_id: item.item_id, enchant_grade: targetGrade, is_evolved: false },
     };
   }
 
+  // Tier 2 & Tier 3 (Stages 11-30): Cứu Cực RNG (Chuyên Vũ + Thức Tỉnh D1->D3) + Unique Domains/Relics
+  const ownedSigSlots = ['weapon', 'gem', 'soul'].filter((sl) => {
+    const piece = curEquip[sl];
+    const cat = piece?.item_id ? EQUIPMENT_BY_ID[piece.item_id] : null;
+    return Boolean(cat?.is_signature) && Number(piece?.signature_stage || 1) < 3;
+  });
+
+  if (ownedSigSlots.length > 0 && rng() < (tierBand === 'tier2' ? 0.26 : 0.36)) {
+    const slot = pickRngFrom(ownedSigSlots, rng) || ownedSigSlots[0];
+    const piece = curEquip[slot];
+    const sigCat = EQUIPMENT_BY_ID[piece.item_id];
+    const nextSigStage = Math.min(3, Math.max(2, Number(piece.signature_stage || 1) + 1));
+    const cardId = `${tierBand}_awaken_sig:${piece.item_id}:s${nextSigStage}`;
+    if (!usedCardIds.has(cardId)) {
+      return {
+        card_id: cardId,
+        tier_band: tierBand,
+        category: 'weapon',
+        icon_key: 'tourn_card_weapon',
+        icon_file: TOURNAMENT_CARD_ICONS.weapon,
+        title: `Thức Tỉnh Cứu Cực (${getSignatureStageDescLabel(nextSigStage)}): ${sigCat?.item_name || piece.item_name || 'Chuyên Vũ'}`,
+        subtitle: `Chuyên Vũ Cứu Cực • Mở Khóa ${getSignatureStageDescLabel(nextSigStage)} • +1 Tinh Luyện`,
+        description: `Thức tỉnh Chuyên Vũ lên ${getSignatureStageDescLabel(nextSigStage)}, khuếch đại HAX Chuyên Vũ & khai mở Tuyệt Kỹ / Thần Kỹ Sáng Thế.`,
+        effect: {
+          kind: 'awaken_signature',
+          slot,
+          item_id: piece.item_id,
+          next_stage: nextSigStage,
+          refine_delta: 1,
+        },
+      };
+    }
+  }
+
+  const sigRollChance = tierBand === 'tier2' ? 0.18 : 0.30;
+  if (rng() < sigRollChance) {
+    const allowFuyumiSig = Boolean(pet.is_hon_nguyen && pet.pet_type === 'cuu_vi_hong_ho');
+    const ownSigs = (SIGNATURES_BY_OWNER.get(pet.pet_type) || []).filter((s) => allowFuyumiSig || s.owner_pet_id !== 'cuu_vi_hong_ho');
+    const missingOwnSigs = ownSigs.filter((s) => curEquip[s.item_type || s.slot]?.item_id !== s.item_id);
+    const chosenSig = (missingOwnSigs.length > 0 && rng() < 0.62)
+      ? pickRngFrom(missingOwnSigs, rng)
+      : (pickRngFrom(PUBLIC_SIGNATURE_RELICS.filter((s) => curEquip[s.item_type || s.slot]?.item_id !== s.item_id), rng) || pickRngFrom(PUBLIC_SIGNATURE_RELICS, rng));
+    if (chosenSig) {
+      const slot = chosenSig.item_type || chosenSig.slot || 'weapon';
+      const initRefine = tierBand === 'tier3' ? 2 : 1;
+      const isOwnOwner = Boolean(chosenSig.owner_pet_id && chosenSig.owner_pet_id === pet.pet_type);
+      const cardId = `${tierBand}_sig:${chosenSig.item_id}`;
+      if (!usedCardIds.has(cardId)) {
+        return {
+          card_id: cardId,
+          tier_band: tierBand,
+          category: 'weapon',
+          icon_key: 'tourn_card_weapon',
+          icon_file: TOURNAMENT_CARD_ICONS.weapon,
+          title: `Chuyên Vũ Cứu Cực (Ảo): ${chosenSig.item_name}`,
+          subtitle: `${isOwnOwner ? 'Đúng Chủ Nhân' : 'Cứu Cực Vạn Giới'} • ${slot.toUpperCase()} • Dạng 1 (R${initRefine})`,
+          description: `${chosenSig.hax_skill || 'HAX Chuyên Vũ'}: ${chosenSig.hax_description || 'Pháp bảo Cứu Cực ảo tăng vọt chỉ số & HAX.'}`,
+          effect: {
+            kind: 'equip_signature',
+            slot,
+            item_id: chosenSig.item_id,
+            enchant_grade: 'S',
+            signature_stage: 1,
+            signature_refine: initRefine,
+          },
+        };
+      }
+    }
+  }
+
   if (tierBand === 'tier2') {
-    // Stages 11-20: Virtual Unique gear, Divine Realms, Unique Domains/Senses
     const rollKind = rng();
-    if (!curDom.realm && rollKind < 0.42) {
+    if (!curDom.realm && nextStage >= 14 && rollKind < 0.42) {
       const rPool = filterDomainLikePool(PUBLIC_REALMS, ['epic', 'mythic'], 'any');
       const realm = pickRngFrom(rPool, rng) || rPool[0];
       return {
@@ -706,8 +855,9 @@ function buildWeaponOrDomainCard(tierBand, participantState, rng, usedCardIds) {
       }
     }
 
-    const slots = curEquip.weapon?.is_evolved ? ['gem', 'soul'] : ['weapon', 'gem', 'soul'];
-    const slot = slots[Math.floor(rng() * slots.length)];
+    const nonProtectedSlots = ['weapon', 'gem', 'soul'].filter((sl) => !EQUIPMENT_BY_ID[curEquip[sl]?.item_id]?.is_signature && !curEquip[sl]?.is_evolved);
+    const slots = nonProtectedSlots.length > 0 ? nonProtectedSlots : ['weapon', 'gem', 'soul'];
+    const slot = slots[Math.floor(Math.max(0, Math.min(0.9999999, Number(rng()) || 0)) * slots.length)];
     const uEqPool = filterEquipPool(slot, ['mythic'], 'only_unique');
     const matched = uEqPool.filter((e) => e.element === petEl && e.item_id !== curEquip[slot]?.item_id);
     const item = pickRngFrom(matched.length > 0 ? matched : uEqPool, rng) || uEqPool[0];
@@ -724,7 +874,7 @@ function buildWeaponOrDomainCard(tierBand, participantState, rng, usedCardIds) {
     };
   }
 
-  // Tier 3 (Stages 21-30): Supreme Unique Domain+Sense+Realm Triad or Evolved Unique Gear
+  // Tier 3 (Stages 21-30): Supreme Unique Domain+Sense+Realm Triad
   const uRealms = filterDomainLikePool(PUBLIC_REALMS, ['mythic'], 'only_unique');
   const uSenses = filterDomainLikePool(PUBLIC_SENSES, ['mythic'], 'only_unique');
   const uDoms = filterDomainLikePool(PUBLIC_DOMAINS, ['mythic'], 'only_unique');
@@ -886,22 +1036,90 @@ function pickAscensionTargetPetType(poolTypes, preferredPetType, petElement, rng
   return pickSeededFrom(candidates, 25, String(rngOrSalt || 'asc_pet')) || poolTypes[0] || null;
 }
 
-function buildAscensionCandidates(tierBand, participantState, rng) {
+function buildHonNguyenAscensionCard(participantState, rng, opts = {}) {
+  const pet = participantState?.pet || {};
+  const petType = pet.pet_type;
+  const petEl = pet.element || 'Kim';
+  const { allowHongHoJackpot = false, forceHongHo = false, isF25Guarantee = false, excludeIds = new Set() } = opts;
+
+  const rollHongHo = Boolean(
+    PET_BY_TYPE.cuu_vi_hong_ho
+    && (forceHongHo || (allowHongHoJackpot && (petType === 'cuu_vi_hong_ho' || rng() < TOURNAMENT_F25_HONG_HO_RATE))),
+  );
+
+  if (rollHongHo) {
+    const baseCardId = `${isF25Guarantee ? 'f25' : 't3'}_asc_hon_nguyen:cuu_vi_hong_ho`;
+    const cardId = excludeIds.has(baseCardId) ? `${baseCardId}:r${excludeIds.size}` : baseCardId;
+    return {
+      card_id: cardId,
+      tier_band: 'tier3',
+      category: 'ascension',
+      icon_key: 'tourn_card_ascension',
+      icon_file: TOURNAMENT_CARD_ICONS.ascension,
+      title: 'Hồn Nguyên Chí Tôn: Hồng - Nguyên Sơ Thánh Nữ',
+      subtitle: 'Mốc Ải 25 • Thức Tỉnh Toàn Lực Cửu Vĩ Hồng Hồ (Ảo)',
+      description: 'Giác ngộ cảnh giới Chí Tôn Vô Thượng Hồng - Nguyên Sơ Thánh Nữ (Lv.100 • 10 Sao • Ấn S), mở khóa Định Luật 2 & Cửu Vĩ Hộ Thể!',
+      effect: {
+        kind: 'ascend_hon_nguyen_pet',
+        target_pet_type: 'cuu_vi_hong_ho',
+        allow_fuyumi_hon_nguyen: true,
+      },
+    };
+  }
+
+  let targetPetType = pickAscensionTargetPetType(NON_FUYUMI_HN_PET_TYPES, petType, petEl, rng);
+  let baseCardId = `${isF25Guarantee ? 'f25' : 't3'}_asc_hon_nguyen:${targetPetType || petType || 'pet'}`;
+  if (excludeIds.has(baseCardId)) {
+    const altTypes = NON_FUYUMI_HN_PET_TYPES.filter((pt) => !excludeIds.has(`${isF25Guarantee ? 'f25' : 't3'}_asc_hon_nguyen:${pt}`));
+    if (altTypes.length > 0) {
+      targetPetType = pickRngFrom(altTypes, rng) || altTypes[0];
+      baseCardId = `${isF25Guarantee ? 'f25' : 't3'}_asc_hon_nguyen:${targetPetType}`;
+    } else {
+      baseCardId = `${baseCardId}:r${excludeIds.size}`;
+    }
+  }
+  const targetMeta = targetPetType ? PET_BY_TYPE[targetPetType] : null;
+  const hn = targetPetType ? ALL_V20_HON_NGUYEN_BY_PET[targetPetType] : null;
+  return {
+    card_id: baseCardId,
+    tier_band: 'tier3',
+    category: 'ascension',
+    icon_key: 'tourn_card_ascension',
+    icon_file: TOURNAMENT_CARD_ICONS.ascension,
+    title: `${isF25Guarantee ? 'Mốc 25 Hồn Nguyên' : 'Đột Phá Hồn Nguyên'}: ${hn?.hon_nguyen_name || targetMeta?.pet_name || `${pet.pet_name || 'Linh Thú'} • Hồn Nguyên`}`,
+    subtitle: `${isF25Guarantee ? 'Bảo Chứng 100% Ải 25 • ' : ''}Hồn Nguyên Đỉnh Phong (Lv.100 • 10 Sao • Ấn S)`,
+    description: `Thức tỉnh cảnh giới Hồn Nguyên Đỉnh Phong${hn?.hon_nguyen_name ? ` (${hn.hon_nguyen_name})` : ''}, mở khóa Định Luật Đạo Uy Hồn Nguyên & tối đa Lv.100 • 10 Sao • Ấn S!`,
+    effect: { kind: 'ascend_hon_nguyen_pet', target_pet_type: targetPetType || undefined },
+  };
+}
+
+function buildAscensionCandidates(tierBand, participantState, rng, nextStage = 12) {
   const pet = participantState?.pet || {};
   const petType = pet.pet_type;
   const petEl = pet.element || 'Kim';
   const curWeapon = participantState?.equipment?.weapon || null;
+  const curGem = participantState?.equipment?.gem || null;
   const out = [];
 
-  if (tierBand === 'tier2') {
-    if (!pet.is_evolved) {
+  // Hướng A RNG: Early Hồn Nguyên opportunity from Stage 16..24 (NEVER Fuyumi before F25)
+  if (!pet.is_hon_nguyen && petType !== 'cuu_vi_hong_ho' && nextStage >= 16 && nextStage <= 24) {
+    const hnChance = nextStage <= 20 ? 0.08 : 0.16;
+    if (rng() < hnChance) {
+      out.push(buildHonNguyenAscensionCard(participantState, rng, { allowHongHoJackpot: false, isF25Guarantee: false }));
+      return out;
+    }
+  }
+
+  if (tierBand === 'tier2' || tierBand === 'tier3') {
+    // Keep F1 cuu_vi_hong_ho suppressed in Tối Thượng form until F25!
+    if (!pet.is_evolved && petType !== 'cuu_vi_hong_ho') {
       const targetPetType = pickAscensionTargetPetType(NON_FUYUMI_EVO_PET_TYPES, petType, petEl, rng);
       const targetMeta = targetPetType ? PET_BY_TYPE[targetPetType] : null;
       const evo = targetPetType ? ALL_PET_EVOLUTIONS[targetPetType] : null;
       const isTransmute = Boolean(targetPetType && targetPetType !== petType);
       out.push({
-        card_id: `t2_asc_pet_evo:${targetPetType || petType || 'pet'}`,
-        tier_band: 'tier2',
+        card_id: `${tierBand}_asc_pet_evo:${targetPetType || petType || 'pet'}`,
+        tier_band: tierBand,
         category: 'ascension',
         icon_key: 'tourn_card_ascension',
         icon_file: TOURNAMENT_CARD_ICONS.ascension,
@@ -916,7 +1134,7 @@ function buildAscensionCandidates(tierBand, participantState, rng) {
       });
     }
 
-    if (!curWeapon?.is_evolved) {
+    if (!curWeapon?.is_evolved && !EQUIPMENT_BY_ID[curWeapon?.item_id]?.is_signature) {
       const canEvoCurrent = curWeapon?.item_id && Boolean(V20_WEAPON_EVOLUTIONS[curWeapon.item_id]);
       const matchedPool = EVOLVED_WEAPON_POOL.filter((w) => w.element === petEl);
       const targetWeapon = canEvoCurrent
@@ -925,8 +1143,8 @@ function buildAscensionCandidates(tierBand, participantState, rng) {
       const wEvo = targetWeapon ? V20_WEAPON_EVOLUTIONS[targetWeapon.item_id] : null;
       if (targetWeapon && wEvo) {
         out.push({
-          card_id: `t2_asc_weapon_evo:${targetWeapon.item_id}`,
-          tier_band: 'tier2',
+          card_id: `${tierBand}_asc_weapon_evo:${targetWeapon.item_id}`,
+          tier_band: tierBand,
           category: 'ascension',
           icon_key: 'tourn_card_ascension',
           icon_file: TOURNAMENT_CARD_ICONS.ascension,
@@ -937,26 +1155,31 @@ function buildAscensionCandidates(tierBand, participantState, rng) {
         });
       }
     }
+
+    if (nextStage >= 13 && !curGem?.is_evolved && !EQUIPMENT_BY_ID[curGem?.item_id]?.is_signature && EVOLVED_GEM_POOL.length > 0) {
+      const canEvoCurrentGem = curGem?.item_id && Boolean(ALL_EQUIP_EVOLUTIONS[curGem.item_id]);
+      const matchedGemPool = EVOLVED_GEM_POOL.filter((g) => g.element === petEl);
+      const targetGem = canEvoCurrentGem
+        ? EQUIPMENT_BY_ID[curGem.item_id]
+        : (pickRngFrom(matchedGemPool.length > 0 ? matchedGemPool : EVOLVED_GEM_POOL, rng) || EVOLVED_GEM_POOL[0]);
+      const gEvo = targetGem ? ALL_EQUIP_EVOLUTIONS[targetGem.item_id] : null;
+      if (targetGem && gEvo) {
+        out.push({
+          card_id: `${tierBand}_asc_gem_evo:${targetGem.item_id}`,
+          tier_band: tierBand,
+          category: 'ascension',
+          icon_key: 'tourn_card_ascension',
+          icon_file: TOURNAMENT_CARD_ICONS.ascension,
+          title: `Bảo Ngọc Chân Thần: ${gEvo.evolved_name}`,
+          subtitle: `Bảo Ngọc Chân Thần • Hệ ${targetGem.element} • Ấn S`,
+          description: `${gEvo.hax_skill || 'Chân Thần Bảo Ngọc'}: ${gEvo.hax_description || 'Gia tăng mạnh phòng ngự, HP & HAX hộ thể.'}`,
+          effect: { kind: 'ascend_chan_than_gem', gem_id: targetGem.item_id },
+        });
+      }
+    }
   }
 
   if (tierBand === 'tier3') {
-    if (!pet.is_hon_nguyen) {
-      const targetPetType = pickAscensionTargetPetType(NON_FUYUMI_HN_PET_TYPES, petType, petEl, rng);
-      const targetMeta = targetPetType ? PET_BY_TYPE[targetPetType] : null;
-      const hn = targetPetType ? ALL_V20_HON_NGUYEN_BY_PET[targetPetType] : null;
-      out.push({
-        card_id: `t3_asc_hon_nguyen:${targetPetType || petType || 'pet'}`,
-        tier_band: 'tier3',
-        category: 'ascension',
-        icon_key: 'tourn_card_ascension',
-        icon_file: TOURNAMENT_CARD_ICONS.ascension,
-        title: `Đột Phá Hồn Nguyên: ${hn?.hon_nguyen_name || targetMeta?.pet_name || `${pet.pet_name || 'Linh Thú'} • Hồn Nguyên`}`,
-        subtitle: 'Thăng Cấp Hồn Nguyên Đỉnh Phong (Ảo • Lv.100 • 10 Sao • Ấn S)',
-        description: `Thức tỉnh cảnh giới Hồn Nguyên Đỉnh Phong${hn?.hon_nguyen_name ? ` (${hn.hon_nguyen_name})` : ''}, mở khóa Định Luật Đạo Uy Hồn Nguyên & tối đa Lv.100 • 10 Sao • Ấn S!`,
-        effect: { kind: 'ascend_hon_nguyen_pet', target_pet_type: targetPetType || undefined },
-      });
-    }
-
     const matchedEvoW = EVOLVED_WEAPON_POOL.filter((w) => w.element === petEl);
     const chosenW = (curWeapon?.item_id && V20_WEAPON_EVOLUTIONS[curWeapon.item_id])
       ? EQUIPMENT_BY_ID[curWeapon.item_id]
@@ -974,7 +1197,7 @@ function buildAscensionCandidates(tierBand, participantState, rng) {
       icon_file: TOURNAMENT_CARD_ICONS.ascension,
       title: 'Bộ Trang Bị Chân Thần Full Set (Ảo)',
       subtitle: 'Vũ Khí Chân Thần + Bảo Ngọc & Chiến Hồn Độc Nhất • Full Ấn S',
-      description: 'Trang bị trọn bộ Thần Binh Chân Thần cùng Bảo Ngọc & Chiến Hồn Độc Nhất đồng hệ bậc S, cộng thêm +20% Toàn Chỉ Số!',
+      description: 'Trang bị trọn bộ Thần Binh Chân Thần cùng Bảo Ngọc & Chiến Hồn Độc Nhất đồng hệ bậc S (giữ nguyên món Cứu Cực đang đeo), cộng +20% Toàn Chỉ Số!',
       effect: {
         kind: 'ascend_full_chan_than_set',
         weapon_id: chosenW?.item_id || null,
@@ -1009,20 +1232,32 @@ export function drawTournamentCoDuyenDeck(nextStage, participantState = {}, rng 
     return true;
   };
 
-  // 1. Slot #1: Weapon / Domain / Triad card
+  // 1. Slot #1: Weapon / Cứu Cực RNG / Domain / Triad card
   for (let attempt = 0; attempt < 8 && cards.length < 1; attempt += 1) {
-    pushUniqueCard(buildWeaponOrDomainCard(tierBand, participantState, rng, usedIds));
+    pushUniqueCard(buildWeaponOrDomainCard(tierBand, participantState, rng, usedIds, s));
   }
 
-  // 2. Slot #2: Ascension card (Tier 2 & Tier 3) or another weapon/blessing card (Tier 1)
-  if (tierBand === 'tier2' || tierBand === 'tier3') {
-    const ascPool = buildAscensionCandidates(tierBand, participantState, rng).filter((c) => !usedIds.has(c.card_id));
+  // 2. Slot #2: F25 100% Guaranteed Hồn Nguyên (incl. Hồng Hồ Hồn Nguyên) OR Ascension/Gear card
+  const pet = participantState?.pet || {};
+  const isF25GuaranteedHonNguyen = !pet.is_hon_nguyen && (s === 25 || s === 26);
+  if (isF25GuaranteedHonNguyen) {
+    const hnCard = buildHonNguyenAscensionCard(participantState, rng, {
+      allowHongHoJackpot: true,
+      forceHongHo: pet.pet_type === 'cuu_vi_hong_ho',
+      isF25Guarantee: true,
+      excludeIds: usedIds,
+    });
+    if (!pushUniqueCard(hnCard)) {
+      pushUniqueCard({ ...hnCard, card_id: `${hnCard.card_id}:g${usedIds.size}` });
+    }
+  } else if (tierBand === 'tier2' || tierBand === 'tier3') {
+    const ascPool = buildAscensionCandidates(tierBand, participantState, rng, s).filter((c) => !usedIds.has(c.card_id));
     if (ascPool.length > 0) {
       pushUniqueCard(pickRngFrom(ascPool, rng));
     }
   } else {
     for (let attempt = 0; attempt < 6 && cards.length < 2; attempt += 1) {
-      pushUniqueCard(buildWeaponOrDomainCard('tier1', participantState, rng, usedIds));
+      pushUniqueCard(buildWeaponOrDomainCard('tier1', participantState, rng, usedIds, s));
     }
   }
 
@@ -1107,20 +1342,23 @@ export function applyTournamentCardChoice(participantState, choice) {
 
   if (choice.deck_kind === 'starter_pet' || choice.category === 'starter_pet') {
     const petMeta = PET_BY_TYPE[choice.pet_type] || TOURNAMENT_STARTER_PET_POOL[0];
+    const isSuppressedHongHo = Boolean(choice.suppress_fuyumi_supreme);
     next.pet = {
       pet_type: petMeta.pet_type,
       pet_name: petMeta.pet_name,
       base_pet_name: petMeta.pet_name,
       element: petMeta.element,
-      rarity: petMeta.rarity,
-      rarity_key: petMeta.rarity_key,
-      level: Number(choice.level || 50),
-      star: Number(choice.star || 5),
-      enchant_grade: normalizeEnchantGrade(choice.enchant_grade || 'C'),
+      rarity: isSuppressedHongHo ? 'Tối Thượng Độc Nhất' : (choice.rarity || petMeta.rarity),
+      rarity_key: isSuppressedHongHo ? 'mythic' : (choice.rarity_key || petMeta.rarity_key),
+      is_unique: isSuppressedHongHo ? true : Boolean(choice.is_unique ?? petMeta.is_unique),
+      suppress_fuyumi_supreme: isSuppressedHongHo,
+      level: Number(choice.level || 60),
+      star: Number(choice.star || 6),
+      enchant_grade: normalizeEnchantGrade(choice.enchant_grade || 'B'),
       is_evolved: false,
       is_hon_nguyen: false,
-      hax_skill: petMeta.hax_skill,
-      hax_description: petMeta.hax_description,
+      hax_skill: choice.hax_skill || petMeta.hax_skill,
+      hax_description: choice.hax_description || petMeta.hax_description,
     };
     if (choice.starter_equipment) {
       next.equipment = structuredClone(choice.starter_equipment);
@@ -1139,29 +1377,74 @@ export function applyTournamentCardChoice(participantState, choice) {
   switch (eff.kind) {
     case 'equip_item': {
       const cat = EQUIPMENT_BY_ID[eff.item_id];
-      if (cat && !isFuyumiExclusiveEntity(cat)) {
+      if (cat && !cat.is_signature && !isFuyumiExclusiveEntity(cat)) {
         const slot = eff.slot || cat.item_type || 'weapon';
-        const prevGrade = next.equipment[slot]?.enchant_grade || 'C';
+        const curPiece = next.equipment[slot];
+        const prevGrade = curPiece?.enchant_grade || 'B';
         const gradeOrder = { D: 1, C: 2, B: 3, A: 4, S: 5 };
         const bestGrade = (gradeOrder[eff.enchant_grade] || 2) >= (gradeOrder[prevGrade] || 2)
           ? eff.enchant_grade
           : prevGrade;
-        // Never allow a non-evolved weapon card to downgrade an already-evolved Chân Thần Weapon!
-        if (slot === 'weapon' && next.equipment.weapon?.is_evolved && !eff.is_evolved && !V20_WEAPON_EVOLUTIONS[cat.item_id]) {
-          next.equipment.weapon.enchant_grade = normalizeEnchantGrade(bestGrade);
+        // Never allow a normal item card to overwrite an already-equipped Cứu Cực or Chân Thần Weapon/Gem!
+        if (curPiece?.item_id && EQUIPMENT_BY_ID[curPiece.item_id]?.is_signature) {
+          curPiece.enchant_grade = normalizeEnchantGrade(bestGrade);
           break;
         }
-        const keepEvo = slot === 'weapon' && Boolean(eff.is_evolved || (next.equipment.weapon?.is_evolved && V20_WEAPON_EVOLUTIONS[cat.item_id]));
-        const wEvo = keepEvo ? V20_WEAPON_EVOLUTIONS[cat.item_id] : null;
+        if ((slot === 'weapon' || slot === 'gem') && curPiece?.is_evolved && !eff.is_evolved && !ALL_EQUIP_EVOLUTIONS[cat.item_id]) {
+          curPiece.enchant_grade = normalizeEnchantGrade(bestGrade);
+          break;
+        }
+        const evoMap = slot === 'weapon' ? V20_WEAPON_EVOLUTIONS : (slot === 'gem' ? ALL_EQUIP_EVOLUTIONS : null);
+        const keepEvo = Boolean(evoMap && (eff.is_evolved || curPiece?.is_evolved) && evoMap[cat.item_id]);
+        const itemEvo = keepEvo ? evoMap[cat.item_id] : null;
         next.equipment[slot] = {
           item_id: cat.item_id,
-          item_name: wEvo ? wEvo.evolved_name : cat.item_name,
+          item_name: itemEvo ? itemEvo.evolved_name : cat.item_name,
           slot,
           rarity_key: cat.rarity_key,
           element: cat.element,
           is_unique: Boolean(cat.is_unique),
-          is_evolved: Boolean(wEvo),
+          is_evolved: Boolean(itemEvo),
           enchant_grade: normalizeEnchantGrade(bestGrade),
+        };
+      }
+      break;
+    }
+    case 'equip_signature': {
+      const cat = EQUIPMENT_BY_ID[eff.item_id];
+      const allowFuyumiSig = Boolean(next.pet?.is_hon_nguyen && next.pet?.pet_type === 'cuu_vi_hong_ho');
+      if (cat?.is_signature && (cat.owner_pet_id !== 'cuu_vi_hong_ho' || allowFuyumiSig)) {
+        const slot = eff.slot || cat.item_type || 'weapon';
+        next.equipment[slot] = {
+          item_id: cat.item_id,
+          item_name: cat.item_name,
+          slot,
+          rarity_key: 'cuu_cuc',
+          element: cat.element,
+          is_unique: true,
+          is_signature: true,
+          is_evolved: false,
+          signature_stage: Math.max(1, Math.min(3, Number(eff.signature_stage || 1))),
+          signature_refine: Math.max(1, Math.min(5, Number(eff.signature_refine || 1))),
+          enchant_grade: normalizeEnchantGrade(eff.enchant_grade || 'S'),
+        };
+      }
+      break;
+    }
+    case 'awaken_signature': {
+      const slot = eff.slot || 'weapon';
+      const curPiece = next.equipment[slot];
+      const sigCat = curPiece?.item_id ? EQUIPMENT_BY_ID[curPiece.item_id] : null;
+      if (sigCat?.is_signature) {
+        const nextStage = Math.max(1, Math.min(3, Number(eff.next_stage || (Number(curPiece.signature_stage || 1) + 1))));
+        const nextRef = Math.max(1, Math.min(5, Number(curPiece.signature_refine || 1) + Number(eff.refine_delta || 1)));
+        next.equipment[slot] = {
+          ...curPiece,
+          is_signature: true,
+          is_evolved: false,
+          signature_stage: nextStage,
+          signature_refine: nextRef,
+          enchant_grade: 'S',
         };
       }
       break;
@@ -1276,6 +1559,7 @@ export function applyTournamentCardChoice(participantState, choice) {
       break;
     }
     case 'ascend_chan_than_weapon': {
+      if (EQUIPMENT_BY_ID[next.equipment.weapon?.item_id]?.is_signature) break;
       const wId = eff.weapon_id || next.equipment.weapon?.item_id;
       const catW = wId ? EQUIPMENT_BY_ID[wId] : null;
       const wEvo = wId ? V20_WEAPON_EVOLUTIONS[wId] : null;
@@ -1293,8 +1577,48 @@ export function applyTournamentCardChoice(participantState, choice) {
       }
       break;
     }
+    case 'ascend_chan_than_gem': {
+      if (EQUIPMENT_BY_ID[next.equipment.gem?.item_id]?.is_signature) break;
+      const gId = eff.gem_id || next.equipment.gem?.item_id;
+      const catG = gId ? EQUIPMENT_BY_ID[gId] : null;
+      const gEvo = gId ? ALL_EQUIP_EVOLUTIONS[gId] : null;
+      if (catG && gEvo && !isFuyumiExclusiveEntity(catG)) {
+        next.equipment.gem = {
+          item_id: catG.item_id,
+          item_name: gEvo.evolved_name,
+          slot: 'gem',
+          rarity_key: catG.rarity_key,
+          element: catG.element,
+          is_unique: Boolean(catG.is_unique),
+          is_evolved: true,
+          enchant_grade: 'S',
+        };
+      }
+      break;
+    }
     case 'ascend_hon_nguyen_pet': {
       if (next.pet) {
+        if (eff.allow_fuyumi_hon_nguyen === true && eff.target_pet_type === 'cuu_vi_hong_ho' && PET_BY_TYPE.cuu_vi_hong_ho) {
+          const hhMeta = PET_BY_TYPE.cuu_vi_hong_ho;
+          const hhHn = ALL_V20_HON_NGUYEN_BY_PET.cuu_vi_hong_ho;
+          next.pet.pet_type = 'cuu_vi_hong_ho';
+          next.pet.base_pet_name = hhMeta.pet_name;
+          next.pet.pet_name = hhHn?.hon_nguyen_name || 'Hồng - Nguyên Sơ Thánh Nữ';
+          next.pet.element = hhMeta.element || 'Hỗn Độn';
+          next.pet.hax_skill = hhMeta.hax_skill;
+          next.pet.hax_description = hhMeta.hax_description;
+          next.pet.is_evolved = true;
+          next.pet.is_hon_nguyen = true;
+          next.pet.suppress_fuyumi_supreme = false;
+          next.pet.is_unique = true;
+          next.pet.level = 100;
+          next.pet.star = 10;
+          next.pet.enchant_grade = 'S';
+          next.pet.rarity = 'Tối Thượng Thần Thoại';
+          next.pet.rarity_key = 'supreme';
+          delete next.pet.virtual_hn_stat_mult;
+          break;
+        }
         const preferred = eff.target_pet_type && NON_FUYUMI_HN_PET_TYPES.includes(eff.target_pet_type)
           ? eff.target_pet_type
           : pet.pet_type;
@@ -1317,6 +1641,8 @@ export function applyTournamentCardChoice(participantState, choice) {
         }
         next.pet.is_evolved = true;
         next.pet.is_hon_nguyen = true;
+        next.pet.suppress_fuyumi_supreme = false;
+        next.pet.is_unique = true;
         next.pet.level = 100;
         next.pet.star = 10;
         next.pet.enchant_grade = 'S';
@@ -1327,21 +1653,24 @@ export function applyTournamentCardChoice(participantState, choice) {
       break;
     }
     case 'ascend_full_chan_than_set': {
-      const wCat = eff.weapon_id ? EQUIPMENT_BY_ID[eff.weapon_id] : null;
-      const wEvo = eff.weapon_id ? V20_WEAPON_EVOLUTIONS[eff.weapon_id] : null;
-      if (wCat && !isFuyumiExclusiveEntity(wCat)) {
-        next.equipment.weapon = {
-          item_id: wCat.item_id,
-          item_name: wEvo ? wEvo.evolved_name : wCat.item_name,
-          slot: 'weapon',
-          rarity_key: wCat.rarity_key,
-          element: wCat.element,
-          is_unique: Boolean(wCat.is_unique),
-          is_evolved: Boolean(wEvo),
-          enchant_grade: 'S',
-        };
+      if (!EQUIPMENT_BY_ID[next.equipment.weapon?.item_id]?.is_signature) {
+        const wCat = eff.weapon_id ? EQUIPMENT_BY_ID[eff.weapon_id] : null;
+        const wEvo = eff.weapon_id ? V20_WEAPON_EVOLUTIONS[eff.weapon_id] : null;
+        if (wCat && !isFuyumiExclusiveEntity(wCat)) {
+          next.equipment.weapon = {
+            item_id: wCat.item_id,
+            item_name: wEvo ? wEvo.evolved_name : wCat.item_name,
+            slot: 'weapon',
+            rarity_key: wCat.rarity_key,
+            element: wCat.element,
+            is_unique: Boolean(wCat.is_unique),
+            is_evolved: Boolean(wEvo),
+            enchant_grade: 'S',
+          };
+        }
       }
       for (const [slot, rawId] of [['gem', eff.gem_id], ['soul', eff.soul_id]]) {
+        if (EQUIPMENT_BY_ID[next.equipment[slot]?.item_id]?.is_signature) continue;
         const cat = rawId ? EQUIPMENT_BY_ID[rawId] : null;
         if (cat && !isFuyumiExclusiveEntity(cat)) {
           next.equipment[slot] = {
