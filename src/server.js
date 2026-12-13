@@ -6114,6 +6114,7 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
     };
     const v26 = await runScript('migrate_v2_6_expansion.mjs');
     const v26DongPhu = await runScript('migrate_v2_6_dongphu_thutrieu.mjs');
+    const v27 = await runScript('migrate_v2_7_mega.mjs');
     const triggers = await runScript('migrate_v2_2_sync_triggers.mjs');
     return res.status(200).json({
       ok: true,
@@ -6121,6 +6122,7 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
       nodeRole,
       migrateV26: v26.stdout,
       migrateV26DongPhu: v26DongPhu.stdout,
+      migrateV27: v27.stdout,
       syncTriggers: triggers.stdout,
     });
   } catch (err) {
