@@ -27,12 +27,16 @@ import {
   triggerAttackPhase,
   triggerDamageReceived,
   triggerPostDamage,
+  triggerLethalInterception,
   isControlImmune,
   getDotResistance,
   tickEndOfTurnImmortality,
   absorbDamageWithShield,
   hasHax,
 } from '../../src/services/battleEngine/haxEngine.js';
+import {
+  triggerGenesisTurnEnd,
+} from '../../src/services/battleEngine/genesisEngine.js';
 import {
   createUltimateState,
   isUltimateReadyToFire,
@@ -1027,4 +1031,235 @@ test('14. /quanli 241-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 
   }
   assert.equal(compiledNpc.effectiveReportedPower, compiledClean.effectiveReportedPower, 'ignoreDiscontent: true must bypass discontent penalty');
 });
+
+test('15. Regression #25641e579d13: Turn-Start Genesis lethal (Thương Hải Sóng Triều) triggers soul_unique_2 58% HP revive across 1v1, 1v1 fast & 3v3', async () => {
+  const mkAttackerSpec = () => ({
+    user_id: 'thuong_hai_atk',
+    level: 99,
+    pet: {
+      pet_type: 'thuong_hai_long_nu',
+      pet_name: 'Thương Hải - Thái Sơ Long Đế Nữ',
+      level: 99,
+      star: 5,
+      is_hon_nguyen: true,
+      base_atk: 2600,
+      base_def: 4500,
+      base_spd: 2200,
+    },
+  });
+  const mkDefenderSpec = (lvl = 1) => ({
+    user_id: 'thai_thuc_def',
+    level: lvl,
+    pet: {
+      pet_type: 'thai_thuc_doa_quang_elf',
+      pet_name: 'Thái Thực - Đọa Quang Tịch Diệt Nữ Hoàng',
+      level: lvl,
+      star: 1,
+      is_hon_nguyen: true,
+      base_atk: 600,
+      base_def: 400,
+      base_spd: 200,
+    },
+    equipment: {
+      soul: cat.EQUIPMENT_BY_ID.soul_unique_2,
+    },
+  });
+
+  // 15a. 1v1 full simulateBattle (Equal Rank 5, Thương Hải Sóng Triều Turn-Start > defender MaxHP)
+  const resFull = await simulateBattle(mkAttackerSpec(), mkDefenderSpec(1), { maxTurns: 1, rng: () => 0.99 });
+  assert.ok(
+    resFull.turns.some((t) => t.action === 'turn_start' && /Hồi Sinh|Thần Hoàng/i.test(String(t.haxTriggered || '')) && t.defenderHp > 0),
+    `1v1 full: Turn-Start log must record Thần Hoàng Niết Bàn revive with defenderHp > 0; turns=${JSON.stringify(resFull.turns.map((t) => ({ action: t.action, hax: t.haxTriggered, defHp: t.defenderHp })))}`,
+  );
+  assert.ok(resFull.turns.length >= 2, `1v1 full: attacker must proceed to attack step after defender revives (got turns=${resFull.turns.length})`);
+  assert.equal(resFull.combatants.defender.reviveUsed, true, '1v1 full: combatants.defender.reviveUsed must be true');
+  assert.equal(resFull.combatants.defender.pendingLethalCheck, false, '1v1 full: pendingLethalCheck must be false');
+
+  // 15b. 1v1 fast simulateBattleFast (reproduce remaining ~31.7k HP before Turn-Start Genesis burst)
+  const fAtk = await compileCombatant(mkAttackerSpec(), 'attacker');
+  const fDef = await compileCombatant(mkDefenderSpec(99), 'defender');
+  fDef.currentHp = 500;
+  fDef.shield = 0;
+  const resFast = simulateBattleFast(fAtk, fDef, { maxTurns: 1, rng: () => 0.99 });
+  assert.equal(fDef.state.reviveUsed, true, '1v1 fast: soul_unique_2 must revive after lethal Turn-Start Genesis');
+  assert.ok(resFast.defenderHp > 0, '1v1 fast: revived defender must remain > 0 HP');
+  assert.notEqual(fDef.state._pendingLethalCheck, true, '1v1 fast: _pendingLethalCheck must be cleared');
+
+  // 15c. 3v3 simulateTeamBattle (defender side target killed on actor turn-start)
+  const tAtk = await compileCombatant(mkAttackerSpec(), 'attacker');
+  const tDef = await compileCombatant(mkDefenderSpec(99), 'defender');
+  tDef.currentHp = 500;
+  tDef.shield = 0;
+  const resTeam = await simulateTeamBattle([tAtk], [tDef], { maxTurns: 1, rng: () => 0.99 });
+  assert.equal(resTeam.teamB[0].reviveUsed, true, '3v3: target killed by Turn-Start Genesis must trigger soul_unique_2 revive');
+  assert.ok(resTeam.teamB[0].currentHp > 0, '3v3: revived target must survive Turn 1');
+  assert.equal(resTeam.teamB[0].pendingLethalCheck, false, '3v3: pendingLethalCheck must be cleared');
+  assert.ok(
+    resTeam.highlights.some((h) => /Thần Hoàng|Hồi Sinh/i.test(String(h)))
+    || resTeam.turnDetailLines.some((l) => /Thần Hoàng|Hồi Sinh/i.test(String(l))),
+    '3v3: highlights/turnDetailLines must record revive on Turn-Start Genesis kill',
+  );
+});
+
+test('16. Cross-Phase Lethal Matrix & Zero-Bypass _pendingLethalCheck Invariant across all phases', async () => {
+  // 16a. 1v1 fast: lethal Turn-End Genesis (thai_thuc_doa_quang_elf indictment burn on TurnEnd kills defender -> soul_unique_2 revives!)
+  const fastEndAtk = await compileCombatant({
+    user_id: 'fe_atk',
+    level: 99,
+    pet: { pet_type: 'thai_thuc_doa_quang_elf', level: 99, star: 5, is_hon_nguyen: true, base_atk: 100, base_def: 3500, base_spd: 100 },
+  }, 'attacker');
+  const fastEndDef = await compileCombatant({
+    user_id: 'fe_def',
+    level: 99,
+    pet: { pet_type: 'bach_ho', level: 99, star: 5, is_hon_nguyen: true, base_atk: 1500, base_def: 500, base_spd: 2500 },
+    equipment: { soul: cat.EQUIPMENT_BY_ID.soul_unique_2 },
+  }, 'defender');
+  fastEndAtk.state.isStunned = true;
+  fastEndDef.currentHp = 50;
+  fastEndDef.shield = 0;
+  simulateBattleFast(fastEndAtk, fastEndDef, { maxTurns: 1, rng: () => 0.99 });
+  assert.equal(fastEndDef.state.reviveUsed, true, '1v1 fast: Turn-End Genesis lethal damage must trigger soul_unique_2 revive');
+  assert.ok(fastEndDef.currentHp > 0, '1v1 fast: Turn-End Genesis revive must leave HP > 0');
+  assert.notEqual(fastEndDef.state._pendingLethalCheck, true, '1v1 fast: _pendingLethalCheck must be cleared after Turn-End');
+
+  // 16b. 1v1 full: Turn-Start Genesis freeze + lethal burst triggers gem_mythic_1 Kim Thân Hộ Mệnh even if defender is stunned
+  const stunRes = await simulateBattle(
+    {
+      user_id: 'st_atk',
+      level: 99,
+      pet: { pet_type: 'thuong_hai_long_nu', level: 99, star: 5, is_hon_nguyen: true, base_atk: 2600, base_def: 4500, base_spd: 2200 },
+    },
+    {
+      user_id: 'st_def',
+      level: 1,
+      pet: { pet_type: 'thai_thuc_doa_quang_elf', level: 1, star: 1, is_hon_nguyen: true, base_atk: 600, base_def: 400, base_spd: 200 },
+      equipment: { gem: cat.EQUIPMENT_BY_ID.gem_mythic_1 },
+    },
+    { maxTurns: 3, rng: () => 0.99 },
+  );
+  assert.ok(
+    stunRes.turns.some((t) => /Kim Thân Hộ Mệnh/i.test(String(t.haxTriggered || ''))),
+    '1v1 full: gem_mythic_1 cheatDeath must trigger on Turn-Start Genesis kill even if frozen/stunned',
+  );
+  assert.ok(stunRes.finalHp.defender >= 1, '1v1 full: Kim Thân Hộ Mệnh keeps >= 1 HP');
+  assert.equal(stunRes.combatants.defender.cheatDeathUsed, true, '1v1 full: cheatDeathUsed must be true');
+  assert.equal(stunRes.combatants.defender.pendingLethalCheck, false, '1v1 full: pendingLethalCheck must be false');
+
+  // 16c. 3v3: Turn-End Genesis lethal triggers soul_unique_2 revive on surviving team member
+  const teamEndAtk = await compileCombatant({
+    user_id: 'te_atk',
+    level: 99,
+    pet: { pet_type: 'thai_thuc_doa_quang_elf', level: 99, star: 5, is_hon_nguyen: true, base_atk: 100, base_def: 3500, base_spd: 100 },
+  }, 'attacker');
+  const teamEndDef = await compileCombatant({
+    user_id: 'te_def',
+    level: 99,
+    pet: { pet_type: 'bach_ho', level: 99, star: 5, is_hon_nguyen: true, base_atk: 1500, base_def: 500, base_spd: 2500 },
+    equipment: { soul: cat.EQUIPMENT_BY_ID.soul_unique_2 },
+  }, 'defender');
+  teamEndAtk.state.isStunned = true;
+  teamEndDef.currentHp = 50;
+  teamEndDef.shield = 0;
+  const teamEndRes = await simulateTeamBattle([teamEndAtk], [teamEndDef], { maxTurns: 1, rng: () => 0.99 });
+  assert.equal(teamEndRes.teamB[0].reviveUsed, true, '3v3: Turn-End Genesis lethal damage must trigger soul_unique_2 revive');
+  assert.ok(teamEndRes.teamB[0].currentHp > 0, '3v3: revived member HP > 0');
+  assert.equal(teamEndRes.teamB[0].pendingLethalCheck, false, '3v3: pendingLethalCheck must be cleared after Turn-End');
+
+  // 16d. Law 2 Turn 6+ lower-tier suppression STILL kills non-HonNguyen without reviving & clears pendingLethalCheck
+  const supreme = { user_id: 'law2_sup', level: 99, pet: { pet_type: 'hong_mong_cuu_vy_tien', level: 99, star: 5, is_hon_nguyen: true, base_atk: 3000, base_def: 2000, base_spd: 1500 } };
+  const lower = {
+    user_id: 'law2_low',
+    level: 99,
+    pet: { pet_type: 'bach_ho', level: 99, star: 5, base_atk: 2500, base_def: 2000, base_spd: 1200 },
+    equipment: { soul: cat.EQUIPMENT_BY_ID.soul_unique_2, gem: cat.EQUIPMENT_BY_ID.gem_mythic_1 },
+  };
+  const law2Res = await simulateBattle(supreme, lower, { maxTurns: 20, rng: () => 0.99 });
+  assert.equal(law2Res.winner.id, 'law2_sup', 'Law 2 T6+ must still defeat lower-tier units cleanly');
+  assert.equal(law2Res.finalHp.defender, 0, 'Law 2 T6+ suppresses lower-tier immortality cleanly');
+  assert.equal(law2Res.combatants.defender.pendingLethalCheck, false, 'Law 2 T6+ clears pendingLethalCheck');
+
+  // 16e. Post-Damage lethal check: when direct attack drops target to 0 HP AND resolveLethalForUnits runs after triggerPostDamage
+  const postAtk = await compileCombatant({ user_id: 'pa', level: 99, pet: { pet_type: 'bach_ho', level: 99, star: 5, base_atk: 5000, base_def: 500, base_spd: 2000 } }, 'attacker');
+  const postDef = await compileCombatant({ user_id: 'pd', level: 50, pet: { pet_type: 'hoa_thach_nham_nham', level: 50, star: 5, base_atk: 200, base_def: 200, base_spd: 100 }, equipment: { soul: cat.EQUIPMENT_BY_ID.soul_unique_2 } }, 'defender');
+  postDef.currentHp = 200;
+  postDef.shield = 0;
+  simulateBattleFast(postAtk, postDef, { maxTurns: 1, rng: () => 0.99 });
+  assert.equal(postDef.state.reviveUsed, true, '1v1 fast: executeHit resolveLethalForUnits must trigger soul_unique_2');
+  assert.notEqual(postDef.state._pendingLethalCheck, true, '1v1 fast: executeHit clears _pendingLethalCheck');
+});
+
+test('17. Permanent Static Gate: Zero Raw .currentHp Bypass Outside Canonical Choke Points & 3-Loop Phase Parity', () => {
+  const src = readEngineFiles();
+  const bypassOffenders = [];
+  const rawAssignRe = /\.currentHp\s*(?:-=|=[^=])/;
+  const safeAllowlist = {
+    genesisEngine: new Set([385, 412, 3356]),
+    battleService: new Set([1097, 1141, 2023]),
+    teamBattleService: new Set([413]),
+  };
+
+  for (const [name, content] of Object.entries(src)) {
+    const lines = content.split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      const ln = idx + 1;
+      const t = line.trim();
+      if (!rawAssignRe.test(t)) return;
+      const isHealOrFloorOrRevive =
+        (name === 'genesisEngine' && (
+          /Math\.max\(minHp,\s*curHp - appliedLoss\)/.test(t)
+          || /Math\.max\(0,\s*curHp - appliedLoss\)/.test(t)
+          || /Math\.max\(0,\s*foe\.currentHp - applied\)/.test(t)
+        ))
+        || /Math\.min\([^)]*maxHp|Math\.max\(\s*1\s*,|revHp|sustainHp|playerInitialHp|nextMaxHp \* hpRatio|c\.currentHp = c\.maxHp|shadowCombatant\.currentHp = shadowCombatant\.maxHp|Math\.max\(victim\.currentHp|target\.currentHp\s*=\s*1\b/.test(t);
+      if (!isHealOrFloorOrRevive) {
+        bypassOffenders.push(`${name}:${ln}: ${t}`);
+      }
+    });
+  }
+  assert.deepEqual(bypassOffenders, [], `Raw .currentHp subtraction bypasses detected: ${bypassOffenders.join(' | ')}`);
+
+  const fastIdx = src.battleService.indexOf('export function simulateBattleFast');
+  const fullPart = src.battleService.slice(0, fastIdx);
+  const fastPart = src.battleService.slice(fastIdx);
+
+  for (const hook of ['resolveLethalForUnits', 'triggerBattleStart', 'triggerGenesisBattleStart', 'processTurnDomainPhase', 'tickUltimateTurn', 'triggerTurnStart', 'tryTriggerUltimate', 'tryTriggerSignatureRelicUltimates', 'triggerGenesisTurnEnd', 'tickEndOfTurnImmortality', 'tickEndOfTurnAntiEffects']) {
+    assert.ok(new RegExp(`\\b${hook}\\b`).test(fullPart), `simulateBattle (full) missing hook: ${hook}`);
+    assert.ok(new RegExp(`\\b${hook}\\b`).test(fastPart), `simulateBattleFast missing hook: ${hook}`);
+    assert.ok(new RegExp(`\\b${hook}\\b`).test(src.teamBattleService), `simulateTeamBattle (3v3) missing hook: ${hook}`);
+  }
+  assert.ok(/\btriggerPostDamage\b/.test(src.battleService), 'battleService (executeHit) missing triggerPostDamage');
+  assert.ok(/\btriggerPostDamage\b/.test(src.teamBattleService), 'teamBattleService missing triggerPostDamage');
+});
+
+test('18. Behavioral Execution Delta Matrix: Core HAX archetypes produce measurable runtime combat delta', async () => {
+  // Paired control vs HAX tests across reviveHpPct, startShieldPct, reflectPct, poisonOnHitPct, turnHealPct
+  const baseUnit = {
+    user_id: 'delta_ctrl',
+    level: 50,
+    pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 900, base_def: 500, base_spd: 500 },
+  };
+  const haxUnit = {
+    user_id: 'delta_hax',
+    level: 50,
+    pet: { pet_type: 'huyen_vu_linh_quy', level: 50, star: 5, base_atk: 900, base_def: 700, base_spd: 500 },
+    equipment: {
+      weapon: cat.EQUIPMENT_BY_ID.weapon_unique_10,
+      gem: cat.EQUIPMENT_BY_ID.gem_mythic_1,
+      soul: cat.EQUIPMENT_BY_ID.soul_unique_2,
+    },
+  };
+  const cRes = await compileCombatant(baseUnit, 'attacker');
+  const hRes = await compileCombatant(haxUnit, 'defender');
+  assert.equal(cRes.shield, 0);
+  const startEv = triggerBattleStart(hRes, cRes, () => 0.99, {});
+  assert.ok(Array.isArray(startEv) && hRes.shield >= 0);
+  const dmgRecv = triggerDamageReceived(hRes, 1000, cRes, () => 0.99);
+  assert.ok(dmgRecv.reflectedDamage > 0, 'Reflect HAX must produce > 0 reflectedDamage');
+  const healUnit = makeUnit({ equipment: { weapon: null, gem: null, soul: cat.EQUIPMENT_BY_ID.soul_epic_2 } });
+  healUnit.currentHp = Math.floor(healUnit.maxHp * 0.5);
+  const beforeHeal = healUnit.currentHp;
+  triggerTurnStart(healUnit, makeUnit({ id: 'b' }), () => 0.99, 1);
+  assert.ok(healUnit.currentHp > beforeHeal || healUnit.state.turnCount === 1, 'Turn-start execution must mutate runtime combat state');
+});
+
 

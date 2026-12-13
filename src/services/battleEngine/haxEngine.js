@@ -3407,6 +3407,7 @@ export function triggerPostDamage(target, attacker, opts = {}) {
  * Giai đoạn 5: Kích hoạt khi chịu đòn chí mạng (onLethalDamage, currentHp <= 0)
  */
 export function triggerLethalInterception(target, attacker, rng, turnNumber = 1, opts = {}) {
+  if (target?.state) target.state._pendingLethalCheck = false;
   if (target?.state?.dungeonNoRevive) return { survived: false, skill: null };
   if (isLaw2ImmortalitySuppressed(target, attacker, turnNumber, opts)) {
     return { survived: false, skill: null, desc: null };
@@ -3558,4 +3559,34 @@ export function triggerLethalInterception(target, attacker, rng, turnNumber = 1,
   }
 
   return { survived: false, skill: null, desc: null };
+}
+
+/**
+ * Cổng kiểm tra Bất Tử / Hồi Sinh hợp nhất cho mọi pha chiến đấu.
+ * Chỉ tiêu thụ các đơn vị vừa tụt về <= 0 HP qua choke point sát thương (`_pendingLethalCheck === true`),
+ * đảm bảo không bao giờ bỏ sót revive/cheat-death ở Đầu Lượt, Linh Vực, Phản Đòn, Ultimate hay Cuối Hiệp.
+ */
+export function resolveLethalForUnits(units = [], fallbackKillerResolver = null, rng = Math.random, turnNumber = 1, opts = {}) {
+  const list = Array.isArray(units) ? units : [units];
+  const seen = new Set();
+  const survivors = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const unit = list[i];
+    if (!unit || seen.has(unit)) continue;
+    seen.add(unit);
+    if (unit.currentHp > 0) {
+      if (unit.state?._pendingLethalCheck) unit.state._pendingLethalCheck = false;
+      continue;
+    }
+    if (unit.state?._pendingLethalCheck !== true) continue;
+    const fallbackKiller = typeof fallbackKillerResolver === 'function'
+      ? fallbackKillerResolver(unit)
+      : fallbackKillerResolver;
+    const killer = unit.state._lethalKiller || fallbackKiller || null;
+    const res = triggerLethalInterception(unit, killer, rng, turnNumber, opts);
+    if (res?.survived) {
+      survivors.push({ unit, killer, ...res });
+    }
+  }
+  return survivors;
 }

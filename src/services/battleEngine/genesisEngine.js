@@ -383,6 +383,12 @@ export function guardGenesisIncomingHpChange(target, rawLoss, turnNumber = 1, me
   if (!isProtected) {
     const appliedLoss = Math.min(loss, Math.max(0, curHp - minHp));
     target.currentHp = Math.max(minHp, curHp - appliedLoss);
+    if (curHp > 0 && target.currentHp <= 0 && target.state) {
+      target.state._pendingLethalCheck = true;
+      target.state._lethalKiller = meta?.attacker || null;
+      target.state._lethalSource = meta?.channel || 'hp_loss';
+      target.state._lethalTurn = Number(turnNumber || 1);
+    }
     if (meta?.attacker && meta.attacker !== target && meta.attacker.state && appliedLoss > 0) {
       meta.attacker.state._totalDmgDealt = Number(meta.attacker.state._totalDmgDealt || 0) + appliedLoss;
     }
@@ -410,6 +416,12 @@ export function guardGenesisIncomingHpChange(target, rawLoss, turnNumber = 1, me
 
   tracker.lost = Number(tracker.lost || 0) + appliedLoss;
   target.currentHp = Math.max(0, curHp - appliedLoss);
+  if (curHp > 0 && target.currentHp <= 0 && target.state) {
+    target.state._pendingLethalCheck = true;
+    target.state._lethalKiller = meta?.attacker || null;
+    target.state._lethalSource = meta?.channel || 'hp_loss';
+    target.state._lethalTurn = Number(turnNumber || 1);
+  }
   if (meta?.attacker && meta.attacker !== target && meta.attacker.state && appliedLoss > 0) {
     meta.attacker.state._totalDmgDealt = Number(meta.attacker.state._totalDmgDealt || 0) + appliedLoss;
   }
@@ -3352,8 +3364,15 @@ export function applyGenesisTurnSuppressionEscalation(sideA = [], sideB = [], tu
         const dmg = Math.max(100, Math.floor(foe.maxHp * judgmentRate));
         if (t >= 6) {
           // Absolute Đạo Uy Phán Quyết bypasses shield, DR, trueDmgResist, dodge, immortality
+          const prevFoeHp = Number(foe.currentHp || 0);
           const applied = Math.min(dmg, foe.currentHp);
           foe.currentHp = Math.max(0, foe.currentHp - applied);
+          if (prevFoeHp > 0 && foe.currentHp <= 0 && foe.state) {
+            foe.state._pendingLethalCheck = true;
+            foe.state._lethalKiller = topG || null;
+            foe.state._lethalSource = 'genesis_judgment';
+            foe.state._lethalTurn = t;
+          }
           if (hitNotes) {
             hitNotes.push(`**${foe.name}** -${applied.toLocaleString('vi-VN')} HP`);
           }
