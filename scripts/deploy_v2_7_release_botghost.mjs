@@ -2075,11 +2075,29 @@ export async function executeV27ReleaseDeploy({
   const plan = buildV27ReleasePlanFromInventory(preInventory);
 
   const savedSlash = [];
+  const isLiveCdpRun = !deps.deployItemFn;
   for (const item of plan.slashQueue) {
-    await ensureBuilderFn();
-    const res = await deployItemFn(item);
-    if (!res?.ok) throw new Error(`Failed saving slash /${item.name}: ${JSON.stringify(res)}`);
+    let res = null;
+    let lastErr = null;
+    const maxAttempts = isLiveCdpRun ? 3 : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        await ensureBuilderFn();
+        res = await deployItemFn(item);
+        if (res?.ok) break;
+        lastErr = new Error(`Failed saving slash /${item.name}: ${JSON.stringify(res)}`);
+      } catch (err) {
+        lastErr = err;
+      }
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 2500 * attempt));
+      }
+    }
+    if (!res?.ok) throw lastErr || new Error(`Failed saving slash /${item.name}: ${JSON.stringify(res)}`);
     savedSlash.push(res);
+    if (isLiveCdpRun) {
+      await new Promise((r) => setTimeout(r, 750));
+    }
   }
 
   const retiredResults = [];

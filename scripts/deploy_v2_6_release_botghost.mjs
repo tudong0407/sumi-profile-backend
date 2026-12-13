@@ -2879,9 +2879,9 @@ export async function deployItemViaHardenedCDP({
     const beforeSave = store.getState().data.bot.last_save;
     const saveBtnRe = isEvent ? /^Save Event$/i : /^Save Command$/i;
     let saveBtn = null;
-    for (let w = 0; w < 15; w += 1) {
-      saveBtn = [...document.querySelectorAll('button')].find((b) =>
-        saveBtnRe.test((b.innerText || '').trim()),
+    for (let w = 0; w < 30; w += 1) {
+      saveBtn = [...document.querySelectorAll('button')].find(
+        (b) => saveBtnRe.test((b.innerText || '').trim()) && !b.disabled,
       );
       if (saveBtn) break;
       await new Promise((r) => setTimeout(r, 150));
