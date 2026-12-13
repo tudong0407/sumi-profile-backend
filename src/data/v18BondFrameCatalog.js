@@ -109,6 +109,20 @@ export const PET_BOND_FRAME_PET_TYPES = [
   'tu_nguc_phan_quyet_elf',
   'thai_thuc_doa_quang_elf',
   'hoang_tuyen_bi_ngan_elf',
+  // Ver 2.7 — 5 Kemo + 3 Elf + 5 Thiên Thần (Angel)
+  'ngoc_ho_tien_co',
+  'huyen_ung_nu_de',
+  'bich_loc_thanh_nu',
+  'xich_long_nu_vuong',
+  'ngan_lang_vuong_co',
+  'han_suong_elf',
+  'tram_nguyet_elf',
+  'tinh_hai_elf',
+  'thanh_linh_angel',
+  'loi_phat_angel',
+  'doa_lac_angel',
+  'thanh_thu_angel',
+  'tinh_khong_angel',
 ];
 
 export function buildV18BondAvatarFrames(petByType = {}) {

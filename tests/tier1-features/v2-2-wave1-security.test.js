@@ -652,7 +652,7 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
 
     const econSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/services/economyService.js'), 'utf8');
     assert.match(econSrc, /withGlobalUserLock\(\[cleanSender, cleanReceiver\]/);
-    assert.match(econSrc, /giftReceiverDailyLtCap \?\? 15000/);
+    assert.match(econSrc, /giftReceiverDailyLtCap \?\? GIFT_RECEIVER_DAILY_LT_CAP|giftReceiverDailyLtCap \?\? 10000/);
     assert.match(econSrc, /giftReceiverDailyItemCap \?\? 5/);
     assert.match(econSrc, /Math\.max\(1,\s*Math\.ceil\(amount \* giftTaxRate\)\)/);
     assert.match(econSrc, /GIFT_AMOUNT_TOO_SMALL/);
@@ -688,8 +688,8 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
     const singleCost = Number(gachaCfg.rollSingleCost ?? 50);
     const tenCost = Number(gachaCfg.rollTenCost ?? 450);
     const reserveLt = 1000;
-    // Spendable = 2 * tenCost + Math.ceil(2 * tenCost * 0.05) - 5 -> cannot afford 2nd 10-roll + cumulative surcharge
-    let bal = reserveLt + (2 * tenCost) + Math.ceil(2 * tenCost * 0.05) - 5;
+    // Spendable = 2 * tenCost + Math.ceil(2 * tenCost * 0.10) - 5 -> cannot afford 2nd 10-roll + cumulative 10% surcharge (Ver 2.7)
+    let bal = reserveLt + (2 * tenCost) + Math.ceil(2 * tenCost * 0.10) - 5;
     const batches = [];
     const res = await autoRollGacha('900000000000000901', {
       pool: 'equipment',
@@ -722,7 +722,7 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
     assert.equal(batches[0], 10);
     assert.ok(batches.slice(1).every((c) => c === 1), `Expected fallback to 1-rolls after 1st 10-roll, got ${JSON.stringify(batches)}`);
     assert.ok(bal >= reserveLt, `Final balance ${bal} must never breach reserveLt ${reserveLt}`);
-    assert.equal(res.surcharge_lt, Math.ceil(res.base_lt_spent * 0.05));
+    assert.equal(res.surcharge_lt, Math.ceil(res.base_lt_spent * 0.10));
   });
 
   it('19. (Important #2) upgradePet & executePetUpgrade reject non-integer/Infinity/NaN targetGoal with status 400 and leave pet untouched', async () => {

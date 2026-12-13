@@ -2538,7 +2538,7 @@ async function ensureBotGhostTabOpen() {
   return bg;
 }
 
-async function ensureBuilderMounted20s() {
+export async function ensureBuilderMounted20s() {
   await ensureBotGhostTabOpen();
   const probeExpr = `(() => {
     const rootEl = document.getElementById('root') || document.body;
@@ -2606,7 +2606,7 @@ async function ensureBuilderMounted20s() {
   throw new Error(`CommandBuilder not mounted on BotGhost tab: ${JSON.stringify(finalCheck)}`);
 }
 
-async function scanBotGhostInventory() {
+export async function scanBotGhostInventory() {
   const raw = await cdpEval(
     `(() => {
       const rootEl = document.getElementById('root') || document.body;
@@ -2732,7 +2732,7 @@ async function syncTimedEventViaCDP(timedEventSpec) {
   return res;
 }
 
-async function deployItemViaHardenedCDP({
+export async function deployItemViaHardenedCDP({
   kind = 'slash',
   groupId = GA_GROUP_ID,
   name,

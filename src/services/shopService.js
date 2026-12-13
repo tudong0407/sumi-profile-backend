@@ -1238,7 +1238,7 @@ export async function buyShopItem(userId, payload = {}) {
         if (!dailyCapCfg) {
           const stackTag = it.max_stack ? ` • Túi: ${nextQty}/${it.max_stack}` : '';
           if (resolved.item_id === 'unique_forge_reset_card') {
-            extraNote = `\n• Dùng \`/use vat_pham:unique_forge_reset_card\` hoặc bấm tại \`/tienhoa\` để xóa ngay hồi chiêu 7 ngày Dung Luyện Độc Nhất!\n• *(Đã mua tuần này: ${nextWeeklyBought}/${weeklyLimit}${stackTag} — reset Thứ Hai 00:00 UTC+7)*`;
+            extraNote = `\n• Dùng \`/use vat_pham:unique_forge_reset_card\` hoặc bấm tại \`/tienhoa\` để xóa ngay hồi chiêu 14 ngày Dung Luyện Độc Nhất!\n• *(Đã mua tuần này: ${nextWeeklyBought}/${weeklyLimit}${stackTag} — reset Thứ Hai 00:00 UTC+7)*`;
           } else {
             extraNote = `\n• *(Đã mua tuần này: ${nextWeeklyBought}/${weeklyLimit}${stackTag} — reset Thứ Hai 00:00 UTC+7)*`;
           }

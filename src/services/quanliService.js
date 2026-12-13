@@ -304,6 +304,8 @@ export function __seedQuanliTestUser(userId, data = {}) {
           is_evolved: Boolean(p.is_evolved),
           is_hon_nguyen: Boolean(p.is_hon_nguyen || p.hon_nguyen_at),
           is_kemonomimi: Boolean(p.is_kemonomimi ?? meta.is_kemonomimi),
+          is_elf: Boolean(p.is_elf ?? meta.is_elf),
+          is_angel: Boolean(p.is_angel ?? meta.is_angel),
           hon_nguyen_at: p.hon_nguyen_at || null,
           level: Number(p.level ?? 1),
           star: Number(p.star ?? 1),
@@ -720,7 +722,12 @@ export function computeShopStaffBuffs(shopMeta, staffEntries = []) {
     const catMeta = PET_BY_TYPE[pet.pet_type] || {};
     const species = PET_SPECIES_BY_TYPE[pet.pet_type] || 'fox';
     const element = String(pet.element || catMeta.element || '');
-    const isKemo = Boolean(pet.is_kemonomimi || catMeta.is_kemonomimi || pet.rarity_key === 'supreme');
+    const isKemo = Boolean(
+      pet.is_kemonomimi || catMeta.is_kemonomimi
+      || pet.is_elf || catMeta.is_elf
+      || pet.is_angel || catMeta.is_angel
+      || pet.rarity_key === 'supreme' || catMeta.rarity_key === 'supreme',
+    );
     const tierKey = resolvePetBudgetTierKey(pet);
 
     const elemMatch = Array.isArray(shopMeta.strong_elements) && shopMeta.strong_elements.includes(element);
@@ -817,7 +824,7 @@ export async function assertPetNotStaffBeforeDismantle(userId, petId) {
 // DETERMINISTIC SERVER NPC SPAWN + HYBRID POOL LAZY CATCH-UP
 // =========================================================================
 const NON_FUYUMI_KEMO_PETS = PET_CATALOG.filter(
-  (p) => Boolean(p.is_kemonomimi) && p.pet_type !== 'cuu_vi_hong_ho',
+  (p) => Boolean(p.is_kemonomimi || p.is_elf || p.is_angel) && p.pet_type !== 'cuu_vi_hong_ho',
 );
 const FUYUMI_PET_META = PET_BY_TYPE.cuu_vi_hong_ho;
 
@@ -825,8 +832,8 @@ const PETS_BY_SPAWN_BUCKET = {
   common: PET_CATALOG.filter((p) => p.rarity_key === 'common'),
   rare: PET_CATALOG.filter((p) => p.rarity_key === 'rare'),
   epic: PET_CATALOG.filter((p) => p.rarity_key === 'epic'),
-  mythic: PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && !p.is_unique && !p.is_kemonomimi),
-  unique_supreme: PET_CATALOG.filter((p) => Boolean(p.is_unique) && !p.is_kemonomimi),
+  mythic: PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && !p.is_unique && !p.is_kemonomimi && !p.is_elf && !p.is_angel),
+  unique_supreme: PET_CATALOG.filter((p) => Boolean(p.is_unique) && !p.is_kemonomimi && !p.is_elf && !p.is_angel),
   kemo_vip: NON_FUYUMI_KEMO_PETS,
   hon_nguyen_vip: NON_FUYUMI_KEMO_PETS,
 };
@@ -2622,6 +2629,7 @@ export function getEffectiveBudgetWithPeakGuard(pet, profile, dateKey) {
   // Peak rarity swap guard: enforce the higher tier's min/max floor
   const peakKey = String(profile.peak_active_rarity_key || 'common');
   const peakBaseRarity = ['common', 'rare', 'epic', 'mythic', 'hon_nguyen'].includes(peakKey) ? peakKey : 'mythic';
+  const petMeta = pet?.pet_type ? (PET_BY_TYPE[pet.pet_type] || {}) : {};
   const syntheticPeakPet = {
     pet_type: pet?.pet_type,
     rarity_key: peakBaseRarity,
@@ -2629,7 +2637,9 @@ export function getEffectiveBudgetWithPeakGuard(pet, profile, dateKey) {
     is_evolved: peakKey === 'evolved_supreme',
     is_hon_nguyen: peakKey === 'hon_nguyen',
     hon_nguyen_at: peakKey === 'hon_nguyen' ? '2026-01-01' : null,
-    is_kemonomimi: Boolean(pet?.is_kemonomimi),
+    is_kemonomimi: Boolean(pet?.is_kemonomimi ?? petMeta.is_kemonomimi),
+    is_elf: Boolean(pet?.is_elf ?? petMeta.is_elf),
+    is_angel: Boolean(pet?.is_angel ?? petMeta.is_angel),
     base_power: Number(pet?.base_power || pet?.power_score || 0),
     power_score: Number(pet?.power_score || pet?.base_power || 0),
   };
@@ -3535,6 +3545,9 @@ export async function getQuanliHub(userId, options = {}) {
       cap_level: Number(s.cap_level),
       rank: m.rankInfo.rank,
       rank_name: m.rankInfo.name,
+      base_daily_lt: m.baseDailyLt,
+      base_hourly_lt: m.baseHourlyLt,
+      income_scale: m.incomeScale,
       pending_lt: Number(s.pending_lt || 0),
       pending_visits_count: Number(s.pending_visits_count || 0),
       total_earned_lt: Number(s.total_earned_lt || 0),

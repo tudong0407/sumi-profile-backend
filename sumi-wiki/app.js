@@ -1,4 +1,4 @@
-/* SuMi Codex Ver 2.3B — Pure HTML/CSS Interactive Wiki, Smart Search, 5-Tab Guides Hub, Commands Quick-Start, /quanli Parity & /me */
+/* SuMi Codex Ver 2.7 — Pure HTML/CSS Interactive Wiki, Smart Search, 5-Tab Guides Hub, Commands Quick-Start, /quanli Parity, Unique Owners & /me */
 const API_BASE = 'https://api.thodong.com';
 
 const STATE = {
@@ -12,6 +12,8 @@ const STATE = {
   fishing: null,
   tab: 'pets',
   domKind: '',
+  petSpeciesPill: '',
+  uniqueOwners: null,
   limits: { pets: 36, equipment: 36, domains: 36, tastes: 36, fish: 40 },
   filtered: { pets: [], equipment: [], domains: [], tastes: [], fish: [] },
   modal: { open: false, kind: null, id: null, form: 'base', frameOverlay: true, sigRefine: 1 },
@@ -159,7 +161,9 @@ const COMPOUND_SPLIT_MAP = {
   autoroll: ['auto', 'roll'],
   autofarm: ['auto', 'farm'],
   autosell: ['auto', 'sell'],
-  dothach: ['do', 'thach'],
+  uocnguyen: ['uoc', 'nguyen'],
+  thienthan: ['thien', 'than'],
+  phucduyen: ['phuc', 'duyen'],
   giatoc: ['gia', 'toc'],
   linhmach: ['linh', 'mach'],
   linhvuc: ['linh', 'vuc'],
@@ -168,7 +172,6 @@ const COMPOUND_SPLIT_MAP = {
   tangqua: ['tang', 'qua'],
   doiqua: ['doi', 'qua'],
   thuongtra: ['thuong', 'tra'],
-  thaplinhhuong: ['thap', 'linh', 'huong'],
   gieoque: ['gieo', 'que'],
   quaytran: ['quay', 'tran'],
   phaptuong: ['phap', 'tuong'],
@@ -191,6 +194,24 @@ const SMART_STOPWORDS = new Set([
 
 const SMART_SYNONYM_RULES = [
   // 4-word & 3-word multi-word disambiguation rules (matched first)
+  {
+    phrase: ['uoc', 'nguyen'],
+    tokens: ['uocnguyen', 'wish_silk_ribbon', 'phuc', 'duyen', 'hoa', 'dang', 'linh', 'thu'],
+    phrases: ['uoc nguyen', 'phuc duyen', 'cay uoc nguyen'],
+    ids: ['uocnguyen', 'wish_silk_ribbon'],
+  },
+  {
+    phrase: ['phuc', 'duyen'],
+    tokens: ['uocnguyen', 'phuc', 'duyen', 'wish_silk_ribbon', 'mua', 'hoa'],
+    phrases: ['phuc duyen', 'uoc nguyen'],
+    ids: ['uocnguyen', 'wish_silk_ribbon'],
+  },
+  {
+    phrase: ['thien', 'than'],
+    tokens: ['thien', 'than', 'angel', 'quaytran', 'van', 'tuong', '1.14'],
+    phrases: ['thien than', 'thien su van tuong'],
+    ids: ['quaytran'],
+  },
   {
     phrase: ['cuu', 'cuc'],
     tokens: ['cuu', 'cuc', 'chuyen', 'vu', 'quaytran', 've_cau_tran', 'tinh', 'luyen', 'r1', 'r5'],
@@ -1575,6 +1596,91 @@ function renderOwnBadgeHtml(kind, item) {
   return `<div class="own-badges-row"><span class="own-pill ${b.cls}">${esc(b.label)}</span></div>`;
 }
 
+function getUniqueOwner(kind, item) {
+  if (!item?.is_unique || !STATE.uniqueOwners?.ok) return null;
+  if (kind === 'pet') {
+    return STATE.uniqueOwners.pets?.[String(item.pet_type || '').toLowerCase()] || null;
+  }
+  if (kind === 'equip') {
+    return STATE.uniqueOwners.equipment?.[String(item.item_id || '').toLowerCase()] || null;
+  }
+  if (kind === 'domain') {
+    const dk = item.kind === 'sense' ? 'senses' : item.kind === 'realm' ? 'realms' : 'domains';
+    return STATE.uniqueOwners[dk]?.[String(item.id || '').toLowerCase()] || null;
+  }
+  return null;
+}
+
+function renderUniqueOwnerBadgeHtml(kind, item) {
+  if (!item?.is_unique) return '';
+  const owner = getUniqueOwner(kind, item);
+  if (owner?.username) {
+    return `<div class="unique-owner-row"><span class="unique-owner-pill is-claimed" title="Chủ sở hữu Độc Nhất toàn server">Chủ: <strong>${esc(owner.username)}</strong></span></div>`;
+  }
+  if (STATE.uniqueOwners?.ok) {
+    return '<div class="unique-owner-row"><span class="unique-owner-pill is-free">Chưa có chủ</span></div>';
+  }
+  return '';
+}
+
+function renderModalUniqueOwnerBoxHtml(kind, item) {
+  if (!item?.is_unique) return '';
+  const owner = getUniqueOwner(kind, item);
+  if (owner?.username) {
+    return `
+      <div class="sec-block">
+        <div class="sec-title"><span>Chủ Sở Hữu Độc Nhất Toàn Server</span><span>Độc Bản 1/1</span></div>
+        <div class="modal-unique-owner-box is-claimed">
+          <span>Chủ sở hữu hiện tại:</span>
+          <strong>${esc(owner.username)}</strong>
+        </div>
+      </div>`;
+  }
+  return `
+    <div class="sec-block">
+      <div class="sec-title"><span>Chủ Sở Hữu Độc Nhất Toàn Server</span><span>Bể Quay Mở</span></div>
+      <div class="modal-unique-owner-box is-free">
+        <span>Chưa có chủ sở hữu &mdash; Có thể quay ra toàn server</span>
+      </div>
+    </div>`;
+}
+
+function matchesItemSearch(qTokens, item, kind) {
+  if (!qTokens.length) return true;
+  const ownerName = normText(getUniqueOwner(kind, item)?.username || '');
+  return qTokens.every((t) => item._blob.includes(t) || (ownerName && ownerName.includes(t)));
+}
+
+async function ensureUniqueOwners(force = false) {
+  if (!force && STATE.fetching.uniqueOwners) return STATE.fetching.uniqueOwners;
+  const p = fetch(`${API_BASE}/api/wiki/unique-owners`, { method: 'GET' })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      if (data && data.ok) {
+        STATE.uniqueOwners = data;
+        if (STATE.tab === 'pets' && STATE.pets.length) renderPets();
+        if (STATE.tab === 'equipment' && STATE.equipment.length) renderEquipment();
+        if (STATE.tab === 'domains' && STATE.domains.length) renderDomains();
+        if (STATE.modal.open) {
+          if (STATE.modal.kind === 'pet') {
+            const pet = STATE.pets.find((x) => x.pet_type === STATE.modal.id);
+            if (pet) renderPetModal(pet, STATE.modal.form);
+          } else if (STATE.modal.kind === 'equip') {
+            const eq = STATE.equipment.find((x) => x.item_id === STATE.modal.id);
+            if (eq) renderEquipModal(eq, STATE.modal.form);
+          } else if (STATE.modal.kind === 'domain') {
+            const dom = STATE.domains.find((x) => x.id === STATE.modal.id);
+            if (dom) renderDomainModal(dom);
+          }
+        }
+      }
+      return STATE.uniqueOwners;
+    })
+    .catch(() => STATE.uniqueOwners);
+  STATE.fetching.uniqueOwners = p;
+  return p;
+}
+
 function dataVersionQuery() {
   const meta = document.querySelector?.('meta[name="sumi-wiki-v"]');
   return meta?.content ? `?v=${encodeURIComponent(meta.content)}` : '';
@@ -1621,6 +1727,7 @@ async function ensurePets() {
         p.hn?.ultimate?.desc,
         p.genesis?.name,
         p.genesis?.desc,
+        p.is_angel ? 'thien than angel thien su van tuong' : '',
         p.is_elf ? 'tinh linh elf nu hoang' : '',
         p.hn ? 'hon nguyen toi thuong hon nguyen' : '',
         p.evo ? 'chan than toi thuong chan than' : '',
@@ -1820,6 +1927,19 @@ function resolvePetActiveCardForm(p, evoFilter, viewForm) {
   return p.hn ? 'hn' : (p.evo ? 'evo' : 'base');
 }
 
+function getPetSpeciesMeta(p) {
+  if (p?.is_angel) return { key: 'angel', cls: 'is-angel', label: 'Thiên Thần (Angel)' };
+  if (p?.is_elf) return { key: 'elf', cls: 'is-elf', label: 'Tinh Linh (Elf)' };
+  if (p?.is_kemonomimi) return { key: 'kemo', cls: 'is-kemo', label: 'Thú Nhân (Kemo)' };
+  return { key: 'beast', cls: 'is-beast', label: p?.species_label || 'Thuần Linh Thú' };
+}
+
+function syncPetSpeciesPills() {
+  document.querySelectorAll('#pet-species-pills .kind-pill').forEach((b) => {
+    b.classList.toggle('active', b.dataset.species === STATE.petSpeciesPill);
+  });
+}
+
 function renderPets() {
   populateSpeciesFilter();
   const qEl = document.getElementById('pet-q');
@@ -1836,12 +1956,13 @@ function renderPets() {
   const rar = rarEl.value;
   const evo = evoEl.value;
   const sp = spEl.value;
+  const spPill = STATE.petSpeciesPill;
   const sort = sortEl.value;
   const viewForm = document.getElementById('pet-view-form')?.value || 'hn';
 
   const rows = STATE.pets
     .filter((p) => {
-      if (qTokens.length && !qTokens.every((t) => p._blob.includes(t))) return false;
+      if (!matchesItemSearch(qTokens, p, 'pet')) return false;
       if (el && p.element !== el) return false;
       if (rar === 'hon_nguyen') {
         if (!p.hn) return false;
@@ -1853,9 +1974,14 @@ function renderPets() {
       if (evo === 'hn' && !p.hn) return false;
       if (evo === 'evo' && !p.evo) return false;
       if (evo === 'base_only' && p.evo) return false;
-      if (evo === 'kemo' && (!p.is_kemonomimi || p.is_elf)) return false;
+      if (evo === 'kemo' && (!p.is_kemonomimi || p.is_elf || p.is_angel)) return false;
       if (evo === 'elf' && !p.is_elf) return false;
+      if (evo === 'angel' && !p.is_angel) return false;
       if (evo === 'starter' && !p.is_starter) return false;
+      if (spPill === 'kemo' && (!p.is_kemonomimi || p.is_elf || p.is_angel)) return false;
+      if (spPill === 'elf' && !p.is_elf) return false;
+      if (spPill === 'angel' && !p.is_angel) return false;
+      if (spPill === 'beast' && (p.is_kemonomimi || p.is_elf || p.is_angel)) return false;
       if (sp && p.species_tag !== sp) return false;
       if (!matchesOwnFilter('pet', p)) return false;
       return true;
@@ -1884,6 +2010,10 @@ function renderPets() {
   if (el) chips.push({ label: `Hệ: ${el}`, clear: () => { elEl.value = ''; renderPets(); } });
   if (rar) chips.push({ label: `Phẩm: ${rarEl.selectedOptions[0]?.textContent || rar}`, clear: () => { rarEl.value = ''; renderPets(); } });
   if (evo) chips.push({ label: `Cảnh giới: ${evoEl.selectedOptions[0]?.textContent || evo}`, clear: () => { evoEl.value = ''; renderPets(); } });
+  if (spPill) {
+    const spLabelMap = { kemo: 'Thú Nhân / Kemonomimi', elf: 'Tinh Linh / Elf', angel: 'Thiên Thần / Angel', beast: 'Thuần Linh Thú' };
+    chips.push({ label: `Nhóm loài: ${spLabelMap[spPill] || spPill}`, clear: () => { STATE.petSpeciesPill = ''; syncPetSpeciesPills(); renderPets(); } });
+  }
   if (sp) chips.push({ label: `Loài: ${spEl.selectedOptions[0]?.textContent || sp}`, clear: () => { spEl.value = ''; renderPets(); } });
   if (STATE.ownFilter && STATE.me?.codex?.owned) {
     chips.push({
@@ -1899,6 +2029,8 @@ function renderPets() {
     elEl.value = '';
     rarEl.value = '';
     evoEl.value = '';
+    STATE.petSpeciesPill = '';
+    syncPetSpeciesPills();
     spEl.value = '';
     STATE.ownFilter = '';
     syncOwnFilterSelect();
@@ -1931,6 +2063,7 @@ function renderPets() {
         : p.evo
           ? renderTierPill('evolved_supreme', 'Chân Thần')
           : '';
+      const spMeta = getPetSpeciesMeta(p);
       return `
       <article class="card ${p.hn ? 'card-has-hn' : ''}" data-open-kind="pet" data-open-id="${esc(p.pet_type)}" data-open-form="${defaultForm}" tabindex="0">
         <div class="card-top">
@@ -1938,7 +2071,7 @@ function renderPets() {
             <div class="card-top-left">${renderElementPill(p.element)}</div>
             <div class="card-top-right">${capHtml}</div>
           </div>
-          <div class="card-top-row2">${renderTierPill(p.display_rarity_key, p.display_rarity_key === 'supreme' ? 'Độc Bản Fuyumi' : p.rarity_label)}${stageTag}</div>
+          <div class="card-top-row2">${renderTierPill(p.display_rarity_key, p.display_rarity_key === 'supreme' ? 'Độc Bản Fuyumi' : p.rarity_label)}${stageTag}<span class="species-pill ${spMeta.cls}">${esc(spMeta.label)}</span></div>
         </div>
         <div class="card-stage is-loading ${hasHnRing ? 'has-hn-ring' : ''}">
           <img class="card-art ${tightCls}" data-stage-img="1" src="${esc(st.img)}" alt="${esc(st.title)}" loading="lazy" decoding="async" width="240" height="240">
@@ -1947,6 +2080,7 @@ function renderPets() {
         <h3 class="card-title">${esc(st.title)}</h3>
         <div class="card-sub">${esc(p.species_label)}${p.role_label ? ' &bull; ' + esc(p.role_label) : ''}</div>
         ${renderOwnBadgeHtml('pet', p)}
+        ${renderUniqueOwnerBadgeHtml('pet', p)}
         <div class="card-stats">
           <div class="mini-stat"><span>ATK</span><strong>${fmtNum(st.atk)}</strong></div>
           <div class="mini-stat"><span>DEF</span><strong>${fmtNum(st.def)}</strong></div>
@@ -1988,7 +2122,7 @@ function renderEquipment() {
 
   const rows = STATE.equipment
     .filter((e) => {
-      if (qTokens.length && !qTokens.every((t) => e._blob.includes(t))) return false;
+      if (!matchesItemSearch(qTokens, e, 'equip')) return false;
       if (slot && e.slot !== slot) return false;
       if (el && e.element !== el) return false;
       if (rar && e.display_rarity_key !== rar) return false;
@@ -2081,6 +2215,7 @@ function renderEquipment() {
         <h3 class="card-title">${esc(e.item_name)}</h3>
         <div class="card-sub">${cardSub}</div>
         ${renderOwnBadgeHtml('equip', e)}
+        ${renderUniqueOwnerBadgeHtml('equip', e)}
         <div class="card-stats">${stats.slice(0, 4).join('')}</div>
         <p class="card-hax-line"><strong>${esc(e.hax_skill || 'Nội tại')}:</strong> ${esc(e.hax_description)}</p>
       </article>`;
@@ -2254,7 +2389,7 @@ function renderDomains() {
   const rows = STATE.domains
     .filter((d) => {
       if (kind && d.kind !== kind) return false;
-      if (qTokens.length && !qTokens.every((t) => d._blob.includes(t))) return false;
+      if (!matchesItemSearch(qTokens, d, 'domain')) return false;
       if (el && d.element !== el) return false;
       if (rar && d.display_rarity_key !== rar) return false;
       if (feat === 'dao_ap' && !d.dao_ap) return false;
@@ -2334,6 +2469,7 @@ function renderDomains() {
         <h3 class="card-title">${esc(d.name)}</h3>
         <div class="card-sub">${esc(d.kind_label)}${d.dao_ap ? ' &bull; Có Đạo Áp' : ''}</div>
         ${renderOwnBadgeHtml('domain', d)}
+        ${renderUniqueOwnerBadgeHtml('domain', d)}
         <p class="card-dom-line">${esc(summaryLine)}</p>
       </article>`;
     })
@@ -2574,6 +2710,10 @@ function renderPetModal(pet, form) {
   const sigRelics = STATE.equipment
     .filter((e) => e.is_signature && e.owner_pet_id === pet.pet_type)
     .sort((a, b) => ({ weapon: 0, gem: 1, soul: 2 }[a.slot] ?? 9) - ({ weapon: 0, gem: 1, soul: 2 }[b.slot] ?? 9));
+  const hasAngelSig = Boolean(pet.is_angel || sigRelics.some((r) => r.is_angel_universal_relic));
+  const angelSigNote = hasAngelSig
+    ? `<div class="sig-awakening-strip"><strong>Đặc Quyền Thiên Sứ Vạn Tương:</strong> Đeo Khác Chủ trên 15 Trấn Angel nhận <strong>1.14&times;</strong> Chỉ Số Dạng 1 (nhân Tinh Luyện R1&ndash;R5) + 100% HAX; mặc 2 hoặc 3 món Angel kích hoạt <strong>Set 2/3 (+8% SPD &amp; +6% Toàn Chỉ Số)</strong>.</div>`
+    : '';
   const sigRelicsHtml = sigRelics.length
     ? `
       <div class="sec-block">
@@ -2589,6 +2729,10 @@ function renderPetModal(pet, form) {
               ${r.hax_skill ? `<span class="sig-card-sub">${esc(r.hax_skill)}</span>` : ''}
             </button>`).join('')}
         </div>
+        <div class="sig-awakening-strip">
+          <strong>Phí Thức Tỉnh Chuyên Vũ:</strong> Dạng 2 (Chân Thần+): <strong>80 TT + 80.000 LT</strong> &bull; Dạng 3 (Hồn Nguyên): <strong>160 TT + 180.000 LT</strong>
+        </div>
+        ${angelSigNote}
       </div>`
     : '';
 
@@ -2699,6 +2843,7 @@ function renderPetModal(pet, form) {
       ${ultHtml}
       ${genHtml}
       ${sigRelicsHtml}
+      ${renderModalUniqueOwnerBoxHtml('pet', pet)}
       ${buildCosmeticsHtml(pet)}
       ${recHtml}
       ${tastesHtml}
@@ -2803,6 +2948,13 @@ function renderEquipModal(eq, form) {
       </div>`
       : '';
 
+    const s2Cfg = eq.stage_configs?.[2] || { ttCost: 80, ltCost: 80000 };
+    const s3Cfg = eq.stage_configs?.[3] || { ttCost: 160, ltCost: 180000 };
+    const s2CostStr = `${fmtNum(s2Cfg.ttCost || 80)} TT + ${fmtNum(s2Cfg.ltCost || 80000)} LT`;
+    const s3CostStr = `${fmtNum(s3Cfg.ttCost || 160)} TT + ${fmtNum(s3Cfg.ltCost || 180000)} LT`;
+    const angelBadgeHtml = eq.is_angel_universal_relic
+      ? '<span class="species-pill is-angel">Thiên Sứ Vạn Tương &bull; 1.14&times; Khác Chủ</span>'
+      : '';
     const ownerHtml = eq.owner_pet_id
       ? `
       <div class="sec-block">
@@ -2814,6 +2966,9 @@ function renderEquipModal(eq, form) {
           <strong>Set Chuyên Vũ:</strong> ${esc(eq.set_bonus_text || '1/3: +15% Chỉ Số (+10–20% Cộng Hưởng) • 2/3: +28% Chỉ Số, +12% Xuyên DEF, +1 Linh Mạch • 3/3: +45% Chỉ Số, +20% Xuyên DEF, +15% ST Kỹ Năng, +2 Linh Mạch & Đồng Kích 3 Trấn.')}<br>
           <strong>Khác Chủ:</strong> ${esc(eq.off_owner_rule || 'Giữ 100% Chỉ Số & HAX Dạng 1 (+ Tinh Luyện R1–R5).')}
         </p>
+        <div class="sig-awakening-strip">
+          <strong>Chi phí Thức Tỉnh Chuyên Vũ:</strong> Dạng 2 (Chân Thần+): <strong>${s2CostStr}</strong> &bull; Dạng 3 (Hồn Nguyên): <strong>${s3CostStr}</strong>
+        </div>
       </div>`
       : '';
 
@@ -2849,6 +3004,7 @@ function renderEquipModal(eq, form) {
           <div class="modal-badges">
             ${renderTierPill(tierCls, `Cứu Cực • ${stageTitle}`)}
             ${eq.element ? renderElementPill(eq.element) : ''}
+            ${angelBadgeHtml}
             <span class="pill">${esc(eq.slot_label)}</span>
             <span class="pill">UID: <code>${esc(eq.item_id)}</code></span>
           </div>
@@ -2872,6 +3028,7 @@ function renderEquipModal(eq, form) {
         ${ultHtml}
         ${genHtml}
         ${ownerHtml}
+        ${renderModalUniqueOwnerBoxHtml('equip', eq)}
 
         <div class="sec-block">
           <div class="sec-title"><span>Nguồn Sở Hữu &amp; Bảo Toàn</span></div>
@@ -2995,6 +3152,7 @@ function renderEquipModal(eq, form) {
       </div>
 
       ${evoUltHtml}
+      ${renderModalUniqueOwnerBoxHtml('equip', eq)}
 
       <div class="sec-block">
         <div class="sec-title"><span>Nguồn Sở Hữu &amp; Phân Rã (/dismantle)</span>${renderLtIcon()}</div>
@@ -3055,6 +3213,7 @@ function renderDomainModal(dom) {
       ${dom.debuff_desc ? `<div class="sec-block"><div class="sec-title"><span>Debuff Phe Địch</span></div><div class="skill-box is-debuff"><p class="skill-desc">${highlightSkillText(dom.debuff_desc)}</p></div></div>` : ''}
       ${dom.desc ? `<div class="sec-block"><div class="sec-title"><span>Hiệu Ứng ${esc(dom.kind_label)}</span></div><div class="skill-box is-buff"><p class="skill-desc">${highlightSkillText(dom.desc)}</p></div></div>` : ''}
       ${dom.dao_ap ? `<div class="sec-block"><div class="sec-title"><span>Debuff Cấp 2 — Đạo Áp</span><span>${dom.dao_ap.duration_turns} hiệp</span></div><div class="skill-box is-ult"><p class="skill-desc">${highlightSkillText(dom.dao_ap.label)}</p></div></div>` : ''}
+      ${renderModalUniqueOwnerBoxHtml('domain', dom)}
 
       <div class="sec-block">
         <div class="sec-title"><span>Nguồn Sở Hữu &amp; Phân Rã (/dismantle)</span>${renderLtIcon()}</div>
@@ -5465,6 +5624,14 @@ async function boot() {
   ['pet-el', 'pet-rar', 'pet-evo', 'pet-species', 'pet-sort', 'pet-view-form'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', () => { STATE.limits.pets = 36; renderPets(); });
   });
+  document.querySelectorAll('#pet-species-pills .kind-pill').forEach((b) => {
+    b.onclick = () => {
+      STATE.petSpeciesPill = b.dataset.species || '';
+      syncPetSpeciesPills();
+      STATE.limits.pets = 36;
+      renderPets();
+    };
+  });
 
   document.getElementById('eq-q')?.addEventListener('input', debounced(() => { STATE.limits.equipment = 36; renderEquipment(); }));
   ['eq-slot', 'eq-el', 'eq-rar', 'eq-evo', 'eq-sort'].forEach((id) => {
@@ -5529,6 +5696,7 @@ async function boot() {
   });
 
   await ensurePets();
+  ensureUniqueOwners().catch(() => {});
   window.addEventListener('hashchange', handleHashRoute);
   handleHashRoute();
 
@@ -5746,13 +5914,14 @@ async function bootPortalExtras() {
       'hon_nguyen_dao_tinh',
       'evo_crystal',
       'chan_than_binh_tinh',
+      'wish_silk_ribbon',
       'team_tower_reset_card',
       'fish_feed_mythic',
       'alchemy_protect_card',
     ];
     const STARTER_SUGGESTIONS = [
-      'nâng cần', 'hồn nguyên', 'hồng mông', 'thương mại', 'nuôi cá',
-      'chết cá', 'thẻ reset', 'nổ lò', 'bị thương', 'bộ 2',
+      'ước nguyện', 'thiên thần', 'nâng cần', 'hồn nguyên', 'hồng mông',
+      'thương mại', 'nuôi cá', 'chết cá', 'thẻ reset', 'nổ lò',
     ];
 
     const renderRoadmapStepperHtml = () => {

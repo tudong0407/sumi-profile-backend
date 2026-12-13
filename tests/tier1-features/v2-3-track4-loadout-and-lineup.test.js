@@ -324,7 +324,7 @@ test('2. Task 11a — Solo Tower +15% (f>=500), Team Tower +20% (F1..F300), rese
   assert.equal(computeTowerFloorRewardLt(500), 2982);
   assert.equal(TOWER_MILESTONE_BONUSES[500].lt, 17250);
   assert.equal(computeTowerFloorRewardLt(501), 1725);
-  assert.equal(computeTowerFloorRewardLt(1000), 10350);
+  assert.equal(computeTowerFloorRewardLt(1000), 9315); // Ver 2.7: -10% on F600-F1000 (Math.round(10350 * 0.9))
 
   const uidMax = '910000000000000001';
   const uidMid = '910000000000000002';

@@ -25,6 +25,7 @@ export function __setRoleBuffLoaderForExplorer(loader) {
   roleBuffLoaderForExplorer = typeof loader === 'function' ? loader : null;
 }
 import { withGlobalUserLock } from '../utils/userMutex.js';
+import { getActiveWishMultipliers } from './wishTreeService.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import {
   PET_CATALOG,
@@ -111,8 +112,8 @@ export const EXPLORER_FOOD_EFFECTS = {
 };
 export const EXPLORER_TERRAIN_SURVIVAL_BONUS = 0.06;
 export const EXPLORER_TERRAIN_YIELD_BONUS = 0.10;
-export const EXPLORER_BASE_LT_PER_HOUR_MIN = 210; // +5% so với 200 cũ
-export const EXPLORER_BASE_LT_PER_HOUR_MAX = 315; // +5% so với 300 cũ
+export const EXPLORER_BASE_LT_PER_HOUR_MIN = 155;
+export const EXPLORER_BASE_LT_PER_HOUR_MAX = 235;
 
 export function evaluateExplorerTerrainBonus(mapDef, petOrType = null, domainOrIds = null) {
   const favored = Array.isArray(mapDef?.favored_elements) ? mapDef.favored_elements : [];
@@ -1470,7 +1471,9 @@ export async function startExpedition(userId, opts = {}) {
       : (foodId ? Number(EXPLORER_FOOD_EFFECTS[foodId].timeReduction || 0) : 0);
     const snowCreamBuff = await consumeSouvenirBuff(cleanId, 'souvenir_snow_cream', now).catch(() => null);
     const souvReduction = snowCreamBuff ? (Number(snowCreamBuff.discount_pct || 10) / 100) : 0;
-    const timeReduction = Math.min(0.8, baseTimeReduction + souvReduction);
+    const wishMultipliers = await getActiveWishMultipliers(cleanId, { now, supabase }).catch(() => null);
+    const wishReduction = Number(wishMultipliers?.explorerTimeReducePct || 0) / 100;
+    const timeReduction = Math.min(0.8, baseTimeReduction + souvReduction + wishReduction);
     const effectiveSeconds = Math.max(60, Math.round(durationHours * 3600 * (1 - timeReduction)));
     const endsAtIso = new Date(now.getTime() + effectiveSeconds * 1000).toISOString();
 
@@ -1539,11 +1542,17 @@ export async function startExpedition(userId, opts = {}) {
       ? `\n${uiEm('ui_warn')} *Đã hủy trấn giữ **${cancelledVeins.map((v) => `Mỏ Hạng ${v.tier_code}`).join(', ')}** bên \`/linhmach\` do xuất phát Khám Phá (giữ nguyên độ Mệt Mỏi hiện có).*`
       : '';
 
+    const durationTags = [
+      `Mốc ${durationHours}h`,
+      foodId ? `Đã dùng ${em(foodId)}` : null,
+      wishReduction > 0 ? `${em('wish_buff_explorer')} Thuận Phong -${Math.round(wishReduction * 100)}% giờ` : null,
+    ].filter(Boolean).join(' • ');
+
     const startDesc = [
       `• **Linh Thú:** ${resolveExplorerPetIcon(pet)} **${pet.pet_name}** (${details.power.toLocaleString('vi-VN')} Lực)`,
       `• **Địa Danh:** **#${mapDef.order} ${mapDef.name}** *(${mapDef.difficulty} • ${mapDef.recommended_power.toLocaleString('vi-VN')} Lực)*`,
       terrain.active ? `• **Thuận Hệ Địa Hình (${terrain.matchedElements.join('/')}):** **+6% Sống Sót • +10% Linh Thạch**` : '',
-      `• **Thời Gian:** **${(effectiveSeconds / 3600).toFixed(2)} giờ** *(Mốc ${durationHours}h${foodId ? ` • Đã dùng ${em(foodId)}` : ''})*`,
+      `• **Thời Gian:** **${(effectiveSeconds / 3600).toFixed(2)} giờ** *(${durationTags})*`,
       `• **Tỉ Lệ Sống Sót:** **${surv.survivalPct}%**${formatSurvivalSuffix(surv)}`,
       mainPetNotice,
       veinForfeitNotice,

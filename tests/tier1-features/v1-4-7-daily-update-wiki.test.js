@@ -76,7 +76,7 @@ describe('Tier 1 - v1.4.7 Daily Quests (+10% & 10-Pool), Chat EXP (+15%), Update
     await ensureUserInitialized(USER_UP, { username: 'AckRewardTester' });
     await supabase
       .from('users')
-      .update({ last_seen_update_version: '1.4.5', linh_thach: 100 })
+      .update({ last_seen_update_version: '1.4.5', linh_thach: 100, level: 20, updated_at: new Date().toISOString() })
       .eq('user_id', USER_UP);
     clearUpdateGateCache(USER_UP);
 

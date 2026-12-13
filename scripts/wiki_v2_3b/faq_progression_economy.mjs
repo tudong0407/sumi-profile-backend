@@ -30,15 +30,15 @@ export const FAQ_PROGRESSION_ECONOMY = [
     id: 'faq_updates_gate',
     category: 'newbie_wiki',
     category_label: 'Tân Thủ & Web Wiki',
-    question: 'Tại sao gõ lệnh cứ bắt Xác Nhận /updates và quà v2.3 gồm những gì?',
+    question: 'Tại sao gõ lệnh cứ bắt Xác Nhận /updates và quà v2.7 gồm những gì?',
     answer:
-      'Đây là cổng xác nhận nhật ký phiên bản mới giúp bạn nắm thay đổi trước khi chơi tiếp. Gõ /updates rồi bấm nút Xác Nhận ở trang cuối để mở khóa toàn bộ lệnh bình thường và nhận quà v2.3 (+2.000 LT và +3 túi Cám Linh Thảo).',
+      'Đây là cổng xác nhận nhật ký phiên bản mới trước khi chơi. Gõ /updates rồi bấm nút Xác Nhận ở trang cuối để mở khóa toàn bộ lệnh; tài khoản Lv.15+, Discord >= 30 ngày & hoạt động <= 14 ngày nhận +2x Dải Lụa Cầu Phúc Miễn Phí.',
     bullets: [
-      'Mỗi tài khoản chỉ cần xác nhận một lần cho mỗi phiên bản cập nhật mới.',
-      'Quà +3 túi Cám Linh Thảo cộng thẳng vào túi dù túi đã đầy.',
+      'Mỗi tài khoản chỉ cần xác nhận một lần cho mỗi phiên bản cập nhật mới (0 LT trực tiếp).',
+      'Tài khoản chưa đủ điều kiện nhận quà vẫn được mở khóa toàn bộ lệnh gameplay bình thường.',
     ],
-    commands: ['/updates'],
-    keywords: ['updates', 'xác nhận', 'xac nhan', 'quà v2.3', 'khóa lệnh', 'cập nhật', 'bản mới'],
+    commands: ['/updates', '/uocnguyen'],
+    keywords: ['updates', 'xác nhận', 'xac nhan', 'quà v2.7', 'khóa lệnh', 'cập nhật', 'dải lụa'],
     featured: false,
     priority: 100,
   },
@@ -115,12 +115,12 @@ export const FAQ_PROGRESSION_ECONOMY = [
     category_label: 'Nhiệm Vụ /nhiemvu',
     question: 'Nhiệm vụ "Chơi 2 ván Minigame" và "Mua 1 vật phẩm /shop" tính những lệnh nào?',
     answer:
-      'Nhiệm vụ Minigame tính khi chơi /coinflip, /slots, /blackjack, /crash hoặc /dothach. Nhiệm vụ Mua vật phẩm tính khi mua đồ tại /shop hoặc mục Shop Ngày trong /shop, không tính /shop_dacbiet hay mua mồi câu cá trong /cauca.',
+      'Nhiệm vụ Minigame tính khi chơi /coinflip, /bet hoặc các chế độ tại /thutrieu. Nhiệm vụ Mua vật phẩm tính khi mua đồ tại /shop hoặc mục Shop Ngày trong /shop, không tính /shop_dacbiet hay mua mồi câu cá trong /cauca.',
     bullets: [
-      'Mẹo tiết kiệm: mua 1 túi Cám Linh Thảo 165 LT ở /shop là xong ngay nhiệm vụ.',
+      'Mẹo tiết kiệm: mua 1 túi Cám Linh Thảo 195 LT ở /shop hoặc chơi /thutrieu là xong ngay.',
     ],
-    commands: ['/nhiemvu', '/shop', '/coinflip', '/slots', '/blackjack', '/crash', '/dothach'],
-    keywords: ['minigame', 'coinflip', 'slots', 'blackjack', 'crash', 'shop', 'shop ngày', 'dothach'],
+    commands: ['/nhiemvu', '/shop', '/coinflip', '/bet', '/thutrieu'],
+    keywords: ['minigame', 'coinflip', 'bet', 'thutrieu', 'shop', 'shop ngày'],
     featured: false,
     priority: 100,
   },
@@ -209,7 +209,7 @@ export const FAQ_PROGRESSION_ECONOMY = [
     category_label: 'Câu Cá & Hồ Cá /cauca',
     question: 'Cách cày Ngư Phù và Vảy Hải Vương nhanh nhất trong /cauca là gì?',
     answer:
-      'Cày Ngư Phù nhanh bằng cách bán cá nuôi qua /exchange fish (tối đa 120 NP/ngày), câu vượt trần 1.200 LT ở /cauca kèm 2 Ngư Lung 6h và hạ Boss (+35..130 NP). Săn Vảy nên mua 2 Mồi Huyết Long/ngày đẩy 25–35% gặp Boss Hồ II–VII.',
+      'Cày Ngư Phù nhanh bằng cách bán cá nuôi qua /exchange fish (tối đa 120 NP/ngày), câu vượt trần 800 LT ở /cauca kèm 2 Ngư Lung 6h và hạ Boss (+35..130 NP). Săn Vảy nên mua 2 Mồi Huyết Long/ngày đẩy 25–35% gặp Boss Hồ II–VII.',
     bullets: [
       'Ver 2.5: đổi 3 mồi đặc biệt bằng Linh Quả tại /exchange (8/12/25 Linh Quả, chung trần 2/ngày Huyết Long); hết mồi /cauca tự đổi Linh Quả bảo vệ Ngư Phù & không tụt mồi thường.',
       'Thắng Hải Vương rớt 1–4 Vảy Hải Vương; thua vẫn an toàn 100%, không mất đồ.',
@@ -268,14 +268,14 @@ export const FAQ_PROGRESSION_ECONOMY = [
     id: 'faq_pond_feeds',
     category: 'fishing_pond',
     category_label: 'Câu Cá & Hồ Cá /cauca',
-    question: 'Ba loại cám cá (165 / 475 / 950 LT) khác nhau thế nào và sao cá Thần Thoại không ăn Cám Linh Thảo?',
+    question: 'Ba loại cám cá (195 / 550 / 1.050 LT) khác nhau thế nào và sao cá Thần Thoại không ăn Cám Linh Thảo?',
     answer:
-      'Mua tại /shop (+24h/túi, trữ tối đa 72h/ô, KHÔNG dùng /use). Cám Linh Thảo (165 LT) chỉ nuôi Phàm/Linh (1.0x) và Tiên (0.4x), không nuôi Thần Thoại/Vương Giả. Tiên Tảo (475 LT) nuôi mọi bậc (2–8% Ánh Kim); Long Tủy Hoàn (950 LT) đạt 1.4x và 18% Ánh Kim.',
+      'Mua tại /shop (+24h/túi, trữ tối đa 72h/ô, KHÔNG dùng /use). Cám Linh Thảo (195 LT) chỉ nuôi Phàm/Linh (1.0x) và Tiên (0.4x), không nuôi Thần Thoại/Vương Giả. Tiên Tảo (550 LT) nuôi mọi bậc (2–8% Ánh Kim); Long Tủy Hoàn (1.050 LT) đạt 1.4x và 18% Ánh Kim.',
     bullets: [
       'Cá Ánh Kim nở từ cám cao cấp bán nhân 1.5x giá tại /exchange fish.',
     ],
     commands: ['/shop', '/cauca', '/exchange'],
-    keywords: ['cám cá', 'cam ca', 'linh thảo', 'tiên tảo', 'long tủy', 'ánh kim', '165', '475', '950'],
+    keywords: ['cám cá', 'cam ca', 'linh thảo', 'tiên tảo', 'long tủy', 'ánh kim', '195', '550', '1050'],
     featured: false,
     priority: 100,
   },
@@ -285,13 +285,13 @@ export const FAQ_PROGRESSION_ECONOMY = [
     category_label: 'Câu Cá & Hồ Cá /cauca',
     question: 'Nuôi cá Linh Ngư Trì 8 ô, 3 loại cám, luật >48h bỏ đói và /exchange fish hoạt động thế nào?',
     answer:
-      'Linh Ngư Trì (Lv.10+, 8 ô, 2 ô đầu miễn phí) dùng 3 loại cám 165/475/950 LT mua ở /shop (trữ 72h/ô). Hết cám >48h cá tụt -25%/ngày tới chết sạch (KHÔNG đóng băng Nghỉ Phép). Cá con bán qua /exchange fish trần 17.800 LT & 120 NP/ngày.',
+      'Linh Ngư Trì (Lv.10+, 8 ô, 2 ô đầu miễn phí) dùng 3 loại cám 195/550/1.050 LT mua ở /shop (trữ 72h/ô). Hết cám >48h cá tụt -25%/ngày tới chết sạch (KHÔNG đóng băng Nghỉ Phép). Cá con bán qua /exchange fish trần 11.500 LT & 120 NP/ngày.',
     bullets: [
       'Cho ăn trực tiếp trong /cauca -> Hồ Nuôi Cá 8 Ô (KHÔNG dùng lệnh /use).',
-      'Trần 17.800 LT của Hồ Cá tách biệt hoàn toàn với trần 1.200 LT Chợ Cá /cauca.',
+      'Trần 11.500 LT của Hồ Cá tách biệt hoàn toàn với trần 800 LT Chợ Cá /cauca.',
     ],
     commands: ['/cauca', '/exchange', '/shop'],
-    keywords: ['linh ngư trì', 'linh ngu tri', 'hồ nuôi cá', 'bỏ đói', 'bo doi', 'cá chết', '48h', 'nghỉ phép', 'exchange fish', '17800', '120 np', 'cám cá'],
+    keywords: ['linh ngư trì', 'linh ngu tri', 'hồ nuôi cá', 'bỏ đói', 'bo doi', 'cá chết', '48h', 'nghỉ phép', 'exchange fish', '11500', '120 np', 'cám cá'],
     featured: true,
     priority: 5,
   },
@@ -301,12 +301,12 @@ export const FAQ_PROGRESSION_ECONOMY = [
     category_label: 'Câu Cá & Hồ Cá /cauca',
     question: 'Cá con thu hoạch bán ở đâu và trần /exchange fish mỗi ngày là bao nhiêu?',
     answer:
-      'Sau khi thu hoạch cá con vào giỏ nuôi, bấm nút [Bán Cá (/exchange fish)] ngay trong Hồ Cá hoặc gõ /exchange hanh_dong:fish. Trần quy đổi mỗi ngày là 17.800 LT và 120 Ngư Phù; cá Ánh Kim nhân 1.5x giá bán.',
+      'Sau khi thu hoạch cá con vào giỏ nuôi, bấm nút [Bán Cá (/exchange fish)] ngay trong Hồ Cá hoặc gõ /exchange hanh_dong:fish. Trần quy đổi mỗi ngày là 11.500 LT và 120 Ngư Phù; cá Ánh Kim nhân 1.5x giá bán.',
     bullets: [
-      'Trần 17.800 LT của Hồ Cá tách biệt hoàn toàn với trần 1.200 LT Chợ Cá /cauca.',
+      'Trần 11.500 LT của Hồ Cá tách biệt hoàn toàn với trần 800 LT Chợ Cá /cauca.',
     ],
     commands: ['/exchange', '/cauca'],
-    keywords: ['bán cá', 'ban ca', 'exchange fish', 'trần ngày', '17800', '120 np', 'ánh kim', 'thu hoạch'],
+    keywords: ['bán cá', 'ban ca', 'exchange fish', 'trần ngày', '11500', '120 np', 'ánh kim', 'thu hoạch'],
     featured: false,
     priority: 100,
   },
@@ -335,12 +335,12 @@ export const FAQ_PROGRESSION_ECONOMY = [
     category_label: 'Tiến Hóa & Đá Quý',
     question: 'Cách kiếm Hồn Nguyên Đạo Tinh (đột phá Hồn Nguyên) ở những đâu?',
     answer:
-      'Có 4 nguồn chính kiếm Hồn Nguyên Đạo Tinh: vượt mốc Tháp Đơn F500, F750, F1000; phá đảo Tam Thú 3v3 F300; diệt >=3 Tinh Anh tại /dungeon Tầng 12 (3–5%, bảo hiểm 15 lượt, tối đa 1/tuần); và mua /shop_dacbiet Chủ Nhật giá 180 TT.',
+      'Có 4 nguồn chính kiếm Hồn Nguyên Đạo Tinh: vượt mốc Tháp Đơn F500, F750, F1000; phá đảo Tam Thú 3v3 F300; diệt >=3 Tinh Anh tại /dungeon F12 (0.2%–0.5%, bảo hiểm cứng 36 lượt, tối đa 1/tuần); và mua /shop_dacbiet Chủ Nhật giá 280 TT.',
     bullets: [
       'Kệ /shop_dacbiet Chủ Nhật có hồi chiêu 14 ngày, yêu cầu Lv.80+ và >=1 Pet Chân Thần.',
     ],
     commands: ['/tienhoa', '/nhiemvu', '/dungeon', '/shop_dacbiet'],
-    keywords: ['hồn nguyên đạo tinh', 'hon nguyen dao tinh', 'đạo tinh', 'dao tinh', 'tháp đơn', 'tam thú', 'dungeon', 'shop_dacbiet'],
+    keywords: ['hồn nguyên đạo tinh', 'hon nguyen dao tinh', 'đạo tinh', 'dao tinh', 'tháp đơn', 'tam thú', 'dungeon', 'shop_dacbiet', '36 lượt'],
     featured: true,
     priority: 2,
   },
@@ -350,7 +350,7 @@ export const FAQ_PROGRESSION_ECONOMY = [
     category_label: 'Tiến Hóa & Đá Quý',
     question: 'Cách kiếm Hồng Mông Tiến Hóa Tinh và Chân Thần Binh Tinh ở đâu?',
     answer:
-      'Cả hai đều rèn tại Tab 4 /tienhoa từ 3 Mảnh + 1 Đồ/Vũ Khí Thần Thoại thường + 2.500/3.000 LT. Hồng Mông rơi thêm ở Tháp, Tam Thú, /pet Bậc 8–10, /shop_dacbiet (120 TT) — 0% tại /dungeon. Binh Tinh chỉ rèn từ Mảnh — 0% tại /explorer.',
+      'Cả hai đều rèn tại Tab 4 /tienhoa từ 3 Mảnh + 1 Đồ/Vũ Khí Thần Thoại thường + 10.000/8.000 LT. Hồng Mông rơi thêm ở Tháp, Tam Thú, /pet Bậc 8–10, /shop_dacbiet (160 TT) — 0% tại /dungeon. Binh Tinh chỉ rèn từ Mảnh — 0% tại /explorer.',
     bullets: [
       'Mảnh Hỗn Độn rơi ở Tháp F100+, Tam Thú F50+, /explorer (0.5%), /tournament Ải 19–30, /shop_dacbiet (16 TT).',
       'Mảnh Chân Thần Binh Tinh rơi ở /dungeon Tầng 8–12, /tournament Ải 19–30, Tháp F510+, Tam Thú F100+, /shop_dacbiet (14 TT).',
@@ -368,7 +368,7 @@ export const FAQ_PROGRESSION_ECONOMY = [
     answer:
       'Mảnh Chân Thần Binh Tinh săn nhiều nhất tại /dungeon Tầng 8–12 (16–32% mỗi phòng, tỉ lệ cao ở Trùm F12), /tournament Ải 19–30, Tháp Đơn F510+, Tam Thú F100+ và /shop_dacbiet (14 TT, 5/tuần). /explorer có tỉ lệ 0% (KHÔNG rơi).',
     bullets: [
-      'Gom 3 Mảnh + 1 Vũ Khí Thần Thoại thường + 3.000 LT vào Tab 4 /tienhoa để rèn 1 Chân Thần Binh Tinh.',
+      'Gom 3 Mảnh + 1 Vũ Khí Thần Thoại thường + 8.000 LT vào Tab 4 /tienhoa để rèn 1 Chân Thần Binh Tinh.',
     ],
     commands: ['/dungeon', '/tournament', '/tienhoa', '/shop_dacbiet'],
     keywords: ['mảnh chân thần binh tinh', 'manh chan than binh tinh', 'binh tinh', 'vũ khí chân thần', 'dungeon', '0% explorer'],
@@ -379,14 +379,14 @@ export const FAQ_PROGRESSION_ECONOMY = [
     id: 'faq_tay_tran_card',
     category: 'evolution_stones',
     category_label: 'Tiến Hóa & Đá Quý',
-    question: 'Kiếm Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 7 ngày lò Độc Nhất) ở đâu?',
+    question: 'Kiếm Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 14 ngày lò Độc Nhất) ở đâu?',
     answer:
-      'Mua Thẻ Tẩy Trần Dung Luyện tại /shop giá 30.000 LT (tối đa 2 thẻ/tuần), hoặc săn tại Tháp Đơn (chắc chắn ở F650 & F900, 0.8% Boss F510+), Tam Thú F200+ (0.8%), Hải Vương /cauca (0.6%) và /tournament Ải 25–30 (0.4–1.0%).',
+      'Mua Thẻ Tẩy Trần Dung Luyện tại /shop giá 95.000 LT (tối đa 1 thẻ/tuần, túi 5), hoặc săn tại Tháp Đơn (chắc chắn ở F650 & F900, 0.8% Boss F510+), Tam Thú F200+ (0.8%), Hải Vương /cauca (0.6%) và /tournament Ải 25–30 (0.4–1.0%).',
     bullets: [
-      'Thẻ xóa ngay hồi chiêu 7 ngày của Lò Dung Luyện Độc Nhất tại Tab 5 /tienhoa.',
+      'Thẻ xóa ngay hồi chiêu 14 ngày của Lò Dung Luyện Độc Nhất tại Tab 5 /tienhoa.',
     ],
     commands: ['/shop', '/tienhoa', '/use'],
-    keywords: ['tẩy trần', 'tay tran', 'dung luyện', 'hồi chiêu 7 ngày', 'độc nhất', 'unique_forge_reset_card'],
+    keywords: ['tẩy trần', 'tay tran', 'dung luyện', 'hồi chiêu 14 ngày', 'độc nhất', 'unique_forge_reset_card'],
     featured: false,
     priority: 100,
   },
@@ -396,9 +396,9 @@ export const FAQ_PROGRESSION_ECONOMY = [
     category_label: 'Tiến Hóa & Đá Quý',
     question: 'Tiến hóa Chân Thần hoặc Đột Phá Hồn Nguyên bị xịt có bị mất Đá Quý không?',
     answer:
-      'KHÔNG mất đá! Khi tiến hóa Pet Chân Thần hoặc đột phá Hồn Nguyên thất bại, bạn chỉ mất số Linh Thạch phí rèn, còn toàn bộ Hồng Mông Tiến Hóa Tinh và Hồn Nguyên Đạo Tinh được giữ nguyên 100% trong túi.',
+      'KHÔNG mất đá! Khi tiến hóa Pet Chân Thần (5.000–30.000 LT) hoặc đột phá Hồn Nguyên (+60.000 LT) thất bại, bạn chỉ mất số Linh Thạch phí rèn, còn toàn bộ Hồng Mông Tiến Hóa Tinh và Hồn Nguyên Đạo Tinh được giữ nguyên 100%.',
     bullets: [
-      'Ở Tab 1 /tienhoa, bạn có thể chọn mức phí 9.000 LT để đạt tỉ lệ thành công 100%.',
+      'Ở Tab 1 /tienhoa, bạn có thể chọn mức phí 30.000 LT để đạt tỉ lệ thành công 100%.',
     ],
     commands: ['/tienhoa'],
     keywords: ['tienhoa', 'xịt', 'xit', 'thất bại', 'mất đá', 'chân thần', 'hồn nguyên'],
@@ -409,14 +409,14 @@ export const FAQ_PROGRESSION_ECONOMY = [
     id: 'faq_forge_20_fodder',
     category: 'evolution_stones',
     category_label: 'Tiến Hóa & Đá Quý',
-    question: 'Tại sao trong kho đủ 20 đồ Thần Thoại mà Lò Dung Luyện Độc Nhất vẫn báo thiếu phôi?',
+    question: 'Lò Dung Luyện Độc Nhất cần 35 phôi thế nào và rèn xịt có mất sạch không?',
     answer:
-      'Lò Tab 5 /tienhoa chỉ nhận đúng 20 phôi Thần Thoại thường quay từ Gacha đang rảnh tay. Hệ thống chặn đồ mua ở Shop Ngày (/shop), đồ nhặt từ /explorer, hoặc đồ đang lắp Bộ 1/2/3, đang đi Tam Thú hay đứng quầy /quanli.',
+      'Lò Tab 5 /tienhoa cần 35 phôi Gacha Thần Thoại thường rảnh tay + 120.000 LT (tỉ lệ 65%, thắng CD 14 ngày). Nếu thất bại chỉ trừ 10 phôi yếu nhất (giữ 25 phôi), hoàn 100% Ví Bé và đặt hồi chiêu 3 ngày.',
     bullets: [
-      'Hãy tháo trang bị/Pet khỏi các Bộ hoặc thay nhân viên quán nếu muốn dùng làm phôi rèn.',
+      'Hệ thống chặn đồ Shop Ngày (/shop), đồ nhặt /explorer, hoặc đồ đang lắp Bộ 1/2/3, Tam Thú hay /quanli.',
     ],
     commands: ['/tienhoa', '/inv', '/nhiemvu', '/quanli'],
-    keywords: ['20 phôi', '20 phoi', 'dung luyện', 'thiếu phôi', 'độc nhất', 'shop ngày', 'tab 5'],
+    keywords: ['35 phôi', '35 phoi', '120000 lt', 'dung luyện', 'thiếu phôi', 'độc nhất', '65%', 'tab 5'],
     featured: false,
     priority: 100,
   },
@@ -426,7 +426,7 @@ export const FAQ_PROGRESSION_ECONOMY = [
     category_label: 'Tiến Hóa & Đá Quý',
     question: 'Ghép Hồng Mông Tiến Hóa Tinh và Chân Thần Binh Tinh ở tab nào trong /tienhoa?',
     answer:
-      'Cả hai loại đá đều ghép tại Tab 4 "Xưởng Rèn Đá" trong lệnh /tienhoa. Mỗi viên cần 3 Mảnh tương ứng, phí Linh Thạch (2.500 LT hoặc 3.000 LT) và 1 món Thần Thoại thường đang rảnh trong kho làm chất dẫn.',
+      'Cả hai loại đá đều ghép tại Tab 4 "Xưởng Rèn Đá" trong lệnh /tienhoa. Mỗi viên cần 3 Mảnh tương ứng, phí Linh Thạch (10.000 LT cho Hồng Mông hoặc 8.000 LT cho Binh Tinh) và 1 món Thần Thoại thường đang rảnh.',
     bullets: [
       'Rèn Hồng Mông nhận Pet/Pháp Bảo/Lãnh Địa Thần Thoại; rèn Binh Tinh chỉ nhận Vũ Khí Thần Thoại.',
     ],
@@ -556,6 +556,36 @@ export const FAQ_PROGRESSION_ECONOMY = [
     ],
     commands: ['/quanli', '/buff'],
     keywords: ['lưu niệm', 'luu niem', 'ví bé', 'trà sữa', 'kem tuyết', 'bùa suối', 'use'],
+    featured: false,
+    priority: 100,
+  },
+  {
+    id: 'faq_uoc_nguyen_overview',
+    category: 'newbie_wiki',
+    category_label: 'Tân Thủ & Web Wiki',
+    question: 'Linh Thụ /uocnguyen 3 nấc (2.000 / 6.000 / 18.000 LT) có tăng lực PvP không và Mưa Hoa 50/50 là gì?',
+    answer:
+      '/uocnguyen giữ 0% sức mạnh PvP và 0% Đạo Tinh. Mỗi ngày tối đa 5 Dải Lụa (2.000 LT hoặc Phiếu), 3 Hoa Đăng (6.000 LT) và 1 Đèn Thiên Hà (18.000 LT) lấy Phúc Lợi sinh hoạt (tối đa 12h); đủ 50/50 Cây Server mở Mưa Hoa 2h.',
+    bullets: [
+      'Mưa Hoa Tiên Giới 2h cộng +12% EXP và -15% Trọc Khí toàn server, đồng thời mở nút [Hái Lộc Linh Thụ] (1/ngày cho người đã góp).',
+    ],
+    commands: ['/uocnguyen', '/updates'],
+    keywords: ['uocnguyen', 'ước nguyện', 'mưa hoa', '50/50', 'hái lộc', 'dải lụa', 'hoa đăng', 'phúc lợi'],
+    featured: false,
+    priority: 100,
+  },
+  {
+    id: 'faq_uoc_nguyen_shop',
+    category: 'newbie_wiki',
+    category_label: 'Tân Thủ & Web Wiki',
+    question: 'Điểm Phúc Duyên trong /uocnguyen đổi được những vật phẩm nào?',
+    answer:
+      'Quầy Đổi Phúc Duyên (/uocnguyen) dùng điểm Phúc Duyên đổi 3 Danh hiệu (25 / 60 / 120đ), Đạo Cảnh Linh Thụ (90đ), Khung Hoa Đăng Linh Thụ (140đ • +12% EXP & LT) và 5 thẻ tiện ích tuần (1/tuần: Reset Tam Thú/Bí Cảnh/Giải Đấu, Bùa Đá, Tuyệt Ấn Thạch).',
+    bullets: [
+      'Phúc Duyên giữ vĩnh viễn không reset theo ngày, chỉ giới hạn mua 1/tuần cho các thẻ tiện ích.',
+    ],
+    commands: ['/uocnguyen'],
+    keywords: ['phúc duyên', 'phuc duyen', 'quầy đổi', 'khung hoa đăng', 'đạo cảnh', 'uocnguyen'],
     featured: false,
     priority: 100,
   },

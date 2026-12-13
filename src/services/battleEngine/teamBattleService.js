@@ -21,6 +21,7 @@ import {
   triggerPostDamage,
   triggerLethalInterception,
   resolveLethalForUnits,
+  triggerHaxTurnEnd,
   applyHeal,
   hasPet,
   hasItem,
@@ -1296,6 +1297,20 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             });
           }
         }
+      }
+    }
+
+    const haxEndEvents = triggerHaxTurnEnd(teamA, teamB, rng, turn, gCtxOpts) || [];
+    for (const hev of haxEndEvents) {
+      if (hev?.skill) {
+        thisTurnLines.push(`  • ${em('su_sparkle')} ${hev.skill}`);
+        turnEvents.push({ actor: hev.actor, action: 'hax_turn_end', skill: hev.skill, damage: hev.damage || 0 });
+      }
+    }
+    for (const liHaxEnd of resolveLethalForUnits([...teamA, ...teamB], resolveTeamKiller, rng, turn, gCtxOpts)) {
+      if (liHaxEnd?.skill) {
+        thisTurnLines.push(`  • ${em('su_shield_def')} **[Bất Tử]** **${liHaxEnd.unit.name}**: ${liHaxEnd.skill}`);
+        highlights.push(`**Hiệp ${turn}:** ${liHaxEnd.unit.name} kích hoạt **${liHaxEnd.skill}**!`);
       }
     }
 

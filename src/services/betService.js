@@ -26,6 +26,7 @@ import {
   ALL_V20_HON_NGUYEN_BY_PET,
 } from '../data/catalog.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
+import { trackQuestActivity } from './questService.js';
 import {
   simulateBattle,
   simulateBattleFast,
@@ -1393,6 +1394,7 @@ export async function placeBetWager(userId, side, rawAmount) {
     });
     const nextChips = chips - amount;
     await updateUserRow(uid, { bet_chips: nextChips });
+    await trackQuestActivity(uid, { minigameDelta: 1 }).catch(() => {});
     const match = await getBalancedBetMatchup(epoch);
     const chosen = normSide === 'A' ? match.botA : match.botB;
     return {
@@ -1436,6 +1438,7 @@ export async function placeBetWager(userId, side, rawAmount) {
   }
 
   const nextUser = { ...user, bet_chips: nextChips };
+  await trackQuestActivity(uid, { minigameDelta: 1 }).catch(() => {});
   const match = await getBalancedBetMatchup(epoch);
   const chosen = normSide === 'A' ? match.botA : match.botB;
   const note = `${uiEm('ui_check')} **Đã đặt cược:** \`${amount.toLocaleString('vi-VN')}\` ${chipEm} vào **Cửa ${normSide}** (${chosen.icon} **${chosen.name}**).`;

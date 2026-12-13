@@ -1,7 +1,7 @@
 /**
  * src/services/dongPhuService.js
  * SuMi Ver 2.6 — Động Phủ Tiên Khí (/dongphu) Voice Cultivation & Trọc Khí Engine:
- * - 8 Động Phủ (4 Tốc Tu 0–8h: 420->220 LT/h; 4 Bế Quan >8h: 200->400 LT/h)
+ * - 8 Động Phủ (4 Tốc Tu 0–8h: 270->140 LT/h; 4 Bế Quan >8h: 130->260 LT/h)
  * - Piecewise 2-phase cross-8h integration, 15m reconnect grace, -20%/h off-voice decay
  * - +37% free resonance cap (+12% peers, +10% element, +10% minigame, +5% Ấu Linh)
  *   + +20% Overdrive (+57% total) + x1.25 Kỳ Ngộ Linh Triều (4h UTC+7 rotation)
@@ -46,6 +46,7 @@ import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/at
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { sanitizeUserId } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
+import { getActiveWishMultipliers } from './wishTreeService.js';
 import { em, uiEm, tierEmoji, elementEmoji, petEmoji, itemEmoji } from '../config/emojiHelper.js';
 
 export const FUYUMI_USER_ID = CATALOG_FUYUMI_USER_ID; // '757091869183311872'
@@ -699,9 +700,15 @@ async function computeCultivationRates({ db, uid, profile, activePet, chamber, n
   const linhTrieuMult = linhTrieuActive ? DONG_PHU_CONSTANTS.LINH_TRIEU_LT_MULT : 1.0;
   const totalLtMult = (1 + freeResonance + overdriveBonus) * linhTrieuMult;
 
+  const wishMultipliers = await getActiveWishMultipliers(uid, { now, supabase: db }).catch(() => null);
+  const wishDongPhuReducePct = Number(wishMultipliers?.dongPhuTrocKhiReducePct || 0);
+  const wishServerRainReducePct = Number(wishMultipliers?.serverRainTrocKhiReducePct || 0);
+  const wishTrocKhiMult = Number(wishMultipliers?.dongPhuTrocKhiMult || 1);
+
   const trocKhiMult = (petTrait.hasElementMatch ? DONG_PHU_CONSTANTS.ELEM_SYNERGY_TROC_KHI_MULT : 1.0)
     * (slowAuraActive ? DONG_PHU_CONSTANTS.SLOW_AURA_TROC_KHI_MULT : 1.0)
-    * (overdriveActive ? DONG_PHU_CONSTANTS.OVERDRIVE_TROC_KHI_MULT : 1.0);
+    * (overdriveActive ? DONG_PHU_CONSTANTS.OVERDRIVE_TROC_KHI_MULT : 1.0)
+    * wishTrocKhiMult;
   const ratePctPerMin = (100 / petTrait.capacityMinutes) * trocKhiMult;
 
   return {
@@ -716,6 +723,11 @@ async function computeCultivationRates({ db, uid, profile, activePet, chamber, n
     overdriveActive,
     overdriveBonus,
     slowAuraActive,
+    wishDongPhuActive: wishDongPhuReducePct > 0,
+    wishDongPhuReducePct,
+    wishServerRainActive: wishServerRainReducePct > 0,
+    wishServerRainReducePct,
+    wishTrocKhiMult,
     activeLinhTrieu,
     linhTrieuActive,
     linhTrieuMult,
@@ -1057,7 +1069,7 @@ export async function getDongPhuHub(userId, opts = {}) {
             ? `\u00A0\u00A0↳ ${em(ch?.emoji_key || 'su_mountain')} **${ch?.name || r.chamber_id}** — Vào phòng: <#${chCid}> *(\`${r.chamber_id}\` • Còn **${remLabel}**)*`
             : `\u00A0\u00A0↳ ${em(ch?.emoji_key || 'su_mountain')} **${ch?.name || r.chamber_id}** (\`${r.chamber_id}\`) — Còn **${remLabel}**`;
         })
-        : [`\u00A0\u00A0↳ Chưa thuê Động Phủ nào *(Thuê **18.000** ${lt} / 7 ngày, tối đa 28 ngày; chuyển phòng **3.000** ${lt})*`];
+        : [`\u00A0\u00A0↳ Chưa thuê Động Phủ nào *(Thuê **${DONG_PHU_CONSTANTS.RENT_PRICE_LT.toLocaleString('vi-VN')}** ${lt} / 7 ngày, tối đa 28 ngày; chuyển phòng **${DONG_PHU_CONSTANTS.SWITCH_FEE_LT.toLocaleString('vi-VN')}** ${lt})*`];
 
     const activeCid = activeChamber ? resolveChamberChannelId(activeChamber.chamber_id) : null;
     const firstRentedCid = !activeChamber && (uid === FUYUMI_USER_ID || activeRentals.length > 0)
@@ -1107,6 +1119,12 @@ export async function getDongPhuHub(userId, opts = {}) {
     if (rates.minigameActive) {
       statusPills.push(`${em('su_sparkle')} Hộ Đạo \`+10% LT (${formatRemainingDurationVi(profile.minigame_buff_until, nowMs)})\``);
     }
+    if (rates.wishDongPhuActive) {
+      statusPills.push(`${em('wish_buff_dongphu')} Thanh Khí Dưỡng Thần \`-${rates.wishDongPhuReducePct}% Trọc Khí\``);
+    }
+    if (rates.wishServerRainActive) {
+      statusPills.push(`${em('wish_tree_bloom')} Mưa Hoa Tiên Giới \`-${rates.wishServerRainReducePct}% Trọc Khí\``);
+    }
     if (isFutureTimestamp(profile.reflection_debuff_until, nowMs)) {
       statusPills.push(`${uiEm('ui_warn')} Phản Phệ \`-15% Luck (${formatRemainingDurationVi(profile.reflection_debuff_until, nowMs)})\``);
     }
@@ -1147,6 +1165,10 @@ export async function getDongPhuHub(userId, opts = {}) {
       peer_count: rates.peerCount,
       free_resonance_pct: Number((rates.freeResonance * 100).toFixed(2)),
       total_lt_mult: Number(rates.totalLtMult.toFixed(4)),
+      troc_khi_mult: Number(rates.trocKhiMult.toFixed(6)),
+      wish_troc_khi_mult: Number(rates.wishTrocKhiMult.toFixed(6)),
+      wish_dong_phu_reduce_pct: Number(rates.wishDongPhuReducePct || 0),
+      wish_server_rain_reduce_pct: Number(rates.wishServerRainReducePct || 0),
       meridian_shield_charges: Number(profile.meridian_shield_charges || 0),
       unclaimed_lt: Number(profile.unclaimed_lt || 0),
       unclaimed_items: bufferedItems,
@@ -2215,6 +2237,79 @@ export async function ventTrocKhiFromMinigame(
       troc_khi_pct: nextTk,
       vented_pct: Number((prevTk - nextTk).toFixed(4)),
       minigame_buff_until: profile.minigame_buff_until,
+    };
+  });
+}
+
+/**
+ * `/uocnguyen` Thanh Khí Dưỡng Thần hook: xả ngay -18% Trọc Khí (tối thiểu 0%)
+ * mà không gia hạn thêm `minigame_buff_until`.
+ */
+export async function ventTrocKhiInstantForWish(
+  userId,
+  {
+    ventPct = 18,
+    now: rawNow,
+    supabase: dbOverride,
+  } = {},
+) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) {
+    return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  }
+  const db = getDb({ supabase: dbOverride });
+  if (!db) {
+    return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
+  }
+
+  const now = toNowDate(rawNow);
+  const nowMs = now.getTime();
+  const nowIso = now.toISOString();
+
+  return withGlobalUserLock(uid, async () => {
+    const [profile, { activePet }] = await Promise.all([
+      fetchOrInitProfile(db, uid, nowIso),
+      fetchActivePetForUser(db, uid),
+    ]);
+
+    if (profile.active_chamber_id && profile.session_mode === 'cultivating') {
+      const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
+      if (!profile.pending_overflow_kick && (uid === FUYUMI_USER_ID || unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)) {
+        await settleActiveCultivationInPlace({
+          db,
+          uid,
+          profile,
+          activePet,
+          now,
+          preventExact100: true,
+        });
+      }
+    } else {
+      applyOffVoiceDecayInPlace(profile, now);
+    }
+
+    const prevTk = Number(profile.troc_khi_pct || 0);
+    const safeVent = Math.max(0, Number(ventPct) || 0);
+    const nextTk = Math.max(0, Number((prevTk - safeVent).toFixed(6)));
+    profile.troc_khi_pct = nextTk;
+    profile.troc_khi_updated_at = nowIso;
+    if (
+      nextTk < 100
+      && (uid === FUYUMI_USER_ID || computeUnverifiedVoiceMinutes(uid, profile, nowMs).unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)
+    ) {
+      profile.pending_overflow_kick = false;
+      profile.pending_overflow_at = null;
+    }
+
+    await persistProfile(db, profile, nowIso);
+
+    return {
+      success: true,
+      status: 200,
+      user_id: uid,
+      prev_troc_khi_pct: prevTk,
+      troc_khi_pct: nextTk,
+      vented_pct: Number((prevTk - nextTk).toFixed(4)),
     };
   });
 }

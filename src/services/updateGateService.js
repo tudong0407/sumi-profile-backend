@@ -15,6 +15,95 @@ import { em, farmEmoji, uiEm } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { grantLockedPetWalletLt, __getQuanliTestState } from './quanliService.js';
+import { isFuyumiExempt, getDiscordSnowflakeAgeDays } from './antiCloneService.js';
+
+export const UPDATE_GIFT_MIN_LEVEL = 15;
+export const UPDATE_GIFT_MIN_SNOWFLAKE_AGE_DAYS = 30;
+export const UPDATE_GIFT_MAX_INACTIVE_DAYS = 14;
+
+export const V27_UPDATE_GIFT_BUNDLE = Object.freeze({
+  linh_thach: 0,
+  locked_pet_wallet_lt: 0,
+  red_gold_crystals: 0,
+  farm_essence: 0,
+  items: Object.freeze([
+    Object.freeze({
+      item_id: 'wish_silk_ribbon',
+      item_category: 'consumable',
+      quantity: 2,
+      ignore_cap: true,
+      label: 'Dải Lụa Cầu Phúc Miễn Phí',
+    }),
+  ]),
+  summary: '+2× Dải Lụa Cầu Phúc Miễn Phí',
+});
+
+export function resolveUpdateAckBundle(version = LATEST_VERSION) {
+  const cleanVer = String(version || LATEST_VERSION).trim().replace(/^v/i, '');
+  if (compareVersionTuple(cleanVer, '2.7') >= 0) {
+    const fromLog = getUpdateAckBundle(cleanVer);
+    const hasRibbon = Array.isArray(fromLog?.items)
+      && fromLog.items.some((it) => it?.item_id === 'wish_silk_ribbon');
+    if (hasRibbon && Number(fromLog.linh_thach || 0) === 0) {
+      return fromLog;
+    }
+    return {
+      ...V27_UPDATE_GIFT_BUNDLE,
+      items: V27_UPDATE_GIFT_BUNDLE.items.map((it) => ({ ...it })),
+    };
+  }
+  return getUpdateAckBundle(cleanVer);
+}
+
+/**
+ * Ver 2.7 Anti-Clone Update Gift Eligibility:
+ * - Fuyumi (`757091869183311872`) is always exempt.
+ * - Requires `level >= 15`, Discord Snowflake age `>= 30 days`, and activity within the last `14 days`.
+ * - Ineligible accounts STILL pass the Ack Gate cleanly (unlocked gameplay) with `0` gift payout.
+ */
+export function checkUpdateGiftEligibility(userId, user = null, now = new Date()) {
+  const cleanId = sanitizeUserId(userId);
+  if (isFuyumiExempt(cleanId)) {
+    return { eligible: true, exempt: true, reasons: [], level: Number(user?.level || 100), snowflake_age_days: null, inactive_days: 0 };
+  }
+
+  const nowMs = now instanceof Date ? now.getTime() : Date.now();
+  const reasons = [];
+  const level = Number(user?.level ?? 1);
+  if (!Number.isFinite(level) || level < UPDATE_GIFT_MIN_LEVEL) {
+    reasons.push(`Cần tối thiểu Lv.${UPDATE_GIFT_MIN_LEVEL} (hiện Lv.${Math.max(1, Math.floor(Number.isFinite(level) ? level : 1))})`);
+  }
+
+  const snowflakeAgeDays = getDiscordSnowflakeAgeDays(cleanId, now);
+  if (snowflakeAgeDays === null || snowflakeAgeDays < UPDATE_GIFT_MIN_SNOWFLAKE_AGE_DAYS) {
+    reasons.push(`Tài khoản Discord cần tối thiểu ${UPDATE_GIFT_MIN_SNOWFLAKE_AGE_DAYS} ngày tuổi`);
+  }
+
+  const activityCandidates = [
+    user?.last_active,
+    user?.last_active_at,
+    user?.last_chat_exp_at,
+    user?.voice_joined_at,
+    user?.last_daily,
+    user?.updated_at,
+  ]
+    .map((v) => (v ? Date.parse(v) : NaN))
+    .filter((ms) => Number.isFinite(ms));
+  const latestActiveMs = activityCandidates.length > 0 ? Math.max(...activityCandidates) : NaN;
+  const inactiveDays = Number.isFinite(latestActiveMs) ? (nowMs - latestActiveMs) / 86_400_000 : Infinity;
+  if (!Number.isFinite(inactiveDays) || inactiveDays > UPDATE_GIFT_MAX_INACTIVE_DAYS) {
+    reasons.push(`Cần có hoạt động trong ${UPDATE_GIFT_MAX_INACTIVE_DAYS} ngày gần nhất`);
+  }
+
+  return {
+    eligible: reasons.length === 0,
+    exempt: false,
+    reasons,
+    level,
+    snowflake_age_days: snowflakeAgeDays === null ? null : Math.floor(snowflakeAgeDays),
+    inactive_days: Number.isFinite(inactiveDays) ? Math.max(0, Math.floor(inactiveDays)) : null,
+  };
+}
 
 let memUpdateUsers = null;
 let memUpdateInventory = null;
@@ -33,10 +122,14 @@ export function __resetUpdateGateTestStore(seedUsers = null) {
   for (const [uid, data] of Object.entries(seedUsers || {})) {
     memUpdateUsers.set(String(uid), {
       user_id: String(uid),
+      level: Number(data.level ?? 30),
       linh_thach: Number(data.linh_thach || 0),
       red_gold_crystals: Number(data.red_gold_crystals || 0),
       farm_essence: Number(data.farm_essence || 0),
       last_seen_update_version: data.last_seen_update_version || null,
+      last_active: data.last_active !== undefined ? data.last_active : (data.updated_at !== undefined ? data.updated_at : new Date().toISOString()),
+      last_daily: data.last_daily ?? null,
+      updated_at: data.updated_at !== undefined ? data.updated_at : new Date().toISOString(),
     });
     memUpdateInventory.set(String(uid), { ...(data.inventory || {}) });
   }
@@ -144,8 +237,8 @@ export async function checkUpdateGate(userId, options = {}) {
     }
 
     const logPayload = getChangelogPayload(LATEST_VERSION, 1);
-    const rewardLt = getUpdateAckReward(LATEST_VERSION);
-    const bundle = getUpdateAckBundle(LATEST_VERSION);
+    const bundle = resolveUpdateAckBundle(LATEST_VERSION);
+    const rewardLt = Number(bundle.linh_thach || 0);
     const gateTitle = `${em('su_sparkle')} CẬP NHẬT MỚI v${LATEST_VERSION} — ĐỌC & NHẬN GÓI QUÀ LỚN!`;
     const gateDesc = `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy bấm **Xác Nhận Cập Nhật** hoặc gõ /updates để nhận **${bundle.summary}** và tiếp tục chơi.`;
     const gateImageUrl = `${V19_CDN_BASE}/banner_dungeon_hall.webp`;
@@ -230,9 +323,11 @@ async function grantInventoryItemIgnoreCap(userId, itemId, itemCategory, deltaQt
   return invRes.newQty;
 }
 
-export async function acknowledgeUpdate(userId) {
+export async function acknowledgeUpdate(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
-  const okAckTitle = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v${LATEST_VERSION}`;
+  const targetVersion = String(options.version || LATEST_VERSION).trim().replace(/^v/i, '') || LATEST_VERSION;
+  const now = options.now instanceof Date ? options.now : new Date();
+  const okAckTitle = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v${targetVersion}`;
   const errAckTitle = `${uiEm('ui_warn')} CHƯA THỂ XÁC NHẬN CẬP NHẬT`;
   if (!cleanId) {
     return {
@@ -246,23 +341,32 @@ export async function acknowledgeUpdate(userId) {
   }
 
   return withAckLock(cleanId, async () => {
-    const bundle = getUpdateAckBundle(LATEST_VERSION);
-    const rewardLt = bundle.linh_thach;
-    const rewardLockedWalletLt = Number(bundle.locked_pet_wallet_lt || 0);
-    const rewardTt = bundle.red_gold_crystals;
-    const rewardEssence = bundle.farm_essence;
-    const rewardItems = bundle.items || [];
+    const bundle = resolveUpdateAckBundle(targetVersion);
+    const rawRewardLt = Number(bundle.linh_thach || 0);
+    const rawRewardLockedWalletLt = Number(bundle.locked_pet_wallet_lt || 0);
+    const rawRewardTt = Number(bundle.red_gold_crystals || 0);
+    const rawRewardEssence = Number(bundle.farm_essence || 0);
+    const rawRewardItems = bundle.items || [];
     const lt = em('su_linhthach');
 
     if (!supabase) {
       if (memUpdateUsers) {
         let mUser = memUpdateUsers.get(cleanId);
         if (!mUser) {
-          mUser = { user_id: cleanId, linh_thach: 0, red_gold_crystals: 0, farm_essence: 0, last_seen_update_version: null };
+          mUser = {
+            user_id: cleanId,
+            level: 1,
+            linh_thach: 0,
+            red_gold_crystals: 0,
+            farm_essence: 0,
+            last_seen_update_version: null,
+            last_active: now.toISOString(),
+            updated_at: now.toISOString(),
+          };
           memUpdateUsers.set(cleanId, mUser);
         }
         const memVer = String(mUser.last_seen_update_version || '').trim();
-        if (memVer === LATEST_VERSION || (memVer && compareVersionTuple(memVer, LATEST_VERSION) >= 0)) {
+        if (memVer === targetVersion || (memVer && compareVersionTuple(memVer, targetVersion) >= 0)) {
           setAckCache(cleanId, memVer);
           return {
             success: true,
@@ -276,16 +380,24 @@ export async function acknowledgeUpdate(userId) {
             granted_items: [],
             already_acknowledged: true,
             linh_thach: mUser.linh_thach,
-            message: `${em('su_sparkle')} Bạn đã xác nhận bản cập nhật **v${LATEST_VERSION}** trước đó rồi! *(Số dư: **${Number(mUser.linh_thach || 0).toLocaleString('vi-VN')}** ${lt})*`,
+            message: `${em('su_sparkle')} Bạn đã xác nhận bản cập nhật **v${targetVersion}** trước đó rồi! *(Số dư: **${Number(mUser.linh_thach || 0).toLocaleString('vi-VN')}** ${lt})*`,
           };
         }
+
+        const eligibility = checkUpdateGiftEligibility(cleanId, mUser, now);
+        const rewardLt = eligibility.eligible ? rawRewardLt : 0;
+        const rewardLockedWalletLt = eligibility.eligible ? rawRewardLockedWalletLt : 0;
+        const rewardTt = eligibility.eligible ? rawRewardTt : 0;
+        const rewardEssence = eligibility.eligible ? rawRewardEssence : 0;
+        const rewardItems = eligibility.eligible ? rawRewardItems : [];
+
         if (rewardLockedWalletLt > 0) {
           const lockRes = await grantLockedPetWalletLt(cleanId, rewardLockedWalletLt);
           if (!lockRes?.success) {
             throw new Error('Grant locked_pet_wallet_lt failed');
           }
         }
-        mUser.last_seen_update_version = LATEST_VERSION;
+        mUser.last_seen_update_version = targetVersion;
         mUser.linh_thach += rewardLt;
         mUser.red_gold_crystals += rewardTt;
         mUser.farm_essence += rewardEssence;
@@ -296,12 +408,19 @@ export async function acknowledgeUpdate(userId) {
           grantedItems.push({ item_id: it.item_id, quantity: it.quantity, ignore_cap: Boolean(it.ignore_cap), total_now: mInv[it.item_id], label: it.label });
         }
         memUpdateInventory.set(cleanId, mInv);
-        setAckCache(cleanId, LATEST_VERSION);
+        setAckCache(cleanId, targetVersion);
+
+        const memMessage = eligibility.eligible
+          ? `${em('su_sparkle')} Đã xác nhận cập nhật **v${targetVersion}** & nhận thưởng **${bundle.summary}**!`
+          : `${em('su_sparkle')} Đã xác nhận cập nhật **v${targetVersion}** — toàn bộ lệnh tu luyện đã mở khóa!\n• *Lưu ý quà cập nhật:* Tài khoản chưa đủ điều kiện nhận quà mở bản (${eligibility.reasons.join(' • ')}) — chúc đạo hữu tu luyện vui vẻ!`;
+
         return {
           success: true,
           title: okAckTitle,
-          acknowledged_version: LATEST_VERSION,
+          acknowledged_version: targetVersion,
           needs_update_ack: 'false',
+          gift_eligible: eligibility.eligible,
+          gift_ineligible_reasons: eligibility.reasons,
           granted_lt: rewardLt,
           granted_locked_pet_wallet_lt: rewardLockedWalletLt,
           granted_tt: rewardTt,
@@ -311,32 +430,44 @@ export async function acknowledgeUpdate(userId) {
           linh_thach: mUser.linh_thach,
           red_gold_crystals: mUser.red_gold_crystals,
           farm_essence: mUser.farm_essence,
-          message: `${em('su_sparkle')} Đã xác nhận cập nhật **v${LATEST_VERSION}** & nhận thưởng **${bundle.summary}**!`,
+          message: memMessage,
         };
       }
-      if (rewardLockedWalletLt > 0) {
-        await grantLockedPetWalletLt(cleanId, rewardLockedWalletLt).catch(() => {});
+      if (rawRewardLockedWalletLt > 0) {
+        await grantLockedPetWalletLt(cleanId, rawRewardLockedWalletLt).catch(() => {});
       }
-      setAckCache(cleanId, LATEST_VERSION);
+      setAckCache(cleanId, targetVersion);
       return {
         success: true,
         title: okAckTitle,
-        acknowledged_version: LATEST_VERSION,
+        acknowledged_version: targetVersion,
         needs_update_ack: 'false',
-        granted_lt: rewardLt,
-        granted_locked_pet_wallet_lt: rewardLockedWalletLt,
-        granted_tt: rewardTt,
-        granted_farm_essence: rewardEssence,
-        granted_items: rewardItems.map((i) => ({ item_id: i.item_id, quantity: i.quantity, ignore_cap: Boolean(i.ignore_cap) })),
+        gift_eligible: true,
+        gift_ineligible_reasons: [],
+        granted_lt: rawRewardLt,
+        granted_locked_pet_wallet_lt: rawRewardLockedWalletLt,
+        granted_tt: rawRewardTt,
+        granted_farm_essence: rawRewardEssence,
+        granted_items: rawRewardItems.map((i) => ({ item_id: i.item_id, quantity: i.quantity, ignore_cap: Boolean(i.ignore_cap) })),
         already_acknowledged: false,
-        message: `${em('su_sparkle')} Đã xác nhận cập nhật **v${LATEST_VERSION}** & nhận thưởng **${bundle.summary}**!`,
+        message: `${em('su_sparkle')} Đã xác nhận cập nhật **v${targetVersion}** & nhận thưởng **${bundle.summary}**!`,
       };
+    }
+
+    let preUser = null;
+    if (supabase) {
+      const { data: preRow } = await supabase
+        .from('users')
+        .select('last_daily, last_chat_exp_at, voice_joined_at, updated_at')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      if (preRow) preUser = preRow;
     }
 
     await ensureUserInitialized(cleanId);
     const { data: user, error: selUserErr } = await supabase
       .from('users')
-      .select('linh_thach, red_gold_crystals, farm_essence, last_seen_update_version')
+      .select('level, linh_thach, red_gold_crystals, farm_essence, last_seen_update_version, last_daily, last_chat_exp_at, voice_joined_at, updated_at')
       .eq('user_id', cleanId)
       .maybeSingle();
     if (selUserErr) {
@@ -345,7 +476,7 @@ export async function acknowledgeUpdate(userId) {
 
     const currentVer = String(user?.last_seen_update_version || '').trim();
     const currentBal = Number(user?.linh_thach || 0);
-    if (currentVer === LATEST_VERSION || (currentVer && compareVersionTuple(currentVer, LATEST_VERSION) >= 0)) {
+    if (currentVer === targetVersion || (currentVer && compareVersionTuple(currentVer, targetVersion) >= 0)) {
       setAckCache(cleanId, currentVer);
       return {
         success: true,
@@ -359,25 +490,39 @@ export async function acknowledgeUpdate(userId) {
         granted_items: [],
         already_acknowledged: true,
         linh_thach: currentBal,
-        message: `${em('su_sparkle')} Bạn đã xác nhận bản cập nhật **v${LATEST_VERSION}** trước đó rồi! *(Số dư: **${currentBal.toLocaleString('vi-VN')}** ${lt})*`,
+        message: `${em('su_sparkle')} Bạn đã xác nhận bản cập nhật **v${targetVersion}** trước đó rồi! *(Số dư: **${currentBal.toLocaleString('vi-VN')}** ${lt})*`,
       };
     }
+
+    const userForEligibility = {
+      ...user,
+      last_daily: preUser?.last_daily ?? user?.last_daily,
+      last_chat_exp_at: preUser?.last_chat_exp_at ?? user?.last_chat_exp_at,
+      voice_joined_at: preUser?.voice_joined_at ?? user?.voice_joined_at,
+      updated_at: preUser?.updated_at ?? user?.updated_at,
+    };
+    const eligibility = checkUpdateGiftEligibility(cleanId, userForEligibility, now);
+    const rewardLt = eligibility.eligible ? rawRewardLt : 0;
+    const rewardLockedWalletLt = eligibility.eligible ? rawRewardLockedWalletLt : 0;
+    const rewardTt = eligibility.eligible ? rawRewardTt : 0;
+    const rewardEssence = eligibility.eligible ? rawRewardEssence : 0;
+    const rewardItems = eligibility.eligible ? rawRewardItems : [];
 
     const prevTt = Number(user?.red_gold_crystals || 0);
     const prevEssence = Number(user?.farm_essence || 0);
     const nextTt = prevTt + rewardTt;
     const nextEssence = prevEssence + rewardEssence;
-    const nowIso = new Date().toISOString();
+    const nowIso = now.toISOString();
     const { data: updatedRows, error: updErr } = await supabase
       .from('users')
       .update({
-        last_seen_update_version: LATEST_VERSION,
+        last_seen_update_version: targetVersion,
         red_gold_crystals: nextTt,
         farm_essence: nextEssence,
         updated_at: nowIso,
       })
       .eq('user_id', cleanId)
-      .or(`last_seen_update_version.is.null,last_seen_update_version.neq.${LATEST_VERSION}`)
+      .or(`last_seen_update_version.is.null,last_seen_update_version.neq.${targetVersion}`)
       .select('linh_thach, red_gold_crystals, farm_essence, last_seen_update_version');
 
     if (updErr) {
@@ -386,11 +531,11 @@ export async function acknowledgeUpdate(userId) {
 
     const updatedRow = Array.isArray(updatedRows) ? updatedRows[0] : updatedRows;
     if (!updatedRow) {
-      setAckCache(cleanId, LATEST_VERSION);
+      setAckCache(cleanId, targetVersion);
       return {
         success: true,
         title: okAckTitle,
-        acknowledged_version: LATEST_VERSION,
+        acknowledged_version: targetVersion,
         needs_update_ack: 'false',
         granted_lt: 0,
         granted_locked_pet_wallet_lt: 0,
@@ -399,7 +544,7 @@ export async function acknowledgeUpdate(userId) {
         granted_items: [],
         already_acknowledged: true,
         linh_thach: currentBal,
-        message: `${em('su_sparkle')} Bạn đã xác nhận bản cập nhật **v${LATEST_VERSION}** trước đó rồi!`,
+        message: `${em('su_sparkle')} Bạn đã xác nhận bản cập nhật **v${targetVersion}** trước đó rồi!`,
       };
     }
 
@@ -441,19 +586,43 @@ export async function acknowledgeUpdate(userId) {
       }
     }
 
-    // Cấp vật phẩm quà tặng — BỎ QUA GIỚI HẠN TRẦN (ví dụ +5 Thẻ Reset Tháp đẩy thẳng lên bất kể túi đang có 15/15!)
+    // Cấp vật phẩm quà tặng — BỎ QUA GIỚI HẠN TRẦN (ví dụ +2 Dải Lụa Cầu Phúc hoặc Thẻ Reset đẩy thẳng vào túi!)
     const grantedItems = [];
     for (const it of rewardItems) {
       const nextQty = await grantInventoryItemIgnoreCap(cleanId, it.item_id, it.item_category || 'consumable', it.quantity);
       grantedItems.push({ item_id: it.item_id, quantity: it.quantity, total_now: nextQty, label: it.label });
     }
-    setAckCache(cleanId, LATEST_VERSION);
-    invalidateInventoryCache(cleanId);
+    setAckCache(cleanId, targetVersion);
+    if (grantedItems.length > 0) {
+      invalidateInventoryCache(cleanId);
+    }
 
     const finalTt = Number(updatedRow.red_gold_crystals ?? nextTt);
     const finalEss = Number(updatedRow.farm_essence ?? nextEssence);
+
+    if (!eligibility.eligible) {
+      return {
+        success: true,
+        title: okAckTitle,
+        acknowledged_version: targetVersion,
+        needs_update_ack: 'false',
+        gift_eligible: false,
+        gift_ineligible_reasons: eligibility.reasons,
+        granted_lt: 0,
+        granted_locked_pet_wallet_lt: 0,
+        granted_tt: 0,
+        granted_farm_essence: 0,
+        granted_items: [],
+        already_acknowledged: false,
+        linh_thach: finalBal,
+        red_gold_crystals: finalTt,
+        farm_essence: finalEss,
+        message: `${em('su_sparkle')} **Xác nhận cập nhật v${targetVersion} thành công!** Toàn bộ lệnh tu luyện đã sẵn sàng.\n• **Lưu ý quà mở bản:** Tài khoản chưa đủ điều kiện nhận quà cập nhật (${eligibility.reasons.join(' • ')}) — chúc đạo hữu tu luyện vui vẻ!`,
+      };
+    }
+
     const rewardLines = [
-      `• **+${rewardLt.toLocaleString('vi-VN')}** ${lt} Linh Thạch *(Ví: **${finalBal.toLocaleString('vi-VN')} LT**)*`,
+      ...(rewardLt > 0 ? [`• **+${rewardLt.toLocaleString('vi-VN')}** ${lt} Linh Thạch *(Ví: **${finalBal.toLocaleString('vi-VN')} LT**)*`] : []),
       ...(rewardLockedWalletLt > 0 ? [`• **+${rewardLockedWalletLt.toLocaleString('vi-VN')}** ${em('pet_wallet_pouch', lt)} **Quỹ Ví Tiêu Vặt Pet (Khóa V2.0)**`] : []),
       ...(rewardTt > 0 ? [`• **+${rewardTt}** ${em('red_gold_crystal', em('su_sparkle'))} Xích Kim Tinh Thạch (TT) *(Hiện có: **${finalTt} TT**)*`] : []),
       ...(rewardEssence > 0 ? [`• **+${rewardEssence.toLocaleString('vi-VN')}** ${farmEmoji('farm_essence') || em('su_sprout')} Linh Quả *(Hiện có: **${finalEss.toLocaleString('vi-VN')}**)*`] : []),
@@ -463,8 +632,10 @@ export async function acknowledgeUpdate(userId) {
     return {
       success: true,
       title: okAckTitle,
-      acknowledged_version: LATEST_VERSION,
+      acknowledged_version: targetVersion,
       needs_update_ack: 'false',
+      gift_eligible: true,
+      gift_ineligible_reasons: [],
       granted_lt: rewardLt,
       granted_locked_pet_wallet_lt: rewardLockedWalletLt,
       granted_tt: rewardTt,
@@ -474,7 +645,7 @@ export async function acknowledgeUpdate(userId) {
       linh_thach: finalBal,
       red_gold_crystals: finalTt,
       farm_essence: finalEss,
-      message: `${em('su_sparkle')} **Xác nhận cập nhật v${LATEST_VERSION} thành công & nhận trọn gói quà mở bản!**\n${rewardLines.join('\n')}\nToàn bộ lệnh tu luyện đã sẵn sàng — chúc đạo hữu tu luyện vui vẻ!`,
+      message: `${em('su_sparkle')} **Xác nhận cập nhật v${targetVersion} thành công & nhận trọn gói quà mở bản!**\n${rewardLines.join('\n')}\nToàn bộ lệnh tu luyện đã sẵn sàng — chúc đạo hữu tu luyện vui vẻ!`,
     };
   });
 }

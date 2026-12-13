@@ -148,16 +148,24 @@ export async function playCoinflip(userId, rawBet, rawChoice = 'heads', options 
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
   const preBet = validateRawBetFormat(rawBet);
   if (!preBet.ok) return { success: false, status: preBet.status, error: preBet.error, message: preBet.message };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
+  const dbClient = options.client || supabase;
+  if (!dbClient) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
 
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
   return withMinigameLock(cleanId, async () => {
-    const { user } = await ensureUserInitialized(cleanId, {
-      username: options.username,
-      fallbackUsername: options.fallbackUsername,
-      avatarUrl: options.avatarUrl,
-    });
+    let user = null;
+    if (options.client) {
+      const { data } = await dbClient.from('users').select('*').eq('user_id', cleanId).maybeSingle();
+      user = data || null;
+    } else {
+      const initRes = await ensureUserInitialized(cleanId, {
+        username: options.username,
+        fallbackUsername: options.fallbackUsername,
+        avatarUrl: options.avatarUrl,
+      });
+      user = initRes?.user || null;
+    }
     if (!user) return minigameSessionError(500, 'USER_INIT_FAILED', 'Không thể khởi tạo hồ sơ.');
 
     const check = validateBetAndCooldown(cleanId, rawBet, user.linh_thach, options);
@@ -176,7 +184,7 @@ export async function playCoinflip(userId, rawBet, rawChoice = 'heads', options 
     const netDelta = payout - check.bet;
     const nextBal = Math.max(0, check.bal + netDelta);
 
-    const ltRes = netDelta !== 0 ? await adjustUserLinhThachAtomic(cleanId, netDelta) : { ok: true, newBalance: check.bal };
+    const ltRes = netDelta !== 0 ? await adjustUserLinhThachAtomic(cleanId, netDelta, { client: dbClient }) : { ok: true, newBalance: check.bal };
     if (!ltRes.ok) {
       return {
         success: false,

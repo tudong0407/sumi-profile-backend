@@ -85,7 +85,10 @@ function enrichEquipItem(rawItem, slot, petType = '') {
     const stageAsset = getSignatureRelicAssetPath(rawItem.item_id, rawStage) || cat?.file || rawItem.file || null;
     const baseName = cat?.item_name || rawItem.item_name || rawItem.item_id;
     const baseHaxDesc = cat?.hax_description ?? rawItem.hax_description ?? null;
-    const offOwnerNote = `${SIGNATURE_OFF_OWNER_LABEL} Giữ 100% chỉ số & HAX Bậc 1; Bậc 2/3, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ chỉ kích hoạt cho Linh Thú chủ nhân.`;
+    const isAngelUniversal = Boolean(cat?.is_angel_universal_relic || rawItem.is_angel_universal_relic) && !Boolean(cat?.is_exclusive_fuyumi || rawItem.is_exclusive_fuyumi);
+    const offOwnerNote = isAngelUniversal
+      ? `${SIGNATURE_OFF_OWNER_LABEL} [Thiên Thần Vạn Tương] Hưởng 1.14× chỉ số (×Tinh Luyện) & giữ 100% HAX Bậc 1 (2–3 món kích hoạt Set +8% SPD & +6% Toàn Chỉ Số); Bậc 2/3, Tuyệt Kỹ & Thần Kỹ mở khóa cho Thiên Thần chủ nhân.`
+      : `${SIGNATURE_OFF_OWNER_LABEL} Giữ 100% chỉ số & HAX Bậc 1; Bậc 2/3, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ chỉ kích hoạt cho Linh Thú chủ nhân.`;
     const exclSealedDesc = `${SIGNATURE_OFF_OWNER_LABEL} Trang bị độc quyền Fuyumi — toàn bộ HAX, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ bị phong ấn khi mang khác chủ.`;
     const merged = {
       ...(cat || {}),
@@ -95,6 +98,7 @@ function enrichEquipItem(rawItem, slot, petType = '') {
       rarity_key: 'cuu_cuc',
       display_rarity_key: 'cuu_cuc',
       is_signature: true,
+      is_angel_universal_relic: Boolean(cat?.is_angel_universal_relic || rawItem.is_angel_universal_relic),
       signature_pet_type: ownerPet || null,
       signature_stage: rawStage,
       signature_effective_stage: effStage,
@@ -357,6 +361,14 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   if (permDefBonus > 0) finalDef = Math.round(finalDef * (1 + permDefBonus));
   if (permSpdBonus > 0) finalSpd = Math.round(finalSpd * (1 + permSpdBonus));
 
+  const compiledSpdToDefPct = Math.min(
+    0.65,
+    Number(petV13.spdToDefPct || 0) + equipV13List.reduce((s, c) => s + Number(c.spdToDefPct || 0), 0),
+  );
+  if (compiledSpdToDefPct > 0) {
+    finalDef += Math.round(finalSpd * compiledSpdToDefPct);
+  }
+
   const combatHpMult = Number(pet.combat_hp_mult ?? catalogPet?.combat_hp_mult ?? 1) || 1;
   const hnHpMult = Number(pet.hn_hp_mult ?? (isHonNguyen ? (hnEntry?.hp_mult ?? evoEntry?.hn_hp_mult ?? evoEntry?.hon_nguyen_stat_mult?.hp ?? 1) : 1)) || 1;
   const rawMaxHp = Math.max(500, (level * 1000) + (finalDef * 7) + bonusHp);
@@ -446,11 +458,12 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     finalSpd = Math.round(finalSpd * setMult);
     finalMaxHp = Math.round(finalMaxHp * setMult);
   }
-  if (signatureSetBonus.statBonusPct > 0) {
-    const sigMult = 1 + (signatureSetBonus.statBonusPct / 100);
+  if (signatureSetBonus.statBonusPct > 0 || signatureSetBonus.spdBonusPct > 0) {
+    const sigMult = 1 + ((signatureSetBonus.statBonusPct || 0) / 100);
+    const sigSpdMult = 1 + (((signatureSetBonus.statBonusPct || 0) + (signatureSetBonus.spdBonusPct || 0)) / 100);
     finalAtk = Math.round(finalAtk * sigMult);
     finalDef = Math.round(finalDef * sigMult);
-    finalSpd = Math.round(finalSpd * sigMult);
+    finalSpd = Math.round(finalSpd * sigSpdMult);
     finalMaxHp = Math.round(finalMaxHp * sigMult);
   }
   // Cộng Hưởng Cảnh Giới Trấn Bảo (+10% Tối Thượng / +15% Chân Thần / +20% Hồn Nguyên) khi sở hữu >= 1/3 Trấn Bảo khớp chủ nhân
@@ -592,6 +605,9 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
       combat_hp_mult: combatHpMult,
       is_elf: Boolean(pet.is_elf ?? catalogPet?.is_elf),
       is_kemonomimi: Boolean(pet.is_kemonomimi ?? catalogPet?.is_kemonomimi),
+      is_angel: Boolean(pet.is_angel ?? catalogPet?.is_angel),
+      species_tag: pet.species_tag || catalogPet?.species_tag || null,
+      species_label: pet.species_label || catalogPet?.species_label || null,
       gender: pet.gender || catalogPet?.gender || null,
       hax_skill: petHaxName,
       hax_description: petHaxDesc,
@@ -625,6 +641,8 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     state: {
       ...createInitialCombatState(effectiveUltDef, ultActive),
       _ptCritRatePreScaled: ptCritRatePreScaled,
+      _compiledSpdToDefApplied: compiledSpdToDefPct > 0,
+      _compiledSpdToDefPct: compiledSpdToDefPct,
     },
   };
 }

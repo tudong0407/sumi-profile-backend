@@ -18,6 +18,7 @@
 
 import { em } from '../config/emojiHelper.js';
 import { V26_HON_NGUYEN_EVOLUTIONS } from './v26ExpansionCatalog.js';
+import { V27_HON_NGUYEN_EVOLUTIONS } from './v27ExpansionCatalog.js';
 
 function rawPower(atk, def, spd) {
   return atk * 3 + def * 2 + spd * 2;
@@ -2858,6 +2859,7 @@ export const V20_HON_NGUYEN_EVOLUTIONS = {
     ]),
   ]),
   ...V26_HON_NGUYEN_EVOLUTIONS,
+  ...V27_HON_NGUYEN_EVOLUTIONS,
 };
 
 export const FUYUMI_HON_NGUYEN_EVOLUTION = {
@@ -2888,12 +2890,12 @@ export const V20_STONES = [
     name: 'Hồn Nguyên Đạo Tinh',
     category: 'consumable',
     price: 0,
-    price_tt: 180,
+    price_tt: 280,
     cooldown_days: 14,
     max_stack: 20,
     icon: em('hon_nguyen_dao_tinh', em('su_tier_honnguyen')),
     file: 'shop/hon_nguyen_dao_tinh.webp',
-    description: 'Đá Chí Bảo để đột phá 41 Thú Nhân & Tinh Linh Chân Thần lên cảnh giới Tối Thượng Hồn Nguyên (/tienhoa). Rơi tại Bí Cảnh Tầng 12 (giết >= 3 Mini-Boss, 3-5%, bảo hiểm 15 lượt), Tháp Tầng 500 & Shop Đặc Biệt (180 TT, 14 ngày/lần).',
+    description: 'Đá Chí Bảo để đột phá 54 Thú Nhân, Tinh Linh & Thiên Thần Chân Thần lên cảnh giới Tối Thượng Hồn Nguyên (/tienhoa). Rơi tại Bí Cảnh Tầng 12 (giết >= 3 Mini-Boss, 0.2%–0.5%, bảo hiểm 36 lượt), Tháp Tầng 500 & Shop Đặc Biệt (280 TT, 14 ngày/lần).',
   },
   {
     item_id: 'chan_than_binh_tinh',
@@ -2904,7 +2906,7 @@ export const V20_STONES = [
     max_stack: 99,
     icon: em('chan_than_binh_tinh', em('evo_crystal')),
     file: 'shop/chan_than_binh_tinh.webp',
-    description: 'Tinh thể rèn luyện nâng cấp 30 Pháp Bảo Độc Nhất lên Pháp Bảo Chân Thần (/tienhoa). Ghép từ 3 Mảnh Chân Thần Binh Tinh + 1 Pháp Bảo Thần Thoại thường + 3.000 LT.',
+    description: 'Tinh thể rèn luyện nâng cấp Pháp Bảo Độc Nhất (Vũ Khí & Bảo Ngọc) lên Pháp Bảo Chân Thần (/tienhoa, phí 20.000 LT). Ghép từ 3 Mảnh Chân Thần Binh Tinh + 1 Pháp Bảo Thần Thoại thường + 8.000 LT.',
   },
   {
     item_id: 'chan_than_binh_manh',
@@ -2916,7 +2918,7 @@ export const V20_STONES = [
     max_stack: 200,
     icon: em('chan_than_binh_manh', em('chaos_essence_shard')),
     file: 'shop/chan_than_binh_manh.webp',
-    description: 'Mảnh nguyên liệu dùng để rèn Chân Thần Binh Tinh (3 Mảnh + 1 Pháp Bảo Thần Thoại thường + 3.000 LT = 1 Chân Thần Binh Tinh). Rơi tại Bí Cảnh Tầng 8-12 & Shop Đặc Biệt.',
+    description: 'Mảnh nguyên liệu dùng để rèn Chân Thần Binh Tinh (3 Mảnh + 1 Pháp Bảo Thần Thoại thường + 8.000 LT = 1 Chân Thần Binh Tinh). Rơi tại Bí Cảnh Tầng 8-12 & Shop Đặc Biệt.',
   },
 ];
 

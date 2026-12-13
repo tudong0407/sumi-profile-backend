@@ -252,6 +252,40 @@ export const EXPLICIT_SPECIES_BY_PET_TYPE = {
   tu_nguc_phan_quyet_elf: 'flora_insect',
   thai_thuc_doa_quang_elf: 'flora_insect',
   hoang_tuyen_bi_ngan_elf: 'flora_insect',
+  // Ver 2.7 — 20 Linh Thú Tối Thượng Mới + 5 Kemo + 3 Elf + 5 Thiên Thần (Angel)
+  thai_cuc_kim_tiem: 'aquatic_turtle',
+  bach_luyen_kiem_duong: 'qilin_herbivore',
+  thanh_long_van_moc: 'dragon',
+  ngoc_diep_linh_tuan: 'qilin_herbivore',
+  huyen_hai_giao_long: 'dragon',
+  huyen_suong_tuyet_cau: 'wolf_hound',
+  xich_huyet_tam_tuc_o: 'phoenix_bird',
+  phan_thien_diem_ky_lan: 'qilin_herbivore',
+  con_lon_huyen_qui: 'aquatic_turtle',
+  hau_tho_kim_su_vuong: 'tiger_lion',
+  tu_dien_loi_ung_vuong: 'phoenix_bird',
+  cuu_thien_loi_giao: 'dragon',
+  nhat_nguyet_thien_hac: 'phoenix_bird',
+  thanh_quang_bach_ma: 'qilin_herbivore',
+  u_minh_huyen_bao: 'tiger_lion',
+  da_sat_minh_vuong_lang: 'wolf_hound',
+  hu_khong_tinh_kinh: 'aquatic_turtle',
+  thoi_khong_huyen_diep: 'flora_insect',
+  hon_nguyen_thai_to_xa: 'serpent',
+  van_co_tinh_ha_phuong: 'phoenix_bird',
+  ngoc_ho_tien_co: 'fox',
+  huyen_ung_nu_de: 'phoenix_bird',
+  bich_loc_thanh_nu: 'qilin_herbivore',
+  xich_long_nu_vuong: 'dragon',
+  ngan_lang_vuong_co: 'wolf_hound',
+  han_suong_elf: 'flora_insect',
+  tram_nguyet_elf: 'flora_insect',
+  tinh_hai_elf: 'flora_insect',
+  thanh_linh_angel: 'phoenix_bird',
+  loi_phat_angel: 'phoenix_bird',
+  doa_lac_angel: 'phoenix_bird',
+  thanh_thu_angel: 'phoenix_bird',
+  tinh_khong_angel: 'phoenix_bird',
 };
 
 export function resolvePetSpeciesTag(pet) {
@@ -763,9 +797,11 @@ export const QUANLI_SLOT_UNLOCKS = [
 
 export const QUANLI_UPGRADE_STEP_COSTS = [350, 600, 900, 1250, 1650, 2100, 2650, 3450, 5050];
 
+export const QUANLI_SHOP_INCOME_SCALE = 0.95; // Ver 2.7: -5% shop hourly/daily LT yields
+
 export const QUANLI_AXIS_META = {
   eff: { key: 'eff', field: 'eff_level', name: 'Hiệu Suất (E)', max_level: 10, desc: 'Tăng lượng khách 12 -> 16 lượt/ngày (+33.3%) & đóng góp 40% điểm Spawn Hạng Quán.' },
-  rep: { key: 'rep', field: 'rep_level', name: 'Danh Tiếng (R)', max_level: 10, desc: 'Tăng giá đơn trung bình 92.4 -> 165.6 LT (+79.2%) & đóng góp 60% điểm Spawn mở Hạng Quán cao.' },
+  rep: { key: 'rep', field: 'rep_level', name: 'Danh Tiếng (R)', max_level: 10, desc: 'Tăng giá đơn trung bình 87.8 -> 157.3 LT (+79.2%) & đóng góp 60% điểm Spawn mở Hạng Quán cao.' },
   cap: { key: 'cap', field: 'cap_level', name: 'Sức Chứa (C)', max_level: 10, desc: 'Mở rộng offline 8h -> 24h (36h Hồn Nguyên), 4 -> 12 slot VIP, giảm hao mòn 25% -> 15%/ngày, +8% Tip & +0.35% tỉ lệ VIP/cấp, +10% EXP & Bond Nhân Viên/cấp, +0.35 điểm Hạng Quán/cấp, không tăng phí bảo trì/cải tạo.' },
 };
 
@@ -807,12 +843,13 @@ export function computeShopEconomyMetrics(shop = {}, options = {}) {
   const totalLevelBonusPct = bonusMax * Math.pow(totalLvFrac, bonusExp);
 
   const visitorsPerDay = 12 + (4 * (eff - 1)) / 9;
-  const avgTicket = Number((92.4 + (73.205 * (rep - 1)) / 9).toFixed(6));
+  const avgTicket = Number(((92.4 + (73.205 * (rep - 1)) / 9) * QUANLI_SHOP_INCOME_SCALE).toFixed(6));
   const capHoursBase = 8 + (16 * (cap - 1)) / 9;
   const capHours = options.isHonNguyenActive ? capHoursBase * 1.5 : capHoursBase;
   const maxVipSlots = Math.round(4 + (8 * (cap - 1)) / 9);
   const spawnScore = (0.4 * (eff - 1) + 0.6 * (rep - 1)) / 9;
   const baseDailyLt = Number((visitorsPerDay * avgTicket * (1 + totalLevelBonusPct)).toFixed(2));
+  const baseHourlyLt = Number((baseDailyLt / 24).toFixed(2));
 
   const dailyDecayPct = computeShopDailyDecayPct(cap);
   const capVipTipBonusPct = computeShopCapVipTipBonusPct(cap);
@@ -833,6 +870,8 @@ export function computeShopEconomyMetrics(shop = {}, options = {}) {
     maxVipSlots,
     spawnScore,
     baseDailyLt,
+    baseHourlyLt,
+    incomeScale: QUANLI_SHOP_INCOME_SCALE,
     dailyDecayPct,
     capVipTipBonusPct,
     capVipSpawnBonusPct,
@@ -903,26 +942,27 @@ export function getActivePetShopIncomeMult(pet = null) {
   const meta = pet?.pet_type ? (PET_BY_TYPE[pet.pet_type] || {}) : {};
   const tierKey = resolvePetBudgetTierKey(pet);
   const entry = SHOP_ACTIVE_PET_MULTIPLIER_TABLE[tierKey] || SHOP_ACTIVE_PET_MULTIPLIER_TABLE.common;
-  const isKemo = Boolean((pet.is_kemonomimi ?? meta.is_kemonomimi) || (pet.is_elf ?? meta.is_elf) || pet.rarity_key === 'supreme' || meta.rarity_key === 'supreme');
+  const isKemo = Boolean((pet.is_kemonomimi ?? meta.is_kemonomimi) || (pet.is_elf ?? meta.is_elf) || (pet.is_angel ?? meta.is_angel) || pet.rarity_key === 'supreme' || meta.rarity_key === 'supreme');
   return isKemo ? entry.kemo : entry.base;
 }
 
 /**
- * Bảng Ngân Sách 7 Tầng + Thú Nhân (+25%), clamp r_cp trong [0, 1] bảo vệ Fuyumi (5.5M-8M CP) trong [8750, 15000].
+ * Bảng Ngân Sách 7 Tầng (Ver 2.7 — Chân Thần nhẹ êm / Hồn Nguyên bản căng) + Thú Nhân / Tinh Linh / Thiên Thần (+25%), clamp r_cp trong [0, 1].
  */
 export const PET_DAILY_BUDGET_TIERS = {
-  common: { min: 200, max: 500, cpFloor: 500, cpCeil: 8000 },
-  rare: { min: 700, max: 1400, cpFloor: 1500, cpCeil: 18000 },
-  epic: { min: 1600, max: 3000, cpFloor: 3500, cpCeil: 45000 },
-  mythic: { min: 4000, max: 6000, cpFloor: 8000, cpCeil: 150000 },
-  unique_supreme: { min: 5000, max: 8000, cpFloor: 20000, cpCeil: 500000 },
-  evolved_supreme: { min: 6000, max: 10000, cpFloor: 50000, cpCeil: 1500000 },
-  hon_nguyen: { min: 7000, max: 12000, cpFloor: 150000, cpCeil: 5500000 },
+  common: { min: 300, max: 700, cpFloor: 500, cpCeil: 8000 },
+  rare: { min: 1000, max: 2000, cpFloor: 1500, cpCeil: 18000 },
+  epic: { min: 2200, max: 4200, cpFloor: 3500, cpCeil: 45000 },
+  mythic: { min: 5000, max: 8500, cpFloor: 8000, cpCeil: 150000 },
+  unique_supreme: { min: 7000, max: 12000, cpFloor: 20000, cpCeil: 500000 },
+  evolved_supreme: { min: 9000, max: 15000, cpFloor: 50000, cpCeil: 1500000 },
+  hon_nguyen: { min: 18000, max: 30000, cpFloor: 150000, cpCeil: 5500000 },
 };
 
 export function computePetDailyBudget(pet = {}, cpOverride = null, cfgOverride = null) {
   const tierKey = resolvePetBudgetTierKey(pet);
   const tier = PET_DAILY_BUDGET_TIERS[tierKey] || PET_DAILY_BUDGET_TIERS.common;
+  const meta = pet?.pet_type ? (PET_BY_TYPE[pet.pet_type] || {}) : {};
   const cfg = cfgOverride || (() => {
     try {
       return getRuntimeConfig('shop_street');
@@ -931,7 +971,13 @@ export function computePetDailyBudget(pet = {}, cpOverride = null, cfgOverride =
     }
   })();
 
-  const isKemo = Boolean(pet.is_kemonomimi || pet.is_elf || pet.rarity_key === 'supreme' || KEMO_TASTE_OVERRIDES[pet.pet_type]);
+  const isKemo = Boolean(
+    pet.is_kemonomimi || meta.is_kemonomimi
+    || pet.is_elf || meta.is_elf
+    || pet.is_angel || meta.is_angel
+    || pet.rarity_key === 'supreme' || meta.rarity_key === 'supreme'
+    || KEMO_TASTE_OVERRIDES[pet.pet_type],
+  );
   const kemoMult = isKemo ? Math.max(1.0, Number(cfg.kemoBudgetMult ?? 1.25)) : 1.0;
 
   const min = Math.round(tier.min * kemoMult);
@@ -1050,7 +1096,7 @@ export function getPetShopAffinity(pet, shop, seasonId = 'spring') {
   } else {
     const species = PET_SPECIES_BY_TYPE[petType] || resolvePetSpeciesTag(petMeta);
     const element = String(petMeta.element || '').trim();
-    const isKemo = Boolean(petMeta.is_kemonomimi || petMeta.rarity_key === 'supreme');
+    const isKemo = Boolean(petMeta.is_kemonomimi || petMeta.is_elf || petMeta.is_angel || petMeta.rarity_key === 'supreme');
     const isStrongPhoenixSeafood = shopMeta.shop_id === 'seafood_sushi'
       && species === 'phoenix_bird'
       && Array.isArray(shopMeta.strong_phoenix_elements)
@@ -1113,8 +1159,9 @@ function buildPetTasteProfile(pet) {
     pet_name: pet.pet_name,
     element: pet.element,
     species_tag: species,
-    is_kemonomimi: Boolean(!pet.is_elf && (pet.is_kemonomimi || pet.rarity_key === 'supreme' || override)),
+    is_kemonomimi: Boolean(!pet.is_elf && !pet.is_angel && (pet.is_kemonomimi || pet.rarity_key === 'supreme' || override)),
     is_elf: Boolean(pet.is_elf),
+    is_angel: Boolean(pet.is_angel),
     staple_shop: override?.staple || null,
     favorite_shops: favoriteShops,
     hated_shops: hatedShops,
@@ -1235,13 +1282,14 @@ export const QUANLI_SOUVENIR_BY_ID = Object.fromEntries(QUANLI_SOUVENIRS.map((s)
 /**
  * 31+1 Khách Quý Sổ Khách Quý + Mốc Mở Khóa Danh Hiệu Thương Hội & Khung Avatar.
  */
-export const GUESTBOOK_ENTRIES = PET_CATALOG.filter((p) => Boolean(p.is_kemonomimi || p.is_elf || p.rarity_key === 'supreme')).map((p) => ({
+export const GUESTBOOK_ENTRIES = PET_CATALOG.filter((p) => Boolean(p.is_kemonomimi || p.is_elf || p.is_angel || p.rarity_key === 'supreme')).map((p) => ({
   pet_type: p.pet_type,
   pet_name: p.pet_name,
   element: p.element,
   is_fuyumi: p.pet_type === 'cuu_vi_hong_ho',
   is_elf: Boolean(p.is_elf),
-  category: p.pet_type === 'cuu_vi_hong_ho' ? 'cameo' : (p.is_elf ? 'elf' : 'kemonomimi'),
+  is_angel: Boolean(p.is_angel),
+  category: p.pet_type === 'cuu_vi_hong_ho' ? 'cameo' : (p.is_angel ? 'angel' : (p.is_elf ? 'elf' : 'kemonomimi')),
 }));
 
 export const V20_MERCHANT_TITLES = [

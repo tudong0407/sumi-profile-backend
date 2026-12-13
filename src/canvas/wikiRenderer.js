@@ -22,6 +22,7 @@ import {
   drawElementalPetBorderFX,
   drawHonNguyenPortraitCrest,
   resolveAssetPath,
+  resolveEquipItemAsset,
   resolvePetSplashAsset,
   sharpenCanvas,
   encodeCanvas,
@@ -793,7 +794,7 @@ export async function renderWikiItemCard(itemData, options = {}) {
     : (sigStagePath && resolveAssetPath(sigStagePath)
       ? sigStagePath
       : (itemData.file && resolveAssetPath(itemData.file) ? itemData.file : `items/${itemData.item_id}.png`));
-  const itemImg = await loadImageSafe(resolvedItemImgPath, 2500, null);
+  const itemImg = await loadImageSafe(resolvedItemImgPath, 2500, resolveEquipItemAsset(itemData));
 
   drawCelestialBackground(ctx, rarityStyle.bgTint, LOGICAL_W, cardLogicalH);
 

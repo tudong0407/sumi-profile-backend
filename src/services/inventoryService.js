@@ -1762,7 +1762,7 @@ export async function equipTarget(userId, payload = {}) {
     const bg = BACKGROUND_BY_ID[targetId];
     if (!bg) return { success: false, status: 404, error: 'BG_NOT_FOUND', message: `Không tìm thấy Background '${targetId}'.` };
 
-    if (bg.price > 0 || bg.is_hon_nguyen_exclusive) {
+    if (bg.price > 0 || bg.is_hon_nguyen_exclusive || bg.source === 'uocnguyen_shop') {
       if (cleanId !== FUYUMI_USER_ID) {
         const { data: ownBg } = await supabase
           .from('user_inventory')
@@ -4699,8 +4699,8 @@ function resolveFramesTabAndSort(options = {}) {
   return { tab, sort };
 }
 
-function isPaidCosmeticItem(item) {
-  return Boolean(item && (Number(item.price || 0) > 0 || Number(item.price_tt || 0) > 0 || item.source === 'special_shop'));
+export function isPaidCosmeticItem(item) {
+  return Boolean(item && (Number(item.price || 0) > 0 || Number(item.price_tt || 0) > 0 || item.source === 'special_shop' || item.source === 'uocnguyen_shop'));
 }
 
 function getCosmeticRarityScore(item) {
@@ -4854,7 +4854,7 @@ export async function getFramesOverview(userId, options = {}) {
   const eqFrameMeta = AVATAR_FRAME_BY_ID[equippedFrameId];
   const fallbackPaidFramePct = (
     eqFrameMeta
-    && (Number(eqFrameMeta.price_tt || 0) > 0 || eqFrameMeta.source === 'special_shop')
+    && (Number(eqFrameMeta.price_tt || 0) > 0 || eqFrameMeta.source === 'special_shop' || eqFrameMeta.source === 'uocnguyen_shop')
     && Number(buffTotals.frameExpPct || 0) === 0
     && Number(buffTotals.frameLtPct || 0) === 0
     && Number(buffTotals.bondFrameDailyJobLtPct || 0) === 0

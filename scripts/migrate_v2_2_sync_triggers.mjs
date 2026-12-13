@@ -28,6 +28,60 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 export const EXCLUDED_SYNC_TABLES = new Set(['sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages', 'battle_logs']);
 export const EXCLUDED_SYNC_SEQUENCES = new Set(['sumi_sync_log_seq_seq', 'ai_chat_messages_id_seq']);
 
+export const V27_MEGA_SYNC_TABLES = Object.freeze([
+  'user_wish_profiles',
+  'server_wish_tree_daily',
+  'anti_clone_flags',
+]);
+
+export const V27_MEGA_SUPPLEMENTAL_SQL = `
+CREATE TABLE IF NOT EXISTS public.user_wish_profiles (
+  user_id TEXT PRIMARY KEY REFERENCES public.users(user_id) ON DELETE CASCADE,
+  blessing_points INTEGER NOT NULL DEFAULT 0,
+  lifetime_points INTEGER NOT NULL DEFAULT 0,
+  owned_titles JSONB NOT NULL DEFAULT '[]'::jsonb,
+  equipped_title TEXT,
+  daily_date TEXT,
+  silk_used INTEGER NOT NULL DEFAULT 0,
+  silk_vouchers_used INTEGER NOT NULL DEFAULT 0,
+  sky_used INTEGER NOT NULL DEFAULT 0,
+  celestial_used INTEGER NOT NULL DEFAULT 0,
+  tree_points_today INTEGER NOT NULL DEFAULT 0,
+  bloom_claimed_date TEXT,
+  buff_exp_until TIMESTAMPTZ,
+  buff_explorer_until TIMESTAMPTZ,
+  buff_fishing_until TIMESTAMPTZ,
+  buff_dongphu_until TIMESTAMPTZ,
+  weekly_shop_week TEXT,
+  weekly_shop_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.server_wish_tree_daily (
+  day_key TEXT PRIMARY KEY,
+  total_points INTEGER NOT NULL DEFAULT 0,
+  bloom_started_at TIMESTAMPTZ,
+  bloom_expires_at TIMESTAMPTZ,
+  top_donors JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.anti_clone_flags (
+  cluster_key TEXT PRIMARY KEY,
+  anchor_user_id TEXT NOT NULL,
+  member_user_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  risk_score INTEGER NOT NULL DEFAULT 0,
+  reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
+  status TEXT NOT NULL DEFAULT 'flagged',
+  is_frozen BOOLEAN NOT NULL DEFAULT TRUE,
+  details JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  resolved_at TIMESTAMPTZ,
+  resolved_by TEXT
+);
+`;
+
 function quoteIdent(name) {
   return `"${String(name).replace(/"/g, '""')}"`;
 }
@@ -2276,6 +2330,7 @@ function parseCliArgs(argv = []) {
   let target = 'legacy';
   let apply = false;
   let printSql = false;
+  let includeV27 = false;
   let sqlFile = path.join(PROJECT_ROOT, 'output', 'supabase_full_backup.sql');
   let pgUrl = null;
 
@@ -2284,6 +2339,7 @@ function parseCliArgs(argv = []) {
     if (arg === '--apply') apply = true;
     else if (arg === '--dry-run') apply = false;
     else if (arg === '--print-sql') printSql = true;
+    else if (arg === '--include-v27') includeV27 = true;
     else if (arg === '--target' && argv[i + 1]) target = argv[++i];
     else if (arg.startsWith('--target=')) target = arg.slice('--target='.length);
     else if (arg === '--sql-file' && argv[i + 1]) sqlFile = path.resolve(argv[++i]);
@@ -2292,7 +2348,7 @@ function parseCliArgs(argv = []) {
     else if (arg.startsWith('--pg-url=')) pgUrl = arg.slice('--pg-url='.length);
   }
 
-  return { target: target.toLowerCase(), apply, printSql, sqlFile, pgUrl };
+  return { target: target.toLowerCase(), apply, printSql, includeV27, sqlFile, pgUrl };
 }
 
 export async function runMigration(argv = process.argv.slice(2)) {
@@ -2303,7 +2359,8 @@ export async function runMigration(argv = process.argv.slice(2)) {
       throw new Error(`Dry-run schema SQL file not found: ${opts.sqlFile}`);
     }
     const rawSql = fs.readFileSync(opts.sqlFile, 'utf8');
-    const meta = parseSchemaMetaFromSql(rawSql);
+    const combinedSql = opts.includeV27 ? `${rawSql}\n${V27_MEGA_SUPPLEMENTAL_SQL}` : rawSql;
+    const meta = parseSchemaMetaFromSql(combinedSql);
     const built = buildSyncSchemaSql({
       nodeName: opts.target,
       tableMetaList: meta.tableDetails,

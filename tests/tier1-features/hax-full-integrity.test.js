@@ -28,6 +28,7 @@ import {
   triggerDamageReceived,
   triggerPostDamage,
   triggerLethalInterception,
+  triggerHaxTurnEnd,
   isControlImmune,
   getDotResistance,
   tickEndOfTurnImmortality,
@@ -107,9 +108,10 @@ function makeUnit(overrides = {}) {
   return { ...base, ...overrides, state: { ...st, ...(overrides.state || {}) } };
 }
 
-test('1. 100% Pet (241) & Equipment (457 = 334 + 123 Signature Relics) IDs are wired in V13/V20/V26 registry or engine code', () => {
-  assert.equal(cat.PET_CATALOG.length, 241, 'Expected 241 pets in PET_CATALOG');
-  assert.equal(cat.EQUIPMENT_CATALOG.length, 457, 'Expected 457 items in EQUIPMENT_CATALOG (334 + 123 Signature Relics)');
+test('1. 100% Pet (274), Equipment (526 = 364 + 162 Signature Relics) & Domain (96) IDs are wired in V13/V20/V26/V27 registry or engine code', () => {
+  assert.equal(cat.PET_CATALOG.length, 274, 'Expected 274 pets in PET_CATALOG');
+  assert.equal(cat.EQUIPMENT_CATALOG.length, 526, 'Expected 526 items in EQUIPMENT_CATALOG (364 + 162 Signature Relics)');
+  assert.equal(cat.DOMAIN_CATALOG.length, 96, 'Expected 96 domains in DOMAIN_CATALOG');
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 
@@ -591,7 +593,7 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
     'addLinhMach', 'drainEnemyCurrHpPct', 'ignoreDmgRed', 'sustainedAura',
   ]);
   const evoEntries = Object.entries(cat.ALL_PET_EVOLUTIONS);
-  assert.equal(evoEntries.length, 100, 'Expected 100 total pet evolutions (40 V1.7 + 50 V2.0 + 10 V2.6)');
+  assert.equal(evoEntries.length, 133, 'Expected 133 total pet evolutions (40 V1.7 + 50 V2.0 + 10 V2.6 + 33 V2.7)');
   for (const [id, evo] of evoEntries) {
     const eff = evo?.ultimate?.effect || {};
     for (const key of Object.keys(eff)) {
@@ -806,7 +808,7 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
 
 test('9. Weapon & Gem Evolution parity (V20_WEAPON_EVOLUTIONS, ALL_EQUIP_EVOLUTIONS & ALL_EVOLVED_EQUIP_HAX in 1v1 & 3v3)', async () => {
   const evoWeaponIds = Object.keys(cat.V20_WEAPON_EVOLUTIONS);
-  assert.equal(evoWeaponIds.length, 35, 'V20_WEAPON_EVOLUTIONS must contain 35 evolved weapons (30 V2.0 + 5 V2.6)');
+  assert.equal(evoWeaponIds.length, 45, 'V20_WEAPON_EVOLUTIONS must contain 45 evolved weapons (30 V2.0 + 5 V2.6 + 10 V2.7)');
   for (const wid of evoWeaponIds) {
     assert.ok(cat.EQUIPMENT_BY_ID[wid], `Evolved weapon base ${wid} missing from EQUIPMENT_BY_ID`);
     assert.ok(V20_EVOLVED_WEAPON_HAX[wid], `Evolved weapon HAX ${wid} missing from V20_EVOLVED_WEAPON_HAX`);
@@ -815,7 +817,7 @@ test('9. Weapon & Gem Evolution parity (V20_WEAPON_EVOLUTIONS, ALL_EQUIP_EVOLUTI
     assert.ok(cat.V20_WEAPON_EVOLUTIONS[haxWid], `Dead key ${haxWid} in V20_EVOLVED_WEAPON_HAX`);
   }
   const allEvoIds = Object.keys(cat.ALL_EQUIP_EVOLUTIONS);
-  assert.equal(allEvoIds.length, 60, 'ALL_EQUIP_EVOLUTIONS must contain 60 evolved equipment items (35 weapons + 25 gems)');
+  assert.equal(allEvoIds.length, 80, 'ALL_EQUIP_EVOLUTIONS must contain 80 evolved equipment items (45 weapons + 35 gems)');
   for (const eid of allEvoIds) {
     assert.ok(cat.EQUIPMENT_BY_ID[eid], `Evolved equip base ${eid} missing from EQUIPMENT_BY_ID`);
     assert.ok(ALL_EVOLVED_EQUIP_HAX[eid], `Evolved equip HAX ${eid} missing from ALL_EVOLVED_EQUIP_HAX`);
@@ -924,12 +926,12 @@ test('10. Specialized Shield (Anti-DoT, 5 Type Shields, DEF-to-Shield-DR, invers
   assert.ok(hd3v3.teamB[0].currentHp < hd3v3.teamB[0].maxHp - 1200, 'Hon Don 60% DEF pierce must apply in 3v3');
 });
 
-test('11. Genesis 41-skill 1-of-1 uniqueness (names, descriptions, distinct handler identities), zero Windows Unicode emoji, and live 1v1 & 3v3 execution', async () => {
+test('11. Genesis 54-skill 1-of-1 uniqueness (names, descriptions, distinct handler identities), zero Windows Unicode emoji, and live 1v1 & 3v3 execution', async () => {
   const evoHnIds = Object.keys(V20_HON_NGUYEN_EVOLUTIONS);
-  assert.equal(evoHnIds.length, 40, 'V20_HON_NGUYEN_EVOLUTIONS must contain 40 evolved Hon Nguyen pets (30 V2.0 + 10 V2.6)');
+  assert.equal(evoHnIds.length, 53, 'V20_HON_NGUYEN_EVOLUTIONS must contain 53 evolved Hon Nguyen pets (30 V2.0 + 10 V2.6 + 13 V2.7)');
   const allHnIds = [...evoHnIds, 'cuu_vi_hong_ho'];
-  assert.equal(allHnIds.length, 41);
-  assert.equal(Object.keys(GENESIS_SKILL_REGISTRY).length, 41, 'GENESIS_SKILL_REGISTRY must contain exactly 41 entries');
+  assert.equal(allHnIds.length, 54);
+  assert.equal(Object.keys(GENESIS_SKILL_REGISTRY).length, 54, 'GENESIS_SKILL_REGISTRY must contain exactly 54 entries');
   const seenSkillNames = new Set();
   const seenSkillDescs = new Set();
   const seenHandlerFns = new Map();
@@ -1004,9 +1006,9 @@ test('13. 1v1 vs 3v3 & _fastMode parity (hasHax, shield logs, zero [0] truncatio
   assert.ok(sim1.winner && typeof fast1.attackerWon === 'boolean' && fast1.turnCount >= 1);
 });
 
-test('14. /quanli 241-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 100.0%, zero extra V13_PET_HAX keys, and Discontent Ignore-NPC parity', async () => {
+test('14. /quanli 274-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 100.0%, zero extra V13_PET_HAX keys, and Discontent Ignore-NPC parity', async () => {
   const allPets = Object.keys(cat.PET_CATALOG || {});
-  assert.equal(allPets.length, 241);
+  assert.equal(allPets.length, 274);
   for (const pid of allPets) {
     const speciesTag = shopCat.resolvePetSpeciesTag(cat.PET_CATALOG[pid]);
     assert.ok(speciesTag && shopCat.SPECIES_TAGS_11.includes(speciesTag), `Missing /quanli speciesTag for ${pid}`);
@@ -1101,7 +1103,7 @@ test('15. Regression #25641e579d13: Turn-Start Genesis lethal (Thương Hải S�
   );
 });
 
-test('16. Cross-Phase Lethal Matrix & Zero-Bypass _pendingLethalCheck Invariant across all phases', async () => {
+test('16. Cross-Phase Lethal Matrix (TurnStart, TurnEnd Genesis, triggerHaxTurnEnd Angel, PostDamage, Law 2) & Zero-Bypass _pendingLethalCheck', async () => {
   // 16a. 1v1 fast: lethal Turn-End Genesis (thai_thuc_doa_quang_elf indictment burn on TurnEnd kills defender -> soul_unique_2 revives!)
   const fastEndAtk = await compileCombatant({
     user_id: 'fe_atk',
@@ -1165,6 +1167,17 @@ test('16. Cross-Phase Lethal Matrix & Zero-Bypass _pendingLethalCheck Invariant 
   assert.ok(teamEndRes.teamB[0].currentHp > 0, '3v3: revived member HP > 0');
   assert.equal(teamEndRes.teamB[0].pendingLethalCheck, false, '3v3: pendingLethalCheck must be cleared after Turn-End');
 
+  // 16c-angel. triggerHaxTurnEnd lethal damage triggers soul_unique_2 revive cleanly
+  const angelAtk = await compileCombatant({ user_id: 'ang_end_a', level: 50, pet: { pet_type: 'tinh_khong_angel', level: 50, star: 5, base_atk: 1500, base_def: 600, base_spd: 2000 } }, 'attacker');
+  const angelDef = await compileCombatant({ user_id: 'ang_end_d', level: 50, pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 500, base_def: 400, base_spd: 500 }, equipment: { soul: cat.EQUIPMENT_BY_ID.soul_unique_2 } }, 'defender');
+  angelDef.currentHp = 50;
+  angelDef.shield = 0;
+  const haxEndEv = triggerHaxTurnEnd([angelAtk], [angelDef], () => 0.99, 1, { fastMode: false });
+  assert.ok(haxEndEv.length >= 1, 'triggerHaxTurnEnd must fire for tinh_khong_angel');
+  assert.equal(angelDef.state.reviveUsed, true, 'triggerHaxTurnEnd lethal damage must trigger soul_unique_2 revive');
+  assert.ok(angelDef.currentHp > 0, 'angelDef must survive via revive');
+  assert.notEqual(angelDef.state._pendingLethalCheck, true);
+
   // 16d. Law 2 Turn 6+ lower-tier suppression STILL kills non-HonNguyen without reviving & clears pendingLethalCheck
   const supreme = { user_id: 'law2_sup', level: 99, pet: { pet_type: 'hong_mong_cuu_vy_tien', level: 99, star: 5, is_hon_nguyen: true, base_atk: 3000, base_def: 2000, base_spd: 1500 } };
   const lower = {
@@ -1191,12 +1204,7 @@ test('16. Cross-Phase Lethal Matrix & Zero-Bypass _pendingLethalCheck Invariant 
 test('17. Permanent Static Gate: Zero Raw .currentHp Bypass Outside Canonical Choke Points & 3-Loop Phase Parity', () => {
   const src = readEngineFiles();
   const bypassOffenders = [];
-  const rawAssignRe = /\.currentHp\s*(?:-=|=[^=])/;
-  const safeAllowlist = {
-    genesisEngine: new Set([385, 412, 3356]),
-    battleService: new Set([1097, 1141, 2023]),
-    teamBattleService: new Set([413]),
-  };
+  const rawAssignRe = /\.currentHp\s*(?:-=|=(?!\s*(?:c\.maxHp|shadowCombatant\.maxHp)\b)[^=])/;
 
   for (const [name, content] of Object.entries(src)) {
     const lines = content.split(/\r?\n/);
@@ -1210,7 +1218,7 @@ test('17. Permanent Static Gate: Zero Raw .currentHp Bypass Outside Canonical Ch
           || /Math\.max\(0,\s*curHp - appliedLoss\)/.test(t)
           || /Math\.max\(0,\s*foe\.currentHp - applied\)/.test(t)
         ))
-        || /Math\.min\([^)]*maxHp|Math\.max\(\s*1\s*,|revHp|sustainHp|playerInitialHp|nextMaxHp \* hpRatio|c\.currentHp = c\.maxHp|shadowCombatant\.currentHp = shadowCombatant\.maxHp|Math\.max\(victim\.currentHp|target\.currentHp\s*=\s*1\b/.test(t);
+        || /Math\.min\([^)]*maxHp|Math\.max\(\s*1\s*,|revHp|keepHp|sustainHp|playerInitialHp|nextMaxHp \* hpRatio|c\.currentHp = c\.maxHp|shadowCombatant\.currentHp = shadowCombatant\.maxHp|Math\.max\(victim\.currentHp|target\.currentHp\s*=\s*1\b/.test(t);
       if (!isHealOrFloorOrRevive) {
         bypassOffenders.push(`${name}:${ln}: ${t}`);
       }
@@ -1222,7 +1230,7 @@ test('17. Permanent Static Gate: Zero Raw .currentHp Bypass Outside Canonical Ch
   const fullPart = src.battleService.slice(0, fastIdx);
   const fastPart = src.battleService.slice(fastIdx);
 
-  for (const hook of ['resolveLethalForUnits', 'triggerBattleStart', 'triggerGenesisBattleStart', 'processTurnDomainPhase', 'tickUltimateTurn', 'triggerTurnStart', 'tryTriggerUltimate', 'tryTriggerSignatureRelicUltimates', 'triggerGenesisTurnEnd', 'tickEndOfTurnImmortality', 'tickEndOfTurnAntiEffects']) {
+  for (const hook of ['resolveLethalForUnits', 'triggerBattleStart', 'triggerGenesisBattleStart', 'processTurnDomainPhase', 'tickUltimateTurn', 'triggerTurnStart', 'tryTriggerUltimate', 'tryTriggerSignatureRelicUltimates', 'triggerHaxTurnEnd', 'triggerGenesisTurnEnd', 'tickEndOfTurnImmortality', 'tickEndOfTurnAntiEffects']) {
     assert.ok(new RegExp(`\\b${hook}\\b`).test(fullPart), `simulateBattle (full) missing hook: ${hook}`);
     assert.ok(new RegExp(`\\b${hook}\\b`).test(fastPart), `simulateBattleFast missing hook: ${hook}`);
     assert.ok(new RegExp(`\\b${hook}\\b`).test(src.teamBattleService), `simulateTeamBattle (3v3) missing hook: ${hook}`);
@@ -1261,5 +1269,3 @@ test('18. Behavioral Execution Delta Matrix: Core HAX archetypes produce measura
   triggerTurnStart(healUnit, makeUnit({ id: 'b' }), () => 0.99, 1);
   assert.ok(healUnit.currentHp > beforeHeal || healUnit.state.turnCount === 1, 'Turn-start execution must mutate runtime combat state');
 });
-
-

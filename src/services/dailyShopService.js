@@ -150,7 +150,7 @@ export function generateDailyShopSlots(dateKey, customRng = null) {
   // Slot 4: Elixir Hồi Sinh hoặc Thẻ Reset Tháp giảm 20%
   const utilId = rng() < 0.5 ? 'explorer_revive_elixir' : 'tower_reset_card';
   const utilCfg = SHOP_CONSUMABLE_BY_ID[utilId];
-  const utilBase = Number(utilCfg?.price || 200);
+  const utilBase = Number(utilCfg?.price || (utilId === 'tower_reset_card' ? 5000 : 2500));
   slots.push({
     slot_index: 4,
     kind: 'consumable',

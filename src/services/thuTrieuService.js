@@ -5,11 +5,11 @@
  * - Active Pet Guards (`NO_ACTIVE_PET`, `PET_BUSY_EXPLORING`, `PET_INJURED`, `PET_DISCONTENT_STRIKE`)
  *   & Cross-System Busy-Pet Lock (`getLockedThuTrieuPetId` -> `PET_BUSY_THUTRIEU`)
  * - Mode 1 « Thú Triều Sinh Tồn »: Endless 5-wave chunk survival (`strike` | `guard` | `burst` | `retreat`),
- *   soft-normalized PowerScore scaling W5..W35+, 75% defeat safety floor (>= 550 LT), Weekly ISO Wave Leaderboard
- * - Mode 2 « Ấp Linh Đản & Dưỡng Ấu Thú »: 5-step egg care (`qi` | `herb` | `groom`), +70 LT pref bonus,
+ *   soft-normalized PowerScore scaling W5..W35+, 75% defeat safety floor (>= 320 LT), Weekly ISO Wave Leaderboard
+ * - Mode 2 « Ấp Linh Đản & Dưỡng Ấu Thú »: 5-step egg care (`qi` | `herb` | `groom`), +45 LT pref bonus,
  *   25% apex +2 progress, 16 Ấu Linh Codex (+0.5% each, cap +5.0% Động Phủ LT), tier-scaled chest (0% Hồn Nguyên LN)
  * - Mode 3 « Vân Du Tầm Bảo »: 3-step encounters (`safe` | `risk` | `bloodline`), Species/Elf/Fuyumi critical choice
- * - Mode 4 « Hộ Đạo Trấn Mạch »: 25m async vein defense (`640–880 LT` + 12% bonus drop)
+ * - Mode 4 « Hộ Đạo Trấn Mạch »: 25m async vein defense (`380–560 LT` + 12% bonus drop)
  * - Shared Completion Synergy: Zero-before-credit + compensating rollback, `-18%` Trọc Khí vent & `+10%` 2h Động Phủ buff,
  *   `-3` Pet discontent & `+12` Pet bond points.
  *
@@ -20,6 +20,7 @@
  */
 
 import { supabase as _supabase } from '../config/supabase.js';
+import { trackQuestActivity } from './questService.js';
 import {
   AU_LINH_CODEX_CAP_PCT,
   AU_LINH_CODEX_SPECIES,
@@ -117,9 +118,9 @@ export const THU_TRIEU_CONSTANTS = Object.freeze({
   WAVE_STEP_SIZE: THU_TRIEU_WAVE_CONFIG.WAVE_STEP_SIZE, // 5
   MAX_WAVE_BONUS_DROPS: 2,
   DEFEAT_LT_RATIO: THU_TRIEU_WAVE_CONFIG.DEFEAT_LT_RATIO, // 0.75
-  DEFEAT_MIN_LT: THU_TRIEU_WAVE_CONFIG.DEFEAT_MIN_LT, // 550
-  EGG_PREF_BONUS_LT: 70,
-  EGG_DUPLICATE_HATCH_BONUS_LT: 180,
+  DEFEAT_MIN_LT: THU_TRIEU_WAVE_CONFIG.DEFEAT_MIN_LT, // 320
+  EGG_PREF_BONUS_LT: 45,
+  EGG_DUPLICATE_HATCH_BONUS_LT: 110,
   COMPLETION_VENT_PCT: THU_TRIEU_WAVE_CONFIG.COMPLETION_VENT_TROC_KHI_PCT, // 18
   COMPLETION_BUFF_HOURS: THU_TRIEU_WAVE_CONFIG.COMPLETION_DP_BUFF_HOURS, // 2
   COMPLETION_BUFF_LT_PCT: THU_TRIEU_WAVE_CONFIG.COMPLETION_DP_BUFF_LT_PCT, // 0.10
@@ -128,23 +129,23 @@ export const THU_TRIEU_CONSTANTS = Object.freeze({
 });
 
 const EGG_BASE_LT_BY_TIER = Object.freeze({
-  common: 650,
-  rare: 670,
-  epic: 690,
-  mythic: 710,
-  unique_supreme: 730,
-  evolved_supreme: 750,
-  hon_nguyen: 770,
+  common: 380,
+  rare: 400,
+  epic: 420,
+  mythic: 440,
+  unique_supreme: 460,
+  evolved_supreme: 480,
+  hon_nguyen: 500,
 });
 
 const HO_DAO_BASE_LT_BY_TIER = Object.freeze({
-  common: 640,
-  rare: 665,
-  epic: 695,
-  mythic: 730,
-  unique_supreme: 765,
-  evolved_supreme: 805,
-  hon_nguyen: 840,
+  common: 380,
+  rare: 400,
+  epic: 420,
+  mythic: 445,
+  unique_supreme: 470,
+  evolved_supreme: 495,
+  hon_nguyen: 520,
 });
 
 const WAVE_TIER_BASELINE_SCORE = Object.freeze({
@@ -792,7 +793,7 @@ export async function getLockedThuTrieuPetId(userId, opts = {}) {
 /**
  * Computes soft-normalized combat rating (`power_score`) for Mode 1 Wave Survival
  * derived from `compileCombatant`, Pet Tier (`common..hon_nguyen`), Level, Stars, Equipment & Pháp Tướng:
- * - Lv.1 1★ Common Pet (~128–135) easily clears Wave 5 (`600 LT`) and reaches Wave 6–10 with tactical card choices.
+ * - Lv.1 1★ Common Pet (~128–135) easily clears Wave 5 (`360 LT`) and reaches Wave 6–10 with tactical card choices.
  * - Mythic -> Unique -> Chân Thần -> Hồn Nguyên (~380 -> 480 -> 630 -> 760–860+) scale smoothly into Endless Wave 25–35+!
  */
 export async function computeSoftNormalizedWavePower(db, userRow, activePet) {
@@ -1118,6 +1119,8 @@ export async function completeMinigameTurn({
     );
   }
 
+  await trackQuestActivity(uid, { minigameDelta: 1, now }).catch(() => {});
+
   return {
     ok: true,
     savedRow: saveRes.row,
@@ -1235,10 +1238,10 @@ export async function getThuTrieuHub(userId, opts = {}) {
       `• **Hạn Mức & Hồi Sức (${todayVn} UTC+7):** Đã chơi **\`${playsToday}/${THU_TRIEU_CONSTANTS.PLAYS_PER_DAY}\`** lượt • ${quotaStatus}`,
       activeModeLine,
       `• **4 Chế Độ Du Ngoạn Linh Thú** *(Mỗi lượt hoàn tất xả \`-18% Trọc Khí\` & buff \`+10% LT Động Phủ\` 2h)*:`,
-      `\u00A0\u00A0↳ ${em('thutrieu_wave')} **1. Thú Triều Sinh Tồn:** Vượt chặng 5 đợt bất tận (\`600–960 LT\` + vật phẩm mốc W15+) • Kỷ lục tuần \`${weekKey}\`: **Đợt ${weeklyBest}** *(Mọi thời đại: **Đợt ${alltimeBest}**)*`,
-      `\u00A0\u00A0↳ ${em('thutrieu_egg')} **2. Ấp Linh Đản & Dưỡng Ấu Thú:** Tiến độ ổ trứng **\`${row.egg_progress}/5\`** *(Hệ **${eggNest.egg_element}** đang thích: **${EGG_CARE_LABELS_VI[eggNest.egg_pref_action]}** \`+70 LT\`)*`,
-      `\u00A0\u00A0↳ ${em('thutrieu_vandu')} **3. Vân Du Tầm Bảo:** Hành trình 3 bước kỳ ngộ (\`630–900 LT\`), kích hoạt **Huyết Mạch Tộc Thú / Tinh Linh Elf** tất thắng tối đa`,
-      `\u00A0\u00A0↳ ${em('thutrieu_hodao')} **4. Hộ Đạo Trấn Mạch:** Phái Linh Thú trấn mạch **25 phút** rảnh tay (\`640–880 LT\` + \`12%\` rơi linh dược / đá sao)`,
+      `\u00A0\u00A0↳ ${em('thutrieu_wave')} **1. Thú Triều Sinh Tồn:** Vượt chặng 5 đợt bất tận (\`360–600 LT\` + vật phẩm mốc W15+) • Kỷ lục tuần \`${weekKey}\`: **Đợt ${weeklyBest}** *(Mọi thời đại: **Đợt ${alltimeBest}**)*`,
+      `\u00A0\u00A0↳ ${em('thutrieu_egg')} **2. Ấp Linh Đản & Dưỡng Ấu Thú:** Tiến độ ổ trứng **\`${row.egg_progress}/5\`** *(Hệ **${eggNest.egg_element}** đang thích: **${EGG_CARE_LABELS_VI[eggNest.egg_pref_action]}** \`+45 LT\`)*`,
+      `\u00A0\u00A0↳ ${em('thutrieu_vandu')} **3. Vân Du Tầm Bảo:** Hành trình 3 bước kỳ ngộ (\`380–570 LT\`), kích hoạt **Huyết Mạch Tộc Thú / Tinh Linh Elf** tất thắng tối đa`,
+      `\u00A0\u00A0↳ ${em('thutrieu_hodao')} **4. Hộ Đạo Trấn Mạch:** Phái Linh Thú trấn mạch **25 phút** rảnh tay (\`380–560 LT\` + \`12%\` rơi linh dược / đá sao)`,
       `• **Sổ Ấu Linh Cộng Hưởng Động Phủ:** Đã mở **\`${codexEntries.length}/${AU_LINH_CODEX_SPECIES.length}\`** loài • Tăng vĩnh viễn **\`+${auLinhBonusPct}% / +5.0%\`** tốc độ Linh Thạch \`/dongphu\` *(Đã ấp nở: \`${row.egg_hatched_total}\` trứng)*`,
     ];
 
@@ -1644,7 +1647,7 @@ export async function actWaveSurvival(userId, rawAction, opts = {}) {
         : '';
       const lines = [
         `• **Kết Quả Sinh Tồn:** ${petEmoji(run.pet_type, em('su_pet_paw'), Boolean(run.is_evolved), Boolean(run.is_hon_nguyen))} **${run.pet_name}** kiệt sức tại **Đợt ${reachedWave}** trước uy áp của **${boss.name}** *(Sát thương chặng \`-${chunkDamage}% HP\`)*`,
-        `• **Bảo Hiểm Hộ Thân (75% • Sàn 550 LT):** Nhận **+${earnedLt.toLocaleString('vi-VN')}** ${lt}${dropsTxt}`,
+        `• **Bảo Hiểm Hộ Thân (75% • Sàn 320 LT):** Nhận **+${earnedLt.toLocaleString('vi-VN')}** ${lt}${dropsTxt}`,
         `• **Kỷ Lục Tuần (${rec.weekKey}):** **Đợt ${nextRow.highest_wave_week}**${rec.isNewWeeklyBest ? ' *(Kỷ lục tuần mới!)*' : ''} • Mọi thời đại: **Đợt ${nextRow.highest_wave_alltime}**`,
         `• **Cộng Hưởng Động Phủ & Linh Thú:**`,
         ...formatSynergySubLines(syn, lockedPet),
@@ -1676,7 +1679,7 @@ export async function actWaveSurvival(userId, rawAction, opts = {}) {
     }
 
     // Sub-branch 2B: Cleared 5-wave chunk (`nextWave`)!
-    const nextAccumulatedLt = getWaveSurvivalLtReward(nextWave); // 600..960 capped
+    const nextAccumulatedLt = getWaveSurvivalLtReward(nextWave); // 360..600 capped
     let newlyDropped = null;
     const dropChance = getWaveBonusDropChance(nextWave);
     if (dropChance > 0 && run.drops.length < THU_TRIEU_CONSTANTS.MAX_WAVE_BONUS_DROPS && rng() < dropChance) {
@@ -2008,7 +2011,7 @@ export async function careLinhDanEgg(userId, rawCareAction = 'qi', opts = {}) {
 
     const lt = em('su_linhthach');
     const lines = [
-      `• **Chăm Sóc Linh Đản (${EGG_CARE_LABELS_VI[careAction]}):** ${resolvePetIcon(activePet)} **${resolvePetDisplayName(activePet)}** đã truyền sinh cơ vào ổ trứng hệ ${elementEmoji(eggElement)} **${eggElement}**${preferredMatched ? ' *(Trúng sở thích `+70 LT`!)*' : ''}${stepGain === 2 ? ' *(Cộng hưởng Đỉnh Cấp `+2/5` tiến độ!)*' : ''}`,
+      `• **Chăm Sóc Linh Đản (${EGG_CARE_LABELS_VI[careAction]}):** ${resolvePetIcon(activePet)} **${resolvePetDisplayName(activePet)}** đã truyền sinh cơ vào ổ trứng hệ ${elementEmoji(eggElement)} **${eggElement}**${preferredMatched ? ' *(Trúng sở thích `+45 LT`!)*' : ''}${stepGain === 2 ? ' *(Cộng hưởng Đỉnh Cấp `+2/5` tiến độ!)*' : ''}`,
       `• **Thưởng Dưỡng Đản:** **+${earnedLt.toLocaleString('vi-VN')}** ${lt} • Tiến độ ổ trứng: **\`${hatched ? '5/5 (ĐÃ NỞ!)' : `${nextProgress}/5`}\`** *(Lượt kế trứng thích: **${EGG_CARE_LABELS_VI[nextPrefAction]}**)*`,
     ];
 
@@ -2098,10 +2101,10 @@ function formatVanDuStepEmbed(run, activeOrLockedPet, { prevStepSummary = '', re
     `• **Hành Trình Vân Du${resumed ? ' (Tiếp Tục)' : ''}:** Bước **\`${stepNum}/${run.total_steps}\`** cùng ${petEmoji(run.pet_type, em('su_pet_paw'), Boolean(run.is_evolved), Boolean(run.is_hon_nguyen))} **${run.pet_name}** *(Tích lũy: **${run.accumulated_lt.toLocaleString('vi-VN')}** ${lt})*`,
     `• **Kỳ Ngộ « ${enc.title} »:** ${enc.prompt}`,
     `• **3 Hướng Tầm Bảo Khả Dụng:**`,
-    `\u00A0\u00A0↳ **1. Thận Trọng (\`safe\`):** **${enc.choices.safe.label}** — Chắc chắn thu \`210–240 LT\``,
-    `\u00A0\u00A0↳ **2. Mạo Hiểm (\`risk\`):** **${enc.choices.risk.label}** — \`60%\` đại thắng \`270–300 LT\`, \`40%\` sượt nhẹ \`190–210 LT\``,
+    `\u00A0\u00A0↳ **1. Thận Trọng (\`safe\`):** **${enc.choices.safe.label}** — Chắc chắn thu \`130–150 LT\``,
+    `\u00A0\u00A0↳ **2. Mạo Hiểm (\`risk\`):** **${enc.choices.risk.label}** — \`60%\` đại thắng \`165–185 LT\`, \`40%\` sượt nhẹ \`115–130 LT\``,
     bloodlineMatched
-      ? `\u00A0\u00A0↳ ${uiEm('ui_check')} **3. Huyết Mạch ${enc.bloodline_label} (\`bloodline\` — ĐÃ KHỚP!):** **${enc.choices.bloodline.label}** — Tất thắng bạo kích **\`280–300 LT\`**!`
+      ? `\u00A0\u00A0↳ ${uiEm('ui_check')} **3. Huyết Mạch ${enc.bloodline_label} (\`bloodline\` — ĐÃ KHỚP!):** **${enc.choices.bloodline.label}** — Tất thắng bạo kích **\`175–190 LT\`**!`
       : `\u00A0\u00A0↳ ${uiEm('ui_lock')} **3. Huyết Mạch ${enc.bloodline_label} (\`bloodline\` — Khóa):** Yêu cầu Linh Thú thuộc **${enc.bloodline_label}**`,
   );
   return lines.join('\n');
@@ -2266,17 +2269,17 @@ export async function chooseVanDuStep(userId, rawChoiceKey, opts = {}) {
     let stepLt = 0;
     let outcomeTag = 'steady';
     if (choiceKey === 'bloodline') {
-      stepLt = randomInt(280, 300, rng);
+      stepLt = randomInt(175, 190, rng);
       outcomeTag = 'bloodline_crit';
     } else if (choiceKey === 'safe') {
-      stepLt = randomInt(210, 240, rng);
+      stepLt = randomInt(130, 150, rng);
       outcomeTag = 'safe_steady';
     } else {
       if (rng() < 0.60) {
-        stepLt = randomInt(270, 300, rng);
+        stepLt = randomInt(165, 185, rng);
         outcomeTag = 'risk_great';
       } else {
-        stepLt = randomInt(190, 210, rng);
+        stepLt = randomInt(115, 130, rng);
         outcomeTag = 'risk_scrape';
       }
     }
@@ -2321,8 +2324,8 @@ export async function chooseVanDuStep(userId, rawChoiceKey, opts = {}) {
       };
     }
 
-    // Step 3/3 Completed -> clamp total 630..900 LT + 15% bonus drop + Động Phủ synergy!
-    const earnedLt = Math.max(630, Math.min(900, Math.floor(run.accumulated_lt)));
+    // Step 3/3 Completed -> clamp total 380..570 LT + 15% bonus drop + Động Phủ synergy!
+    const earnedLt = Math.max(380, Math.min(570, Math.floor(run.accumulated_lt)));
     const drops = [];
     if (rng() < 0.15) {
       const rolled = rollWeightedDrop(VAN_DU_BONUS_DROP_POOL, rng);
@@ -2414,7 +2417,7 @@ export async function startHoDao(userId, opts = {}) {
       const desc = [
         `• **Linh Thú Đang Trấn Mạch:** ${petEmoji(run.pet_type, em('su_pet_paw'), Boolean(run.is_evolved), Boolean(run.is_hon_nguyen))} **${run.pet_name}** *(\`#${run.locked_pet_id}\`)*`,
         ready
-          ? `• **Tiến Độ Hộ Đạo:** ${uiEm('ui_check')} **ĐÃ HOÀN TẤT 25 PHÚT** — hãy bấm **Thu Hoạch Hộ Đạo** để nhận \`640–880 LT\` & tịnh hóa Động Phủ!`
+          ? `• **Tiến Độ Hộ Đạo:** ${uiEm('ui_check')} **ĐÃ HOÀN TẤT 25 PHÚT** — hãy bấm **Thu Hoạch Hộ Đạo** để nhận \`380–560 LT\` & tịnh hóa Động Phủ!`
           : `• **Tiến Độ Hộ Đạo:** Còn **${formatDurationRemainingVi(remMs)}** nữa sẽ hoàn mãn trấn mạch.`,
       ].join('\n');
       return {
@@ -2480,7 +2483,7 @@ export async function startHoDao(userId, opts = {}) {
     const desc = [
       `• **Phái Thú Trấn Mạch:** ${resolvePetIcon(activePet)} **${runState.pet_name}** *(\`#${activePet.pet_id}\`)* đã tọa trấn long mạch **25 phút**!`,
       `• **Thời Gian Hoàn Mãn:** Sau **25 phút** *(Hồi chiêu \`90 phút\` đã tính ngay từ lúc xuất phát nên không bị thiệt thời gian chờ)*`,
-      `• **Phúc Báo Dự Kiến:** **\`640–880 LT\`** + \`12%\` rơi Thanh Tâm Tán / Tinh Thạch Nâng Sao + xả **\`-18% Trọc Khí\`** & buff **\`+10% LT Động Phủ\`**!`,
+      `• **Phúc Báo Dự Kiến:** **\`380–560 LT\`** + \`12%\` rơi Thanh Tâm Tán / Tinh Thạch Nâng Sao + xả **\`-18% Trọc Khí\`** & buff **\`+10% LT Động Phủ\`**!`,
     ].join('\n');
 
     return {
@@ -2561,7 +2564,7 @@ export async function harvestHoDao(userId, opts = {}) {
     const softPower = Math.max(115, Number(run.power_score || 130));
     const cpBonus = Math.min(35, Math.floor(Math.max(0, softPower - 115) / 20));
     const jitter = randomInt(0, 12, rng);
-    const earnedLt = Math.max(640, Math.min(880, tierBase + cpBonus + jitter));
+    const earnedLt = Math.max(380, Math.min(560, tierBase + cpBonus + jitter));
 
     const drops = [];
     if (rng() < 0.12) {

@@ -7,7 +7,11 @@
  * - Đồng bộ 2 chiều cho cả 2 tài khoản trong bảng users.
  */
 
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForMarry(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import {
   MARRY_RINGS,
   MARRY_RING_BY_ID,
@@ -20,6 +24,7 @@ import { resolvePublicAssetPath } from '../canvas/drawUtils.js';
 import {
   sanitizeUserId,
   ensureUserInitialized,
+  ensureUserInitializedWithClient,
   pickCleanDisplayValue,
 } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
@@ -121,16 +126,24 @@ export async function getMarriageStatus(userId, opts = {}) {
     return { success: false, status: 503, error: 'DB_UNAVAILABLE', image_url: '', message: 'Supabase chưa sẵn sàng.' };
   }
 
-  const { user } = await ensureUserInitialized(cleanId, {
-    username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
-    avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
-  });
+  const { user } = supabase === _supabase
+    ? await ensureUserInitialized(cleanId, {
+        username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
+        avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
+      })
+    : await ensureUserInitializedWithClient(supabase, cleanId, {
+        username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
+        avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
+      });
   if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', image_url: '', message: 'Không thể khởi tạo hồ sơ.' };
 
   if (!user.marry_user_id) {
     return {
       success: true,
       married: false,
+      can_divorce: false,
+      actions: [],
+      components: [],
       user_id: cleanId,
       username: user.username,
       image_url: '',
@@ -146,6 +159,18 @@ export async function getMarriageStatus(userId, opts = {}) {
     ? `\n${em('su_sparkle')} **NGÀY KỶ NIỆM ĐẶC BIỆT!** Đang nhận thêm **+10% EXP** hôm nay!`
     : '';
 
+  const actions = [
+    {
+      type: 2,
+      style: 4,
+      custom_id: 'marry_divorce_confirm',
+      action: 'divorce_confirm',
+      label: 'Ly Hôn',
+      disabled: false,
+    },
+  ];
+  const components = [{ type: 1, components: actions }];
+
   const imageUrl = publicAssetUrl(`assets/rings/${buffs.ring_id}.png`);
   const lines = [
     `${ringTag} **Tiên Lữ Kết Duyên**: **${user.username}** ${em('su_sparkle')} **${user.marry_username || user.marry_user_id}**`,
@@ -160,6 +185,9 @@ export async function getMarriageStatus(userId, opts = {}) {
   return {
     success: true,
     married: true,
+    can_divorce: true,
+    actions,
+    components,
     user_id: cleanId,
     username: user.username,
     spouse: {
@@ -551,7 +579,96 @@ export async function upgradeMarriageRing(userId, newRingId, opts = {}) {
 }
 
 /**
- * Ly hôn (/divorce) — xóa liên kết 2 chiều & thu hồi nhẫn cưới
+ * Bước 1 Ly Hôn (2-Step Confirmation tích hợp trong /marry):
+ * KHÔNG xóa dữ liệu ngay — trả về embed xác nhận với 2 nút [Xác Nhận Ly Hôn] & [Hủy].
+ */
+export async function requestDivorceConfirmation(userId, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+
+  const { data: user, error: userErr } = await supabase
+    .from('users')
+    .select('user_id, username, marry_user_id, marry_username, marry_date, marry_ring_id')
+    .eq('user_id', cleanId)
+    .maybeSingle();
+  if (userErr) throw new Error(`Divorce confirm lookup failed: ${userErr.message}`);
+  if (!user || !user.marry_user_id) {
+    return { success: false, status: 400, error: 'NOT_MARRIED', message: 'Bạn đang độc thân tu đạo, chưa kết hôn với ai.' };
+  }
+
+  const now = opts.now instanceof Date ? opts.now : new Date();
+  const buffs = computeMarriageBuffs(user.marry_ring_id || 'ring_common', user.marry_date, now);
+  const spouseName = user.marry_username || user.marry_user_id;
+  const actions = [
+    {
+      type: 2,
+      style: 4,
+      custom_id: 'marry_divorce_execute',
+      action: 'divorce_execute',
+      label: 'Xác Nhận Ly Hôn',
+      disabled: false,
+    },
+    {
+      type: 2,
+      style: 2,
+      custom_id: 'marry_divorce_cancel',
+      action: 'divorce_cancel',
+      label: 'Hủy',
+      disabled: false,
+    },
+  ];
+  const components = [{ type: 1, components: actions }];
+  const lines = [
+    `${uiEm('ui_warn')} **XÁC NHẬN ĐOẠN TUYỆT TIÊN DUYÊN (BƯỚC 1/2)**`,
+    `• **Đạo Lữ Hiện Tại:** **${spouseName}** *(Chuỗi kết hôn: **${buffs.married_days} ngày** • Nhẫn: **${buffs.ring_name}**)*`,
+    `• **Hệ Quả Khi Xác Nhận:** Xóa liên kết 2 chiều, thu hồi Nhẫn Cưới & mất toàn bộ buff **+${buffs.total_exp_bonus_pct}% EXP / +${buffs.total_power_bonus_pct}% Chiến Lực đôi** *(không thể hoàn tác)*.`,
+    `• Bấm **[Xác Nhận Ly Hôn]** để tiến hành, hoặc bấm **[Hủy]** để giữ nguyên nhân duyên.`,
+  ];
+
+  return {
+    success: true,
+    status: 200,
+    step: 'confirm_divorce',
+    requires_confirmation: true,
+    divorced: false,
+    user_id: cleanId,
+    spouse: {
+      user_id: user.marry_user_id,
+      username: spouseName,
+    },
+    ring_id: buffs.ring_id,
+    ring_name: buffs.ring_name,
+    married_days: buffs.married_days,
+    actions,
+    components,
+    title: `${uiEm('ui_warn')} XÁC NHẬN LY HÔN TIÊN LỮ`,
+    description: lines.join('\n'),
+    message: lines.join('\n'),
+    color: '#f59e0b',
+  };
+}
+
+export function cancelDivorceConfirmation(userId) {
+  const cleanId = sanitizeUserId(userId);
+  const msg = `${em('su_sparkle')} Đã hủy thao tác ly hôn — nhân duyên Tiên Lữ của bạn vẫn được giữ nguyên vẹn!`;
+  return {
+    success: true,
+    status: 200,
+    step: 'cancelled',
+    divorced: false,
+    user_id: cleanId || null,
+    actions: [],
+    components: [],
+    title: `${em('su_sparkle')} ĐÃ HỦY LY HÔN`,
+    description: msg,
+    message: msg,
+    color: '#10b981',
+  };
+}
+
+/**
+ * Bước 2 Ly Hôn (thực thi từ nút [Xác Nhận Ly Hôn] trong /marry hoặc /divorce legacy) — xóa liên kết 2 chiều & thu hồi nhẫn cưới
  */
 export async function divorceMarriage(userId, opts = {}) {
   const cleanId = sanitizeUserId(userId);
@@ -587,6 +704,8 @@ export async function divorceMarriage(userId, opts = {}) {
 
     return {
       success: true,
+      step: 'executed',
+      divorced: true,
       user_id: cleanId,
       former_spouse_id: formerSpouseId,
       former_spouse_name: formerSpouseName,

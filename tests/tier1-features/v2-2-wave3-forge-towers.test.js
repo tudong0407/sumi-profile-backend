@@ -1022,14 +1022,14 @@ test('5. Express routes mounted in src/server.js & Integration checks for Track 
 test('6. Track 1 — uniqueForgeService: 20 mixed fodder, non_gacha_qty partial stack burn, locks, needs_confirm, 100% wallet_lt refund, cooldown/reset, pool exhausted & 23505 retry/rollback', async () => {
   const uf = await import('../../src/services/uniqueForgeService.js');
   assert.equal(uf.UNIQUE_FORGE_FODDER_REQUIRED, 20);
-  assert.equal(uf.UNIQUE_FORGE_COST_LT, 25000);
+  assert.equal(uf.UNIQUE_FORGE_COST_LT, 85000);
   assert.equal(uf.computeUsableFodderQty({ quantity: 5, non_gacha_qty: 2 }), 3);
   assert.equal(uf.computeUsableFodderQty({ quantity: 2, non_gacha_qty: 2 }), 0);
 
   const uid = '900000000000004444';
   const t0 = new Date('2026-12-04T06:00:00.000Z');
   const mkMixedAssets = () => ({
-    users: [{ user_id: uid, username: 'ForgeMaster', level: 80, linh_thach: 120000, unique_forge_next_at: null }],
+    users: [{ user_id: uid, username: 'ForgeMaster', level: 80, linh_thach: 300000, unique_forge_next_at: null }],
     user_pets: [
       // Locks: active, exploring, injured, explorer_expeditions(busyPetId=904), staff(905), team_tower(906), loadouts(907)
       { pet_id: 901, user_id: uid, pet_type: 'chu_tuoc_au_dieu', pet_name: 'LockActive', is_active: true, status: 'ready', quantity: 1, non_gacha_qty: 0, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 },
@@ -1102,7 +1102,7 @@ test('6. Track 1 — uniqueForgeService: 20 mixed fodder, non_gacha_qty partial 
   assert.equal(needConf.description.includes('★'), false, 'needs_confirm must not contain Unicode star');
   const itemWarnLine = needConf.description.split('\n').find((l) => l.includes('Ấn A') && !l.includes('Ví Bé'));
   assert.ok(itemWarnLine && !itemWarnLine.includes('Lv.') && !itemWarnLine.includes('Sao'), 'Item warning line must omit Lv./Sao');
-  assert.equal(sb.state.users[0].linh_thach, 120000, 'needs_confirm must consume 0 LT');
+  assert.equal(sb.state.users[0].linh_thach, 300000, 'needs_confirm must consume 0 LT');
 
   // Confirm execution
   const execOk = await uf.executeUniqueForge(uid, 'pet', { supabase: sb, now: t0, confirmedHighValue: true, rng: () => 0 });
@@ -1110,8 +1110,8 @@ test('6. Track 1 — uniqueForgeService: 20 mixed fodder, non_gacha_qty partial 
   assert.equal(execOk.result_kind, 'pet');
   assert.equal(execOk.fodder_consumed, 20);
   assert.equal(execOk.wallet_refunded_lt, 12345);
-  assert.equal(execOk.linh_thach, 120000 - 25000 + 12345);
-  assert.equal(sb.state.users[0].linh_thach, 107345);
+  assert.equal(execOk.linh_thach, 300000 - 85000 + 12345);
+  assert.equal(sb.state.users[0].linh_thach, 227345);
   // Partial stack preserved at quantity=2, non_gacha_qty=2
   const partialAfter = sb.state.user_pets.find((p) => p.pet_id === 909);
   assert.equal(partialAfter.quantity, 2);
@@ -1152,20 +1152,20 @@ test('6. Track 1 — uniqueForgeService: 20 mixed fodder, non_gacha_qty partial 
   // 6d. UNIQUE_POOL_EXHAUSTED zero-consume
   const uniquePets = cat.PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && p.is_unique && !p.is_exclusive_fuyumi && p.pet_type !== 'cuu_vi_hong_ho');
   const sbExh = createMockSupabase({
-    users: [{ user_id: uid, username: 'Exh', level: 80, linh_thach: 80000 }],
+    users: [{ user_id: uid, username: 'Exh', level: 80, linh_thach: 120000 }],
     user_pets: uniquePets.map((p, idx) => ({ pet_id: idx + 1, user_id: uid, pet_type: p.pet_type, is_unique: true, quantity: 1 })),
     user_domains: [{ id: 500, user_id: uid, entity_kind: 'domain', entity_id: 'domain_mythic_1', quantity: 25, non_gacha_qty: 0 }],
   });
   const exhRes = await uf.executeUniqueForge(uid, 'pet', { supabase: sbExh, now: t0, confirmedHighValue: true });
   assert.equal(exhRes.success, false);
   assert.equal(exhRes.error, 'UNIQUE_POOL_EXHAUSTED');
-  assert.equal(sbExh.state.users[0].linh_thach, 80000);
+  assert.equal(sbExh.state.users[0].linh_thach, 120000);
   assert.equal(sbExh.state.user_domains[0].quantity, 25);
 
   // 6e. Postgres 23505 race: 2 failures then succeed on 3rd attempt
   const makeRaceMock = (failInsertCount) => {
     const base = createMockSupabase({
-      users: [{ user_id: uid, username: 'Race', level: 80, linh_thach: 60000 }],
+      users: [{ user_id: uid, username: 'Race', level: 80, linh_thach: 120000 }],
       user_pets: [{ pet_id: 701, user_id: uid, pet_type: 'chu_tuoc_au_dieu', is_active: false, status: 'ready', quantity: 10, non_gacha_qty: 0, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 }],
       user_domains: [{ id: 702, user_id: uid, entity_kind: 'domain', entity_id: 'domain_mythic_1', quantity: 10, non_gacha_qty: 0 }],
     });
@@ -1201,7 +1201,7 @@ test('6. Track 1 — uniqueForgeService: 20 mixed fodder, non_gacha_qty partial 
   assert.equal(raceFail.error, 'UNIQUE_POOL_EXHAUSTED');
   assert.equal(raceFail.rolled_back, true);
   assert.equal(raceFail.lt_refunded, true);
-  assert.equal(sbFullRb.state.users[0].linh_thach, 60000);
+  assert.equal(sbFullRb.state.users[0].linh_thach, 120000);
   assert.equal(sbFullRb.state.users[0].unique_forge_next_at ?? null, null);
   assert.equal(sbFullRb.state.user_pets.find((p) => p.pet_id === 701)?.quantity, 10, 'Deleted pet stack must be restored on full rollback');
   assert.equal(sbFullRb.state.user_domains.find((d) => d.id === 702)?.quantity, 10, 'Deleted/updated domain must be restored on full rollback');
@@ -1212,7 +1212,7 @@ test('7. Track 1 — shopService weekly_limit=2, evolutionService craftEvoCrysta
   const evo = await import('../../src/services/evolutionService.js');
   const dom = await import('../../src/services/domainService.js');
 
-  assert.equal(cat.SHOP_CONSUMABLE_BY_ID.unique_forge_reset_card.price, 30000);
+  assert.equal(cat.SHOP_CONSUMABLE_BY_ID.unique_forge_reset_card.price, 60000);
   assert.equal(cat.SHOP_CONSUMABLE_BY_ID.unique_forge_reset_card.weekly_limit, 2);
   assert.equal(cat.SHOP_CONSUMABLE_BY_ID.unique_forge_reset_card.max_stack, 10);
 
@@ -1220,7 +1220,7 @@ test('7. Track 1 — shopService weekly_limit=2, evolutionService craftEvoCrysta
   const uid = '900000000000005555';
   const mondayNoon = new Date('2026-12-07T05:00:00.000Z');
   const sbShop = createMockSupabase({
-    users: [{ user_id: uid, username: 'Shopper', level: 50, linh_thach: 120000 }],
+    users: [{ user_id: uid, username: 'Shopper', level: 50, linh_thach: 200000 }],
     user_roles: [],
     user_inventory: [],
     shop_weekly_claims: [],
@@ -1403,7 +1403,9 @@ test('8. Track 2 — questService: F501-F1000 milestones (650/750/900/1000), v20
     const qSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/questService.js'), 'utf8');
     const cTowerSrc = qSrc.slice(qSrc.indexOf('export async function challengeTower('));
     const idxMark = cTowerSrc.indexOf('markTowerPityClaimsBeforeGrant(');
-    const idxQuestWrite = cTowerSrc.indexOf("from('user_quests').upsert(");
+    const idxQuestWrite = cTowerSrc.indexOf('upsertQuestRowSafe(') >= 0
+      ? cTowerSrc.indexOf('upsertQuestRowSafe(')
+      : cTowerSrc.indexOf("from('user_quests').upsert(");
     const idxTitleWrite = cTowerSrc.indexOf('custom_title: TOWER_F1000_TITLE');
     const idxItemGrant = cTowerSrc.indexOf('if (rewardHonNguyenDaoTinh > 0)');
     assert.ok(idxMark > 0 && idxMark < idxQuestWrite && idxMark < idxTitleWrite && idxMark < idxItemGrant, 'markTowerPityClaimsBeforeGrant must run before quest/title/item writes');

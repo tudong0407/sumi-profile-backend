@@ -69,6 +69,7 @@ import {
   triggerPostDamage,
   triggerLethalInterception,
   resolveLethalForUnits,
+  triggerHaxTurnEnd,
   hasHax,
   hasPet,
   hasItem,
@@ -2403,6 +2404,39 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       }
     }
 
+    const haxEndEvents = triggerHaxTurnEnd([attacker], [defender], rng, turnNumber, gCtxOpts) || [];
+    for (let he = 0; he < haxEndEvents.length; he += 1) {
+      const hev = haxEndEvents[he];
+      turns.push({
+        turn: turnNumber,
+        actor: hev.actor === attacker.id ? 'attacker' : 'defender',
+        action: 'hax_turn_end',
+        damage: hev.damage || 0,
+        absorbedByShield: hev.absorbedByShield || 0,
+        isCrit: false,
+        elementAdvantage: null,
+        haxTriggered: hev.skill,
+        attackerHp: attacker.currentHp,
+        defenderHp: defender.currentHp,
+      });
+    }
+    for (const liHaxEnd of resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, turnNumber, gCtxOpts)) {
+      if (liHaxEnd?.skill) {
+        turns.push({
+          turn: turnNumber,
+          actor: liHaxEnd.unit.id === attacker.id ? 'attacker' : 'defender',
+          action: 'hax_turn_end',
+          damage: 0,
+          absorbedByShield: 0,
+          isCrit: false,
+          elementAdvantage: null,
+          haxTriggered: `[${liHaxEnd.unit.petName}] ${liHaxEnd.skill}`,
+          attackerHp: attacker.currentHp,
+          defenderHp: defender.currentHp,
+        });
+      }
+    }
+
     const genEndEvents = triggerGenesisTurnEnd([attacker], [defender], rng, turnNumber, gCtxOpts) || [];
     for (let ge = 0; ge < genEndEvents.length; ge += 1) {
       const gev = genEndEvents[ge];
@@ -2450,6 +2484,9 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       }
       if (t.action === 'genesis_phase') {
         return `• **H${t.turn}** ${t.haxTriggered} *(HP: ${t.attackerHp.toLocaleString('vi-VN')} / ${t.defenderHp.toLocaleString('vi-VN')})*`;
+      }
+      if (t.action === 'hax_turn_end') {
+        return `• ${em('su_sparkle')} **${actorObj.petName}**: ${t.haxTriggered} *(HP: ${t.attackerHp.toLocaleString('vi-VN')} / ${t.defenderHp.toLocaleString('vi-VN')})*`;
       }
       if (t.action === 'ultimate') {
         return `• ${tierEmoji('evolved_supreme')} **${actorObj.petName}** ${t.haxTriggered} *(HP: ${t.attackerHp.toLocaleString('vi-VN')} / ${t.defenderHp.toLocaleString('vi-VN')})*`;
@@ -3066,6 +3103,8 @@ export function simulateBattleFast(attacker, defender, options = {}) {
       }
     }
 
+    triggerHaxTurnEnd([attacker], [defender], rng, turnNumber, gFastOpts);
+    resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, turnNumber, gFastOpts);
     triggerGenesisTurnEnd([attacker], [defender], rng, turnNumber, gFastOpts);
     resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, turnNumber, gFastOpts);
     tickEndOfTurnImmortality(attacker, turnNumber);

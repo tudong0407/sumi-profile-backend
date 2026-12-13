@@ -297,7 +297,7 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
       [uid]: {
         level: 40,
         linh_thach: 50000,
-        profile: { locked_pet_wallet_lt: 7000 },
+        profile: { locked_pet_wallet_lt: 12000 },
         pets: [
           {
             pet_id: 10,
@@ -354,19 +354,19 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
     assert.equal(wdFree.mode, 'withdraw_free');
     assert.equal(wdFree.fee_lt, 0);
     assert.equal(wdFree.pet_wallet_lt, 1500);
-    assert.equal(wdFree.locked_pet_wallet_lt, 7000);
+    assert.equal(wdFree.locked_pet_wallet_lt, 12000);
 
-    // Day 1 spoiled settle spends locked_pet_wallet_lt FIRST (takes 4000-6000 from locked first!)
+    // Day 1 spoiled settle spends locked_pet_wallet_lt FIRST (takes 5000-8500 from locked first!)
     const day1 = await settleActivePetShoppingAndDiscontent(uid, {
       now: new Date(baseTime.getTime() + 1000),
       forceDayKeys: ['2026-12-01'],
     });
     assert.equal(day1.settled, true);
     const stDay1 = __getQuanliTestState(uid);
-    assert.ok(stDay1.profile.locked_pet_wallet_lt < 7000, 'Locked wallet must be consumed before wallet_lt');
+    assert.ok(stDay1.profile.locked_pet_wallet_lt < 12000, 'Locked wallet must be consumed before wallet_lt');
     assert.equal(stDay1.pets[0].wallet_lt, 1500, 'Personal wallet_lt untouched while locked covers spend');
     assert.ok(stDay1.pets[0].daily_shop_bond_pts >= 300 && stDay1.pets[0].daily_shop_bond_pts <= 660);
-    assert.ok(day1.cashback_lt > 0 && day1.cashback_lt <= Math.floor(6000 * 0.2));
+    assert.ok(day1.cashback_lt > 0 && day1.cashback_lt <= Math.floor(8500 * 0.2));
 
     // Drain wallets to test 0 LT/day discontent climb: +34 -> 68 -> 100
     stDay1.profile.locked_pet_wallet_lt = 0;
@@ -378,12 +378,12 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
     const d3 = await settleActivePetShoppingAndDiscontent(uid, { now: new Date(baseTime.getTime() + 4000), forceDayKeys: ['2026-12-04'] });
     assert.equal(d3.discontent, 100);
 
-    // Emergency relief drops 100 -> 65 paying 1x requiredMin (4,000 LT)
+    // Emergency relief drops 100 -> 65 paying 1x requiredMin (5,000 LT in Ver 2.7)
     const relief = await emergencyReliefDiscontent(uid, 10, { now: new Date(baseTime.getTime() + 5000) });
     assert.equal(relief.success, true);
     assert.equal(relief.old_discontent, 100);
     assert.equal(relief.new_discontent, 65);
-    assert.equal(relief.cost_lt, 4000);
+    assert.equal(relief.cost_lt, 5000);
 
     // Vacation mode freezes pet discontent even with 0 LT
     const vacOn = await performQuanliAction(uid, { action: 'vacation_toggle', vacation_mode: true, now: new Date(baseTime.getTime() + 6000) });
@@ -409,13 +409,13 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
     await onActivePetOrPowerChanged(uid, { newActivePetId: 11, now: baseTime });
     assert.equal(__getQuanliTestState(uid).pets[1].discontent, 60);
 
-    // Peak rarity swap guard: common pet on same date as mythic still enforces >= 4000 LT floor
+    // Peak rarity swap guard: common pet on same date as mythic still enforces >= 5000 LT floor (Ver 2.7)
     const stPeak = __getQuanliTestState(uid);
     stPeak.profile.peak_active_rarity_key = 'mythic';
     stPeak.profile.peak_active_date = '2026-12-01';
     const guardedBudget = getEffectiveBudgetWithPeakGuard(stPeak.pets[1], stPeak.profile, '2026-12-01');
     assert.equal(guardedBudget.peak_guarded, true);
-    assert.equal(guardedBudget.min, 4000);
+    assert.equal(guardedBudget.min, 5000);
 
     // Emergency withdraw (> 24h after deposit): 5% tax, keep >= min, 1/week limit
     const wId = '880000000000000010';

@@ -321,9 +321,9 @@ test('3. @napi-rs/canvas 1254x1254 (~0.76 = 953px) normalization, 4-corner alpha
 });
 
 test('4. 6-Server Emoji Vault priority order, static (50) vs animated GIF (50) spillover pools, custom_emojis record schema & --dry-run safety', async (t) => {
-  assert.equal(EMOJI_VAULT_GUILDS.length, 6);
+  assert.equal(EMOJI_VAULT_GUILDS.length, 10);
   assert.deepEqual(
-    EMOJI_VAULT_GUILDS.map((g) => g.id),
+    EMOJI_VAULT_GUILDS.slice(0, 6).map((g) => g.id),
     EXPECTED_VAULT_GUILD_IDS,
   );
   for (const g of EMOJI_VAULT_GUILDS) {
@@ -403,6 +403,7 @@ test('4. 6-Server Emoji Vault priority order, static (50) vs animated GIF (50) s
         { emoji_key: 'thutrieu_vandu', emoji_api_name: 'thutrieu_vandu', animated: true },
       ],
       guildEmojiListsB,
+      { vaultGuilds: EMOJI_VAULT_GUILDS.slice(0, 6) },
     ),
     /EMOJI_VAULT_CAPACITY_EXCEEDED/i,
   );

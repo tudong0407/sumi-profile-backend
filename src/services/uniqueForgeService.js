@@ -4,16 +4,17 @@
  * - 2 Cửa duy nhất:
  *   + 'pet': [Dung Luyện Linh Thú] -> 100% 1 Linh Thú Độc Nhất chưa ai sở hữu (loại trừ đồ Fuyumi).
  *   + 'vault': [Dung Luyện Vạn Bảo (Ngẫu Nhiên)] -> 1 món Độc Nhất chưa ai sở hữu từ bể gộp Pháp Bảo + Linh Vực/Thần Thức/Thần Cảnh.
- * - Chi phí: 20 phôi Thần Thoại thường hợp lệ trộn tự do (Pet + Pháp Bảo + Lãnh Địa) + 25.000 LT.
+ * - Chi phí: 35 phôi Thần Thoại thường hợp lệ trộn tự do (Pet + Pháp Bảo + Lãnh Địa) + 120.000 LT (tỉ lệ 65%).
+ * - Khi thất bại (35%): tiêu hao 120.000 LT + 10 phôi giá trị thấp nhất (giữ lại 25 phôi), hồi chiêu 3 ngày.
  * - Chặn rửa đồ từ nguồn daily_shop & explorer_salvage qua cột non_gacha_qty.
  * - Loại trừ tài sản đang xuất trận, đang trang bị (giữ 1 bản nếu SL > 1), đang đi /explorer, Nhân Viên /quanli, và Tam Thú Thần Tháp.
  * - Sắp xếp phôi giá trị thấp nhất trước; xác nhận 2 bước nếu có phôi Lv > 1 || Star > 1 || Ấn > D || Ví Bé > 0; hoàn 100% wallet_lt Pet bị xóa.
- * - Hồi chiêu 7 ngày (unique_forge_next_at) + Thẻ Tẩy Trần Dung Luyện (unique_forge_reset_card).
+ * - Hồi chiêu 14 ngày khi thành công (unique_forge_next_at) + Thẻ Tẩy Trần Dung Luyện (unique_forge_reset_card).
  * Tuyệt đối KHÔNG dùng emoji Unicode Windows.
  */
 
 import { supabase as defaultSupabase } from '../config/supabase.js';
-import { appendUniqueCacheParams } from './wikiService.js';
+import { appendUniqueCacheParams, invalidateUniqueOwnersMapCache } from './wikiService.js';
 import {
   PET_CATALOG,
   PET_BY_TYPE,
@@ -56,10 +57,14 @@ import { clearStaleLoadoutReferences, invalidateInventoryCache } from './invento
 import { getLockedThuTrieuPetId } from './thuTrieuService.js';
 import { invalidateUniqueItemCard, invalidateUniquePetCard } from './staticAssetCacheService.js';
 import { trackQuestActivity } from './questService.js';
+import { pickWeightedUniquePet } from '../utils/uniquePetRollHelper.js';
 
-export const UNIQUE_FORGE_FODDER_REQUIRED = 20;
-export const UNIQUE_FORGE_COST_LT = 25000;
-export const UNIQUE_FORGE_COOLDOWN_MS = 7 * 86400 * 1000;
+export const UNIQUE_FORGE_FODDER_REQUIRED = 35;
+export const UNIQUE_FORGE_COST_LT = 120000;
+export const UNIQUE_FORGE_COOLDOWN_MS = 14 * 86400 * 1000;
+export const UNIQUE_FORGE_SUCCESS_RATE = 0.65;
+export const UNIQUE_FORGE_FAIL_FODDER_BURN = 10;
+export const UNIQUE_FORGE_FAIL_COOLDOWN_MS = 3 * 86400 * 1000;
 
 const MAX_CONFLICT_RETRIES = 3;
 
@@ -810,12 +815,13 @@ export async function getUniqueForgeHub(userId, opts = {}) {
 
   const descLines = [
     `• **Công Thức Lò Luyện:** **${UNIQUE_FORGE_FODDER_REQUIRED} phôi Thần Thoại thường** *(trộn tự do Pet + Pháp Bảo + Lãnh Địa)* + **${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')}** ${ltIcon}`,
+    `• **Xác Suất Thành Công:** **${Math.round(UNIQUE_FORGE_SUCCESS_RATE * 100)}%** *(Nếu xịt: mất LT + **${UNIQUE_FORGE_FAIL_FODDER_BURN} phôi** thấp nhất, giữ **${UNIQUE_FORGE_FODDER_REQUIRED - UNIQUE_FORGE_FAIL_FODDER_BURN} phôi**, CD **3 ngày**)*`,
     `• **Phôi Sẵn Sàng:** **${fodder.totalUsable}/${UNIQUE_FORGE_FODDER_REQUIRED}** *(Pet: \`${fodder.breakdown.pets}\` • Pháp Bảo: \`${fodder.breakdown.items}\` • Lãnh Địa: \`${fodder.breakdown.domains}\`)*`,
     `${indent} Phôi Shop Ngày / Rớt Explorer bị chặn: \`${fodder.nonGachaExcluded}\` • Đang khóa/xuất trận: \`${fodder.lockedExcluded}\``,
     `• **Linh Thạch:** **${userLt.toLocaleString('vi-VN')}** ${ltIcon} • ${cardIcon} **Thẻ Tẩy Trần:** \`×${resetCardQty}\``,
     cooldownActive
       ? `• **Hồi Chiêu Lò:** Đang hồi chiêu còn **${formatRemainingDurationVi(cooldownRemainingMs)}** *(dùng ${cardIcon} để xóa ngay!)*`
-      : `• **Hồi Chiêu Lò:** Sẵn sàng dung luyện *(CD 7 ngày sau mỗi lần thành công)*`,
+      : `• **Hồi Chiêu Lò:** Sẵn sàng dung luyện *(CD 14 ngày nếu thành công • 3 ngày nếu xịt)*`,
     `• **Cửa 1 — [Dung Luyện Linh Thú]:** Còn **${petPoolInfo.avail.length}/${petPoolInfo.total}** Linh Thú Độc Nhất chưa có chủ`,
     `• **Cửa 2 — [Dung Luyện Vạn Bảo (Ngẫu Nhiên)]:** Còn **${vaultPoolInfo.avail.length}/${vaultPoolInfo.total}** Pháp Bảo / Lãnh Địa Độc Nhất chưa có chủ`,
   ];
@@ -826,6 +832,10 @@ export async function getUniqueForgeHub(userId, opts = {}) {
     usable_fodder_total: fodder.totalUsable,
     required_fodder: UNIQUE_FORGE_FODDER_REQUIRED,
     cost_lt: UNIQUE_FORGE_COST_LT,
+    success_rate: UNIQUE_FORGE_SUCCESS_RATE,
+    fail_fodder_burn: UNIQUE_FORGE_FAIL_FODDER_BURN,
+    cooldown_days: 14,
+    fail_cooldown_days: 3,
     linh_thach: userLt,
     fodder_breakdown: fodder.breakdown,
     non_gacha_excluded: fodder.nonGachaExcluded,
@@ -1014,7 +1024,7 @@ export async function executeUniqueForge(userId, door, opts = {}) {
         })),
         title: `${uiEm('ui_warn')} XÁC NHẬN HIẾN TẾ PHÔI ĐÃ NÂNG CẤP`,
         description: [
-          `• Trong **20 phôi** được chọn tự động *(ưu tiên phôi Lv.1 • 1 Sao • Ấn D trước)* có **${plan.highValueFodder.length}** mục đã nâng cấp / Khắc Ấn / có Ví Bé:`,
+          `• Trong **${UNIQUE_FORGE_FODDER_REQUIRED} phôi** được chọn tự động *(ưu tiên phôi Lv.1 • 1 Sao • Ấn D trước)* có **${plan.highValueFodder.length}** mục đã nâng cấp / Khắc Ấn / có Ví Bé:`,
           ...warnLines,
           `• Bấm **Xác Nhận Dung Luyện** để tiếp tục *(mọi Ví Bé của Pet bị hiến xóa dòng sẽ được hoàn **100%**)*!`,
         ].join('\n'),
@@ -1022,7 +1032,7 @@ export async function executeUniqueForge(userId, door, opts = {}) {
       };
     }
 
-    // Step 1: Deduct 25,000 LT atomically
+    // Step 1: Deduct UNIQUE_FORGE_COST_LT atomically
     const ltDed = await adjustUserLinhThachAtomic(cleanId, -UNIQUE_FORGE_COST_LT, { client });
     if (!ltDed.ok) {
       return finalizeForgeError({
@@ -1036,7 +1046,15 @@ export async function executeUniqueForge(userId, door, opts = {}) {
     }
     let nextBal = Number(ltDed.newBalance ?? (currentBal - UNIQUE_FORGE_COST_LT));
 
-    // Step 2: Consume the 20 fodder rows with full rollback records
+    // Step 1.5: Determine 65% success before consuming 35 vs 10 fodder
+    const forgeSucceeded = opts.forceSuccess === true
+      ? true
+      : (opts.forceFail === true ? false : rng() < UNIQUE_FORGE_SUCCESS_RATE);
+    const activePlan = forgeSucceeded
+      ? plan
+      : selectFodderPlan(fodder.entries, UNIQUE_FORGE_FAIL_FODDER_BURN);
+
+    // Step 2: Consume the selected fodder rows with full rollback records
     const rollbacks = [];
     const deletedPetRows = [];
     const deletedItemIds = [];
@@ -1045,7 +1063,7 @@ export async function executeUniqueForge(userId, door, opts = {}) {
     const deletedRealmIds = [];
 
     try {
-      for (const entry of plan.chosen) {
+      for (const entry of activePlan.chosen) {
         const table = entry.kind === 'pet' ? 'user_pets' : entry.kind === 'item' ? 'user_pet_items' : 'user_domains';
         if (entry.willDeleteRow) {
           const { error: delErr } = await client
@@ -1090,9 +1108,112 @@ export async function executeUniqueForge(userId, door, opts = {}) {
         lt_refunded: Boolean(refundRes?.ok),
         title: `${uiEm('ui_warn')} GIÁN ĐOẠN TIÊU HAO PHÔI DUNG LUYỆN`,
         message: rbFull
-          ? `${uiEm('ui_warn')} Quá trình thu nhận phôi gặp gián đoạn tạm thời! Hệ thống đã **hoàn trả đầy đủ phôi + 25.000 ${em('su_linhthach')}** và không tính hồi chiêu.`
+          ? `${uiEm('ui_warn')} Quá trình thu nhận phôi gặp gián đoạn tạm thời! Hệ thống đã **hoàn trả đầy đủ phôi + ${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')} ${em('su_linhthach')}** và không tính hồi chiêu.`
           : `${uiEm('ui_warn')} Quá trình thu nhận phôi gặp gián đoạn và hoàn tác chưa trọn vẹn — vui lòng liên hệ Quản trị viên để kiểm tra lại phôi/LT.`,
       });
+    }
+
+    if (!forgeSucceeded) {
+      const failWalletRefund = deletedPetRows.reduce(
+        (sum, row) => sum + Math.max(0, Math.floor(Number(row.wallet_lt || 0))),
+        0,
+      );
+      let actualFailWalletRefund = 0;
+      if (failWalletRefund > 0) {
+        const wRes = await adjustUserLinhThachAtomic(cleanId, failWalletRefund, { client }).catch((err) => ({ ok: false, error: err?.message || 'EXCEPTION' }));
+        if (wRes?.ok) {
+          actualFailWalletRefund = failWalletRefund;
+          if (wRes.newBalance !== null && wRes.newBalance !== undefined) nextBal = Number(wRes.newBalance);
+          else nextBal += failWalletRefund;
+        }
+      }
+
+      const deletedPetTypesFail = deletedPetRows.map((p) => p.pet_type).filter(Boolean);
+      const deletedPetIdsFail = deletedPetRows.map((p) => p.pet_id).filter((v) => v !== null && v !== undefined);
+      const nextFailCdIso = new Date(nowMs + UNIQUE_FORGE_FAIL_COOLDOWN_MS).toISOString();
+
+      const { error: failCdErr } = await client
+        .from('users')
+        .update({ unique_forge_next_at: nextFailCdIso, updated_at: nowIso })
+        .eq('user_id', cleanId);
+      if (failCdErr) {
+        console.error(`[UniqueForge] Failed to update fail cooldown for user ${cleanId}:`, failCdErr);
+        throw new Error(`UniqueForge fail cooldown update failed: ${failCdErr.message || JSON.stringify(failCdErr)}`);
+      }
+
+      const failPostOps = [];
+      if (deletedPetTypesFail.length > 0) {
+        failPostOps.push(
+          client.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).in('equipped_to_pet', deletedPetTypesFail),
+        );
+      }
+      if (opts.supabase === undefined) {
+        failPostOps.push(
+          clearStaleLoadoutReferences(cleanId, {
+            itemIds: deletedItemIds,
+            petIds: deletedPetIdsFail,
+            domainIds: deletedDomainIds,
+            senseIds: deletedSenseIds,
+            realmIds: deletedRealmIds,
+            nowIso,
+          }),
+        );
+      } else if (deletedPetIdsFail.length > 0 || deletedItemIds.length > 0 || deletedDomainIds.length > 0 || deletedSenseIds.length > 0 || deletedRealmIds.length > 0) {
+        if (deletedPetIdsFail.length > 0) {
+          failPostOps.push(client.from('user_loadouts').update({ pet_id: null, pet_type: null, updated_at: nowIso }).eq('user_id', cleanId).in('pet_id', deletedPetIdsFail.map(String)));
+        }
+        if (deletedItemIds.length > 0) {
+          for (const col of ['weapon_id', 'gem_id', 'soul_id']) {
+            failPostOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, deletedItemIds));
+          }
+        }
+        for (const [col, ids] of [['domain_id', deletedDomainIds], ['sense_id', deletedSenseIds], ['realm_id', deletedRealmIds]]) {
+          if (ids.length > 0) {
+            failPostOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, ids));
+          }
+        }
+      }
+      if (failPostOps.length > 0) {
+        await Promise.all(failPostOps.map((p) => Promise.resolve(p).catch(() => {})));
+      }
+      invalidateInventoryCache(cleanId);
+
+      const ltIconFail = em('su_linhthach');
+      const cauldronIconFail = em('v22_unique_forge_cauldron');
+      const preservedFodder = Math.max(0, UNIQUE_FORGE_FODDER_REQUIRED - UNIQUE_FORGE_FAIL_FODDER_BURN);
+      const failDescLines = [
+        `• ${uiEm('ui_warn')} Lò **Dung Luyện Độc Nhất** bạo nứt ở ngưỡng **${Math.round(UNIQUE_FORGE_SUCCESS_RATE * 100)}%** — chưa ngưng tụ được Độc Nhất!`,
+        `• **Tiêu Hao Do Thất Bại:** **-${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')}** ${ltIconFail} & cháy **${UNIQUE_FORGE_FAIL_FODDER_BURN} phôi** thấp nhất *(bảo toàn **${preservedFodder} phôi** còn lại!)*`,
+        ...(actualFailWalletRefund > 0
+          ? [`• **Hoàn 100% Ví Bé Pet Bị Cháy:** **+${actualFailWalletRefund.toLocaleString('vi-VN')}** ${ltIconFail}`]
+          : []),
+        `• **Số Dư Hiện Tại:** **${nextBal.toLocaleString('vi-VN')}** ${ltIconFail}`,
+        `• **Hồi Chiêu Lò:** **3 ngày** *(hoặc dùng ${em('unique_forge_reset_card')} **Thẻ Tẩy Trần Dung Luyện**)*`,
+      ];
+
+      return {
+        success: true,
+        forged: false,
+        forge_failed: true,
+        status: 200,
+        door: cleanDoor,
+        success_rate: UNIQUE_FORGE_SUCCESS_RATE,
+        fodder_consumed: UNIQUE_FORGE_FAIL_FODDER_BURN,
+        consumed_fodder: UNIQUE_FORGE_FAIL_FODDER_BURN,
+        preserved_fodder: preservedFodder,
+        cost_lt: UNIQUE_FORGE_COST_LT,
+        wallet_refund_lt: actualFailWalletRefund,
+        wallet_refunded_lt: actualFailWalletRefund,
+        linh_thach: nextBal,
+        next_at: nextFailCdIso,
+        unique_forge_next_at: nextFailCdIso,
+        title: `${cauldronIconFail} DUNG LUYỆN ĐỘC NHẤT THẤT BẠI (65%)`,
+        description: failDescLines.join('\n'),
+        message: failDescLines.join('\n'),
+        image_url: publicAssetUrl('assets/cdn_webp/v22_unique_forge_cauldron.webp'),
+        color: '#f59e0b',
+        footer: '',
+      };
     }
 
     // Step 3: Insert 1 unowned Unique with up to 3 total attempts on Postgres 23505
@@ -1103,7 +1224,9 @@ export async function executeUniqueForge(userId, door, opts = {}) {
     for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt += 1) {
       const remainingPool = poolInfo.avail.filter((c) => !triedKeys.has(c.key));
       if (remainingPool.length === 0) break;
-      const cand = remainingPool[Math.floor(rng() * remainingPool.length) % remainingPool.length];
+      const cand = cleanDoor === 'pet'
+        ? pickWeightedUniquePet(remainingPool, rng)
+        : remainingPool[Math.floor(rng() * remainingPool.length) % remainingPool.length];
       triedKeys.add(cand.key);
 
       const { error: insErr, enchantGrade } = await insertUniqueCandidate(client, cleanId, cand, rng);
@@ -1136,7 +1259,7 @@ export async function executeUniqueForge(userId, door, opts = {}) {
           linh_thach: nextBal,
           title: `${uiEm('ui_warn')} LỖI KHỞI TẠO BẢO VẬT ĐỘC NHẤT`,
           message: rbFull
-            ? `${uiEm('ui_warn')} Lò Dung Luyện gặp gián đoạn kết nối khi đúc bảo vật! Hệ thống đã **hoàn trả nguyên vẹn 20 phôi + 25.000 ${em('su_linhthach')}** và không tính hồi chiêu.`
+            ? `${uiEm('ui_warn')} Lò Dung Luyện gặp gián đoạn kết nối khi đúc bảo vật! Hệ thống đã **hoàn trả nguyên vẹn ${UNIQUE_FORGE_FODDER_REQUIRED} phôi + ${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')} ${em('su_linhthach')}** và không tính hồi chiêu.`
             : `${uiEm('ui_warn')} Lò Dung Luyện gặp gián đoạn kết nối và quá trình hoàn tác chưa trọn vẹn — vui lòng liên hệ Quản trị viên để kiểm tra lại phôi/LT.`,
         });
       }
@@ -1165,7 +1288,7 @@ export async function executeUniqueForge(userId, door, opts = {}) {
         linh_thach: nextBal,
         title: `${em('v22_unique_forge_cauldron')} BẢO VẬT VỪA CÓ TU SĨ KHÁC SỞ HỮU`,
         message: fullyRolledBack
-          ? `${em('v22_unique_forge_cauldron')} Vật phẩm Độc Nhất vừa có tu sĩ khác sở hữu trước! Hệ thống đã **hoàn trả nguyên vẹn 20 phôi + 25.000 ${em('su_linhthach')}** và không tính hồi chiêu.`
+          ? `${em('v22_unique_forge_cauldron')} Vật phẩm Độc Nhất vừa có tu sĩ khác sở hữu trước! Hệ thống đã **hoàn trả nguyên vẹn ${UNIQUE_FORGE_FODDER_REQUIRED} phôi + ${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')} ${em('su_linhthach')}** và không tính hồi chiêu.`
           : `${uiEm('ui_warn')} Vật phẩm Độc Nhất vừa có tu sĩ khác sở hữu trước! Quá trình hoàn tác gặp lỗi một phần — vui lòng liên hệ Quản trị viên để kiểm tra lại phôi/LT.`,
       });
     }
@@ -1190,7 +1313,7 @@ export async function executeUniqueForge(userId, door, opts = {}) {
       }
     }
 
-    // Step 5: Set 7d cooldown explicitly & clean stale equips/loadouts for fully deleted fodder rows
+    // Step 5: Set 14d cooldown explicitly & clean stale equips/loadouts for fully deleted fodder rows
     const deletedPetTypes = deletedPetRows.map((p) => p.pet_type).filter(Boolean);
     const deletedPetIds = deletedPetRows.map((p) => p.pet_id).filter((v) => v !== null && v !== undefined);
     const nextCooldownIso = new Date(nowMs + UNIQUE_FORGE_COOLDOWN_MS).toISOString();
@@ -1250,6 +1373,7 @@ export async function executeUniqueForge(userId, door, opts = {}) {
 
     if (wonCandidate.kind === 'pet') invalidateUniquePetCard(wonCandidate.id);
     if (wonCandidate.kind === 'item') invalidateUniqueItemCard(wonCandidate.id);
+    invalidateUniqueOwnersMapCache();
     invalidateInventoryCache(cleanId);
     await trackQuestActivity(cleanId, { craftDelta: 1, now }).catch(() => {});
 
@@ -1258,16 +1382,17 @@ export async function executeUniqueForge(userId, door, opts = {}) {
     const cauldronIcon = em('v22_unique_forge_cauldron');
     const descLines = [
       `• ${tierEmoji('unique_supreme')} **ĐỘC NHẤT TOÀN SERVER:** ${meta.label}`,
-      `• **Nguyên Liệu Đã Hiến:** **20 phôi Thần Thoại** • **-${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')}** ${ltIcon}`,
+      `• **Nguyên Liệu Đã Hiến:** **${UNIQUE_FORGE_FODDER_REQUIRED} phôi Thần Thoại** • **-${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')}** ${ltIcon}`,
       ...(actualWalletRefunded > 0
         ? [`• **Hoàn 100% Ví Bé Pet Đã Hiến:** **+${actualWalletRefunded.toLocaleString('vi-VN')}** ${ltIcon}`]
         : []),
       `• **Số Dư Hiện Tại:** **${nextBal.toLocaleString('vi-VN')}** ${ltIcon}`,
-      `• **Hồi Chiêu Lò:** **7 ngày** *(sẵn sàng lại hoặc dùng ${em('unique_forge_reset_card')} **Thẻ Tẩy Trần Dung Luyện**)*`,
+      `• **Hồi Chiêu Lò:** **14 ngày** *(sẵn sàng lại hoặc dùng ${em('unique_forge_reset_card')} **Thẻ Tẩy Trần Dung Luyện**)*`,
     ];
 
     return {
       success: true,
+      forged: true,
       status: 200,
       door: cleanDoor,
       result_kind: meta.resultKind,
@@ -1275,7 +1400,7 @@ export async function executeUniqueForge(userId, door, opts = {}) {
       result_name: meta.resultName,
       enchant_grade: wonGrade,
       fodder_consumed: UNIQUE_FORGE_FODDER_REQUIRED,
-      consumed_summary: plan.chosen.map((c) => ({
+      consumed_summary: activePlan.chosen.map((c) => ({
         kind: c.kind,
         id: c.entityId,
         name: c.name,
@@ -1373,7 +1498,7 @@ export async function useUniqueForgeResetCard(userId, opts = {}) {
         status: 400,
         error: 'NO_RESET_CARD',
         title: `${em('unique_forge_reset_card')} CHƯA CÓ THẺ TẨY TRẦN`,
-        message: `${em('unique_forge_reset_card')} Bạn chưa có **Thẻ Tẩy Trần Dung Luyện** trong túi! Hãy mua tại \`/shop\` (**30.000 LT**, tối đa 2 thẻ/tuần) hoặc săn rớt hiếm tại Tháp F501+, Tam Thú F200+, Hải Vương & \`/Tournament\`.`,
+        message: `${em('unique_forge_reset_card')} Bạn chưa có **Thẻ Tẩy Trần Dung Luyện** trong túi! Hãy mua tại \`/shop\` (**95.000 LT**, tối đa 1 thẻ/tuần) hoặc săn rớt hiếm tại Tháp F501+, Tam Thú F200+, Hải Vương & \`/Tournament\`.`,
       }, resetErrTitle);
     }
 
@@ -1399,7 +1524,7 @@ export async function useUniqueForgeResetCard(userId, opts = {}) {
     const cauldronIcon = em('v22_unique_forge_cauldron');
     const desc = [
       `• ${cardIcon} Đã tiêu hao **1× Thẻ Tẩy Trần Dung Luyện**!`,
-      `• ${cauldronIcon} Hồi chiêu 7 ngày của lò **Dung Luyện Độc Nhất** đã được **xóa bỏ hoàn toàn** — sẵn sàng khai lò ngay tại \`/tienhoa\`!`,
+      `• ${cauldronIcon} Hồi chiêu **14 ngày** của lò **Dung Luyện Độc Nhất** đã được **xóa bỏ hoàn toàn** — sẵn sàng khai lò ngay tại \`/tienhoa\`!`,
       `• **Thẻ còn lại trong túi:** \`×${dedRes.newQty}\``,
     ].join('\n');
 

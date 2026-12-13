@@ -2,7 +2,7 @@
  * src/services/specialShopService.js
  * Shop Đặc Biệt Chủ Nhật (/shop_dacbiet) — SuMi Family Ver 1.7:
  * - Mở cố định Chủ Nhật 08:00–24:00 (UTC+7 / giờ Việt Nam, 16 tiếng).
- * - Quy đổi 1 chiều 750 LT = 1 Xích Kim Tinh Thạch (TT), tối thiểu 5 TT (3.750 LT), trần 200 TT/tuần (150.000 LT).
+ * - Quy đổi 1 chiều 1.200 LT = 1 Xích Kim Tinh Thạch (TT), tối thiểu 5 TT (6.000 LT), trần 200 TT/tuần (240.000 LT).
  * - 13 mặt hàng đặc biệt có giới hạn tuần / vĩnh viễn + Thẻ Chọn Thần Thoại ưu tiên món CHƯA SỞ HỮU.
  * Tuyệt đối KHÔNG dùng emoji Unicode Windows.
  */
@@ -28,6 +28,7 @@ import { em, uiEm, petEmoji, itemEmoji, domainEmoji, tierEmoji } from '../config
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { pickWeightedUniquePet } from '../utils/uniquePetRollHelper.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import {
   adjustUserLinhThachAtomic,
@@ -35,7 +36,7 @@ import {
   adjustInventoryQtyAtomic,
 } from '../utils/atomicLedger.js';
 
-export const SPECIAL_SHOP_EXCHANGE_RATE = 750;
+export const SPECIAL_SHOP_EXCHANGE_RATE = 1200;
 export const SPECIAL_SHOP_MIN_TT = 5;
 export const SPECIAL_SHOP_WEEKLY_TT_CAP = 200;
 export const SPECIAL_SHOP_OPEN_HOUR_VN = 8;
@@ -174,20 +175,20 @@ export const SPECIAL_SHOP_CATALOG = [
     item_id: 'hon_nguyen_dao_tinh',
     name: 'Hồn Nguyên Đạo Tinh',
     category: 'consumable',
-    price_tt: 180,
-    weekly_limit: null,
+    price_tt: 280,
+    weekly_limit: 1,
     lifetime_limit: null,
     cooldown_days: 14,
     min_level: 80,
     require_evolved_pet: true,
     icon: em('hon_nguyen_dao_tinh', em('su_tier_honnguyen')),
-    description: ALL_CONSUMABLE_BY_ID.hon_nguyen_dao_tinh?.description || 'Đá đột phá 31 Thú Nhân Chân Thần lên Hồn Nguyên (180 TT, CD 14 ngày, yêu cầu Lv.80 & >= 1 Pet Chân Thần).',
+    description: ALL_CONSUMABLE_BY_ID.hon_nguyen_dao_tinh?.description || 'Đá đột phá 54 Thú Nhân, Tinh Linh & Thiên Thần Chân Thần lên Hồn Nguyên (280 TT, tối đa 1 viên / 2 tuần, yêu cầu Lv.80 & >= 1 Pet Chân Thần).',
   },
   {
     item_id: 'evo_crystal',
     name: 'Hồng Mông Tiến Hóa Tinh',
     category: 'consumable',
-    price_tt: 120,
+    price_tt: 160,
     weekly_limit: 1,
     lifetime_limit: null,
     icon: em('evo_crystal'),
@@ -211,7 +212,7 @@ export const SPECIAL_SHOP_CATALOG = [
     weekly_limit: 5,
     lifetime_limit: null,
     icon: em('chan_than_binh_manh', em('chaos_essence_shard')),
-    description: ALL_CONSUMABLE_BY_ID.chan_than_binh_manh?.description || '3 mảnh + 1 Vũ Khí Thần Thoại thường + 3.000 LT chế thành 1 Chân Thần Binh Tinh.',
+    description: ALL_CONSUMABLE_BY_ID.chan_than_binh_manh?.description || '3 mảnh + 1 Vũ Khí Thần Thoại thường + 8.000 LT chế thành 1 Chân Thần Binh Tinh.',
   },
   {
     item_id: 'mythic_selector_card',
@@ -221,7 +222,7 @@ export const SPECIAL_SHOP_CATALOG = [
     weekly_limit: 1,
     lifetime_limit: null,
     icon: em('mythic_selector_card'),
-    description: ALL_CONSUMABLE_BY_ID.mythic_selector_card?.description || 'Chọn 1/7 nhóm nhận Thần Thoại chưa sở hữu (có 3% cơ hội ra Độc Nhất!).',
+    description: ALL_CONSUMABLE_BY_ID.mythic_selector_card?.description || 'Chọn 1/7 nhóm nhận Thần Thoại chưa sở hữu (có 1.2% cơ hội ra Độc Nhất!).',
   },
   {
     item_id: 'enchant_stone_absolute',
@@ -261,7 +262,7 @@ export const SPECIAL_SHOP_CATALOG = [
     weekly_limit: 3,
     lifetime_limit: null,
     icon: em('chaos_essence_shard'),
-    description: ALL_CONSUMABLE_BY_ID.chaos_essence_shard?.description || '3 mảnh + 1 Đồ Thần Thoại thường (Pet/Pháp Bảo/Vực/Thức/Cảnh) + 2.500 LT chế thành 1 Hồng Mông Tiến Hóa Tinh.',
+    description: ALL_CONSUMABLE_BY_ID.chaos_essence_shard?.description || '3 mảnh + 1 Đồ Thần Thoại thường (Pet/Pháp Bảo/Vực/Thức/Cảnh) + 10.000 LT chế thành 1 Hồng Mông Tiến Hóa Tinh.',
   },
   {
     item_id: 'frame_v17_01_moon_fox',
@@ -922,11 +923,11 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
 }
 
 /**
- * Mở Thẻ Chọn Thần Thoại (chọn 1/7 nhóm nhận Thần Thoại, ƯU TIÊN món CHƯA SỞ HỮU trước, có 3% cơ hội ra Độc Nhất toàn server).
+ * Mở Thẻ Chọn Thần Thoại (chọn 1/7 nhóm nhận Thần Thoại, ƯU TIÊN món CHƯA SỞ HỮU trước, có 1.2% cơ hội ra Độc Nhất toàn server).
  * Hỗ trợ mở nhiều thẻ cùng lúc (1..10 thẻ/lượt).
  */
 export const MAX_SELECTOR_OPEN_QTY = 10;
-export const SELECTOR_UNIQUE_CHANCE = 0.03;
+export const SELECTOR_UNIQUE_CHANCE = 0.012;
 
 export async function openUniqueSelectorCard(userId, pickCategory = 'pet', qtyOrOptions = 1, maybeOptions = {}) {
   const opts = qtyOrOptions && typeof qtyOrOptions === 'object' ? { ...qtyOrOptions, forceUnique: true } : { ...maybeOptions, forceUnique: true };
@@ -1144,7 +1145,9 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       }
 
       if (hitUniqueRoll && availUniquePool.length > 0) {
-        picked = availUniquePool[Math.floor(rng() * availUniquePool.length) % availUniquePool.length];
+        picked = catKey === 'pet'
+          ? pickWeightedUniquePet(availUniquePool, rng)
+          : availUniquePool[Math.floor(rng() * availUniquePool.length) % availUniquePool.length];
         isUniquePick = true;
         const uidPicked = getEntityId(picked);
         takenUniqueSet.add(uidPicked);
@@ -1589,11 +1592,12 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
 
     if (cardsConsumed === 1) {
       const wasUnowned = first.newCount > 0;
+      const selectorPctLabel = `${Number((selectorUniqueChance * 100).toFixed(2))}%`;
       const titleText = first.isUnique
         ? `${em(selectorItemId)} NỔ HŨ ĐỘC NHẤT TỪ ${selectorName.toUpperCase()}!`
         : `${em(selectorItemId)} MỞ ${selectorName.toUpperCase()} THÀNH CÔNG!`;
       const descText = first.isUnique
-        ? `${tierEmoji('mythic')} **CHÚC MỪNG ĐỘC NHẤT (${forceUnique ? '100%' : '3%'})!** Nhận được ${first.label} *(Thần Thoại Độc Nhất Toàn Server)*!`
+        ? `${tierEmoji('mythic')} **CHÚC MỪNG ĐỘC NHẤT (${forceUnique ? '100%' : selectorPctLabel})!** Nhận được ${first.label} *(Thần Thoại Độc Nhất Toàn Server)*!`
         : `${tierEmoji('mythic')} Nhận được ${first.label} *(Thần Thoại • ${wasUnowned ? 'Món Mới Chưa Sở Hữu' : 'Đã full nhóm → cộng dồn'})*!`;
       return {
         success: true,
@@ -1619,9 +1623,10 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       };
     }
 
+    const selectorPctLabel = `${Number((selectorUniqueChance * 100).toFixed(2))}%`;
     const itemLines = finalEntries.map((e) => {
       if (e.isUnique) {
-        return `• ${em('su_sparkle')} **[ĐỘC NHẤT 3%]** ${e.label} *(Độc Nhất Toàn Server)*`;
+        return `• ${em('su_sparkle')} **[ĐỘC NHẤT ${forceUnique ? '100%' : selectorPctLabel}]** ${e.label} *(Độc Nhất Toàn Server)*`;
       }
       const statusTag = e.newCount > 0
         ? (e.dupCount > 0 ? `Mới +${e.dupCount} cộng dồn` : 'Mới')

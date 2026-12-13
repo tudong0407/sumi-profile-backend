@@ -279,7 +279,7 @@ test('4. eveloveUniquePet grants +1,800 (+15%) bond pts & unlocks frame_bond_* w
   __resetEvolutionTestStore({
     [uid]: {
       username: 'EvoBonder',
-      linh_thach: 20000,
+      linh_thach: 50000,
       inventory: { evo_crystal: 5 },
       pets: [{
         pet_id: 202,
