@@ -685,8 +685,10 @@ function extractItemRefsFromObject(obj, targetItemIds, targetRowIds, depth = 0) 
       if (typeof nested === 'string' && nested.trim()) targetItemIds.add(nested.trim());
     }
   }
-  if (obj.equipment && typeof obj.equipment === 'object') {
-    extractItemRefsFromObject(obj.equipment, targetItemIds, targetRowIds, depth + 1);
+  for (const nestedKey of ['equipment', 'equip']) {
+    if (obj[nestedKey] && typeof obj[nestedKey] === 'object') {
+      extractItemRefsFromObject(obj[nestedKey], targetItemIds, targetRowIds, depth + 1);
+    }
   }
   if (Array.isArray(obj.items)) {
     for (const entry of obj.items) {
@@ -723,17 +725,42 @@ function collectMatchedItemsForPet(allItems, deployRow, petCtx) {
     ? Boolean(petCtx.livePetRow.is_active)
     : Boolean(deployRow?.is_active);
   const allowSpeciesMatch = livePetActive || !hasSurvivingSameSpecies;
+  const survivingActivePetTypes = petCtx?.survivingActivePetTypes instanceof Set
+    ? petCtx.survivingActivePetTypes
+    : new Set(
+        (petCtx?.allPets || [])
+          .filter((p) => p && p.is_active === true && String(p.pet_id) !== petIdStr && p.pet_type)
+          .map((p) => String(p.pet_type)),
+      );
 
+  const snap = deployRow?.loadout_snapshot;
   const targetItemIds = new Set();
   const targetRowIds = new Set();
-  extractItemRefsFromObject(deployRow?.loadout_snapshot, targetItemIds, targetRowIds);
+  extractItemRefsFromObject(snap, targetItemIds, targetRowIds);
 
-  for (const lo of petCtx?.userLoadouts || []) {
-    if (!lo || lo.is_initialized === false) continue;
-    const matchesPetId = lo.pet_id != null && String(lo.pet_id) === petIdStr;
-    const matchesPetType = allowSpeciesMatch && petTypeStr && lo.pet_type && String(lo.pet_type) === petTypeStr;
-    if (matchesPetId || matchesPetType) {
-      extractItemRefsFromObject(lo, targetItemIds, targetRowIds);
+  const hasExplicitSnapshotItems = Boolean(
+    snap
+    && typeof snap === 'object'
+    && (
+      targetItemIds.size > 0
+      || targetRowIds.size > 0
+      || [
+        'weapon_id', 'gem_id', 'soul_id',
+        'weaponId', 'gemId', 'soulId',
+        'weapon', 'gem', 'soul',
+        'equipment', 'equip', 'items',
+      ].some((k) => Object.prototype.hasOwnProperty.call(snap, k))
+    ),
+  );
+
+  if (!hasExplicitSnapshotItems) {
+    for (const lo of petCtx?.userLoadouts || []) {
+      if (!lo || lo.is_initialized === false) continue;
+      const matchesPetId = lo.pet_id != null && String(lo.pet_id) === petIdStr;
+      const matchesPetType = lo.pet_id == null && allowSpeciesMatch && petTypeStr && lo.pet_type && String(lo.pet_type) === petTypeStr;
+      if (matchesPetId || matchesPetType) {
+        extractItemRefsFromObject(lo, targetItemIds, targetRowIds);
+      }
     }
   }
 
@@ -742,10 +769,17 @@ function collectMatchedItemsForPet(allItems, deployRow, petCtx) {
   for (const it of allItems || []) {
     if (!it) continue;
     const eq = it.equipped_to_pet != null ? String(it.equipped_to_pet) : '';
+    const isPinnedToOtherNumericPetId = Boolean(eq && /^\d+$/.test(eq) && eq !== petIdStr);
+    const qty = Math.max(1, Math.floor(Number(it.quantity ?? 1) || 1));
+
+    // Never destroy a surviving Active Pet's sole (quantity <= 1) equipped item when an inactive pet dies
+    if (!livePetActive && qty <= 1 && eq && (survivingActivePetTypes.has(eq) || isPinnedToOtherNumericPetId)) {
+      continue;
+    }
+
     const matchesRowRef = it.id != null && targetRowIds.has(String(it.id));
     const matchesEquippedPetId = Boolean(eq && eq === petIdStr);
     const matchesEquippedSpecies = Boolean(allowSpeciesMatch && eq && petTypeStr && eq === petTypeStr);
-    const isPinnedToOtherNumericPetId = Boolean(eq && /^\d+$/.test(eq) && eq !== petIdStr);
     const matchesItemRef = Boolean(
       it.item_id
       && targetItemIds.has(String(it.item_id))
@@ -778,7 +812,7 @@ function collectMatchedDomainsForPet(allDomains, deployRow, petCtx) {
   for (const lo of petCtx?.userLoadouts || []) {
     if (!lo || lo.is_initialized === false) continue;
     const matchesPetId = lo.pet_id != null && String(lo.pet_id) === petIdStr;
-    const matchesPetType = allowSpeciesMatch && petTypeStr && lo.pet_type && String(lo.pet_type) === petTypeStr;
+    const matchesPetType = lo.pet_id == null && allowSpeciesMatch && petTypeStr && lo.pet_type && String(lo.pet_type) === petTypeStr;
     if (matchesPetId || matchesPetType) {
       extractDomainIdsFromObject(lo, targetedIds);
     }
@@ -838,11 +872,17 @@ function buildDefaultPublicDbAdapter(client, cleanUid) {
         Number(livePetRow?.quantity || 1) > 1
         || (petTypeStr && allPets.some((p) => String(p.pet_id) !== petIdStr && String(p.pet_type) === petTypeStr)),
       );
+      const survivingActivePetTypes = new Set(
+        allPets
+          .filter((p) => p && p.is_active === true && String(p.pet_id) !== petIdStr && p.pet_type)
+          .map((p) => String(p.pet_type)),
+      );
 
       return {
         livePetRow,
         allPets,
         hasSurvivingSameSpecies,
+        survivingActivePetTypes,
         userLoadouts: loadoutsRes?.data || [],
         phapTuongRows: ptRes?.data || [],
       };
@@ -879,14 +919,19 @@ function buildDefaultPublicDbAdapter(client, cleanUid) {
         .eq('id', itemRowId);
       if (error) throw new Error(`reEquipSignature failed: ${error.message}`);
     },
-    async deleteOrReleaseItemRow(itemRowId, _mode, itemRow) {
+    async deleteOrReleaseItemRow(itemRowId, _mode, itemRow, context = {}) {
       const qty = Math.max(1, Math.floor(Number(itemRow?.quantity || 1) || 1));
       if (qty > 1) {
         const nextQty = qty - 1;
+        const eq = itemRow?.equipped_to_pet != null ? String(itemRow.equipped_to_pet) : '';
+        const dyingIsActive = Boolean(context?.livePetActive ?? context?.isActivePet);
+        const eqBelongsToDyingPet = Boolean(
+          eq && (eq === String(context?.petId ?? '') || dyingIsActive),
+        );
+        const shouldClearEquipped = !eq || eqBelongsToDyingPet;
         const patch = {
           quantity: nextQty,
-          equipped_to_pet: null,
-          slot: null,
+          ...(shouldClearEquipped ? { equipped_to_pet: null, slot: null } : {}),
           ...(itemRow?.non_gacha_qty !== undefined && Number(itemRow.non_gacha_qty) > nextQty
             ? { non_gacha_qty: nextQty }
             : {}),
@@ -926,14 +971,19 @@ function buildDefaultPublicDbAdapter(client, cleanUid) {
       const { error } = await client.from('user_pet_items').insert(itemRow);
       if (error) throw new Error(`restoreItemRow insert failed: ${error.message}`);
     },
-    async deleteOrReleaseDomainRow(domRowId, _mode, domRow) {
+    async deleteOrReleaseDomainRow(domRowId, _mode, domRow, context = {}) {
       const qty = Math.max(1, Math.floor(Number(domRow?.quantity || 1) || 1));
       const nowIso = new Date().toISOString();
       if (qty > 1) {
         const nextQty = qty - 1;
+        const dyingIsActive = Boolean(context?.livePetActive ?? context?.isActivePet);
+        const legacyEq = domRow?.equipped_to_pet != null ? String(domRow.equipped_to_pet) : '';
+        const eqBelongsToDyingPet = Boolean(
+          dyingIsActive || (legacyEq && legacyEq === String(context?.petId ?? '')),
+        );
         const patch = {
           quantity: nextQty,
-          is_equipped: false,
+          ...(eqBelongsToDyingPet ? { is_equipped: false } : {}),
           updated_at: nowIso,
           ...(domRow?.non_gacha_qty !== undefined && Number(domRow.non_gacha_qty) > nextQty
             ? { non_gacha_qty: nextQty }
@@ -1337,12 +1387,14 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
     const isActivePet = livePetRow ? Boolean(livePetRow.is_active) : Boolean(petDeployRow.is_active);
     const allowSpeciesMatch = isActivePet || !petCtx?.hasSurvivingSameSpecies;
 
+    const usingDefaultAdapter = !deps?.publicDb;
     const rawEquippedItems = typeof publicDb.fetchEquippedItems === 'function'
       ? (await publicDb.fetchEquippedItems(petDeployRow, cleanUid, petCtx)) || []
       : [];
-    const equippedItems = allowSpeciesMatch
+    const equippedItems = (allowSpeciesMatch || usingDefaultAdapter)
       ? rawEquippedItems
       : rawEquippedItems.filter((it) => {
+          if (Number(it?.quantity ?? 1) > 1) return true;
           const eq = it?.equipped_to_pet != null ? String(it.equipped_to_pet) : '';
           return eq === String(petId) || (eq !== petTypeStr);
         });
@@ -1396,7 +1448,11 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
           const mode = isItemUnique && isLastItemCopy ? 'release_unique' : 'destroy';
           if (isItemUnique && isLastItemCopy) anyUniqueReleased = true;
           if (typeof publicDb.deleteOrReleaseItemRow === 'function') {
-            await publicDb.deleteOrReleaseItemRow(item.id, mode, itemSnapshot);
+            await publicDb.deleteOrReleaseItemRow(item.id, mode, itemSnapshot, {
+              petId,
+              isActivePet,
+              livePetActive: isActivePet,
+            });
             if (typeof publicDb.restoreItemRow === 'function') {
               rollbacks.push({
                 label: `restoreItemRow:${item.id}`,
@@ -1419,7 +1475,11 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
         const mode = isDomUnique && isLastDomCopy ? 'release_unique' : 'destroy';
         if (isDomUnique && isLastDomCopy) anyUniqueReleased = true;
         if (typeof publicDb.deleteOrReleaseDomainRow === 'function') {
-          await publicDb.deleteOrReleaseDomainRow(dom.id, mode, domSnapshot);
+          await publicDb.deleteOrReleaseDomainRow(dom.id, mode, domSnapshot, {
+            petId,
+            isActivePet,
+            livePetActive: isActivePet,
+          });
           if (typeof publicDb.restoreDomainRow === 'function') {
             rollbacks.push({
               label: `restoreDomainRow:${dom.id}`,
@@ -1427,7 +1487,11 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
             });
           }
         } else if (typeof publicDb.deleteOrReleaseItemRow === 'function') {
-          await publicDb.deleteOrReleaseItemRow(dom.id, mode, domSnapshot);
+          await publicDb.deleteOrReleaseItemRow(dom.id, mode, domSnapshot, {
+            petId,
+            isActivePet,
+            livePetActive: isActivePet,
+          });
           if (typeof publicDb.restoreItemRow === 'function') {
             rollbacks.push({
               label: `restoreDomainAsItem:${dom.id}`,
@@ -1519,7 +1583,10 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
         await execCheckedRollback(rollbacks[i].label, rollbacks[i].fn, rollbackErrors);
       }
       if (rollbackErrors.length > 0 && err && typeof err === 'object') {
-        err.rollbackErrors = rollbackErrors;
+        err.rollbackErrors = [
+          ...(Array.isArray(err.rollbackErrors) ? err.rollbackErrors : []),
+          ...rollbackErrors,
+        ];
       }
       throw err;
     }
