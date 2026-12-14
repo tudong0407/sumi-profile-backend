@@ -55,7 +55,7 @@ export const EDIBLE_REFINED_GOOD_IDS = Object.freeze(new Set([
   'ref_15_mang_ngoc',
 ]));
 
-const EDIBLE_ID_PATTERN = /thit|luong|gao|rau|ca_|khau_phan|banh/i;
+const EDIBLE_ID_PATTERN = /thit|luong|gao|rau|ca_|khau_phan|banh(?!_xe|\s+xe)/i;
 
 /**
  * Creates an Error carrying a machine-readable `.code`.
@@ -630,8 +630,15 @@ export function resolveFogVisibilityMap(viewerState = {}, tiles = [], opts = {})
   for (const rawTile of Array.isArray(tiles) ? tiles : []) {
     const { q, r } = normalizeHexCoord(rawTile);
     const key = `${q},${r}`;
-    const explicitBiome = (!Array.isArray(rawTile) && rawTile?.biomeId !== undefined)
-      ? Math.trunc(Number(rawTile.biomeId))
+    const rawExplicitBiome = !Array.isArray(rawTile) ? rawTile?.biomeId : null;
+    const explicitBiome = (
+      rawExplicitBiome !== undefined &&
+      rawExplicitBiome !== null &&
+      rawExplicitBiome !== '' &&
+      typeof rawExplicitBiome !== 'boolean' &&
+      Number.isFinite(Number(rawExplicitBiome))
+    )
+      ? Math.trunc(Number(rawExplicitBiome))
       : null;
     const biomeId = explicitBiome !== null ? explicitBiome : computeBiomeId(q, r, seasonSeed, cfg);
 

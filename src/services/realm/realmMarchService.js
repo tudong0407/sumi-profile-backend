@@ -310,6 +310,7 @@ export async function createMarch(tx, userId, params = {}, nowMs = Date.now()) {
     { ...params, onQuanDao: onQuanDaoAll },
   );
 
+  const landSpeedMult = useLinhChu ? 1.0 : logistics.speedMultiplier;
   const drift = resolveForestDriftPath(normalizedPath, {
     ...params,
     season: seasonRow ?? params.season,
@@ -323,7 +324,7 @@ export async function createMarch(tx, userId, params = {}, nowMs = Date.now()) {
     hasMage,
     useLinhChu,
     riversFrozenPassable: seasonState.riversFrozenPassable,
-    paceMinPerHex: bottleneckPace / Math.max(0.1, logistics.speedMultiplier),
+    paceMinPerHex: bottleneckPace / Math.max(0.1, landSpeedMult),
   });
 
   const resolvedPath = drift.resolvedPath;
@@ -339,7 +340,7 @@ export async function createMarch(tx, userId, params = {}, nowMs = Date.now()) {
     const dist = hexDistance(prev.q, prev.r, curr.q, curr.r);
     if (dist <= 0) continue;
     const tile = tileFn(curr.q, curr.r);
-    let segSpeedMult = logistics.speedMultiplier;
+    let segSpeedMult = useLinhChu ? 1.0 : logistics.speedMultiplier;
     let segTimeMult = 1;
 
     if (useLinhChu && tile?.water) {
@@ -366,9 +367,13 @@ export async function createMarch(tx, userId, params = {}, nowMs = Date.now()) {
     (stacks.reduce((acc, s) => acc + s.waterMult * s.count, 0) / totalUnits).toFixed(4),
   );
 
+  const startTile = tileFn(resolvedPath[0].q, resolvedPath[0].r);
+  const fallbackSpeedMult = (useLinhChu && startTile?.water)
+    ? (startTile.biomeId === 14 ? 2.0 * 1.3 : 2.0)
+    : landSpeedMult;
   const effectivePace = totalHexes > 0
     ? Number((totalMinutes / totalHexes).toFixed(4))
-    : Number((bottleneckPace / Math.max(0.1, logistics.speedMultiplier)).toFixed(4));
+    : Number((bottleneckPace / Math.max(0.1, fallbackSpeedMult)).toFixed(4));
 
   const startStep = resolvedPath[0];
   const endStep = resolvedPath[resolvedPath.length - 1];
@@ -576,21 +581,44 @@ function resolveCurrentMarchCoordinates(marchRow, resolvedPath, progress) {
 
 function scaleStacksProportionally(stacks, survivingUnits) {
   if (!Array.isArray(stacks) || stacks.length === 0) return [];
-  const totalBefore = stacks.reduce((sum, s) => sum + Math.max(0, Math.floor(Number(s.count) || 0)), 0);
-  if (totalBefore <= 0 || survivingUnits <= 0) {
+  const origCounts = stacks.map((s) => Math.max(0, Math.floor(Number(s.count) || 0)));
+  const totalBefore = origCounts.reduce((sum, c) => sum + c, 0);
+  const target = Math.max(0, Math.min(totalBefore, Math.floor(Number(survivingUnits) || 0)));
+  if (totalBefore <= 0 || target <= 0) {
     return stacks.map((s) => ({ ...s, count: 0 }));
   }
-  const ratio = survivingUnits / totalBefore;
+
+  const ratio = target / totalBefore;
   let assigned = 0;
-  const scaled = stacks.map((s, idx) => {
-    if (idx === stacks.length - 1) {
-      return { ...s, count: Math.max(0, survivingUnits - assigned) };
-    }
-    const nextCount = Math.max(0, Math.floor((Number(s.count) || 0) * ratio));
-    assigned += nextCount;
-    return { ...s, count: nextCount };
+  const items = stacks.map((s, idx) => {
+    const orig = origCounts[idx];
+    const cap = Math.min(orig, MAX_UNITS_PER_HEX);
+    const exact = orig * ratio;
+    const base = Math.min(cap, Math.floor(exact));
+    assigned += base;
+    return {
+      idx,
+      orig,
+      cap,
+      count: base,
+      frac: exact - Math.floor(exact),
+    };
   });
-  return scaled;
+
+  let remaining = target - assigned;
+  if (remaining > 0) {
+    const order = [...items].sort((a, b) => (b.frac - a.frac) || (a.idx - b.idx));
+    for (const entry of order) {
+      if (remaining <= 0) break;
+      const room = entry.cap - entry.count;
+      if (room <= 0) continue;
+      const add = Math.min(room, remaining);
+      entry.count += add;
+      remaining -= add;
+    }
+  }
+
+  return stacks.map((s, idx) => ({ ...s, count: items[idx].count }));
 }
 
 /**
@@ -610,17 +638,18 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
     0,
     Math.floor(
       Number(
-        row.unit_count ??
         unitsJson.totalUnits ??
+        row.unit_count ??
         (Array.isArray(unitsJson.stacks) ? unitsJson.stacks.reduce((s, st) => s + (Number(st.count) || 0), 0) : 0),
       ) || 0,
     ),
   );
 
-  let foodDaysLeft = Math.max(0, Number(row.food_days_left ?? cargoJson.foodDaysLeft ?? 0) || 0);
-  let waterDaysLeft = Math.max(0, Number(row.water_days_left ?? cargoJson.waterDaysLeft ?? 0) || 0);
-  const rawGoods = row.goods_list ?? cargoJson.goodsList ?? [];
+  let foodDaysLeft = Math.max(0, Number(cargoJson.foodDaysLeft ?? row.food_days_left ?? 0) || 0);
+  let waterDaysLeft = Math.max(0, Number(cargoJson.waterDaysLeft ?? row.water_days_left ?? 0) || 0);
+  const rawGoods = Array.isArray(cargoJson.goodsList) ? cargoJson.goodsList : (row.goods_list ?? []);
   const goodsList = Array.isArray(rawGoods) ? rawGoods.map((g) => ({ ...g })) : [];
+  const rawEta = row.eta_at ?? row.arrive_at;
 
   if (row.status === 'arrived' || row.status === 'starved_wiped') {
     return {
@@ -629,7 +658,7 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
       arrived: row.status === 'arrived',
       cur_q: Math.trunc(Number(row.cur_q ?? row.to_q ?? row.from_q ?? 0) || 0),
       cur_r: Math.trunc(Number(row.cur_r ?? row.to_r ?? row.from_r ?? 0) || 0),
-      eta_at: row.eta_at ? new Date(toEpochMs(row.eta_at, now)).toISOString() : nowIso,
+      eta_at: rawEta ? new Date(toEpochMs(rawEta, now)).toISOString() : nowIso,
       initialUnits,
       survivingUnits: initialUnits,
       starvedLosses: 0,
@@ -642,10 +671,10 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
     };
   }
 
-  const eatTradeGoods = Boolean(row.eat_trade_goods_if_starving ?? cargoJson.eatTradeGoodsIfStarving);
+  const eatTradeGoods = Boolean(cargoJson.eatTradeGoodsIfStarving ?? row.eat_trade_goods_if_starving);
 
-  const startedMs = toEpochMs(row.started_at, now);
-  let etaMs = toEpochMs(row.eta_at, now);
+  const startedMs = toEpochMs(row.started_at ?? row.departed_at, now);
+  let etaMs = toEpochMs(rawEta, now);
   const wheelBroken = Boolean(opts.wheelBroken || row.wheelBroken || cargoJson.wheelBroken);
   const needsWheelDelay = wheelBroken && !cargoJson.wheelRepairApplied;
   const wheelRepairDelayMinutes = needsWheelDelay ? 15 : 0;
@@ -654,18 +683,23 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
   }
 
   const drainFromMs = toEpochMs(cargoJson.lastSettledAt ?? row.last_settled_at, startedMs);
-  const drainUntilMs = Math.min(now, Math.max(drainFromMs, etaMs));
+  const isClockSkewedBackwards = now < drainFromMs;
+  const drainUntilMs = Math.max(drainFromMs, Math.min(now, Math.max(drainFromMs, etaMs)));
 
   const foodDrainMult = Math.max(0.1, Number(unitsJson.avgFoodMult ?? 1) * seasonState.winterWarmthFoodMult);
   const waterDrainMult = Math.max(0.1, Number(unitsJson.avgWaterMult ?? 1) * seasonState.waterDrainMult);
 
   let starvedFoodHours = 0;
   let starvedWaterHours = 0;
+  const hasExplicitStarved =
+    (row.elapsed_hours_starved !== undefined && row.elapsed_hours_starved !== null) ||
+    (row.elapsed_hours_dehydrated !== undefined && row.elapsed_hours_dehydrated !== null);
 
-  if (row.elapsed_hours_starved !== undefined && row.elapsed_hours_starved !== null) {
-    const explicitStarved = Math.max(0, Number(row.elapsed_hours_starved) || 0);
-    starvedFoodHours = foodDaysLeft <= 0 ? explicitStarved : 0;
-    starvedWaterHours = waterDaysLeft <= 0 ? explicitStarved : 0;
+  if (hasExplicitStarved) {
+    const explicitFoodStarved = Math.max(0, Number(row.elapsed_hours_starved ?? 0) || 0);
+    const explicitWaterStarved = Math.max(0, Number(row.elapsed_hours_dehydrated ?? row.elapsed_hours_starved ?? 0) || 0);
+    starvedFoodHours = foodDaysLeft <= 0 ? explicitFoodStarved : 0;
+    starvedWaterHours = waterDaysLeft <= 0 ? explicitWaterStarved : 0;
   } else {
     const elapsedHours = Math.max(0, (drainUntilMs - drainFromMs) / MS_PER_HOUR);
     const neededFoodDays = (elapsedHours / 24) * foodDrainMult;
@@ -704,19 +738,23 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
   foodDaysLeft = Math.max(0, foodDaysLeft);
   waterDaysLeft = Math.max(0, waterDaysLeft);
 
+  const effectiveNowMs = Math.max(now, drainFromMs);
   const durationMs = Math.max(0, etaMs - startedMs);
-  const progress = durationMs === 0 ? 1 : Math.max(0, Math.min(1, (now - startedMs) / durationMs));
-  const { cur_q, cur_r } = resolveCurrentMarchCoordinates(row, cargoJson.resolvedPath, progress);
-  const arrived = survivingUnits > 0 && now >= etaMs;
+  const progress = durationMs === 0 ? 1 : Math.max(0, Math.min(1, (effectiveNowMs - startedMs) / durationMs));
+  const { cur_q, cur_r } = (isClockSkewedBackwards && row.cur_q !== undefined && row.cur_r !== undefined)
+    ? { cur_q: Math.trunc(Number(row.cur_q)), cur_r: Math.trunc(Number(row.cur_r)) }
+    : resolveCurrentMarchCoordinates(row, cargoJson.resolvedPath, progress);
+  const arrived = survivingUnits > 0 && effectiveNowMs >= etaMs;
 
   let status = row.status || 'marching';
   if (survivingUnits === 0) status = 'starved_wiped';
   else if (arrived) status = 'arrived';
   else if (needsWheelDelay) status = 'repairing';
-  else status = 'marching';
+  else status = row.status === 'retreating' ? 'retreating' : 'marching';
 
   const etaIso = new Date(etaMs).toISOString();
   const lastSettledAtIso = new Date(drainUntilMs).toISOString();
+  const effectiveUpdatedAtIso = new Date(effectiveNowMs).toISOString();
   const { totalGoodsTons, edibleGoodsTons } = summarizeGoodsList(goodsList);
   const nextUnitsJson = {
     ...unitsJson,
@@ -730,6 +768,7 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
     goodsList,
     totalGoodsTons,
     edibleGoodsTons,
+    eatTradeGoodsIfStarving: eatTradeGoods,
     wheelBroken,
     wheelRepairApplied: wheelBroken ? true : Boolean(cargoJson.wheelRepairApplied),
     lastSettledAt: lastSettledAtIso,
@@ -743,7 +782,13 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
     eta_at: etaIso,
     units_json: nextUnitsJson,
     cargo_json: nextCargoJson,
-    updated_at: nowIso,
+    updated_at: effectiveUpdatedAtIso,
+    ...('unit_count' in row ? { unit_count: survivingUnits } : {}),
+    ...('food_days_left' in row ? { food_days_left: foodDaysLeft } : {}),
+    ...('water_days_left' in row ? { water_days_left: waterDaysLeft } : {}),
+    ...('goods_list' in row ? { goods_list: goodsList } : {}),
+    ...('elapsed_hours_starved' in row ? { elapsed_hours_starved: 0 } : {}),
+    ...('elapsed_hours_dehydrated' in row ? { elapsed_hours_dehydrated: 0 } : {}),
   };
 
   if (isPgTx(tx) && row.march_id) {
@@ -766,7 +811,7 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
         JSON.stringify(nextCargoJson),
         etaIso,
         row.march_id,
-        nowIso,
+        effectiveUpdatedAtIso,
       ],
     );
     if (updRes?.rows?.[0]) updatedRow = updRes.rows[0];

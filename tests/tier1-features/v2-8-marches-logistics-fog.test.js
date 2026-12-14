@@ -124,6 +124,19 @@ test('Fox Forest (Biome 6) Mage/Scout bypass vs unguided drift and road protecti
     forceRoll: () => 0.05,
   });
   assert.equal(withScout.driftedSteps, 0);
+
+  // Real Quan Dao road coordinates through Biomes 5 & 6 protect unguided troops when respectRoads=true
+  const roadThroughForest = [[299, 457], [275, 478], [250, 500], [225, 522], [196, 547]];
+  assert.ok(roadThroughForest.every(([q, r]) => isRoadHex(q, r)));
+  const protectedByRoad = resolveForestDriftPath(roadThroughForest, {
+    biomeId: 6,
+    hasScout: false,
+    hasMage: false,
+    respectRoads: true,
+    forceRoll: () => 0.01,
+  });
+  assert.equal(protectedByRoad.driftedSteps, 0);
+  assert.equal(protectedByRoad.extraHexes, 0);
 });
 
 test('UTC+7 Day/Night clock and 4-season cycle (Winter freezes rivers, 0% crops, 0.3x spoilage)', () => {
@@ -450,6 +463,8 @@ test('Stone-road 15% wheel breakdown (15m pause), Linh Chu 5x goods, and eat_tra
   assert.equal(afterRepairSettle.wheelRepairDelayMinutes, 0);
   assert.equal(afterRepairSettle.arrived, true);
   assert.equal(afterRepairSettle.status, 'arrived');
+  assert.ok(afterRepairSettle.foodDaysLeft < wheelBrokenSettle.foodDaysLeft);
+  assert.ok(afterRepairSettle.waterDaysLeft < wheelBrokenSettle.waterDaysLeft);
 });
 
 test('Mock PG tx.query round-trip bindings for createMarch and settleArrivedOrBlockedMarches', async () => {
@@ -701,4 +716,157 @@ test('Review fixes: multi-step idempotent march settlement, custom realm.seasons
     marches: [{ cur_q: 296, cur_r: 558, baseVision: 'bad' }],
   }, [{ q: 298, r: 558 }], { isNight: false });
   assert.equal(safeFog[0].layer, 2); // falls back baseVision to 4 => covers distance 2
+});
+
+test('Neon XHigh regressions: stack cap <=100 remainder, flat-row chaining, clock skew, Linh Chu land pace, wheel edibility, biomeId null, and retreating status', async () => {
+  const t0 = Date.UTC(2026, 11, 14, 2, 0, 0);
+
+  // 1. scaleStacksProportionally strictly respects MAX_UNITS_PER_HEX (100) via largest remainder
+  const stack300To299 = await settleArrivedOrBlockedMarches({}, {
+    status: 'marching',
+    units_json: {
+      totalUnits: 300,
+      stacks: [{ count: 100 }, { count: 100 }, { count: 100 }],
+    },
+    cargo_json: { foodDaysLeft: 2, waterDaysLeft: 0 },
+    elapsed_hours_dehydrated: 0.25, // 300 * 0.25 * 0.02 = 1.5 -> floor 1 loss => 299 survivors
+  }, t0, { seasonOverride: 'spring' });
+  assert.equal(stack300To299.survivingUnits, 299);
+  assert.equal(stack300To299.march.units_json.stacks.reduce((s, st) => s + st.count, 0), 299);
+  assert.ok(stack300To299.march.units_json.stacks.every((st) => st.count <= 100));
+
+  const stack800To799 = await settleArrivedOrBlockedMarches({}, {
+    status: 'marching',
+    units_json: {
+      totalUnits: 800,
+      stacks: Array.from({ length: 8 }, () => ({ count: 100 })),
+    },
+    cargo_json: { foodDaysLeft: 0, waterDaysLeft: 2 },
+    elapsed_hours_starved: 0.125, // 800 * 0.125 * 0.01 = 1 loss => 799 survivors
+  }, t0, { seasonOverride: 'spring' });
+  assert.equal(stack800To799.survivingUnits, 799);
+  assert.equal(stack800To799.march.units_json.stacks.reduce((s, st) => s + st.count, 0), 799);
+  assert.ok(stack800To799.march.units_json.stacks.every((st) => st.count <= 100));
+
+  // 2. Chained flat-row settlement never resurrects starved soldiers or resets flat fields
+  const wiped1 = await settleArrivedOrBlockedMarches({}, {
+    unit_count: 100,
+    food_days_left: 0,
+    water_days_left: 0,
+    eat_trade_goods_if_starving: false,
+    elapsed_hours_starved: 48,
+  }, t0, { seasonOverride: 'summer' });
+  assert.equal(wiped1.survivingUnits, 0);
+  assert.equal(wiped1.status, 'starved_wiped');
+  assert.equal(wiped1.march.unit_count, 0);
+  assert.equal(wiped1.march.elapsed_hours_starved, 0);
+
+  const wiped2 = await settleArrivedOrBlockedMarches({}, wiped1.march, t0 + 3_600_000, { seasonOverride: 'summer' });
+  assert.equal(wiped2.survivingUnits, 0);
+  assert.equal(wiped2.status, 'starved_wiped');
+
+  const partialFlat = await settleArrivedOrBlockedMarches({}, {
+    unit_count: 100,
+    food_days_left: 0,
+    water_days_left: 2,
+    eat_trade_goods_if_starving: false,
+    elapsed_hours_starved: 10, // 10% food attrition => 90 survivors
+  }, t0, { seasonOverride: 'spring' });
+  assert.equal(partialFlat.survivingUnits, 90);
+  assert.equal(partialFlat.march.unit_count, 90);
+  const partialChained = await settleArrivedOrBlockedMarches(
+    {},
+    { ...partialFlat.march, status: 'marching' },
+    t0 + 3_600_000,
+    { seasonOverride: 'spring' },
+  );
+  assert.equal(partialChained.survivingUnits, 90);
+  assert.equal(partialChained.march.unit_count, 90);
+
+  // 3. Clock skew (nowMs < lastSettledAt) never rewinds lastSettledAt, cur_q/cur_r, or double-drains
+  const fourHoursMs = 4 * 3_600_000;
+  const twoHoursMs = 2 * 3_600_000;
+  const oneHourMs = 1 * 3_600_000;
+  const skewMarch = {
+    march_id: 'm_skew',
+    status: 'marching',
+    from_q: 296,
+    from_r: 558,
+    to_q: 320,
+    to_r: 558,
+    cur_q: 308,
+    cur_r: 558,
+    departed_at: new Date(t0).toISOString(),
+    arrive_at: new Date(t0 + fourHoursMs).toISOString(),
+    units_json: { totalUnits: 100, avgFoodMult: 1, avgWaterMult: 1 },
+    cargo_json: { foodDaysLeft: 3, waterDaysLeft: 2, lastSettledAt: new Date(t0 + twoHoursMs).toISOString() },
+  };
+  const skewed = await settleArrivedOrBlockedMarches({}, skewMarch, t0 + oneHourMs, { seasonOverride: 'spring' });
+  assert.equal(skewed.cur_q, 308);
+  assert.equal(skewed.cur_r, 558);
+  assert.equal(skewed.foodDaysLeft, 3);
+  assert.equal(skewed.waterDaysLeft, 2);
+  assert.equal(skewed.march.cargo_json.lastSettledAt, new Date(t0 + twoHoursMs).toISOString());
+
+  const afterSkew = await settleArrivedOrBlockedMarches({}, skewed.march, t0 + fourHoursMs, { seasonOverride: 'spring' });
+  assert.ok(Math.abs(afterSkew.foodDaysLeft - (3 - 2 / 24)) < 1e-9);
+  assert.ok(Math.abs(afterSkew.waterDaysLeft - (2 - 2 / 24)) < 1e-9);
+
+  // 4. Linh Chu 2x speed applies strictly on water segments (never on dry land or Quan Dao)
+  const dryRoadTiles = (q, r) => ({
+    q,
+    r,
+    biomeId: 1,
+    water: null,
+    road: q >= 298,
+  });
+  const landFoot = await createMarch({ citadels: [] }, 'u1', {
+    path: [[296, 558], [297, 558], [298, 558], [299, 558]],
+    units: [{ type: 'infantry', count: 100 }],
+    useLinhChu: false,
+    tileResolver: dryRoadTiles,
+  }, t0);
+  const landWithBoat = await createMarch({ citadels: [] }, 'u1', {
+    path: [[296, 558], [297, 558], [298, 558], [299, 558]],
+    units: [{ type: 'infantry', count: 100 }],
+    useLinhChu: true,
+    tileResolver: dryRoadTiles,
+  }, t0);
+  assert.equal(landWithBoat.march.pace_min_per_hex, landFoot.march.pace_min_per_hex);
+  assert.equal(landWithBoat.march.eta_at, landFoot.march.eta_at);
+
+  const riverOnlyTiles = (q, r) => ({ q, r, biomeId: 9, water: 'river', road: false });
+  const riverBoat = await createMarch({ citadels: [] }, 'u1', {
+    path: [[500, 538], [504, 538]],
+    units: [{ type: 'infantry', count: 100 }],
+    useLinhChu: true,
+    tileResolver: riverOnlyTiles,
+  }, t0);
+  assert.equal(riverBoat.march.pace_min_per_hex, 1.5); // 3.0 / 2.0 on water
+
+  // 5. ref_22_banh_xe_gia_co is NOT edible
+  const wheelCargo = computeCargoCompartments(100, [
+    { id: 'ref_22_banh_xe_gia_co', name: 'Bánh Xe Gia Cố', tons: 50 },
+  ]);
+  assert.equal(wheelCargo.totalGoodsTons, 50);
+  assert.equal(wheelCargo.edibleGoodsTons, 0);
+
+  // 6. resolveFogVisibilityMap handles explicit biomeId: null via computeBiomeId fallback
+  const fogNullBiome = resolveFogVisibilityMap({}, [{ q: 299, r: 457, biomeId: null }]);
+  assert.equal(fogNullBiome[0].biomeId, 5);
+
+  // 7. Retreating status & departed_at/arrive_at aliases preserved in transit
+  const retreatMid = await settleArrivedOrBlockedMarches({}, {
+    status: 'retreating',
+    from_q: 296,
+    from_r: 558,
+    to_q: 300,
+    to_r: 558,
+    departed_at: new Date(t0).toISOString(),
+    arrive_at: new Date(t0 + fourHoursMs).toISOString(),
+    units_json: { totalUnits: 50 },
+    cargo_json: { foodDaysLeft: 3, waterDaysLeft: 2 },
+  }, t0 + twoHoursMs, { seasonOverride: 'spring' });
+  assert.equal(retreatMid.status, 'retreating');
+  assert.equal(retreatMid.arrived, false);
 });
