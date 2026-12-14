@@ -152,7 +152,9 @@ function shouldTriggerSnapshot(peerResp, cursor) {
   if (!peerResp || typeof peerResp !== 'object') return false;
   const minAvailable = parseFiniteSeq(peerResp.minAvailableSeq);
   const latestSeq = parseFiniteSeq(peerResp.latestSeq ?? peerResp.headSeq);
-  const deltas = Array.isArray(peerResp.deltas) ? peerResp.deltas : [];
+  const deltas = Array.isArray(peerResp.deltas)
+    ? peerResp.deltas
+    : (Array.isArray(peerResp.rows) ? peerResp.rows : []);
   const noDeltasAvailable = deltas.length === 0 && !peerResp.hasMore;
   const prunedEmptyWhileBehind =
     latestSeq !== null &&
@@ -297,9 +299,10 @@ export async function catchupRealmPeerOrSnapshot(pool, peerFetcher, opts = {}) {
       : (Array.isArray(pageResp.rows) ? pageResp.rows : []);
     const maxDeltaSeq = deltas.reduce((acc, d) => Math.max(acc, Number(d?.seq || 0)), 0);
     const explicitMaxSeq = parseFiniteSeq(pageResp.maxSeq);
-    const pageLatestSeq = parseFiniteSeq(pageResp.latestSeq ?? pageResp.headSeq);
     const pageHasMore = pageResp.hasMore === true;
-    const pageSeq = explicitMaxSeq !== null ? explicitMaxSeq : (deltas.length > 0 ? maxDeltaSeq : cursor);
+    const pageSeq = deltas.length > 0
+      ? (maxDeltaSeq > 0 ? maxDeltaSeq : (explicitMaxSeq ?? cursor))
+      : cursor;
 
     if (pageHasMore) {
       if (pageSeq <= cursor) {
@@ -319,9 +322,7 @@ export async function catchupRealmPeerOrSnapshot(pool, peerFetcher, opts = {}) {
       deltaBatches.push(deltas);
       totalApplied += deltas.length;
     }
-    finalTargetSeq = pageLatestSeq !== null
-      ? Math.max(cursor, pageSeq, pageLatestSeq)
-      : Math.max(cursor, pageSeq);
+    finalTargetSeq = Math.max(cursor, pageSeq);
     hasMore = false;
     break;
   }

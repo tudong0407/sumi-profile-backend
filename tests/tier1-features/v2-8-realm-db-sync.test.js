@@ -268,7 +268,8 @@ test('realmDbService pool, transaction rollback, and mirrorRealmDeltaToPeer LAN 
     };
   });
   assert.equal(incRes.usedSnapshot, false);
-  assert.equal(incRes.appliedSeq, 105);
+  // Only seq 101 was delivered; must not advance to unreturned latestSeq=105 and skip 102..105
+  assert.equal(incRes.appliedSeq, 101);
   assert.equal(incRes.appliedCount, 1);
   assert.ok(incSql.some((q) => /rpc_realm_sync_apply/i.test(q.sql)));
 });
@@ -479,7 +480,7 @@ test('v2.8 Fix Round 2: SQL DDL uses sequence high-water mark, drops GREATEST in
   const fullSql = buildV28RealmSchemaStatements('legacy').join('\n\n');
 
   assert.match(fullSql, /FROM\s+realm\.realm_sync_log_seq_seq/i);
-  assert.match(fullSql, /SELECT\s+MIN\(seq\)\s+INTO\s+v_min_seq\s+FROM\s+realm\.realm_sync_log/i);
+  assert.match(fullSql, /SELECT\s+MIN\(seq\),\s*MAX\(seq\)\s+INTO\s+v_min_seq,\s*v_latest_seq\s+FROM\s+realm\.realm_sync_log/i);
   assert.doesNotMatch(fullSql, /SELECT\s+COALESCE\(MIN\(seq\),\s*0\)/i);
 
   const applySnapMatch = fullSql.match(
@@ -888,4 +889,122 @@ test('v2.8 Fix Round 2: minor guards pruneRealmSyncLog6h(null) and resolveWorldC
   assert.equal(tile.biomeId, 0);
   assert.equal(isImperialCapitalHex(450, 450, badCfg), true);
   assert.equal(isInsideNoBaseCore(450, 450, badCfg), true);
+});
+
+test('v2.8 Fix Round 3 (#1 SQL): rpc_realm_sync_pull uses MVCC MIN/MAX first and only queries sequence inside IF v_min_seq IS NULL', () => {
+  const fullSql = buildV28RealmSchemaStatements('legacy').join('\n\n');
+  const pullMatch = fullSql.match(
+    /CREATE OR REPLACE FUNCTION realm\.rpc_realm_sync_pull[\s\S]*?\$realm_sync_fn\$;/i,
+  );
+  assert.ok(pullMatch, 'rpc_realm_sync_pull DDL must be present');
+  const pullSql = pullMatch[0];
+
+  const minMaxIdx = pullSql.search(/SELECT\s+MIN\(seq\),\s*MAX\(seq\)\s+INTO\s+v_min_seq,\s*v_latest_seq\s+FROM\s+realm\.realm_sync_log/i);
+  const ifNullIdx = pullSql.search(/IF\s+v_min_seq\s+IS\s+NULL\s+THEN/i);
+  const seqSeqIdx = pullSql.search(/FROM\s+realm\.realm_sync_log_seq_seq/i);
+  const endIfIdx = pullSql.indexOf('END IF;', ifNullIdx);
+
+  assert.ok(minMaxIdx >= 0, 'Must run MVCC-consistent SELECT MIN(seq), MAX(seq) FROM realm.realm_sync_log');
+  assert.ok(ifNullIdx > minMaxIdx, 'IF v_min_seq IS NULL check must follow SELECT MIN(seq), MAX(seq)');
+  assert.ok(
+    seqSeqIdx > ifNullIdx && seqSeqIdx < endIfIdx,
+    'realm_sync_log_seq_seq fallback must live strictly inside IF v_min_seq IS NULL THEN ... END IF;',
+  );
+  assert.match(
+    pullSql,
+    /v_latest_seq\s*:=\s*GREATEST\(COALESCE\(v_latest_seq,\s*0\),\s*COALESCE\(v_max_seq,\s*0\)\)/i,
+  );
+});
+
+test('v2.8 Fix Round 3 (#1 JS): catchupRealmPeerOrSnapshot never advances past max returned delta (500) to unreturned latestSeq (501)', async () => {
+  const stateUpdates = [];
+  const pool = {
+    async query(sql, params) {
+      if (/MAX\(seq\)/i.test(sql)) return { rows: [{ max_seq: 499, state_seq: 499 }] };
+      if (/rpc_realm_sync_apply/i.test(sql)) return { rows: [{ result: { ok: true } }] };
+      if (/INSERT INTO realm\.realm_sync_state/i.test(sql)) {
+        stateUpdates.push(params);
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+  };
+
+  const res = await catchupRealmPeerOrSnapshot(pool, async (afterSeq) => {
+    assert.equal(afterSeq, 499);
+    return {
+      mode: 'deltas',
+      minAvailableSeq: 1,
+      latestSeq: 501,
+      maxSeq: 500,
+      hasMore: false,
+      deltas: [
+        { seq: 500, table_name: 'seasons', op: 'U', pk_json: { season_id: 's1' }, row_json: { status: 'active' } },
+      ],
+    };
+  });
+
+  assert.equal(res.usedSnapshot, false);
+  assert.equal(res.appliedCount, 1);
+  assert.equal(res.appliedSeq, 500);
+  assert.equal(stateUpdates[0][1], 500);
+});
+
+test('v2.8 Fix Round 3 (#2): shouldTriggerSnapshot and catchup accept rows-based incremental payloads', async () => {
+  const appliedPayloads = [];
+  const stateUpdates = [];
+  const pool = {
+    async query(sql, params) {
+      if (/MAX\(seq\)/i.test(sql)) return { rows: [{ max_seq: 0, state_seq: 0 }] };
+      if (/rpc_realm_sync_apply/i.test(sql)) {
+        appliedPayloads.push(JSON.parse(params[0]));
+        return { rows: [{ result: { ok: true } }] };
+      }
+      if (/INSERT INTO realm\.realm_sync_state/i.test(sql)) {
+        stateUpdates.push(params);
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+  };
+
+  const res = await catchupRealmPeerOrSnapshot(pool, async (afterSeq) => {
+    assert.equal(afterSeq, 0);
+    return {
+      mode: 'deltas',
+      minAvailableSeq: 1,
+      latestSeq: 50,
+      hasMore: false,
+      rows: [
+        { seq: 1, table_name: 'seasons', op: 'I', pk_json: { season_id: 's1' }, row_json: { season_id: 's1' } },
+        { seq: 50, table_name: 'players', op: 'I', pk_json: { player_id: 'p1' }, row_json: { player_id: 'p1' } },
+      ],
+    };
+  });
+
+  assert.equal(res.usedSnapshot, false);
+  assert.equal(res.appliedCount, 2);
+  assert.equal(res.appliedSeq, 50);
+  assert.equal(appliedPayloads.flat().length, 2);
+  assert.equal(stateUpdates[0][1], 50);
+});
+
+test('v2.8 Fix Round 3 (#3 Minor): COLLIDING_PG_TARGETS_FOR_BOTH redacts embedded PG password', async () => {
+  let caughtErr = null;
+  try {
+    await runMigration(['--target', 'both', '--apply'], {
+      env: {
+        NODE_ROLE: 'legacy',
+        PG_URL_LEGACY: 'postgresql://postgres:secretpass@127.0.0.1:5432/sumi',
+        PG_URL_TUF: 'postgresql://postgres:secretpass@127.0.0.1:5432/sumi',
+      },
+      applyTargetFn: async () => ({ target: 'mock', executedCount: 0 }),
+    });
+  } catch (err) {
+    caughtErr = err;
+  }
+  assert.ok(caughtErr, 'Expected COLLIDING_PG_TARGETS_FOR_BOTH error');
+  assert.match(caughtErr.message, /COLLIDING_PG_TARGETS_FOR_BOTH/);
+  assert.equal(caughtErr.message.includes('secretpass'), false, 'PG password must be redacted');
+  assert.match(caughtErr.message, /127\.0\.0\.1:5432\/sumi/);
 });

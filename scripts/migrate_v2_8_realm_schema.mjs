@@ -685,15 +685,15 @@ DECLARE
   v_has_more BOOLEAN := false;
   v_mode TEXT := 'deltas';
 BEGIN
-  SELECT CASE WHEN is_called THEN last_value ELSE 0 END
-  INTO v_latest_seq
-  FROM realm.realm_sync_log_seq_seq;
-
-  SELECT MIN(seq)
-  INTO v_min_seq
+  SELECT MIN(seq), MAX(seq)
+  INTO v_min_seq, v_latest_seq
   FROM realm.realm_sync_log;
 
   IF v_min_seq IS NULL THEN
+    SELECT CASE WHEN is_called THEN last_value ELSE 0 END
+    INTO v_latest_seq
+    FROM realm.realm_sync_log_seq_seq;
+    v_latest_seq := COALESCE(v_latest_seq, 0);
     v_mode := CASE WHEN v_after = v_latest_seq THEN 'deltas' ELSE 'snapshot' END;
     RETURN jsonb_build_object(
       'mode', v_mode,
@@ -704,6 +704,8 @@ BEGIN
       'deltas', '[]'::jsonb
     );
   END IF;
+
+  v_latest_seq := COALESCE(v_latest_seq, 0);
 
   IF v_after > v_latest_seq OR v_min_seq > v_after + 1 THEN
     RETURN jsonb_build_object(
@@ -727,6 +729,8 @@ BEGIN
     ORDER BY seq ASC
     LIMIT v_lim
   ) l;
+
+  v_latest_seq := GREATEST(COALESCE(v_latest_seq, 0), COALESCE(v_max_seq, 0));
 
   SELECT EXISTS(
     SELECT 1 FROM realm.realm_sync_log WHERE seq > v_max_seq
@@ -816,6 +820,20 @@ async function applyToSingleTarget(targetName, statements, { connectionString = 
   }
 }
 
+function redactPgUrl(rawUrl) {
+  const raw = String(rawUrl || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    const authPart = parsed.username || parsed.password
+      ? `${parsed.username || ''}:***@`
+      : '';
+    return `${parsed.protocol}//${authPart}${parsed.host || ''}${parsed.pathname || ''}`;
+  } catch {
+    return raw.replace(/\/\/([^:/@\s]*):([^@\s]+)@/g, '//$1:***@');
+  }
+}
+
 export async function runMigration(argv = process.argv.slice(2), opts = {}) {
   const { target, apply, dryRun, pgUrl, printSql } = parseCliArgs(argv);
   assertNeverSupaTarget(target);
@@ -865,7 +883,7 @@ export async function runMigration(argv = process.argv.slice(2), opts = {}) {
       const normalizedUrl = String(item.connectionString).trim();
       if (seenUrls.has(normalizedUrl)) {
         throw new Error(
-          `COLLIDING_PG_TARGETS_FOR_BOTH: legacy and tuf resolved to identical PostgreSQL URL '${normalizedUrl}'`,
+          `COLLIDING_PG_TARGETS_FOR_BOTH: legacy and tuf resolved to identical PostgreSQL URL '${redactPgUrl(normalizedUrl)}'`,
         );
       }
       seenUrls.add(normalizedUrl);
