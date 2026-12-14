@@ -613,7 +613,7 @@ export const UNITS_CATALOG = Object.freeze([
   { id: 'beast_tamer', iconId: 'unit_06_thuan_thu_su', codexId: 'vg_unit_thuan_thu', name: 'Ngự Thú Thuần Thú Sư', role: 'combat', basePaceMin: 5.0, atk: 115, def: 95, hp: 105, carry: 22, foodPerHour: 3, costTl: 85, unlockStage: 2 },
   { id: 'scout', iconId: 'unit_07_trinh_sat', codexId: 'vg_unit_trinh_sat', name: 'Trinh Sát & Ám Sát', role: 'combat', basePaceMin: 2.5, atk: 90, def: 60, hp: 75, carry: 15, foodPerHour: 1, costTl: 50, unlockStage: 1 },
   { id: 'siege', iconId: 'unit_08_cong_thanh', codexId: 'vg_unit_cong_thanh', name: 'Linh Pháo & Công Thành', role: 'combat', basePaceMin: 5.0, atk: 185, def: 55, hp: 120, carry: 40, foodPerHour: 4, costTl: 130, unlockStage: 3 },
-  { id: 'worker', iconId: 'unit_09_dan_cong', codexId: 'vg_unit_dan_cong', name: 'Dân Công Khai Khoáng', role: 'logistics', basePaceMin: 5.0, atk: 20, def: 35, hp: 65, carry: 60, foodPerHour: 1, costTl: 30, unlockStage: 1 },
+  { id: 'worker', iconId: 'unit_09_dan_cong', codexId: 'vg_unit_dan_cong', name: 'Dân Công Khai Khoáng', role: 'logistics', basePaceMin: 5.0, atk: 0, def: 0, hp: 65, carry: 60, foodPerHour: 2.5, waterPerHour: 2.5, costTl: 30, unlockStage: 1 },
 ].map((u) => Object.freeze(u)));
 
 export const UNIT_BY_ID = Object.freeze(Object.fromEntries(UNITS_CATALOG.map((u) => [u.id, u])));

@@ -60,7 +60,7 @@ export const REALM_SYNC_TABLES = Object.freeze([
     tableName: 'citadel_tiles',
     pkColumn: 'tile_key',
     columns: [
-      'tile_key', 'season_id', 'citadel_id', 'q', 'r', 'slot_role',
+      'tile_key', 'season_id', 'citadel_id', 'q', 'r', 'slot_index', 'slot_role',
       'building_id', 'building_level', 'is_core', 'updated_at',
     ],
   }),
@@ -309,12 +309,13 @@ CREATE TRIGGER "trg_realm_sync_capture"
   citadel_id TEXT NOT NULL REFERENCES realm.citadels(citadel_id) ON DELETE CASCADE,
   q INTEGER NOT NULL,
   r INTEGER NOT NULL,
+  slot_index INTEGER NOT NULL DEFAULT 0 CHECK (slot_index BETWEEN 0 AND 3),
   slot_role TEXT NOT NULL DEFAULT 'keep',
   building_id TEXT,
   building_level INTEGER NOT NULL DEFAULT 1,
   is_core BOOLEAN NOT NULL DEFAULT FALSE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE (season_id, q, r)
+  UNIQUE (season_id, citadel_id, q, r, slot_index)
 );`,
 
     `CREATE TABLE IF NOT EXISTS realm.army_units (
