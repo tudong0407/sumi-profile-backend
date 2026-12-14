@@ -1347,7 +1347,8 @@ test('Fix Round 3: multi-pet slot isolation, active gear survival on qty>1 inact
   assert.equal(sharedQty2Tables.user_loadouts[1].pet_id, null);
 
   // 3. Inactive Pet #1002 (other_fox, loadout_snapshot: {}) whose Discord user_loadouts shares qty: 1 weapon
-  //    actively equipped on surviving Active Pet #1001 -> #1001's sole qty: 1 weapon is NOT destroyed!
+  //    AND sole qty: 1 is_equipped: true 1/1 Unique domain actively equipped on surviving Active Pet #1001
+  //    -> #1001's sole weapon, sole 1/1 Unique domain, AND Slot 1 loadout remain 100% intact!
   const activeSoleProtectionTables = {
     users: [{ user_id: uid, linh_thach: 0 }],
     user_pets: [
@@ -1358,14 +1359,18 @@ test('Fix Round 3: multi-pet slot isolation, active gear survival on qty>1 inact
       { id: 901, user_id: uid, item_id: 'weapon_sole_active', is_signature: false, is_unique: false, quantity: 1, equipped_to_pet: 'active_fox', slot: 'weapon' },
       { id: 902, user_id: uid, item_id: 'gem_inactive_own', is_signature: false, is_unique: false, quantity: 1, equipped_to_pet: '1002', slot: 'gem' },
     ],
-    user_domains: [],
+    user_domains: [
+      { id: 911, user_id: uid, entity_kind: 'domain', entity_id: 'dom_sole_active_unique', is_equipped: true, quantity: 1, is_unique: true },
+      { id: 912, user_id: uid, entity_kind: 'sense', entity_id: 'sense_inactive_own', is_equipped: false, quantity: 1, is_unique: false },
+    ],
     user_loadouts: [
-      { user_id: uid, slot_index: 1, pet_id: '1001', pet_type: 'active_fox', weapon_id: 'weapon_sole_active', gem_id: null, soul_id: null, domain_id: null, sense_id: null, realm_id: null },
-      { user_id: uid, slot_index: 2, pet_id: '1002', pet_type: 'other_fox', weapon_id: 'weapon_sole_active', gem_id: 'gem_inactive_own', soul_id: null, domain_id: null, sense_id: null, realm_id: null },
+      { user_id: uid, slot_index: 1, pet_id: '1001', pet_type: 'active_fox', weapon_id: 'weapon_sole_active', gem_id: null, soul_id: null, domain_id: 'dom_sole_active_unique', sense_id: null, realm_id: null },
+      { user_id: uid, slot_index: 2, pet_id: '1002', pet_type: 'other_fox', weapon_id: 'weapon_sole_active', gem_id: 'gem_inactive_own', soul_id: null, domain_id: 'dom_sole_active_unique', sense_id: 'sense_inactive_own', realm_id: null },
     ],
     user_pet_phap_tuong: [],
   };
 
+  let uniqueCacheHits1002 = 0;
   const res1002 = await executeRealPetPermadeath(
     uid,
     { season_id: 's1', pet_id: 1002, pet_type: 'other_fox', loadout_snapshot: {} },
@@ -1373,10 +1378,139 @@ test('Fix Round 3: multi-pet slot isolation, active gear survival on qty>1 inact
     {
       supabase: createMockSupabaseForPermadeath(activeSoleProtectionTables),
       realmTx: { markHeroShrine: async () => ({ ok: true }) },
+      invalidateUniqueOwnersMapCache: () => { uniqueCacheHits1002 += 1; },
     },
   );
   assert.deepEqual(res1002.destroyedItemIds, ['gem_inactive_own']);
+  assert.deepEqual(res1002.destroyedDomainIds, ['sense_inactive_own']);
+  assert.equal(uniqueCacheHits1002, 0);
   const soleActiveWeapon = activeSoleProtectionTables.user_pet_items.find((i) => i.id === 901);
   assert.ok(soleActiveWeapon);
   assert.equal(soleActiveWeapon.equipped_to_pet, 'active_fox');
+  const soleActiveDomain = activeSoleProtectionTables.user_domains.find((d) => d.id === 911);
+  assert.ok(soleActiveDomain);
+  assert.equal(soleActiveDomain.is_equipped, true);
+  assert.equal(soleActiveDomain.quantity, 1);
+  assert.equal(activeSoleProtectionTables.user_domains.some((d) => d.id === 912), false);
+  assert.equal(activeSoleProtectionTables.user_loadouts[0].weapon_id, 'weapon_sole_active');
+  assert.equal(activeSoleProtectionTables.user_loadouts[0].domain_id, 'dom_sole_active_unique');
+  assert.equal(activeSoleProtectionTables.user_loadouts[1].pet_id, null);
+  assert.equal(activeSoleProtectionTables.user_loadouts[1].sense_id, null);
+});
+
+test('Fix Round 4: explicit snapshot domain guard, legacy sole-domain pinning protection, and shared qty>1 signature active preservation', async () => {
+  const sigId = V26_PUBLIC_SIGNATURE_RELICS[0].item_id;
+  const uid = '757091869183311778';
+
+  // 1. Inactive Pet #1002 deploying with explicit loadout_snapshot: { domain_id: null }
+  //    MUST NOT union user_loadouts Slot 2's domain (even when is_equipped: false)!
+  const explicitNullSnapTables = {
+    users: [{ user_id: uid, linh_thach: 0 }],
+    user_pets: [
+      { pet_id: 1001, user_id: uid, pet_type: 'active_fox', quantity: 1, wallet_lt: 0, is_active: true },
+      { pet_id: 1002, user_id: uid, pet_type: 'other_fox', quantity: 1, wallet_lt: 300, is_active: false },
+    ],
+    user_pet_items: [],
+    user_domains: [
+      { id: 921, user_id: uid, entity_kind: 'domain', entity_id: 'dom_slot2_unequipped', is_equipped: false, quantity: 1, is_unique: false },
+      { id: 922, user_id: uid, entity_kind: 'realm', entity_id: 'realm_slot2_unequipped', is_equipped: false, quantity: 1, is_unique: true },
+    ],
+    user_loadouts: [
+      { user_id: uid, slot_index: 2, pet_id: '1002', pet_type: 'other_fox', weapon_id: null, gem_id: null, soul_id: null, domain_id: 'dom_slot2_unequipped', sense_id: null, realm_id: 'realm_slot2_unequipped' },
+    ],
+    user_pet_phap_tuong: [],
+  };
+
+  const resExplicitNull = await executeRealPetPermadeath(
+    uid,
+    { season_id: 's1', pet_id: 1002, pet_type: 'other_fox', loadout_snapshot: { domain_id: null } },
+    {},
+    {
+      supabase: createMockSupabaseForPermadeath(explicitNullSnapTables),
+      realmTx: { markHeroShrine: async () => ({ ok: true }) },
+    },
+  );
+  assert.deepEqual(resExplicitNull.destroyedDomainIds, []);
+  assert.equal(explicitNullSnapTables.user_domains.length, 2);
+  assert.equal(explicitNullSnapTables.user_loadouts[0].pet_id, null);
+
+  // 2. Legacy equipped_to_pet pinned sole domains on another numeric pet_id or surviving active species are skipped,
+  //    while a sole domain pinned to dying Pet #1002 itself IS destroyed.
+  const legacyPinnedTables = {
+    users: [{ user_id: uid, linh_thach: 0 }],
+    user_pets: [
+      { pet_id: 1001, user_id: uid, pet_type: 'active_fox', quantity: 1, wallet_lt: 0, is_active: true },
+      { pet_id: 1002, user_id: uid, pet_type: 'other_fox', quantity: 1, wallet_lt: 0, is_active: false },
+      { pet_id: 1003, user_id: uid, pet_type: 'third_fox', quantity: 1, wallet_lt: 0, is_active: false },
+    ],
+    user_pet_items: [],
+    user_domains: [
+      { id: 931, user_id: uid, entity_kind: 'domain', entity_id: 'dom_pinned_1003', is_equipped: false, equipped_to_pet: '1003', quantity: 1, is_unique: false },
+      { id: 932, user_id: uid, entity_kind: 'sense', entity_id: 'sense_pinned_active_type', is_equipped: false, equipped_to_pet: 'active_fox', quantity: 1, is_unique: false },
+      { id: 933, user_id: uid, entity_kind: 'realm', entity_id: 'realm_pinned_1002', is_equipped: true, equipped_to_pet: '1002', quantity: 1, is_unique: false },
+    ],
+    user_loadouts: [],
+    user_pet_phap_tuong: [],
+  };
+
+  const resLegacyPin = await executeRealPetPermadeath(
+    uid,
+    {
+      season_id: 's1',
+      pet_id: 1002,
+      pet_type: 'other_fox',
+      loadout_snapshot: { domains: ['dom_pinned_1003', 'sense_pinned_active_type', 'realm_pinned_1002'] },
+    },
+    {},
+    {
+      supabase: createMockSupabaseForPermadeath(legacyPinnedTables),
+      realmTx: { markHeroShrine: async () => ({ ok: true }) },
+    },
+  );
+  assert.deepEqual(resLegacyPin.destroyedDomainIds, ['realm_pinned_1002']);
+  assert.equal(legacyPinnedTables.user_domains.some((d) => d.id === 931), true);
+  assert.equal(legacyPinnedTables.user_domains.some((d) => d.id === 932), true);
+  assert.equal(legacyPinnedTables.user_domains.some((d) => d.id === 933), false);
+
+  // 3. Shared qty > 1 public signature relic on dying Inactive Pet #2002 MUST NOT unequip
+  //    surviving Active Pet #2001's remaining copy (keeps equipped_to_pet & slot intact).
+  const sharedSigTables = {
+    users: [{ user_id: uid, linh_thach: 0 }],
+    user_pets: [
+      { pet_id: 2001, user_id: uid, pet_type: 'same_fox', quantity: 1, wallet_lt: 0, is_active: true },
+      { pet_id: 2002, user_id: uid, pet_type: 'same_fox', quantity: 1, wallet_lt: 250, is_active: false },
+    ],
+    user_pet_items: [
+      { id: 941, user_id: uid, item_id: sigId, is_signature: true, is_unique: false, quantity: 2, equipped_to_pet: 'same_fox', slot: 'weapon' },
+    ],
+    user_domains: [],
+    user_loadouts: [
+      { user_id: uid, slot_index: 1, pet_id: '2001', pet_type: 'same_fox', weapon_id: sigId, gem_id: null, soul_id: null, domain_id: null, sense_id: null, realm_id: null },
+      { user_id: uid, slot_index: 2, pet_id: '2002', pet_type: 'same_fox', weapon_id: sigId, gem_id: null, soul_id: null, domain_id: null, sense_id: null, realm_id: null },
+    ],
+    user_pet_phap_tuong: [],
+  };
+
+  const resSharedSig = await executeRealPetPermadeath(
+    uid,
+    {
+      season_id: 's1',
+      pet_id: 2002,
+      pet_type: 'same_fox',
+      loadout_snapshot: { weapon_id: sigId },
+    },
+    {},
+    {
+      supabase: createMockSupabaseForPermadeath(sharedSigTables),
+      realmTx: { markHeroShrine: async () => ({ ok: true }) },
+    },
+  );
+  assert.deepEqual(resSharedSig.preservedSignatureIds, [sigId]);
+  assert.deepEqual(resSharedSig.destroyedItemIds, []);
+  const sharedSigRow = sharedSigTables.user_pet_items.find((i) => i.id === 941);
+  assert.equal(sharedSigRow.quantity, 2);
+  assert.equal(sharedSigRow.equipped_to_pet, 'same_fox');
+  assert.equal(sharedSigRow.slot, 'weapon');
+  assert.equal(sharedSigTables.user_loadouts[0].weapon_id, sigId);
+  assert.equal(sharedSigTables.user_loadouts[1].pet_id, null);
 });
