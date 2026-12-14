@@ -59,11 +59,21 @@ test('computeVisibleHexWindow enforces all 3 LOD levels, <= 900 draw budget, and
   assert.equal(lod0High.estimatedHexCount > 0 && lod0High.estimatedHexCount <= 900, true);
   assert.equal((lod0High.qMax - lod0High.qMin + 1) * (lod0High.rMax - lod0High.rMin + 1) <= 900, true);
 
-  const lod0Mid = computeVisibleHexWindow({ camX: 500, camY: 800, hexSize: 22, width: 1440, height: 900, worldSize: 900 });
-  assert.equal(lod0Mid.lod, 0);
-  assert.equal(lod0Mid.estimatedHexCount > 0 && lod0Mid.estimatedHexCount <= 900, true);
-  assert.equal(lod0Mid.qMin >= 0 && lod0Mid.qMax <= 899, true);
-  assert.equal(lod0Mid.rMin >= 0 && lod0Mid.rMax <= 899, true);
+  const lod0Desktop = computeVisibleHexWindow({ camX: 500, camY: 800, hexSize: 22, width: 1092, height: 836, worldSize: 900 });
+  assert.equal(lod0Desktop.lod, 0);
+  assert.equal(lod0Desktop.renderStep, 1);
+  assert.equal(lod0Desktop.effectiveHexSize, 22);
+  assert.equal(lod0Desktop.estimatedHexCount > 0 && lod0Desktop.estimatedHexCount <= 900, true);
+  assert.equal(lod0Desktop.qMin >= 0 && lod0Desktop.qMax <= 899, true);
+  assert.equal(lod0Desktop.rMin >= 0 && lod0Desktop.rMax <= 899, true);
+
+  const lod1Large22 = computeVisibleHexWindow({ camX: 500, camY: 800, hexSize: 22, width: 1440, height: 900, worldSize: 900 });
+  assert.equal(lod1Large22.lod, 1);
+  assert.equal(lod1Large22.renderStep, 2);
+  assert.equal(lod1Large22.effectiveHexSize, 44);
+  assert.equal(lod1Large22.estimatedHexCount > 0 && lod1Large22.estimatedHexCount <= 900, true);
+  assert.equal(lod1Large22.qMin >= 0 && lod1Large22.qMax <= 899, true);
+  assert.equal(lod1Large22.rMin >= 0 && lod1Large22.rMax <= 899, true);
 
   const lod1 = computeVisibleHexWindow({ camX: 779, camY: 675, hexSize: 12, width: 1440, height: 900, worldSize: 900 });
   assert.equal(lod1.lod, 1);
@@ -453,7 +463,7 @@ test('Fix Round 1 (#2 & #3): computeVisibleHexWindow snaps macro-grid starts, pr
   assert.equal(win22.rawQMax - win22.rawQMin >= 38, true);
 
   const win18 = computeVisibleHexWindow({ camX: 500, camY: 800, hexSize: 18, width: 1440, height: 900, worldSize: 900 });
-  assert.equal(win18.lod, 0);
+  assert.equal(win18.lod, 1);
   assert.equal(win18.renderStep >= 2, true);
   assert.equal(win18.estimatedHexCount > 0 && win18.estimatedHexCount <= 900, true);
 
@@ -742,6 +752,269 @@ test('Fix Round 1 (#2, #4, #5, #7, #10): Canvas2D renders LOD 1 stagger, 2.42x s
     assert.ok(Math.abs(((sortedRows[1][0] - sortedRows[0][0]) / 10) - expectedDy) < 0.2);
     const dxBetweenRows = Math.abs(row1Xs[0] - row0Xs[0]) % expectedDx;
     assert.ok(Math.abs(dxBetweenRows - expectedDx * 0.5) < 0.2);
+
+    engine.destroy();
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.Image = prevImg;
+  }
+});
+
+function insidePointyHexForTest(px, py, cx, cy, rad) {
+  const dx = Math.abs(px - cx);
+  const dy = Math.abs(py - cy);
+  if (dx > rad * Math.sqrt(3) * 0.5 + 1e-6) return false;
+  if (dy > rad + 1e-6) return false;
+  return dy <= rad - dx / Math.sqrt(3) + 1e-6;
+}
+
+test('Fix Round 2 (#1): renderStep & lod are camera-invariant across 50 pan positions and desktop 1092x836@22 is true 1x1 LOD 0', () => {
+  const html = fs.readFileSync('sumi-realm/index.html', 'utf8');
+  assert.match(html, /jumpCapital[\s\S]*flyToHex\(CAPITAL_Q,\s*CAPITAL_R,\s*22\)/);
+
+  // Desktop canvas 1092x836 @ hexSize=22 -> true 1x1 LOD 0
+  const desktopWin = computeVisibleHexWindow({ camX: 779, camY: 675, hexSize: 22, width: 1092, height: 836, worldSize: 900 });
+  assert.equal(desktopWin.lod, 0);
+  assert.equal(desktopWin.renderStep, 1);
+  assert.equal(desktopWin.estimatedHexCount > 0 && desktopWin.estimatedHexCount <= 900, true);
+
+  // Camera invariance across 50 pan positions on fixed zooms & viewports
+  const viewports = [
+    [1440, 900],
+    [1092, 836],
+    [1920, 1080],
+    [2560, 1440],
+  ];
+  const zooms = [8.4, 10.7, 12.9, 18.0, 22.6, 27.3];
+  for (const [width, height] of viewports) {
+    for (const hexSize of zooms) {
+      const steps = new Set();
+      const lods = new Set();
+      for (let i = 0; i < 50; i += 1) {
+        const camX = 350 + i * 19.37;
+        const camY = 350 + (i % 13) * 41.83;
+        const win = computeVisibleHexWindow({ camX, camY, hexSize, width, height, worldSize: 900 });
+        steps.add(win.renderStep);
+        lods.add(win.lod);
+        assert.equal(win.estimatedHexCount > 0 && win.estimatedHexCount <= 900, true);
+        if (win.renderStep >= 2) {
+          assert.equal(win.lod, 1, `Expected truthful lod=1 when renderStep=${win.renderStep}`);
+          const macroCols = Math.floor((win.qEnd - win.qStart) / win.renderStep) + 1;
+          const macroRows = Math.floor((win.rEnd - win.rStart) / win.renderStep) + 1;
+          assert.equal(macroCols * macroRows <= 900, true, `Macro grid overflow ${macroCols * macroRows} on ${width}x${height}@${hexSize}`);
+        } else if (win.renderStep === 1) {
+          assert.equal(win.lod, 0);
+        }
+      }
+      assert.equal(steps.size, 1, `Panning oscillated renderStep on ${width}x${height}@${hexSize}: ${[...steps]}`);
+      assert.equal(lods.size, 1, `Panning oscillated lod on ${width}x${height}@${hexSize}: ${[...lods]}`);
+    }
+  }
+});
+
+test('Fix Round 2 (#2): LOD 1 macro-hex bounds (hexSize=8 on 1440x900 & 1920x1080) & LOD 0 (1092x836@22) cover all 4 edges with zero gaps', () => {
+  const SQRT3 = Math.sqrt(3);
+  const cases = [
+    { width: 1440, height: 900, hexSize: 8, expectedStep: 4, expectedLod: 1 },
+    { width: 1920, height: 1080, hexSize: 8, expectedStep: 5, expectedLod: 1 },
+    { width: 1092, height: 836, hexSize: 22, expectedStep: 1, expectedLod: 0 },
+  ];
+
+  for (const cfg of cases) {
+    const { width, height, hexSize, expectedStep, expectedLod } = cfg;
+    const camX = 779.42;
+    const camY = 675.25;
+    const win = computeVisibleHexWindow({ camX, camY, hexSize, width, height, worldSize: 900 });
+    assert.equal(win.lod, expectedLod);
+    assert.equal(win.renderStep, expectedStep);
+
+    const step = win.renderStep;
+    const rad = hexSize * step * (step >= 2 ? 1.005 : 1.002);
+    const hexCenters = [];
+    let minSx = Infinity;
+    let maxSx = -Infinity;
+    let minSy = Infinity;
+    let maxSy = -Infinity;
+
+    for (let r = win.rStart; r <= win.rEnd; r += step) {
+      const macroRow = step === 1 ? r : Math.floor(r / step);
+      const stagger = step === 1 ? 0.5 * (r & 1) : 0.5 * step * (macroRow & 1);
+      for (let q = win.qStart; q <= win.qEnd; q += step) {
+        const sx = width * 0.5 + (SQRT3 * (q + stagger) - camX) * hexSize;
+        const sy = height * 0.5 + (1.5 * r - camY) * hexSize;
+        hexCenters.push([sx, sy]);
+        if (sx < minSx) minSx = sx;
+        if (sx > maxSx) maxSx = sx;
+        if (sy < minSy) minSy = sy;
+        if (sy > maxSy) maxSy = sy;
+      }
+    }
+
+    assert.equal(minSx <= 0, true, `Leftmost center ${minSx} on ${width}x${height}@${hexSize}`);
+    assert.equal(maxSx >= width, true, `Rightmost center ${maxSx} < ${width} on ${width}x${height}@${hexSize}`);
+    assert.equal(minSy <= 0, true, `Topmost center ${minSy} on ${width}x${height}@${hexSize}`);
+    assert.equal(maxSy >= height, true, `Bottommost center ${maxSy} < ${height} on ${width}x${height}@${hexSize}`);
+
+    for (let x = 0; x <= width; x += 6) {
+      assert.equal(hexCenters.some(([cx, cy]) => insidePointyHexForTest(x, 0, cx, cy, rad)), true, `Top edge gap at x=${x}`);
+      assert.equal(hexCenters.some(([cx, cy]) => insidePointyHexForTest(x, height, cx, cy, rad)), true, `Bottom edge gap at x=${x}`);
+    }
+    for (let y = 0; y <= height; y += 6) {
+      assert.equal(hexCenters.some(([cx, cy]) => insidePointyHexForTest(0, y, cx, cy, rad)), true, `Left edge gap at y=${y}`);
+      assert.equal(hexCenters.some(([cx, cy]) => insidePointyHexForTest(width, y, cx, cy, rad)), true, `Right edge gap at y=${y}`);
+    }
+  }
+});
+
+test('Fix Round 2 (#3): wsClient flushes CONNECTING subscribe BEFORE open status; Trade overlay fog=0 dims at 0.44 and LOD 1 skips sprites', () => {
+  // 1. wsClient flush order check
+  const timeline = [];
+  const sockets = [];
+  class OrderedSocket {
+    constructor() {
+      this.readyState = 0;
+      this.listeners = new Map();
+      sockets.push(this);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      this.listeners.get(type)?.delete(fn);
+    }
+    send(msg) {
+      timeline.push({ kind: 'send', data: JSON.parse(msg) });
+    }
+    close() {
+      this.readyState = 3;
+    }
+    _open() {
+      this.readyState = 1;
+      for (const fn of this.listeners.get('open') || []) fn({});
+    }
+  }
+
+  const ctrl = connectRealmHubWs('s28', () => {}, {
+    WebSocketImpl: OrderedSocket,
+    pingIntervalMs: 0,
+    onStatusChange: (status) => timeline.push({ kind: 'status', status }),
+  });
+  ctrl.subscribe('alliance:sumi');
+  sockets[0]._open();
+  const sendIdx = timeline.findIndex((e) => e.kind === 'send' && e.data.type === 'subscribe');
+  const openIdx = timeline.findIndex((e) => e.kind === 'status' && e.status === 'open');
+  assert.equal(sendIdx !== -1 && openIdx !== -1 && sendIdx < openIdx, true, 'subscribe flush must happen BEFORE open status');
+  ctrl.close();
+
+  // 2. Canvas2D check: LOD 1 macro-hexes NEVER draw sprites; Trade mode fog=0 dims at 0.44
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevImg = globalThis.Image;
+
+  const fillsSeen = [];
+  const spriteDraws = [];
+  let rafCb = null;
+
+  function makeCtx() {
+    return {
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      setTransform() {},
+      save() {},
+      restore() {},
+      clip() {},
+      clearRect() {},
+      fillRect() {},
+      strokeRect() {},
+      createImageData(w, h) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; },
+      putImageData() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      quadraticCurveTo() {},
+      arc() {},
+      fill() { fillsSeen.push(String(this.fillStyle)); },
+      stroke() {},
+      setLineDash() {},
+      measureText() { return { width: 10 }; },
+      fillText() {},
+      drawImage(img) { if (img instanceof MockSpriteImage) spriteDraws.push(img); },
+    };
+  }
+  function makeCanvas(w, h) {
+    const c2d = makeCtx();
+    return {
+      width: w,
+      height: h,
+      clientWidth: w,
+      clientHeight: h,
+      classList: { add() {}, remove() {} },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: w, height: h }),
+      getContext: () => c2d,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+  }
+  class MockSpriteImage {
+    constructor() {
+      this.listeners = new Map();
+      this.complete = false;
+      this.naturalWidth = 0;
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    set src(val) {
+      this._src = val;
+      this.complete = true;
+      this.naturalWidth = 256;
+      for (const fn of this.listeners.get('load') || []) fn({});
+    }
+  }
+
+  globalThis.window = {
+    devicePixelRatio: 1,
+    matchMedia: () => ({ matches: false }),
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame(fn) { rafCb = fn; return 1; },
+    cancelAnimationFrame() { rafCb = null; },
+  };
+  globalThis.document = { createElement: () => makeCanvas(200, 200) };
+  globalThis.Image = MockSpriteImage;
+
+  try {
+    // Empty desert/tundra spot far from Imperial Capital / cities -> Fog 0
+    const mainCanvas = makeCanvas(1440, 900);
+    const engine = createHexMapEngine(mainCanvas, makeCanvas(160, 160), {
+      initialCenter: { q: 80, r: 80 },
+      initialHexSize: 22, // 1440x900@22 -> LOD 1, step=2 (must NOT draw sprites!)
+      fogEnabled: true,
+      showDemoCitadel: false,
+    });
+    engine.setOverlay('terrain');
+    engine.start();
+    if (rafCb) {
+      const cb = rafCb;
+      rafCb = null;
+      cb(performance.now() + 16);
+    }
+    assert.equal(spriteDraws.length, 0, 'LOD 1 macro-hexes on 1440x900@22 must not stretch Top-Down sprites');
+
+    // Switch to Trade overlay -> Fog 0 tiles dim with rgba(12, 15, 24, 0.44)
+    fillsSeen.length = 0;
+    engine.setOverlay('trade');
+    if (rafCb) {
+      const cb2 = rafCb;
+      rafCb = null;
+      cb2(performance.now() + 32);
+    }
+    assert.equal(fillsSeen.includes('rgba(12, 15, 24, 0.44)'), true, 'Trade overlay Fog 0 should dim with 0.44 alpha');
 
     engine.destroy();
   } finally {

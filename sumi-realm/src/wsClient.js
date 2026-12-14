@@ -206,7 +206,6 @@ export function connectRealmHubWs(seasonKey = 'default', onEvent = () => {}, opt
         if (closedByClient) return;
         reconnectAttempt = 0;
         lastError = null;
-        emitStatus('open');
         const pendingSubscribe = [...activeChannels].filter((ch) => !handshakeChannels.has(ch));
         if (pendingSubscribe.length > 0) {
           sendJson({ type: 'subscribe', channels: pendingSubscribe });
@@ -215,6 +214,7 @@ export function connectRealmHubWs(seasonKey = 'default', onEvent = () => {}, opt
         if (pendingUnsubscribe.length > 0) {
           sendJson({ type: 'unsubscribe', channels: pendingUnsubscribe });
         }
+        emitStatus('open');
         if (pingIntervalMs > 0) {
           if (pingTimer !== null) clearIntervalFn(pingTimer);
           pingTimer = setIntervalFn(() => {

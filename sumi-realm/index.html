@@ -496,7 +496,7 @@
       toggleDockBtn.addEventListener('click', () => syncDock(!dock.classList.contains('is-collapsed')));
 
       // Quick Jumps & Zoom
-      document.getElementById('jumpCapital').addEventListener('click', () => engine.flyToHex(CAPITAL_Q, CAPITAL_R, 18));
+      document.getElementById('jumpCapital').addEventListener('click', () => engine.flyToHex(CAPITAL_Q, CAPITAL_R, 22));
       document.getElementById('jumpCitadel').addEventListener('click', () => engine.flyToHex(activeOrigin.q, activeOrigin.r, 22));
       document.getElementById('jumpElf').addEventListener('click', () => engine.flyToHex(308, 459, 22));
       document.getElementById('zoomInBtn').addEventListener('click', () => engine.zoomBy(1.35));

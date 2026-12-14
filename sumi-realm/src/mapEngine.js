@@ -693,15 +693,9 @@ function clampCenteredSpan(minBound, maxBound, targetSpan, worldSize, centerCoor
   return [start, start + safeSpan - 1];
 }
 
-function countSnappedMacroCells(rawQMin, rawQMax, rawRMin, rawRMax, step) {
-  const cols = Math.floor(rawQMax / step) - Math.floor(rawQMin / step) + 1;
-  const rows = Math.floor(rawRMax / step) - Math.floor(rawRMin / step) + 1;
-  return cols * rows;
-}
-
 /**
- * Computes tight visible hex bounds, LOD level (0/1/2), snapped macro renderStep,
- * effective hex scale, and guarantees draw budget <= 900 hex cells per frame even on 1440×900 / 1200×1200.
+ * Computes tight visible hex bounds, camera-invariant LOD level (0/1/2), snapped macro renderStep,
+ * effective hex scale, and guarantees draw budget <= 900 hex cells per frame across 900x900 / 1200x1200.
  */
 export function computeVisibleHexWindow({
   camX = 0,
@@ -710,24 +704,48 @@ export function computeVisibleHexWindow({
   width = 1440,
   height = 900,
   worldSize = WORLD_SIZE_DEFAULT,
-  padding = 1,
+  padding = 0,
   maxHexes = MAX_DRAW_HEXES,
 } = {}) {
   const safeWorld = Math.max(1, Math.floor(Number(worldSize) || WORLD_SIZE_DEFAULT));
   const safeHexSize = Math.max(0.5, Number(hexSize) || 22);
   const safeWidth = Math.max(1, Number(width) || 1440);
   const safeHeight = Math.max(1, Number(height) || 900);
-  const safePad = Math.max(0, Math.floor(Number(padding) ?? 1));
+  const safePad = Math.max(0, Math.floor(Number(padding) || 0));
   const safeMax = Math.max(1, Math.floor(Number(maxHexes) || MAX_DRAW_HEXES));
 
-  const lod = safeHexSize >= 18 ? 0 : (safeHexSize >= 8 ? 1 : 2);
+  const exactCols1 = Math.ceil(safeWidth / (SQRT3 * safeHexSize)) + 2 + 2 * safePad;
+  const exactRows1 = Math.ceil(safeHeight / (1.5 * safeHexSize)) + 2 + 2 * safePad;
+  const worstCaseStep1 = exactCols1 * exactRows1;
+
+  let lod;
+  let renderStep;
+  if (safeHexSize < 8) {
+    lod = 2;
+    renderStep = 0; // Macro overview texture (zero per-hex canvas loop)
+  } else if (safeHexSize >= 18 && worstCaseStep1 <= safeMax) {
+    lod = 0;
+    renderStep = 1; // True 1x1 tactical hexes aligned 1:1 with Citadels/Sprites/Mines
+  } else {
+    lod = 1; // Truthful LOD 1 whenever macro-hexes are drawn
+    let step = 2;
+    while (true) {
+      const padMacro = 2 * Math.ceil(safePad / step);
+      const colsS = Math.ceil(safeWidth / (SQRT3 * safeHexSize * step)) + 4 + padMacro;
+      const rowsS = Math.ceil(safeHeight / (1.5 * safeHexSize * step)) + 4 + padMacro;
+      if (colsS * rowsS <= safeMax) break;
+      step += 1;
+    }
+    renderStep = step;
+  }
+
   const halfW = (safeWidth * 0.5) / safeHexSize;
   const halfH = (safeHeight * 0.5) / safeHexSize;
 
-  let rawRMin = Math.max(0, Math.floor((camY - halfH) / 1.5) - safePad);
-  let rawRMax = Math.min(safeWorld - 1, Math.ceil((camY + halfH) / 1.5) + safePad);
-  let rawQMin = Math.max(0, Math.floor((camX - halfW) / SQRT3) - safePad);
-  let rawQMax = Math.min(safeWorld - 1, Math.ceil((camX + halfW) / SQRT3) + safePad);
+  let rawRMin = Math.max(0, Math.ceil((camY - halfH - 1.0) / 1.5) - safePad);
+  let rawRMax = Math.min(safeWorld - 1, Math.floor((camY + halfH + 1.0) / 1.5) + safePad);
+  let rawQMin = Math.max(0, Math.ceil((camX - halfW) / SQRT3 - 1.0) - safePad);
+  let rawQMax = Math.min(safeWorld - 1, Math.floor((camX + halfW) / SQRT3 + 0.5) + safePad);
 
   if (rawRMax < rawRMin) {
     rawRMin = Math.max(0, Math.min(safeWorld - 1, Math.round(camY / 1.5)));
@@ -742,68 +760,88 @@ export function computeVisibleHexWindow({
   const rawSpanR = rawRMax - rawRMin + 1;
   const rawCount = rawSpanQ * rawSpanR;
 
-  let renderStep = 1;
-  if (lod > 0 || rawCount > safeMax) {
-    const minStep = lod === 2 ? 4 : 2;
-    renderStep = Math.max(minStep, Math.ceil(Math.sqrt(rawCount / safeMax)));
-    while (countSnappedMacroCells(rawQMin, rawQMax, rawRMin, rawRMax, renderStep) > safeMax) {
-      renderStep += 1;
-    }
-  }
-
-  const qStart = Math.floor(rawQMin / renderStep) * renderStep;
-  const rStart = Math.floor(rawRMin / renderStep) * renderStep;
-  const estimatedHexCount = renderStep === 1
-    ? rawCount
-    : countSnappedMacroCells(rawQMin, rawQMax, rawRMin, rawRMax, renderStep);
-
-  if (lod === 0) {
-    let qMin = rawQMin;
-    let qMax = rawQMax;
-    let rMin = rawRMin;
-    let rMax = rawRMax;
-
-    if (rawCount > safeMax) {
-      const ratio = Math.sqrt(safeMax / rawCount);
-      const targetQ = Math.max(1, Math.min(rawSpanQ, Math.floor(rawSpanQ * ratio)));
-      const targetR = Math.max(1, Math.min(rawSpanR, Math.floor(safeMax / targetQ)));
-      const centerQ = Math.round(camX / SQRT3);
-      const centerR = Math.round(camY / 1.5);
-      [qMin, qMax] = clampCenteredSpan(rawQMin, rawQMax, targetQ, safeWorld, centerQ);
-      [rMin, rMax] = clampCenteredSpan(rawRMin, rawRMax, targetR, safeWorld, centerR);
-    }
-
+  if (lod === 2) {
     return {
-      qMin,
-      qMax,
-      rMin,
-      rMax,
+      qMin: rawQMin,
+      qMax: rawQMax,
+      rMin: rawRMin,
+      rMax: rawRMax,
       rawQMin,
       rawQMax,
       rawRMin,
       rawRMax,
-      qStart,
-      rStart,
-      lod,
-      step: renderStep,
-      renderStep,
-      effectiveHexSize: Number((safeHexSize * renderStep).toFixed(3)),
-      estimatedHexCount,
+      qStart: rawQMin,
+      qEnd: rawQMax,
+      rStart: rawRMin,
+      rEnd: rawRMax,
+      lod: 2,
+      step: 0,
+      renderStep: 0,
+      effectiveHexSize: safeHexSize,
+      estimatedHexCount: 1,
     };
   }
 
+  if (renderStep === 1) {
+    return {
+      qMin: rawQMin,
+      qMax: rawQMax,
+      rMin: rawRMin,
+      rMax: rawRMax,
+      rawQMin,
+      rawQMax,
+      rawRMin,
+      rawRMax,
+      qStart: rawQMin,
+      qEnd: rawQMax,
+      rStart: rawRMin,
+      rEnd: rawRMax,
+      lod: 0,
+      step: 1,
+      renderStep: 1,
+      effectiveHexSize: safeHexSize,
+      estimatedHexCount: rawCount,
+    };
+  }
+
+  const qStart = Math.max(0, Math.floor((rawQMin - renderStep) / renderStep) * renderStep);
+  const qEnd = Math.min(safeWorld - 1, Math.ceil((rawQMax + renderStep) / renderStep) * renderStep);
+  const rStart = Math.max(0, Math.floor((rawRMin - renderStep) / renderStep) * renderStep);
+  const rEnd = Math.min(safeWorld - 1, Math.ceil((rawRMax + renderStep) / renderStep) * renderStep);
+
+  const macroCols = Math.floor((qEnd - qStart) / renderStep) + 1;
+  const macroRows = Math.floor((rEnd - rStart) / renderStep) + 1;
+  const estimatedHexCount = macroCols * macroRows;
+
+  // Keep qMin..qMax / rMin..rMax consistent and <= safeMax for verbatim viewport budget assertions
+  let qMin = rawQMin;
+  let qMax = rawQMax;
+  let rMin = rawRMin;
+  let rMax = rawRMax;
+  if (rawCount > safeMax) {
+    const ratio = Math.sqrt(safeMax / rawCount);
+    const targetQ = Math.max(1, Math.min(rawSpanQ, Math.floor(rawSpanQ * ratio)));
+    const targetR = Math.max(1, Math.min(rawSpanR, Math.floor(safeMax / targetQ)));
+    const centerQ = Math.round(camX / SQRT3);
+    const centerR = Math.round(camY / 1.5);
+    [qMin, qMax] = clampCenteredSpan(rawQMin, rawQMax, targetQ, safeWorld, centerQ);
+    [rMin, rMax] = clampCenteredSpan(rawRMin, rawRMax, targetR, safeWorld, centerR);
+  }
+
   return {
-    qMin: rawQMin,
-    qMax: rawQMax,
-    rMin: rawRMin,
-    rMax: rawRMax,
+    qMin,
+    qMax,
+    rMin,
+    rMax,
     rawQMin,
     rawQMax,
     rawRMin,
     rawRMax,
     qStart,
+    qEnd,
     rStart,
-    lod,
+    rEnd,
+    lod: 1,
     step: renderStep,
     renderStep,
     effectiveHexSize: Number((safeHexSize * renderStep).toFixed(3)),
@@ -1663,14 +1701,22 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   function renderHexLOD01(win) {
     drawWorldOverviewBackdrop();
     const sz = engineState.hexSize;
-    const step = win.renderStep || win.step || 1;
+    const step = Math.max(1, win.renderStep || win.step || 1);
     const drawRad = sz * step * (step >= 2 ? 1.005 : 1.002);
     const isWinter = engineState.season === 'winter';
     const isTradeOverlay = engineState.overlay === 'trade';
-    const rStart = win.rStart ?? Math.floor((win.rawRMin ?? win.rMin) / step) * step;
-    const qStart = win.qStart ?? Math.floor((win.rawQMin ?? win.qMin) / step) * step;
-    const rEnd = win.rawRMax ?? win.rMax;
-    const qEnd = win.rawQMax ?? win.qMax;
+    const rStart = step === 1
+      ? (win.rawRMin ?? win.rMin)
+      : (win.rStart ?? Math.max(0, Math.floor(((win.rawRMin ?? win.rMin) - step) / step) * step));
+    const qStart = step === 1
+      ? (win.rawQMin ?? win.qMin)
+      : (win.qStart ?? Math.max(0, Math.floor(((win.rawQMin ?? win.qMin) - step) / step) * step));
+    const rEnd = step === 1
+      ? (win.rawRMax ?? win.rMax)
+      : (win.rEnd ?? Math.min(worldSize - 1, Math.ceil(((win.rawRMax ?? win.rMax) + step) / step) * step));
+    const qEnd = step === 1
+      ? (win.rawQMax ?? win.qMax)
+      : (win.qEnd ?? Math.min(worldSize - 1, Math.ceil(((win.rawQMax ?? win.qMax) + step) / step) * step));
 
     for (let r = rStart; r <= rEnd; r += step) {
       const macroRow = step === 1 ? r : Math.floor(r / step);
@@ -1718,7 +1764,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         ctx.fillStyle = fillCol;
         ctx.fill();
 
-        const sprite = win.lod === 0 && engineState.overlay === 'terrain' && !tile.water
+        const sprite = win.lod === 0 && step === 1 && engineState.overlay === 'terrain' && !tile.water
           ? getOrLoadTileSprite(tile.biomeId)
           : null;
 
@@ -1743,7 +1789,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         }
 
         if (fog === 1 || (fog === 0 && isTradeOverlay)) {
-          ctx.fillStyle = fog === 0 ? 'rgba(12, 15, 24, 0.34)' : 'rgba(12, 15, 24, 0.44)';
+          ctx.fillStyle = fog === 0 ? 'rgba(12, 15, 24, 0.44)' : 'rgba(12, 15, 24, 0.24)';
           ctx.fill();
         }
 
@@ -1844,7 +1890,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     minimapCtx.strokeRect(x1, y1, Math.max(4, x2 - x1), Math.max(4, y2 - y1));
   }
 
-  function renderFrame(dt) {
+  function renderFrame() {
     if (overviewDirty) rebuildOverviewTexture();
 
     ctx.fillStyle = '#0C0C0E';
@@ -1883,7 +1929,6 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         estimatedHexCount: win.estimatedHexCount,
       });
     }
-    void dt;
   }
 
   function frame(now) {
@@ -1918,7 +1963,6 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       simClock += dt;
       animating = true;
       dirty = true;
-      void simClock;
     }
 
     fpsFrames += 1;
@@ -1930,7 +1974,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     }
 
     if (dirty || animating) {
-      renderFrame(dt);
+      renderFrame();
     }
 
     if (animating) {
