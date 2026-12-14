@@ -47,21 +47,27 @@ export const CITADEL_CUBE_OFFSETS = Object.freeze([
   Object.freeze([0, -2, 2]),
 ]);
 
+function finiteIntOr(val, fallback) {
+  if (val === null || val === undefined || val === '') return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.floor(n) : fallback;
+}
+
 function resolveWorldCfg(cfg = {}) {
   const gridSize = Math.max(
     900,
-    Math.floor(Number(cfg?.WORLD_GRID_SIZE ?? cfg?.gridSize ?? REALM_CONSTANTS.WORLD_GRID_SIZE) || REALM_CONSTANTS.WORLD_GRID_SIZE),
+    finiteIntOr(cfg?.WORLD_GRID_SIZE ?? cfg?.gridSize, REALM_CONSTANTS.WORLD_GRID_SIZE),
   );
   const defaultCap = Math.floor(gridSize / 2);
-  const capQ = Math.floor(Number(cfg?.CAPITAL_Q ?? cfg?.capitalQ ?? defaultCap));
-  const capR = Math.floor(Number(cfg?.CAPITAL_R ?? cfg?.capitalR ?? defaultCap));
+  const capQ = finiteIntOr(cfg?.CAPITAL_Q ?? cfg?.capitalQ, defaultCap);
+  const capR = finiteIntOr(cfg?.CAPITAL_R ?? cfg?.capitalR, defaultCap);
   const capRad = Math.max(
     1,
-    Math.floor(Number(cfg?.CAPITAL_HEX_RADIUS ?? cfg?.capitalHexRadius ?? REALM_CONSTANTS.CAPITAL_HEX_RADIUS)),
+    finiteIntOr(cfg?.CAPITAL_HEX_RADIUS ?? cfg?.capitalHexRadius, REALM_CONSTANTS.CAPITAL_HEX_RADIUS),
   );
   const noBaseHalf = Math.max(
     1,
-    Math.floor(Number(cfg?.NO_BASE_HALF ?? cfg?.noBaseHalf ?? REALM_CONSTANTS.NO_BASE_HALF)),
+    finiteIntOr(cfg?.NO_BASE_HALF ?? cfg?.noBaseHalf, REALM_CONSTANTS.NO_BASE_HALF),
   );
   return {
     gridSize,

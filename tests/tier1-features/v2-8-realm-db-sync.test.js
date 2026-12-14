@@ -27,6 +27,7 @@ import {
   assertNeverSupaTarget,
   closeRealmPgPools,
 } from '../../src/services/realm/realmDbService.js';
+import * as realmSyncModule from '../../src/services/realm/realmSyncService.js';
 import {
   mirrorRealmDeltaToPeer,
   pruneRealmSyncLog6h,
@@ -472,4 +473,419 @@ test('Fix Round 1 (#3): rejects MISSING_REALM_SNAPSHOT_PAYLOAD before transactio
     assert.equal(txCalls.some((s) => /rpc_realm_apply_snapshot/i.test(s)), false);
     assert.equal(txCalls.some((s) => /INSERT\s+INTO\s+realm\.realm_sync_state/i.test(s)), false);
   }
+});
+
+test('v2.8 Fix Round 2: SQL DDL uses sequence high-water mark, drops GREATEST in snapshot apply, and revokes PUBLIC execute', () => {
+  const fullSql = buildV28RealmSchemaStatements('legacy').join('\n\n');
+
+  assert.match(fullSql, /FROM\s+realm\.realm_sync_log_seq_seq/i);
+  assert.match(fullSql, /SELECT\s+MIN\(seq\)\s+INTO\s+v_min_seq\s+FROM\s+realm\.realm_sync_log/i);
+  assert.doesNotMatch(fullSql, /SELECT\s+COALESCE\(MIN\(seq\),\s*0\)/i);
+
+  const applySnapMatch = fullSql.match(
+    /CREATE OR REPLACE FUNCTION realm\.rpc_realm_apply_snapshot[\s\S]*?\$realm_sync_fn\$;/i,
+  );
+  assert.ok(applySnapMatch, 'rpc_realm_apply_snapshot DDL must be present');
+  assert.doesNotMatch(applySnapMatch[0], /GREATEST\s*\(/i);
+  assert.match(applySnapMatch[0], /SET\s+last_applied_seq\s*=\s*COALESCE\(p_snapshot_cutoff,\s*0\)/i);
+
+  const secDefFns = [
+    'fn_realm_capture_sync_change()',
+    'rpc_realm_sync_apply(jsonb, boolean, text)',
+    'rpc_realm_apply_snapshot(jsonb, bigint)',
+    'rpc_realm_sync_pull(bigint, integer)',
+  ];
+  for (const fnSig of secDefFns) {
+    const escaped = fnSig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(
+      fullSql,
+      new RegExp(`REVOKE ALL ON FUNCTION realm\\.${escaped} FROM PUBLIC`, 'i'),
+      `Missing REVOKE ALL ... FROM PUBLIC on ${fnSig}`,
+    );
+    assert.match(
+      fullSql,
+      new RegExp(`GRANT EXECUTE ON FUNCTION realm\\.${escaped} TO postgres`, 'i'),
+      `Missing GRANT EXECUTE ... TO postgres on ${fnSig}`,
+    );
+  }
+});
+
+test('v2.8 Fix Round 2: empty log after 6h prune preserves caught-up peer and recovers behind peer', async () => {
+  // 1. Caught-up peer (cursor=500, latestSeq=500, minAvailableSeq=501, deltas=[])
+  {
+    const txSqls = [];
+    const caughtUpPool = {
+      async query(sql) {
+        if (/max_seq/i.test(sql)) {
+          return { rows: [{ max_seq: 500, state_seq: 500 }] };
+        }
+        return { rows: [] };
+      },
+      async connect() {
+        return {
+          async query(sql) {
+            txSqls.push(sql);
+            return { rows: [] };
+          },
+          release() {},
+        };
+      },
+    };
+    const res = await catchupRealmPeerOrSnapshot(
+      caughtUpPool,
+      async (afterSeq) => {
+        assert.equal(afterSeq, 500);
+        return {
+          mode: 'deltas',
+          minAvailableSeq: 501,
+          latestSeq: 500,
+          maxSeq: 500,
+          hasMore: false,
+          deltas: [],
+        };
+      },
+      { nodeName: 'tuf', roleOverride: 'tuf' },
+    );
+    assert.equal(res.usedSnapshot, false);
+    assert.equal(res.appliedSeq, 500);
+    assert.equal(res.appliedCount, 0);
+    assert.equal(
+      txSqls.some((s) => /rpc_realm_apply_snapshot|rpc_realm_sync_apply/i.test(s)),
+      false,
+    );
+  }
+
+  // 2. Behind peer (cursor=0, minAvailable=1, latestSeq=500, deltas=[], hasMore=false) triggers snapshot
+  {
+    const txCalls = [];
+    const behindPool = {
+      async query(sql) {
+        if (/max_seq/i.test(sql)) {
+          return { rows: [{ max_seq: 0, state_seq: 0 }] };
+        }
+        return { rows: [] };
+      },
+      async connect() {
+        return {
+          async query(sql, params) {
+            txCalls.push({ sql, params });
+            if (/rpc_realm_apply_snapshot/i.test(sql)) {
+              return { rows: [{ result: { applied_tables: ['seasons'], snapshot_cutoff: 500 } }] };
+            }
+            return { rows: [] };
+          },
+          release() {},
+        };
+      },
+    };
+    const res = await catchupRealmPeerOrSnapshot(
+      behindPool,
+      async () => ({
+        mode: 'deltas',
+        minAvailableSeq: 1,
+        latestSeq: 500,
+        maxSeq: 0,
+        hasMore: false,
+        deltas: [],
+      }),
+      {
+        nodeName: 'tuf',
+        roleOverride: 'tuf',
+        snapshotFetcher: async () => ({
+          snapshot: { seasons: [{ season_id: 's1' }] },
+          latestSeq: 500,
+        }),
+      },
+    );
+    assert.equal(res.usedSnapshot, true);
+    assert.equal(res.appliedSeq, 500);
+    assert.equal(
+      txCalls.some((c) => /rpc_realm_apply_snapshot/i.test(c.sql)),
+      true,
+    );
+  }
+});
+
+test('v2.8 Fix Round 2: snapshot allowlist matches 13 tables, unwraps envelope, and rejects unknown keys', async () => {
+  const expectedTables = REALM_SYNC_TABLES.map((t) => t.tableName);
+  assert.deepEqual(realmSyncModule.REALM_SYNC_TABLE_NAMES, expectedTables);
+  assert.equal(realmSyncModule.REALM_SYNC_TABLE_NAMES.length, 13);
+
+  // Envelope unwrap + envelope latestSeq precedence
+  {
+    const txParams = [];
+    const pool = {
+      async query(sql) {
+        if (/max_seq/i.test(sql)) return { rows: [{ max_seq: 10, state_seq: 10 }] };
+        return { rows: [] };
+      },
+      async connect() {
+        return {
+          async query(sql, params) {
+            txParams.push({ sql, params });
+            if (/rpc_realm_apply_snapshot/i.test(sql)) {
+              return { rows: [{ result: { applied_tables: ['seasons'], snapshot_cutoff: 905 } }] };
+            }
+            return { rows: [] };
+          },
+          release() {},
+        };
+      },
+    };
+
+    const res = await catchupRealmPeerOrSnapshot(
+      pool,
+      async () => ({ mode: 'snapshot', minAvailableSeq: 900, latestSeq: 900 }),
+      {
+        nodeName: 'tuf',
+        roleOverride: 'tuf',
+        snapshotFetcher: async () => ({
+          ok: true,
+          mode: 'snapshot',
+          latestSeq: 905,
+          snapshot: { seasons: [{ season_id: 's-905' }] },
+        }),
+      },
+    );
+    assert.equal(res.usedSnapshot, true);
+    assert.equal(res.appliedSeq, 905);
+    const snapCall = txParams.find((c) => /rpc_realm_apply_snapshot/i.test(c.sql));
+    assert.ok(snapCall);
+    assert.deepEqual(JSON.parse(snapCall.params[0]), { seasons: [{ season_id: 's-905' }] });
+    assert.equal(snapCall.params[1], 905);
+  }
+
+  // Reject { error: 'failed' } or non-realm tables before BEGIN
+  for (const badPayload of [
+    { error: 'failed' },
+    { snapshot: { 'public.users': [{ user_id: '1' }] }, latestSeq: 905 },
+    { seasons: 'not-an-array' },
+  ]) {
+    let connectCalled = false;
+    const pool = {
+      async query(sql) {
+        if (/max_seq/i.test(sql)) return { rows: [{ max_seq: 10, state_seq: 10 }] };
+        return { rows: [] };
+      },
+      async connect() {
+        connectCalled = true;
+        throw new Error('Should not open transaction for invalid snapshot payload');
+      },
+    };
+
+    await assert.rejects(
+      () =>
+        catchupRealmPeerOrSnapshot(
+          pool,
+          async () => ({ mode: 'snapshot', minAvailableSeq: 900, latestSeq: 905 }),
+          {
+            nodeName: 'tuf',
+            roleOverride: 'tuf',
+            snapshotFetcher: async () => badPayload,
+          },
+        ),
+      /INVALID_REALM_SNAPSHOT_PAYLOAD/,
+    );
+    assert.equal(connectCalled, false);
+  }
+});
+
+test('v2.8 Fix Round 2: NODE_ROLE=render is rejected across resolveLanPeerUrl, catchup, and mirror', async () => {
+  assert.equal(typeof realmSyncModule.resolveLanPeerUrl, 'function');
+  assert.throws(
+    () => realmSyncModule.resolveLanPeerUrl({ env: { NODE_ROLE: 'render' } }),
+    /REALM_SYNC_UNSUPPORTED_ROLE/,
+  );
+  assert.throws(
+    () =>
+      realmSyncModule.resolveLanPeerUrl({
+        peerUrl: 'http://192.168.1.50:3000',
+        env: { NODE_ROLE: 'render' },
+      }),
+    /REALM_SYNC_UNSUPPORTED_ROLE/,
+  );
+
+  const dummyPool = {
+    async query() {
+      return { rows: [{ max_seq: 0, state_seq: 0, last_peer_push_seq: 0, node_name: 'legacy' }] };
+    },
+    async connect() {
+      throw new Error('Should not connect when NODE_ROLE=render');
+    },
+  };
+
+  await assert.rejects(
+    () => catchupRealmPeerOrSnapshot(dummyPool, async () => ({}), { env: { NODE_ROLE: 'render' } }),
+    /REALM_SYNC_UNSUPPORTED_ROLE/,
+  );
+  await assert.rejects(
+    () =>
+      mirrorRealmDeltaToPeer({
+        pool: dummyPool,
+        peerUrl: 'http://192.168.1.50:3000',
+        env: { NODE_ROLE: 'render' },
+      }),
+    /REALM_SYNC_UNSUPPORTED_ROLE/,
+  );
+});
+
+test('v2.8 Fix Round 2: mirrorRealmDeltaToPeer rejects peerClient { ok: false } and enforces HTTP timeout', async () => {
+  const mkMirrorPool = () => {
+    let updatedWatermark = false;
+    return {
+      wasWatermarkUpdated: () => updatedWatermark,
+      pool: {
+        async query(sql) {
+          if (/FROM\s+realm\.realm_sync_state/i.test(sql)) {
+            return { rows: [{ last_peer_push_seq: 0, node_name: 'legacy' }] };
+          }
+          if (/FROM\s+realm\.realm_sync_log/i.test(sql)) {
+            return {
+              rows: [
+                {
+                  seq: 1,
+                  table_name: 'seasons',
+                  op: 'INSERT',
+                  pk_json: { season_id: 's1' },
+                  row_json: { season_id: 's1' },
+                  origin_node: 'legacy',
+                  origin_seq: 1,
+                  created_at: new Date().toISOString(),
+                },
+              ],
+            };
+          }
+          if (/UPDATE\s+realm\.realm_sync_state/i.test(sql)) {
+            updatedWatermark = true;
+          }
+          return { rows: [] };
+        },
+      },
+    };
+  };
+
+  // Function peerClient returning { ok: false }
+  {
+    const { pool, wasWatermarkUpdated } = mkMirrorPool();
+    await assert.rejects(
+      () =>
+        mirrorRealmDeltaToPeer({
+          pool,
+          roleOverride: 'legacy',
+          peerUrl: 'http://192.168.1.20:3000',
+          peerClient: async () => ({ ok: false, error: 'reject' }),
+        }),
+      /REALM_PEER_MIRROR_REJECTED/,
+    );
+    assert.equal(wasWatermarkUpdated(), false);
+  }
+
+  // Object peerClient.postDeltas returning { ok: false }
+  {
+    const { pool, wasWatermarkUpdated } = mkMirrorPool();
+    await assert.rejects(
+      () =>
+        mirrorRealmDeltaToPeer({
+          pool,
+          roleOverride: 'legacy',
+          peerUrl: 'http://192.168.1.20:3000',
+          peerClient: {
+            postDeltas: async () => ({ ok: false, status: 503 }),
+          },
+        }),
+      /REALM_PEER_MIRROR_REJECTED/,
+    );
+    assert.equal(wasWatermarkUpdated(), false);
+  }
+
+  // Hung fetchImpl aborted by timeoutMs
+  {
+    const { pool, wasWatermarkUpdated } = mkMirrorPool();
+    let sawAbort = false;
+    await assert.rejects(
+      () =>
+        mirrorRealmDeltaToPeer({
+          pool,
+          roleOverride: 'legacy',
+          peerUrl: 'http://192.168.1.20:3000',
+          timeoutMs: 20,
+          fetchImpl: (_url, init) =>
+            new Promise((_resolve, reject) => {
+              assert.ok(init?.signal, 'fetchImpl must receive an AbortSignal');
+              init.signal.addEventListener('abort', () => {
+                sawAbort = true;
+                const err = new Error('The operation was aborted');
+                err.name = 'AbortError';
+                reject(err);
+              });
+            }),
+        }),
+      /abort/i,
+    );
+    assert.equal(sawAbort, true);
+    assert.equal(wasWatermarkUpdated(), false);
+  }
+});
+
+test('v2.8 Fix Round 2: migration rejects --pg-url with --target both and colliding target URLs', async () => {
+  await assert.rejects(
+    () => runMigration(['--target', 'both', '--apply', '--pg-url', 'postgresql://postgres@127.0.0.1:5432/sumi']),
+    /PG_URL_FORBIDDEN_WITH_TARGET_BOTH/,
+  );
+
+  await assert.rejects(
+    () =>
+      runMigration(['--target', 'both', '--apply'], {
+        env: {
+          NODE_ROLE: 'legacy',
+          PG_URL_LEGACY: 'postgresql://postgres@127.0.0.1:5432/sumi',
+          PG_URL_TUF: 'postgresql://postgres@127.0.0.1:5432/sumi',
+        },
+        applyTargetFn: async () => ({ target: 'mock', executedCount: 0 }),
+      }),
+    /COLLIDING_PG_TARGETS_FOR_BOTH/,
+  );
+
+  const appliedTargets = [];
+  const res = await runMigration(['--target', 'both', '--apply'], {
+    env: {
+      NODE_ROLE: 'legacy',
+      PG_URL_LEGACY: 'postgresql://postgres@127.0.0.1:5432/sumi_legacy',
+      PG_URL_TUF: 'postgresql://postgres@192.168.1.99:5432/sumi_tuf',
+    },
+    applyTargetFn: async (targetName, _stmts, opts) => {
+      appliedTargets.push({ targetName, connectionString: opts.connectionString });
+      return { target: targetName, executedCount: 1 };
+    },
+  });
+  assert.equal(appliedTargets.length, 2);
+  assert.equal(appliedTargets[0].targetName, 'legacy');
+  assert.equal(appliedTargets[1].targetName, 'tuf');
+  assert.equal(res.appliedResults.length, 2);
+
+  const fs = await import('node:fs');
+  const scriptSource = fs.readFileSync(
+    new URL('../../scripts/migrate_v2_8_realm_schema.mjs', import.meta.url),
+    'utf8',
+  );
+  assert.doesNotMatch(scriptSource, /supabase_credentials\.json/);
+  assert.doesNotMatch(scriptSource, /resolveTargetPgCandidates/);
+});
+
+test('v2.8 Fix Round 2: minor guards pruneRealmSyncLog6h(null) and resolveWorldCfg NaN resilience', async () => {
+  await assert.rejects(() => pruneRealmSyncLog6h(null), /INVALID_REALM_POOL/);
+
+  const badCfg = {
+    WORLD_GRID_SIZE: 'not-a-number',
+    CAPITAL_Q: Number.NaN,
+    CAPITAL_R: 'bad',
+    CAPITAL_HEX_RADIUS: Number.NaN,
+    NO_BASE_HALF: 'oops',
+  };
+  const tile = getTile(450, 450, 20261214, badCfg);
+  assert.equal(tile.q, 450);
+  assert.equal(tile.r, 450);
+  assert.equal(tile.biomeId, 0);
+  assert.equal(isImperialCapitalHex(450, 450, badCfg), true);
+  assert.equal(isInsideNoBaseCore(450, 450, badCfg), true);
 });

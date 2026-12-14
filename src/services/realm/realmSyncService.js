@@ -14,14 +14,42 @@ import {
   withRealmTransaction,
 } from './realmDbService.js';
 
-function resolveLanPeerUrl({ peerUrl = null, peerClient = null, roleOverride = null, env = process.env } = {}) {
+export const REALM_SYNC_TABLE_NAMES = Object.freeze([
+  'seasons',
+  'players',
+  'citadels',
+  'citadel_tiles',
+  'army_units',
+  'marches',
+  'pet_deployments',
+  'resource_nodes',
+  'trade_listings',
+  'trade_contracts',
+  'labyrinths',
+  'dm_outbox',
+  'economy_ledger',
+]);
+
+const REALM_SYNC_TABLE_NAME_SET = new Set(REALM_SYNC_TABLE_NAMES);
+
+function assertRealmSyncNodeRole(role) {
+  const normalized = String(role || '').trim().toLowerCase();
+  assertNeverSupaTarget(normalized);
+  if (normalized !== 'legacy' && normalized !== 'tuf') {
+    throw new Error(
+      `REALM_SYNC_UNSUPPORTED_ROLE: '${normalized || 'empty'}' is not permitted (expected legacy or tuf)`,
+    );
+  }
+  return normalized;
+}
+
+export function resolveLanPeerUrl({ peerUrl = null, peerClient = null, roleOverride = null, env = process.env } = {}) {
+  const localRole = assertRealmSyncNodeRole(roleOverride || resolveNodeRole(env) || 'legacy');
   const explicit = String(peerUrl || peerClient?.baseUrl || peerClient?.url || '').trim();
   if (explicit) {
     assertNeverSupaTarget(explicit);
     return normalizeBaseUrl(explicit);
   }
-  const localRole = String(roleOverride || resolveNodeRole(env) || 'legacy').trim().toLowerCase();
-  assertNeverSupaTarget(localRole);
   const envPeer = localRole === 'legacy'
     ? (env.REALM_PEER_URL || env.TUF_LAN_URL || env.TUF_ADMIN_URL || '')
     : (env.REALM_PEER_URL || env.LEGACY_LAN_URL || env.LEGACY_ADMIN_URL || '');
@@ -31,12 +59,28 @@ function resolveLanPeerUrl({ peerUrl = null, peerClient = null, roleOverride = n
 }
 
 function normalizeSnapshotTables(rawSnapshot) {
+  if (!rawSnapshot || typeof rawSnapshot !== 'object' || Array.isArray(rawSnapshot)) {
+    throw new Error('MISSING_REALM_SNAPSHOT_PAYLOAD: peer returned missing or non-object snapshot');
+  }
+  const entries = Object.entries(rawSnapshot);
+  if (entries.length === 0) {
+    throw new Error('MISSING_REALM_SNAPSHOT_PAYLOAD: peer returned empty snapshot');
+  }
   const out = {};
-  if (!rawSnapshot || typeof rawSnapshot !== 'object') return out;
-  for (const [k, v] of Object.entries(rawSnapshot)) {
-    const cleanName = String(k || '').trim().replace(/^realm\./i, '');
-    if (!cleanName) continue;
-    out[cleanName] = Array.isArray(v) ? v : [];
+  for (const [k, v] of entries) {
+    const trimmed = String(k || '').trim();
+    const cleanName = trimmed.replace(/^realm\./i, '');
+    if (!cleanName || !REALM_SYNC_TABLE_NAME_SET.has(cleanName)) {
+      throw new Error(
+        `INVALID_REALM_SNAPSHOT_PAYLOAD: unknown non-realm table '${trimmed || '<empty>'}'`,
+      );
+    }
+    if (!Array.isArray(v)) {
+      throw new Error(
+        `INVALID_REALM_SNAPSHOT_PAYLOAD: table '${cleanName}' must map to an array of rows`,
+      );
+    }
+    out[cleanName] = v;
   }
   return out;
 }
@@ -47,9 +91,15 @@ function normalizeSnapshotTables(rawSnapshot) {
 export async function pruneRealmSyncLog6h(
   pool,
   nowMs = Date.now(),
-  { safeCutoffSeq = null } = {},
+  { safeCutoffSeq = null, roleOverride = null, env = process.env } = {},
 ) {
-  const targetPool = pool || getRealmPgPool();
+  if (pool === null || (pool !== undefined && typeof pool?.query !== 'function')) {
+    throw new Error('INVALID_REALM_POOL: pruneRealmSyncLog6h requires a valid PostgreSQL pool');
+  }
+  if (pool === undefined) {
+    assertRealmSyncNodeRole(roleOverride || resolveNodeRole(env) || 'legacy');
+  }
+  const targetPool = pool || getRealmPgPool(roleOverride, { env });
   const retentionHours = REALM_CONSTANTS.SYNC_RETENTION_HOURS;
   const effectiveNowMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   const cutoffIso = new Date(effectiveNowMs - retentionHours * 3600 * 1000).toISOString();
@@ -102,35 +152,59 @@ function shouldTriggerSnapshot(peerResp, cursor) {
   if (!peerResp || typeof peerResp !== 'object') return false;
   const minAvailable = parseFiniteSeq(peerResp.minAvailableSeq);
   const latestSeq = parseFiniteSeq(peerResp.latestSeq ?? peerResp.headSeq);
+  const deltas = Array.isArray(peerResp.deltas) ? peerResp.deltas : [];
+  const noDeltasAvailable = deltas.length === 0 && !peerResp.hasMore;
+  const prunedEmptyWhileBehind =
+    latestSeq !== null &&
+    cursor < latestSeq &&
+    noDeltasAvailable &&
+    (minAvailable === null || minAvailable >= cursor + 1);
   return (
     peerResp.mode === 'snapshot' ||
     (minAvailable !== null && minAvailable > cursor + 1) ||
-    (latestSeq !== null && latestSeq < cursor)
+    (latestSeq !== null && latestSeq < cursor) ||
+    prunedEmptyWhileBehind
   );
 }
 
 async function applyRealmSnapshotCatchup(pool, peerResp, localSeq, nodeName, opts = {}) {
-  let rawSnapshot = peerResp.snapshot;
+  let rawSource = peerResp.snapshot;
   const isEmptyObj =
-    !rawSnapshot ||
-    typeof rawSnapshot !== 'object' ||
-    Array.isArray(rawSnapshot) ||
-    Object.keys(rawSnapshot).length === 0;
+    !rawSource ||
+    typeof rawSource !== 'object' ||
+    Array.isArray(rawSource) ||
+    Object.keys(rawSource).length === 0;
   if (isEmptyObj && typeof opts.snapshotFetcher === 'function') {
-    rawSnapshot = await opts.snapshotFetcher();
+    rawSource = await opts.snapshotFetcher();
   }
 
-  const normalizedSnapshot =
-    rawSnapshot && typeof rawSnapshot === 'object' && !Array.isArray(rawSnapshot)
-      ? normalizeSnapshotTables(rawSnapshot)
-      : {};
+  let fetcherLatestSeq = null;
+  let rawTableMap = rawSource;
+  if (
+    rawSource &&
+    typeof rawSource === 'object' &&
+    !Array.isArray(rawSource) &&
+    Object.prototype.hasOwnProperty.call(rawSource, 'snapshot')
+  ) {
+    if (rawSource.ok === false || rawSource.error) {
+      throw new Error(
+        `INVALID_REALM_SNAPSHOT_PAYLOAD: ${String(rawSource.error || 'snapshot envelope failed')}`,
+      );
+    }
+    fetcherLatestSeq = parseFiniteSeq(
+      rawSource.latestSeq ?? rawSource.snapshotCutoff ?? rawSource.headSeq,
+    );
+    rawTableMap = rawSource.snapshot;
+  }
+
+  const normalizedSnapshot = normalizeSnapshotTables(rawTableMap);
   const appliedTables = Object.keys(normalizedSnapshot);
-  if (appliedTables.length === 0) {
-    throw new Error('MISSING_REALM_SNAPSHOT_PAYLOAD: peer returned missing or empty snapshot');
-  }
 
-  const latestSeq = parseFiniteSeq(peerResp.latestSeq ?? peerResp.headSeq);
-  const targetSeq = latestSeq !== null ? Math.max(0, latestSeq) : localSeq;
+  const peerLatestSeq = parseFiniteSeq(
+    peerResp.latestSeq ?? peerResp.headSeq ?? peerResp.snapshotCutoff,
+  );
+  const effectiveLatestSeq = fetcherLatestSeq !== null ? fetcherLatestSeq : peerLatestSeq;
+  const targetSeq = effectiveLatestSeq !== null ? Math.max(0, effectiveLatestSeq) : localSeq;
   const snapshotAt = new Date().toISOString();
 
   await withRealmTransaction(
@@ -174,15 +248,17 @@ export async function catchupRealmPeerOrSnapshot(pool, peerFetcher, opts = {}) {
   if (opts.peerUrl) {
     assertNeverSupaTarget(opts.peerUrl);
   }
-  if (opts.roleOverride) {
-    assertNeverSupaTarget(opts.roleOverride);
-  }
+  const env = opts.env || process.env;
+  const enforcedRole = assertRealmSyncNodeRole(opts.roleOverride || resolveNodeRole(env) || 'legacy');
 
   const targetPool = pool || getRealmPgPool(opts.roleOverride, opts);
-  const nodeName = String(opts.nodeName || opts.roleOverride || resolveNodeRole(opts.env || process.env) || 'legacy')
+  const nodeName = String(opts.nodeName || enforcedRole)
     .trim()
     .toLowerCase();
   assertNeverSupaTarget(nodeName);
+  if (nodeName === 'render') {
+    throw new Error("REALM_SYNC_UNSUPPORTED_ROLE: nodeName 'render' is not permitted");
+  }
 
   const localSeq = await resolveLocalPeerCursor(targetPool);
   const firstResp = await peerFetcher(localSeq);
@@ -291,12 +367,11 @@ export async function mirrorRealmDeltaToPeer({
   syncKey = '',
   fetchImpl = globalThis.fetch,
   batchSize = 500,
+  timeoutMs = 5000,
   env = process.env,
 } = {}) {
-  if (roleOverride) {
-    assertNeverSupaTarget(roleOverride);
-  }
-  const resolvedPeerUrl = resolveLanPeerUrl({ peerUrl, peerClient, roleOverride, env });
+  const localRole = assertRealmSyncNodeRole(roleOverride || resolveNodeRole(env) || 'legacy');
+  const resolvedPeerUrl = resolveLanPeerUrl({ peerUrl, peerClient, roleOverride: localRole, env });
   if (!peerClient && !resolvedPeerUrl) {
     return {
       ok: false,
@@ -306,7 +381,7 @@ export async function mirrorRealmDeltaToPeer({
     };
   }
 
-  const targetPool = pool || getRealmPgPool(roleOverride, { env });
+  const targetPool = pool || getRealmPgPool(localRole, { env });
   const stateRes = await targetPool.query(
     `SELECT node_name, COALESCE(last_peer_push_seq, 0)::bigint AS last_peer_push_seq
      FROM realm.realm_sync_state
@@ -315,9 +390,13 @@ export async function mirrorRealmDeltaToPeer({
   );
   const stateRow = stateRes?.rows?.[0] || {};
   const cursor = Math.max(0, Number(stateRow.last_peer_push_seq || 0));
-  const originNode = String(stateRow.node_name || roleOverride || resolveNodeRole(env) || 'legacy')
+  const originNode = String(stateRow.node_name || localRole)
     .trim()
     .toLowerCase();
+  assertNeverSupaTarget(originNode);
+  if (originNode === 'render') {
+    throw new Error("REALM_SYNC_UNSUPPORTED_ROLE: origin_node 'render' is not permitted");
+  }
 
   const logRes = await targetPool.query(
     `SELECT seq, table_name, op, pk_json, row_json, origin_node, origin_seq, created_at
@@ -340,20 +419,40 @@ export async function mirrorRealmDeltaToPeer({
   };
 
   if (typeof peerClient === 'function') {
-    await peerClient({
+    const res = await peerClient({
       url: resolvedPeerUrl ? `${resolvedPeerUrl}/api/realm/sync/deltas` : '/api/realm/sync/deltas',
       payload,
       headers,
     });
+    if (res && res.ok === false) {
+      throw new Error(
+        `REALM_PEER_MIRROR_REJECTED: ${String(res.error || res.status || 'peerClient returned ok=false')}`,
+      );
+    }
   } else if (typeof peerClient?.postDeltas === 'function') {
-    await peerClient.postDeltas(payload, headers);
+    const res = await peerClient.postDeltas(payload, headers);
+    if (res && res.ok === false) {
+      throw new Error(
+        `REALM_PEER_MIRROR_REJECTED: ${String(res.error || res.status || 'postDeltas returned ok=false')}`,
+      );
+    }
   } else {
     const httpFetch = peerClient?.fetch || fetchImpl;
-    const resp = await httpFetch(`${resolvedPeerUrl}/api/realm/sync/deltas`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
+    const effectiveTimeoutMs =
+      Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? Number(timeoutMs) : 5000;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
+    let resp;
+    try {
+      resp = await httpFetch(`${resolvedPeerUrl}/api/realm/sync/deltas`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     if (!resp || !resp.ok) {
       const status = resp?.status ?? 0;
       throw new Error(`REALM_PEER_MIRROR_HTTP_${status}`);

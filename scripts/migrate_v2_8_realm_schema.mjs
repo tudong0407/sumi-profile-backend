@@ -12,13 +12,14 @@
  *   node scripts/migrate_v2_8_realm_schema.mjs --target tuf --apply
  */
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import 'dotenv/config';
-import { resolveTargetPgCandidates } from './migrate_v2_2_sync_triggers.mjs';
-import { assertNeverSupaTarget } from '../src/services/realm/realmDbService.js';
+import {
+  assertNeverSupaTarget,
+  resolveRealmPgUrl,
+} from '../src/services/realm/realmDbService.js';
 
 const { Client } = pg;
 const __filename = fileURLToPath(import.meta.url);
@@ -652,7 +653,7 @@ BEGIN
   END IF;
 
   UPDATE realm.realm_sync_state
-  SET last_applied_seq = GREATEST(COALESCE(last_applied_seq, 0), COALESCE(p_snapshot_cutoff, 0)),
+  SET last_applied_seq = COALESCE(p_snapshot_cutoff, 0),
       last_synced_at = NOW(),
       meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('snapshot_cutoff', COALESCE(p_snapshot_cutoff, 0))
   WHERE id = 'default';
@@ -677,15 +678,43 @@ AS $realm_sync_fn$
 DECLARE
   v_after BIGINT := GREATEST(0, COALESCE(p_after_seq, 0));
   v_lim INTEGER := LEAST(5000, GREATEST(1, COALESCE(p_limit, 500)));
-  v_min_seq BIGINT := 0;
+  v_min_seq BIGINT := NULL;
   v_latest_seq BIGINT := 0;
   v_rows JSONB := '[]'::jsonb;
   v_max_seq BIGINT := v_after;
   v_has_more BOOLEAN := false;
+  v_mode TEXT := 'deltas';
 BEGIN
-  SELECT COALESCE(MIN(seq), 0), COALESCE(MAX(seq), 0)
-  INTO v_min_seq, v_latest_seq
+  SELECT CASE WHEN is_called THEN last_value ELSE 0 END
+  INTO v_latest_seq
+  FROM realm.realm_sync_log_seq_seq;
+
+  SELECT MIN(seq)
+  INTO v_min_seq
   FROM realm.realm_sync_log;
+
+  IF v_min_seq IS NULL THEN
+    v_mode := CASE WHEN v_after = v_latest_seq THEN 'deltas' ELSE 'snapshot' END;
+    RETURN jsonb_build_object(
+      'mode', v_mode,
+      'minAvailableSeq', v_latest_seq + 1,
+      'latestSeq', v_latest_seq,
+      'maxSeq', v_after,
+      'hasMore', false,
+      'deltas', '[]'::jsonb
+    );
+  END IF;
+
+  IF v_after > v_latest_seq OR v_min_seq > v_after + 1 THEN
+    RETURN jsonb_build_object(
+      'mode', 'snapshot',
+      'minAvailableSeq', v_min_seq,
+      'latestSeq', v_latest_seq,
+      'maxSeq', v_after,
+      'hasMore', false,
+      'deltas', '[]'::jsonb
+    );
+  END IF;
 
   SELECT
     COALESCE(jsonb_agg(to_jsonb(l) ORDER BY l.seq ASC), '[]'::jsonb),
@@ -699,10 +728,12 @@ BEGIN
     LIMIT v_lim
   ) l;
 
-  v_has_more := v_latest_seq > v_max_seq;
+  SELECT EXISTS(
+    SELECT 1 FROM realm.realm_sync_log WHERE seq > v_max_seq
+  ) INTO v_has_more;
 
   RETURN jsonb_build_object(
-    'mode', CASE WHEN v_min_seq > v_after + 1 THEN 'snapshot' ELSE 'deltas' END,
+    'mode', 'deltas',
     'minAvailableSeq', v_min_seq,
     'latestSeq', v_latest_seq,
     'maxSeq', v_max_seq,
@@ -711,6 +742,15 @@ BEGIN
   );
 END;
 $realm_sync_fn$;`,
+
+    `REVOKE ALL ON FUNCTION realm.fn_realm_capture_sync_change() FROM PUBLIC;`,
+    `REVOKE ALL ON FUNCTION realm.rpc_realm_sync_apply(jsonb, boolean, text) FROM PUBLIC;`,
+    `REVOKE ALL ON FUNCTION realm.rpc_realm_apply_snapshot(jsonb, bigint) FROM PUBLIC;`,
+    `REVOKE ALL ON FUNCTION realm.rpc_realm_sync_pull(bigint, integer) FROM PUBLIC;`,
+    `GRANT EXECUTE ON FUNCTION realm.fn_realm_capture_sync_change() TO postgres;`,
+    `GRANT EXECUTE ON FUNCTION realm.rpc_realm_sync_apply(jsonb, boolean, text) TO postgres;`,
+    `GRANT EXECUTE ON FUNCTION realm.rpc_realm_apply_snapshot(jsonb, bigint) TO postgres;`,
+    `GRANT EXECUTE ON FUNCTION realm.rpc_realm_sync_pull(bigint, integer) TO postgres;`,
 
     ...triggerStatements,
   ];
@@ -748,43 +788,17 @@ export function parseCliArgs(argv = []) {
   return { target, apply, dryRun, pgUrl, printSql };
 }
 
-async function applyToSingleTarget(targetName, statements, { pgUrl = null } = {}) {
+async function applyToSingleTarget(targetName, statements, { connectionString = null, pgUrl = null, env = process.env } = {}) {
   assertNeverSupaTarget(targetName);
-  const worktreeRoot = path.resolve(path.dirname(__filename), '..');
-  const prodRoot = path.resolve(worktreeRoot, '..', 'sumi-profile-backend');
-  const projectRoot = fs.existsSync(path.join(worktreeRoot, 'supabase_credentials.json'))
-    ? worktreeRoot
-    : prodRoot;
+  const resolvedUrl = connectionString || resolveRealmPgUrl(targetName, { env, pgUrl }).connectionString;
+  assertNeverSupaTarget(resolvedUrl);
 
-  const candidates = resolveTargetPgCandidates(targetName, {
-    projectRoot,
-    pgUrl,
-    apply: true,
-  });
-  if (!candidates || candidates.length === 0) {
-    throw new Error(`No PostgreSQL connection candidates resolved for target '${targetName}'.`);
-  }
-
-  let client = null;
-  let lastErr = null;
-  for (const cand of candidates) {
-    const connStr = cand.connectionString || cand.url;
-    assertNeverSupaTarget(connStr);
-    const c = new Client({
-      connectionString: connStr,
-      ...(cand.ssl ? { ssl: cand.ssl } : {}),
-    });
-    try {
-      await c.connect();
-      client = c;
-      break;
-    } catch (err) {
-      lastErr = err;
-      await c.end().catch(() => {});
-    }
-  }
-  if (!client) {
-    throw new Error(`Failed to connect to PostgreSQL target '${targetName}': ${lastErr?.message || 'unknown error'}`);
+  const client = new Client({ connectionString: resolvedUrl });
+  try {
+    await client.connect();
+  } catch (err) {
+    await client.end().catch(() => {});
+    throw new Error(`Failed to connect to PostgreSQL target '${targetName}': ${err?.message || 'unknown error'}`);
   }
 
   try {
@@ -802,11 +816,16 @@ async function applyToSingleTarget(targetName, statements, { pgUrl = null } = {}
   }
 }
 
-export async function runMigration(argv = process.argv.slice(2)) {
+export async function runMigration(argv = process.argv.slice(2), opts = {}) {
   const { target, apply, dryRun, pgUrl, printSql } = parseCliArgs(argv);
   assertNeverSupaTarget(target);
   if (!['legacy', 'tuf', 'both'].includes(target)) {
     throw new Error(`Invalid --target '${target}'. Expected legacy | tuf | both.`);
+  }
+  if (target === 'both' && pgUrl) {
+    throw new Error(
+      "PG_URL_FORBIDDEN_WITH_TARGET_BOTH: cannot combine --pg-url with --target both; configure PG_URL_LEGACY and PG_URL_TUF instead.",
+    );
   }
 
   const targets = target === 'both' ? ['legacy', 'tuf'] : [target];
@@ -826,10 +845,41 @@ export async function runMigration(argv = process.argv.slice(2)) {
     };
   }
 
+  const env = opts?.env || process.env;
+  const resolvedTargets = targets.map((t) => {
+    const resolved = resolveRealmPgUrl(t, {
+      env,
+      pgUrl: targets.length === 1 ? pgUrl : null,
+    });
+    assertNeverSupaTarget(resolved.connectionString);
+    return {
+      targetName: t,
+      connectionString: resolved.connectionString,
+      statements: buildV28RealmSchemaStatements(t),
+    };
+  });
+
+  if (resolvedTargets.length > 1) {
+    const seenUrls = new Set();
+    for (const item of resolvedTargets) {
+      const normalizedUrl = String(item.connectionString).trim();
+      if (seenUrls.has(normalizedUrl)) {
+        throw new Error(
+          `COLLIDING_PG_TARGETS_FOR_BOTH: legacy and tuf resolved to identical PostgreSQL URL '${normalizedUrl}'`,
+        );
+      }
+      seenUrls.add(normalizedUrl);
+    }
+  }
+
+  const applyFn = typeof opts?.applyTargetFn === 'function' ? opts.applyTargetFn : applyToSingleTarget;
   const appliedResults = [];
-  for (const t of targets) {
-    const nodeStatements = buildV28RealmSchemaStatements(t);
-    const res = await applyToSingleTarget(t, nodeStatements, { pgUrl: targets.length === 1 ? pgUrl : null });
+  for (const item of resolvedTargets) {
+    const res = await applyFn(item.targetName, item.statements, {
+      connectionString: item.connectionString,
+      pgUrl: targets.length === 1 ? pgUrl : null,
+      env,
+    });
     appliedResults.push(res);
   }
   return {
