@@ -194,7 +194,7 @@ function pickForestDetourHex(steps, index, seedInt, gridSize, seasonSeed, cfg, o
   const candidateVecs = [
     { vec: rotateCubeVector60(heading, sign), angleDeg: sign * 60 },
     { vec: rotateCubeVector60(heading, -sign), angleDeg: -sign * 60 },
-    ...CUBE_UNIT_DIRS.map((vec) => ({ vec, angleDeg: sign * 60 })),
+    ...CUBE_UNIT_DIRS.map((vec) => ({ vec, angleDeg: 'fallback' })),
   ];
 
   for (const candidate of candidateVecs) {
@@ -431,6 +431,26 @@ export function resolveGoodsItemMetrics(item) {
 }
 
 /**
+ * Aggregates total goods tons, edible tons, and potable water tons across a cargo manifest.
+ */
+export function summarizeGoodsList(goodsList = []) {
+  let totalGoodsTons = 0;
+  let edibleGoodsTons = 0;
+  let potableWaterTons = 0;
+  for (const item of Array.isArray(goodsList) ? goodsList : []) {
+    const metrics = resolveGoodsItemMetrics(item);
+    totalGoodsTons += metrics.tons;
+    if (metrics.edible) edibleGoodsTons += metrics.tons;
+    if (metrics.potableWater) potableWaterTons += metrics.tons;
+  }
+  return {
+    totalGoodsTons: Number(totalGoodsTons.toFixed(4)),
+    edibleGoodsTons: Number(edibleGoodsTons.toFixed(4)),
+    potableWaterTons: Number(potableWaterTons.toFixed(4)),
+  };
+}
+
+/**
  * Computes strictly separated 3-compartment logistics (Food, Water, Trade Goods)
  * with Xe Thồ wagons (0..3, +100t & -3% speed/wagon) or Linh Chu boats (5x cargo, 2x speed).
  */
@@ -451,18 +471,7 @@ export function computeCargoCompartments(unitsCount, goodsList = [], wagonsCount
     ? Number((baseGoodsCapacityTons * 5 * capacityMult).toFixed(4))
     : Number(((baseGoodsCapacityTons + wagonCount * 100) * capacityMult).toFixed(4));
 
-  let totalGoodsTons = 0;
-  let edibleGoodsTons = 0;
-  let potableWaterTons = 0;
-  for (const item of Array.isArray(goodsList) ? goodsList : []) {
-    const metrics = resolveGoodsItemMetrics(item);
-    totalGoodsTons += metrics.tons;
-    if (metrics.edible) edibleGoodsTons += metrics.tons;
-    if (metrics.potableWater) potableWaterTons += metrics.tons;
-  }
-  totalGoodsTons = Number(totalGoodsTons.toFixed(4));
-  edibleGoodsTons = Number(edibleGoodsTons.toFixed(4));
-  potableWaterTons = Number(potableWaterTons.toFixed(4));
+  const { totalGoodsTons, edibleGoodsTons, potableWaterTons } = summarizeGoodsList(goodsList);
 
   const speedPenaltyPct = boat ? 0 : wagonCount * 3;
   const speedMultiplier = boat ? 2.0 : Number((1 - speedPenaltyPct / 100).toFixed(4));
@@ -515,6 +524,12 @@ function normalizeExploredSet(raw) {
   return out;
 }
 
+function parseFiniteCoordInt(val) {
+  if (val === undefined || val === null || val === '' || typeof val === 'boolean') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? Math.trunc(num) : null;
+}
+
 function collectViewerVisionSources(viewerState = {}) {
   const fixedSources = [];
   const citadels = [
@@ -523,20 +538,28 @@ function collectViewerVisionSources(viewerState = {}) {
   ];
   for (const c of citadels) {
     if (!c) continue;
-    const lv = Math.max(1, Math.min(8, Math.floor(Number(c.level || 1))));
+    const q = parseFiniteCoordInt(c.center_q ?? c.q);
+    const r = parseFiniteCoordInt(c.center_r ?? c.r);
+    if (q === null || r === null) continue;
+    const lv = Math.max(1, Math.min(8, Math.floor(Number(c.level || 1) || 1)));
+    const rawRadius = Number(c.aura_radius ?? CITADEL_LEVELS[lv]?.aura ?? 8);
     fixedSources.push({
-      q: Math.trunc(Number(c.center_q ?? c.q)),
-      r: Math.trunc(Number(c.center_r ?? c.r)),
-      radius: Number(c.aura_radius ?? CITADEL_LEVELS[lv]?.aura ?? 8),
+      q,
+      r,
+      radius: Number.isFinite(rawRadius) && rawRadius >= 0 ? rawRadius : 8,
     });
   }
 
   for (const w of Array.isArray(viewerState.watchtowers) ? viewerState.watchtowers : []) {
     if (!w) continue;
+    const q = parseFiniteCoordInt(w.q);
+    const r = parseFiniteCoordInt(w.r);
+    if (q === null || r === null) continue;
+    const rawRadius = Number(w.visionRadius ?? w.vision_radius ?? 10);
     fixedSources.push({
-      q: Math.trunc(Number(w.q)),
-      r: Math.trunc(Number(w.r)),
-      radius: Number(w.visionRadius ?? w.vision_radius ?? 10),
+      q,
+      r,
+      radius: Number.isFinite(rawRadius) && rawRadius >= 0 ? rawRadius : 10,
     });
   }
 
@@ -548,14 +571,15 @@ function collectViewerVisionSources(viewerState = {}) {
   ];
   for (const m of mobiles) {
     if (!m) continue;
-    const q = m.cur_q ?? m.q;
-    const r = m.cur_r ?? m.r;
-    if (q === undefined || q === null || r === undefined || r === null) continue;
+    const q = parseFiniteCoordInt(m.cur_q ?? m.q);
+    const r = parseFiniteCoordInt(m.cur_r ?? m.r);
+    if (q === null || r === null) continue;
     const unitKind = String(m.unitType ?? m.unit_type ?? m.type ?? '');
+    const rawBaseVision = Number(m.baseVision ?? m.visionRadius ?? 4);
     unitSources.push({
-      q: Math.trunc(Number(q)),
-      r: Math.trunc(Number(r)),
-      baseVision: Number(m.baseVision ?? m.visionRadius ?? 4),
+      q,
+      r,
+      baseVision: Number.isFinite(rawBaseVision) && rawBaseVision > 0 ? rawBaseVision : 4,
       scoutBonus: (m.hasScout || m.has_scout || unitKind === 'scout') ? 2 : 0,
       hasMage: Boolean(m.hasMage || m.has_mage || unitKind === 'mage'),
     });

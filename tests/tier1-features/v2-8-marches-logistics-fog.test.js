@@ -51,7 +51,7 @@ test('3 compartments separate food/water/goods, Winter freezes rivers & stops Se
   assert.equal(cargo.speedPenaltyPct, 3);
   const starved = await settleArrivedOrBlockedMarches({}, {
     unit_count: 100, food_days_left: 0, water_days_left: 0, eat_trade_goods_if_starving: false, elapsed_hours_starved: 48,
-  }, Date.now());
+  }, Date.UTC(2026, 11, 14, 4, 0, 0), { seasonOverride: 'summer' });
   assert.equal(starved.survivingUnits >= 0, true);
 });
 
@@ -372,7 +372,8 @@ test('Stone-road 15% wheel breakdown (15m pause), Linh Chu 5x goods, and eat_tra
   assert.equal(boatCargo.speedPenaltyPct, 0);
   assert.equal(boatCargo.edibleGoodsTons, 450);
 
-  // Eat edible trade goods prevents starvation
+  // Eat edible trade goods prevents starvation (deterministic fixed timestamp & summer override)
+  const fixedNow = Date.UTC(2026, 11, 14, 4, 0, 0);
   const fedByCargo = await settleArrivedOrBlockedMarches({}, {
     unit_count: 100,
     food_days_left: 0,
@@ -380,10 +381,25 @@ test('Stone-road 15% wheel breakdown (15m pause), Linh Chu 5x goods, and eat_tra
     eat_trade_goods_if_starving: true,
     elapsed_hours_starved: 24,
     goods_list: [{ id: 'ref_01_luong_kho', tons: 40 }],
-  }, Date.now());
+  }, fixedNow, { seasonOverride: 'summer' });
   assert.equal(fedByCargo.survivingUnits, 100);
   assert.ok(fedByCargo.consumedEdibleTons > 0);
   assert.ok(fedByCargo.goodsList[0].tons < 40);
+  assert.equal(fedByCargo.march.cargo_json.totalGoodsTons, fedByCargo.goodsList[0].tons);
+  assert.equal(fedByCargo.march.cargo_json.edibleGoodsTons, fedByCargo.goodsList[0].tons);
+
+  // Tiny <3-troop squad scales food demand proportionally (2 units => 2/3 ton/day)
+  const tinySquadFed = await settleArrivedOrBlockedMarches({}, {
+    unit_count: 2,
+    food_days_left: 0,
+    water_days_left: 2,
+    eat_trade_goods_if_starving: true,
+    elapsed_hours_starved: 24,
+    goods_list: [{ id: 'ref_01_luong_kho', tons: 1 }],
+  }, fixedNow, { seasonOverride: 'spring' });
+  assert.equal(tinySquadFed.survivingUnits, 2);
+  assert.equal(tinySquadFed.consumedEdibleTons, 0.6667);
+  assert.equal(tinySquadFed.march.cargo_json.totalGoodsTons, 0.3333);
 
   // Non-edible goods (steel) cannot be eaten even if toggle is true
   const steelStarved = await settleArrivedOrBlockedMarches({}, {
@@ -393,7 +409,7 @@ test('Stone-road 15% wheel breakdown (15m pause), Linh Chu 5x goods, and eat_tra
     eat_trade_goods_if_starving: true,
     elapsed_hours_starved: 48,
     goods_list: [{ id: 'ref_17_thep_tinh_luyen', tons: 80 }],
-  }, Date.now());
+  }, fixedNow, { seasonOverride: 'summer' });
   assert.equal(steelStarved.consumedEdibleTons, 0);
   assert.ok(steelStarved.survivingUnits < 100);
   assert.ok(steelStarved.survivingUnits >= 0);
@@ -406,7 +422,7 @@ test('Stone-road 15% wheel breakdown (15m pause), Linh Chu 5x goods, and eat_tra
     eat_trade_goods_if_starving: false,
     elapsed_hours_starved: 5000,
     goods_list: [{ id: 'ref_01_luong_kho', tons: 100 }],
-  }, Date.now());
+  }, fixedNow, { seasonOverride: 'summer' });
   assert.equal(extremeStarved.survivingUnits, 0);
   assert.equal(extremeStarved.foodDaysLeft, 0);
   assert.equal(extremeStarved.waterDaysLeft, 0);
@@ -424,13 +440,13 @@ test('Stone-road 15% wheel breakdown (15m pause), Linh Chu 5x goods, and eat_tra
     food_days_left: 3,
     water_days_left: 2,
     wheelBroken: true,
-  }, t0 + 600_000);
+  }, t0 + 600_000, { seasonOverride: 'spring' });
   assert.equal(wheelBrokenSettle.wheelRepairDelayMinutes, 15);
   assert.equal(wheelBrokenSettle.arrived, false);
   assert.equal(wheelBrokenSettle.status, 'repairing');
   assert.equal(Date.parse(wheelBrokenSettle.eta_at), t0 + 600_000 + 15 * 60_000);
 
-  const afterRepairSettle = await settleArrivedOrBlockedMarches({}, wheelBrokenSettle.march, t0 + 600_000 + 15 * 60_000);
+  const afterRepairSettle = await settleArrivedOrBlockedMarches({}, wheelBrokenSettle.march, t0 + 600_000 + 15 * 60_000, { seasonOverride: 'spring' });
   assert.equal(afterRepairSettle.wheelRepairDelayMinutes, 0);
   assert.equal(afterRepairSettle.arrived, true);
   assert.equal(afterRepairSettle.status, 'arrived');
@@ -519,4 +535,170 @@ test('Mock PG tx.query round-trip bindings for createMarch and settleArrivedOrBl
   assert.equal(settled.cur_r, 558);
   assert.equal(settled.survivingUnits, 150);
   assert.ok(queries.some((q) => /UPDATE realm\.marches/i.test(q.sql)));
+});
+
+test('Review fixes: multi-step idempotent march settlement, custom realm.seasons drift forwarding, and malformed vision/cap guards', async () => {
+  // 1. Multi-step incremental drain (T+2h then T+4h) matches single-shot T+4h with zero double-counting, and post-arrival is a strict no-op
+  const t0 = Date.UTC(2026, 11, 14, 2, 0, 0);
+  const fourHoursMs = 4 * 3_600_000;
+  const twoHoursMs = 2 * 3_600_000;
+
+  const queries = [];
+  const pgTx = {
+    async query(rawSql, params) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      queries.push({ sql, params });
+      if (/UPDATE realm\.marches/i.test(sql)) {
+        return {
+          rows: [{
+            march_id: params[6],
+            from_q: 296,
+            from_r: 558,
+            to_q: 320,
+            to_r: 558,
+            started_at: new Date(t0).toISOString(),
+            status: params[0],
+            cur_q: params[1],
+            cur_r: params[2],
+            units_json: JSON.parse(params[3]),
+            cargo_json: JSON.parse(params[4]),
+            eta_at: params[5],
+          }],
+        };
+      }
+      return { rows: [] };
+    },
+  };
+
+  const baseMarch = {
+    march_id: 'm_idemp_1',
+    status: 'marching',
+    from_q: 296,
+    from_r: 558,
+    to_q: 320,
+    to_r: 558,
+    started_at: new Date(t0).toISOString(),
+    eta_at: new Date(t0 + fourHoursMs).toISOString(),
+    units_json: { totalUnits: 100, avgFoodMult: 1, avgWaterMult: 1 },
+    cargo_json: {
+      foodDaysLeft: 3,
+      waterDaysLeft: 2,
+      goodsList: [{ id: 'ref_01_luong_kho', tons: 50 }],
+      totalGoodsTons: 50,
+      edibleGoodsTons: 50,
+      lastSettledAt: new Date(t0).toISOString(),
+    },
+  };
+
+  const singleShot = await settleArrivedOrBlockedMarches({}, baseMarch, t0 + fourHoursMs, { seasonOverride: 'spring' });
+  const step1 = await settleArrivedOrBlockedMarches(pgTx, baseMarch, t0 + twoHoursMs, { seasonOverride: 'spring' });
+  assert.equal(step1.status, 'marching');
+  assert.equal(step1.arrived, false);
+  assert.equal(step1.march.cargo_json.lastSettledAt, new Date(t0 + twoHoursMs).toISOString());
+
+  const step2 = await settleArrivedOrBlockedMarches(pgTx, step1.march, t0 + fourHoursMs, { seasonOverride: 'spring' });
+  assert.equal(step2.status, 'arrived');
+  assert.equal(step2.arrived, true);
+  assert.ok(Math.abs(step2.foodDaysLeft - singleShot.foodDaysLeft) < 1e-9);
+  assert.ok(Math.abs(step2.waterDaysLeft - singleShot.waterDaysLeft) < 1e-9);
+  assert.equal(step2.march.cargo_json.lastSettledAt, new Date(t0 + fourHoursMs).toISOString());
+
+  // Post-arrival repeated call MUST be a pure no-op (zero UPDATE query)
+  const queriesBeforeRepeat = queries.length;
+  const repeat = await settleArrivedOrBlockedMarches(pgTx, step2.march, t0 + fourHoursMs + 7_200_000, { seasonOverride: 'spring' });
+  assert.equal(queries.length, queriesBeforeRepeat);
+  assert.equal(repeat.status, 'arrived');
+  assert.equal(repeat.starvedLosses, 0);
+  assert.equal(repeat.consumedEdibleTons, 0);
+  assert.equal(repeat.wheelRepairDelayMinutes, 0);
+  assert.equal(repeat.survivingUnits, 100);
+  assert.equal(repeat.foodDaysLeft, step2.foodDaysLeft);
+  assert.equal(repeat.waterDaysLeft, step2.waterDaysLeft);
+
+  // 2. PG createMarch loads custom realm.seasons (grid_size=1200, seed) and forwards it to resolveForestDriftPath
+  // Find a Biome 5 step in 1200x1200 where seed=777 triggers drift (hash2 < 0.30) while default seed=20261214 does NOT
+  const customPgTx = {
+    async query(rawSql, params) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      if (/FROM realm\.seasons/i.test(sql)) {
+        return {
+          rows: [{
+            season_id: 's_1200',
+            grid_size: 1200,
+            seed: 777,
+            capital_q: 600,
+            capital_r: 600,
+            capital_radius: 7,
+            no_base_half: 125,
+          }],
+        };
+      }
+      if (/FROM realm\.citadels/i.test(sql)) {
+        return { rows: [{ citadel_id: 'cit_s_1200', season_id: 's_1200', player_id: 's_1200:u1', center_q: 400, center_r: 610 }] };
+      }
+      if (/INSERT INTO realm\.marches/i.test(sql)) {
+        return {
+          rows: [{
+            march_id: params[0],
+            season_id: params[1],
+            player_id: params[2],
+            citadel_id: params[3],
+            status: 'marching',
+            units_json: JSON.parse(params[11]),
+            cargo_json: JSON.parse(params[12]),
+          }],
+        };
+      }
+      return { rows: [] };
+    },
+  };
+
+  // In grid_size=1200, Biome 5 (cx=299, cy=457 scaled by 1200/900 = 4/3 => ~399, ~609) has unguided forest around (399, 609)
+  // Step 3 (index 2) is evaluated with hash2(q, r, 777); verify drift with custom season seed & grid bounds > 900
+  const customSeasonPath = [[950, 950], [951, 950], [952, 950]];
+  const customDrift = await createMarch(customPgTx, 'u1', {
+    seasonId: 's_1200',
+    path: customSeasonPath,
+    units: [{ type: 'infantry', count: 50 }],
+    biomeId: 5,
+    respectRoads: false,
+    forceRoll: () => 0.1,
+  }, t0);
+  // In default 900x900, step [952, 950] would fail out-of-bounds detour pick; with grid_size=1200 forwarded, detour succeeds!
+  assert.ok(customDrift.drift.driftedSteps >= 1);
+  assert.ok(customDrift.drift.resolvedPath.some((p) => p.isDetour && p.q >= 900 && p.r >= 900));
+
+  // Verify custom seed from realm.seasons drives hash2 when forceRoll is omitted
+  const driftSeed777 = resolveForestDriftPath(
+    [[396, 610], [397, 610], [398, 610], [399, 610], [400, 610], [401, 610]],
+    { gridSize: 1200, seasonSeed: 777, capitalQ: 600, capitalR: 600, biomeId: 5, respectRoads: false },
+  );
+  const pgAutoSeed = await createMarch(customPgTx, 'u1', {
+    seasonId: 's_1200',
+    path: [[396, 610], [397, 610], [398, 610], [399, 610], [400, 610], [401, 610]],
+    units: [{ type: 'infantry', count: 50 }],
+    biomeId: 5,
+    respectRoads: false,
+  }, t0);
+  assert.deepEqual(pgAutoSeed.drift.driftEvents, driftSeed777.driftEvents);
+
+  // 3. Invalid commanderCap throws INVALID_COMMANDER_CAP
+  await assert.rejects(() => createMarch({ citadels: [] }, 'u1', {
+    path: [[296, 558], [297, 558]],
+    units: [{ type: 'infantry', count: 10 }],
+    commanderCap: -5,
+  }), /INVALID_COMMANDER_CAP/);
+  await assert.rejects(() => createMarch({ citadels: [] }, 'u1', {
+    path: [[296, 558], [297, 558]],
+    units: [{ type: 'infantry', count: 10 }],
+    commanderCap: 'invalid',
+  }), /INVALID_COMMANDER_CAP/);
+
+  // 4. Malformed viewerState coordinates in resolveFogVisibilityMap are safely ignored without crashing or NaN leaks
+  const safeFog = resolveFogVisibilityMap({
+    citadels: [{ center_q: NaN, center_r: 500 }, { center_q: '', center_r: '' }],
+    watchtowers: [{ q: 'bad', r: 100 }],
+    marches: [{ cur_q: 296, cur_r: 558, baseVision: 'bad' }],
+  }, [{ q: 298, r: 558 }], { isNight: false });
+  assert.equal(safeFog[0].layer, 2); // falls back baseVision to 4 => covers distance 2
 });
