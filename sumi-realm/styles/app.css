@@ -381,9 +381,9 @@
   position: absolute;
   top: 14px;
   left: 14px;
-  bottom: 58px;
-  max-height: calc(100% - 72px);
-  z-index: var(--z-dock);
+  bottom: 62px;
+  max-height: calc(100% - 76px);
+  z-index: 35;
   width: var(--dock-w);
   max-width: calc(100% - 28px);
   border-radius: var(--r-lg);
@@ -523,7 +523,7 @@
 .status-tag--azure {
   background-color: var(--azure-soft);
   color: var(--azure);
-  box-shadow: inset 0 0 0 1px var(--azure-border);
+  border: 1px solid var(--azure-border);
 }
 
 .seg-group {
@@ -633,6 +633,10 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
+}
+
+.module-launch-grid > .module-launch-btn:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .module-launch-btn {
@@ -1763,6 +1767,16 @@
     gap: 8px;
   }
 
+  .cmd-brand {
+    flex-shrink: 1;
+    max-width: 100%;
+  }
+
+  .brand-sub {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
   .cmd-telemetry-group {
     width: 100%;
     justify-content: space-between;
@@ -1810,6 +1824,10 @@
 }
 
 @media (max-width: 480px) {
+  .brand-domain {
+    display: none;
+  }
+
   .rail-tabs {
     align-items: center;
   }

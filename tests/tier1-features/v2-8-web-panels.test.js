@@ -52,7 +52,7 @@ import {
   createInitialDemoState,
   bootRealmApp,
 } from '../../sumi-realm/src/app.js';
-import { el as panelEl } from '../../sumi-realm/src/panels/panelDom.js';
+import { el as panelEl, setChildren } from '../../sumi-realm/src/panels/panelDom.js';
 import { getTileData } from '../../sumi-realm/src/mapEngine.js';
 
 import {
@@ -440,9 +440,9 @@ function createMiniDom() {
       this.children = [];
       this._textContent = '';
       for (const n of nodes) {
-        if (typeof n === 'string') {
-          this._textContent += n;
-        } else if (n) {
+        if (n === null || n === undefined || typeof n !== 'object') {
+          this._textContent += String(n);
+        } else {
           this.appendChild(n);
         }
       }
@@ -993,6 +993,126 @@ test('Fix Round 1: ARIA kebab-case serialization, live slider max/badges, Pet bu
     parityCtrl.destroy();
 
     app.destroy();
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  }
+});
+
+test('Fix Round 2 (Stage 8 Polish): zero "null" nodes via setChildren, localized modal categories, tradeSlider sync, whitespace guards, responsive dock & header CSS', async () => {
+  // 1. Whitespace-only & invalid slotIndex rejection (#7)
+  assert.equal(validateTileFacilityBuild({ slotIndex: '   ', facilityId: 'tuong_thanh', currentStage: 1 }).valid, false);
+  assert.equal(validateTileFacilityBuild({ slotIndex: false, facilityId: 'tuong_thanh', currentStage: 1 }).valid, false);
+  assert.equal(validateTileFacilityBuild({ slotIndex: null, facilityId: 'tuong_thanh', currentStage: 1 }).valid, false);
+  assert.equal(formatBasePlacementVerdict({ q: '  ', r: 450, minDistanceToOther: '   ' }).code, 'VALID');
+  assert.equal(computeMarchPreview({ origin: { q: ' ', r: 450 }, target: { q: 300, r: 450 }, distanceHexes: '  ', units: { infantry: 50 } }).distanceHexes, 0);
+
+  // 2. CSS polish & layout checks (#2, #3, #4, #6)
+  const appCss = fs.readFileSync('sumi-realm/styles/app.css', 'utf8');
+  assert.match(appCss, /\.status-tag--azure\s*\{[^}]*border:\s*1px solid var\(--azure-border\)/);
+  assert.match(appCss, /\.tactical-dock\s*\{[^}]*max-height:\s*calc\(100% - 76px\);[^}]*z-index:\s*35;/);
+  assert.match(appCss, /\.module-launch-grid\s*>\s*\.module-launch-btn:last-child:nth-child\(odd\)\s*\{\s*grid-column:\s*1\s*\/\s*-1;/);
+  assert.match(appCss, /@media\s*\(max-width:\s*640px\)[\s\S]*\.brand-sub\s*\{\s*flex-wrap:\s*wrap;\s*row-gap:\s*2px;/);
+  assert.match(appCss, /@media\s*\(max-width:\s*480px\)[\s\S]*\.brand-domain\s*\{\s*display:\s*none;/);
+
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const doc = createMiniDom();
+  const winListeners = new Map();
+
+  const idsNeeded = [
+    'hexCanvas', 'minimapCanvas', 'teleCoords', 'teleFps', 'teleLod', 'wsStatusPill', 'wsStatusText',
+    'seasonStageBadge', 'realmToast', 'tacticalDock', 'toggleDockBtn', 'closeDockBtn',
+    'jumpCapital', 'jumpCitadel', 'jumpElf', 'zoomInBtn', 'zoomOutBtn', 'zoomOverviewBtn',
+    'fogStateBadge', 'minimapOverlayLabel', 'legendWaterText', 'toggleRadarBtn', 'radarBadge',
+    'toggleNoBaseBtn', 'noBaseBadge', 'authLoginBtn', 'authLogoutBtn', 'authUserPill', 'authUserLabel',
+    'railViewInspector', 'inspBiome', 'inspCoords', 'inspDifficulty', 'inspFogState', 'inspFaction',
+    'inspTradeCity', 'inspBaseRule', 'inspSoil', 'inspWater', 'inspBuff', 'inspDebuff',
+    'inspRawList', 'inspDemandList', 'inspDistance', 'etaCav', 'etaPet', 'etaScout', 'etaInf', 'etaOther',
+    'panelSlotCitadel', 'panelSlotMarch', 'panelSlotTrade', 'panelSlotLabyrinth', 'panelSlotBridge', 'modalSlotPermadeath',
+  ];
+  for (const id of idsNeeded) {
+    const tag = id.includes('Canvas') ? 'canvas' : (id === 'authLoginBtn' ? 'a' : (id.includes('Btn') ? 'button' : 'div'));
+    const node = doc.createElement(tag);
+    node.id = id;
+    doc.body.appendChild(node);
+  }
+  for (const [k, key] of [['fog', 'on'], ['overlay', 'terrain'], ['time', 'day'], ['season', 'spring']]) {
+    const b = doc.createElement('button');
+    b.setAttribute(`data-${k}`, key);
+    doc.body.appendChild(b);
+  }
+  for (const tabKey of ['inspector', 'citadel', 'march', 'trade', 'labyrinth', 'bridge']) {
+    const t = doc.createElement('button');
+    t.setAttribute('data-rail-tab', tabKey);
+    doc.body.appendChild(t);
+    const l = doc.createElement('button');
+    l.setAttribute('data-rail-target', tabKey);
+    doc.body.appendChild(l);
+  }
+
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 1440,
+    devicePixelRatio: 1,
+    location: { origin: 'https://realm.thodong.com', pathname: '/', search: '' },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+    matchMedia: () => ({ matches: false }),
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+  };
+
+  try {
+    // 3. setChildren removes null/undefined/false vs native replaceChildren (#1)
+    const testParent = doc.createElement('div');
+    setChildren(testParent, null, undefined, false, [panelEl('span', { text: 'OK' }), null]);
+    assert.equal(testParent.textContent, 'OK');
+    assert.equal(testParent.children.length, 1);
+
+    const app = await bootRealmApp({ skipAutoNetwork: true });
+
+    // Verify ZERO "null" text anywhere in Bridge, March, and Labyrinth panels (#1)
+    for (const slotId of ['panelSlotBridge', 'panelSlotMarch', 'panelSlotLabyrinth']) {
+      const slotNode = doc.getElementById(slotId);
+      assert.equal(slotNode.textContent.includes('null'), false, `Found literal "null" in #${slotId}`);
+    }
+
+    // 4. tradeSlider value stays synced when lowering and re-raising wagons (#7)
+    const marchSlot = doc.getElementById('panelSlotMarch');
+    const wagonSlider = marchSlot.querySelector('[aria-label="Số lượng Xe Thồ 0 đến 3"]');
+    const tradeSlider = marchSlot.querySelector('[aria-label="Tải trọng Hàng Thương Mại"]');
+    tradeSlider.value = '200';
+    tradeSlider.dispatchEvent({ type: 'input' });
+    wagonSlider.value = '0';
+    wagonSlider.dispatchEvent({ type: 'input' });
+    wagonSlider.value = '2';
+    wagonSlider.dispatchEvent({ type: 'input' });
+    assert.equal(String(tradeSlider.value), '200');
+
+    // 5. Pet Permadeath Modal Step 1 localizes weapon / domain categories in Vietnamese (#5)
+    app.openPetPermadeathModal(app.appState.pets[0], () => {});
+    const modalText = doc.getElementById('modalSlotPermadeath').textContent;
+    assert.equal(modalText.includes('Loại: Vũ Khí'), true);
+    assert.equal(modalText.includes('Loại: Linh Vực / Thần Cảnh'), true);
+    assert.equal(/Loại:\s*(weapon|domain)\b/.test(modalText), false);
+    doc.getElementById('modalSlotPermadeath').querySelector('.modal-close-btn').click();
+
+    // 6. Breakpoint resize auto-collapses dock when crossing >=1024 -> <1024 (#3)
+    const dockEl = doc.getElementById('tacticalDock');
+    assert.equal(dockEl.classList.contains('is-collapsed'), false);
+    globalThis.window.innerWidth = 768;
+    for (const fn of winListeners.get('resize') || []) fn();
+    assert.equal(dockEl.classList.contains('is-collapsed'), true);
+    assert.equal(dockEl.inert, true);
+
+    app.destroy();
+    assert.equal((winListeners.get('resize') || new Set()).size, 0);
   } finally {
     globalThis.window = prevWin;
     globalThis.document = prevDoc;

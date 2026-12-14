@@ -95,6 +95,28 @@ function appendChildren(parent, children) {
   }
 }
 
+function flattenChildren(nodes, out = []) {
+  for (const child of nodes) {
+    if (child === undefined || child === null || child === false) continue;
+    if (Array.isArray(child)) {
+      flattenChildren(child, out);
+    } else {
+      out.push(child);
+    }
+  }
+  return out;
+}
+
+/**
+ * Safely replaces all children on a parent element while stripping null/undefined/false
+ * (native DOM replaceChildren(null) inserts a literal "null" text node).
+ */
+export function setChildren(parent, ...nodes) {
+  if (!parent) return;
+  const clean = flattenChildren(nodes);
+  parent.replaceChildren(...clean);
+}
+
 /**
  * Updates a status pill badge node's label and semantic tone class in place.
  */

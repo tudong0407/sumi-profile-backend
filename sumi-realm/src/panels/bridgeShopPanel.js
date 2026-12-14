@@ -11,6 +11,7 @@ import {
   makeMetricTile,
   makeNoticeBanner,
   makePanelCard,
+  setChildren,
   setStatusBadge,
 } from './panelDom.js';
 
@@ -279,7 +280,8 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
         el('strong', { text: row.ltOut > 0 ? `+${formatViNumber(row.ltOut)} LT` : '0 LT' }),
       ));
 
-      bridgeLiveBox.replaceChildren(
+      setChildren(
+        bridgeLiveBox,
         next.operatingFloorBreach ? makeNoticeBanner(next.operatingWarning, 'danger') : null,
         el('div', { className: 'eta-table' }, ...rows),
         el('div', { className: 'panel-btn-row' },

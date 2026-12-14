@@ -583,7 +583,19 @@ export async function bootRealmApp(opts = {}) {
     dock.inert = Boolean(collapsed);
     toggleDockBtn.setAttribute('aria-expanded', String(!collapsed));
   };
-  syncDock(typeof window !== 'undefined' ? window.innerWidth < 1024 : false);
+  let lastNarrow = typeof window !== 'undefined' ? window.innerWidth < 1024 : false;
+  syncDock(lastNarrow);
+  const onViewportResize = () => {
+    if (typeof window === 'undefined') return;
+    const isNarrow = window.innerWidth < 1024;
+    if (isNarrow && !lastNarrow) {
+      syncDock(true);
+    }
+    lastNarrow = isNarrow;
+  };
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', onViewportResize);
+  }
   document.getElementById('closeDockBtn')?.addEventListener('click', () => syncDock(true));
   toggleDockBtn?.addEventListener('click', () => syncDock(!dock?.classList.contains('is-collapsed')));
 
@@ -809,6 +821,9 @@ export async function bootRealmApp(opts = {}) {
       if (toastTimer !== null) {
         clearTimeout(toastTimer);
         toastTimer = null;
+      }
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('resize', onViewportResize);
       }
       if (wsCtrl) {
         wsCtrl.close();

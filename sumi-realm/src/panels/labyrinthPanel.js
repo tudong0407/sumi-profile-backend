@@ -13,6 +13,7 @@ import {
   makeMetricTile,
   makeNoticeBanner,
   makePanelCard,
+  setChildren,
 } from './panelDom.js';
 
 export const LABYRINTH_UNLOCK_STAGE = 2;
@@ -314,7 +315,8 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
           petDeployed: activePet?.status === 'deployed',
         });
         feeReadout.textContent = `${formatViNumber(nextProj.entranceFeeTl)} TL`;
-        labSummaryBox.replaceChildren(
+        setChildren(
+          labSummaryBox,
           !nextProj.allowed
             ? makeNoticeBanner(nextProj.reason, 'danger')
             : el('div', { className: 'dual-metric-grid tnum' },

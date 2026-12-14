@@ -12,11 +12,14 @@ import {
   makeMetricTile,
   makeNoticeBanner,
   makePanelCard,
+  setChildren,
   setStatusBadge,
 } from './panelDom.js';
 
 function isFiniteNumericInput(v) {
-  return v !== null && v !== undefined && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v));
+  if (v === null || v === undefined || typeof v === 'boolean') return false;
+  if (typeof v === 'string' && v.trim() === '') return false;
+  return Number.isFinite(Number(v));
 }
 
 export const MAX_UNITS_PER_HEX = 100;
@@ -373,6 +376,8 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         const nextTradeMax = String(Math.max(10, Math.ceil(next.tradeCap * 1.25)));
         tradeSlider.max = nextTradeMax;
         tradeSlider.setAttribute('max', nextTradeMax);
+        tradeSlider.value = String(tradeTons);
+        tradeSlider.setAttribute('value', String(tradeTons));
       }
       setStatusBadge(
         logisticsBadge,
@@ -381,7 +386,8 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       );
 
       const etaStr = formatEtaLabel(next.etaMinutes);
-      liveLogisticsBox.replaceChildren(
+      setChildren(
+        liveLogisticsBox,
         el(
           'div',
           { className: 'dual-metric-grid tnum' },

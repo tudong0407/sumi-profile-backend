@@ -9,6 +9,20 @@ import { el, formatViNumber } from './panelDom.js';
 
 export const PERMADEATH_CONFIRM_PHRASE = 'XÁC NHẬN SINH TỬ';
 
+const CATEGORY_LABELS_VI = Object.freeze({
+  weapon: 'Vũ Khí',
+  gem: 'Ngọc Hồn',
+  soul: 'Hồn Pháp',
+  domain: 'Linh Vực / Thần Cảnh',
+  relic: 'Pháp Bảo',
+  signature: 'Chuyên Vũ Cứu Cực',
+});
+
+function formatCategoryVi(category) {
+  const key = String(category ?? 'relic').trim().toLowerCase();
+  return CATEGORY_LABELS_VI[key] || String(category || 'Pháp Bảo');
+}
+
 function normalizePhrase(raw) {
   return String(raw ?? '')
     .normalize('NFC')
@@ -39,6 +53,7 @@ export function buildPermadeathChecklist(equippedItems = [], options = {}) {
         item_id: itemId,
         name,
         category,
+        categoryLabel: formatCategoryVi(category),
         is_unique: isUnique,
         is_signature: true,
         tag: 'CỨU CỰC — AN TOÀN',
@@ -48,6 +63,7 @@ export function buildPermadeathChecklist(equippedItems = [], options = {}) {
         item_id: itemId,
         name,
         category,
+        categoryLabel: formatCategoryVi(category),
         is_unique: isUnique,
         is_signature: false,
         tag: 'MẤT KHI CHẾT',
@@ -206,7 +222,7 @@ export function mountPetPermadeathModal(backdropEl, opts = {}) {
                 className: 'risk-item-sub',
                 text: item.returnsToGachaPool
                   ? 'Unique 1/1 — Trả về Gacha /roll khi Pet tử trận'
-                  : `Loại: ${item.category} • Tiêu hủy vĩnh viễn khi tử trận`,
+                  : `Loại: ${item.categoryLabel || formatCategoryVi(item.category)} • Tiêu hủy vĩnh viễn khi tử trận`,
               }),
             ),
             el('span', { className: 'status-tag status-tag--cinnabar', text: item.tag }),

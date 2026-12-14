@@ -47,7 +47,9 @@ export const CIVIC_FACILITIES = Object.freeze([
 ].map((f) => Object.freeze(f)));
 
 function isFiniteNumericInput(v) {
-  return v !== null && v !== undefined && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v));
+  if (v === null || v === undefined || typeof v === 'boolean') return false;
+  if (typeof v === 'string' && v.trim() === '') return false;
+  return Number.isFinite(Number(v));
 }
 
 const FACILITY_LOOKUP = new Map();
@@ -204,6 +206,15 @@ export function validateTileFacilityBuild({
   existingSlots = [],
   currentStage = 1,
 } = {}) {
+  if (!isFiniteNumericInput(slotIndex)) {
+    return {
+      valid: false,
+      code: 'INVALID_SLOT_INDEX',
+      reason: 'Mỗi ô lãnh thổ chỉ có 4 vị trí công trình (Ô 1–4 / index 0..3).',
+      facility: null,
+      slotIndex: slotIndex ?? null,
+    };
+  }
   const slot = Number(slotIndex);
   if (!Number.isInteger(slot) || slot < 0 || slot > 3) {
     return {
