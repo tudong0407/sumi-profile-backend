@@ -383,7 +383,7 @@
   left: 14px;
   bottom: 62px;
   max-height: calc(100% - 76px);
-  z-index: 35;
+  z-index: var(--z-dock);
   width: var(--dock-w);
   max-width: calc(100% - 28px);
   border-radius: var(--r-lg);
@@ -739,7 +739,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 4px 12px;
   padding: 6px 12px;
   border-radius: var(--r-pill);
   background-color: var(--surface-glass);
@@ -1738,6 +1738,11 @@
 @media (max-width: 1160px) {
   .map-workspace {
     grid-template-columns: minmax(0, 1fr) 296px;
+  }
+
+  .tactical-dock {
+    bottom: 84px;
+    max-height: calc(100% - 98px);
   }
 }
 

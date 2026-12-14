@@ -1010,7 +1010,9 @@ test('Fix Round 2 (Stage 8 Polish): zero "null" nodes via setChildren, localized
   // 2. CSS polish & layout checks (#2, #3, #4, #6)
   const appCss = fs.readFileSync('sumi-realm/styles/app.css', 'utf8');
   assert.match(appCss, /\.status-tag--azure\s*\{[^}]*border:\s*1px solid var\(--azure-border\)/);
-  assert.match(appCss, /\.tactical-dock\s*\{[^}]*max-height:\s*calc\(100% - 76px\);[^}]*z-index:\s*35;/);
+  assert.match(appCss, /\.tactical-dock\s*\{[^}]*max-height:\s*calc\(100% - 76px\);[^}]*z-index:\s*var\(--z-dock\);/);
+  assert.match(appCss, /\.map-legend\s*\{[^}]*gap:\s*4px 12px;/);
+  assert.match(appCss, /@media\s*\(max-width:\s*1160px\)[\s\S]*\.tactical-dock\s*\{\s*bottom:\s*84px;\s*max-height:\s*calc\(100% - 98px\);/);
   assert.match(appCss, /\.module-launch-grid\s*>\s*\.module-launch-btn:last-child:nth-child\(odd\)\s*\{\s*grid-column:\s*1\s*\/\s*-1;/);
   assert.match(appCss, /@media\s*\(max-width:\s*640px\)[\s\S]*\.brand-sub\s*\{\s*flex-wrap:\s*wrap;\s*row-gap:\s*2px;/);
   assert.match(appCss, /@media\s*\(max-width:\s*480px\)[\s\S]*\.brand-domain\s*\{\s*display:\s*none;/);
