@@ -1,0 +1,748 @@
+/**
+ * src/services/realm/realmMarchService.js
+ * Commander troop caps (200..800), locked-formation stacks (<=100 troops + 1 General/hex),
+ * command radius enforcement (12 General / 15 Strategist / 24 Marshal),
+ * timestamp-based Army Marches (Sea/River/Winter passability, Forest Drift, Quan Dao, Linh Chu),
+ * and deterministic offline lazy settlement (stone-road wheel repair & non-negative starvation).
+ */
+
+import { PET_BY_TYPE } from '../../data/catalog.js';
+import {
+  hexDistance,
+  isRoadHex,
+  getTile,
+} from './realmWorldEngine.js';
+import {
+  makeRealmError,
+  toEpochMs,
+  normalizeHexCoord,
+  resolveWorldContext,
+  applyEliteTrainingLv10,
+  resolveForestDriftPath,
+  getSeasonAndDaylightState,
+  resolveGoodsItemMetrics,
+  computeCargoCompartments,
+} from './realmLogisticsEngine.js';
+
+export const MAX_UNITS_PER_HEX = 100;
+export const GENERAL_RADIUS = 12;
+export const STRATEGIST_RADIUS = 15;
+export const MARSHAL_RADIUS = 24;
+
+const MS_PER_HOUR = 3_600_000;
+const MS_PER_MINUTE = 60_000;
+
+const COMMANDER_CAP_BY_RARITY = Object.freeze({
+  common: 200,
+  linh_pham: 200,
+  pham_pham: 200,
+  rare: 300,
+  linh_thu: 300,
+  epic: 400,
+  tien_pham: 400,
+  mythic: 500,
+  than_thoai: 500,
+  unique: 600,
+  unique_supreme: 600,
+  toi_thuong: 600,
+  supreme: 600,
+  chan_than: 700,
+  evolved: 700,
+  evolved_supreme: 700,
+  hon_nguyen: 800,
+  mythic_supreme: 800,
+});
+
+function isPgTx(tx) {
+  return Boolean(tx && typeof tx.query === 'function');
+}
+
+async function resolveSeasonRow(tx, seasonId, params = {}) {
+  if (params?.season) return params.season;
+  if (isPgTx(tx) && seasonId) {
+    const res = await tx.query(
+      `SELECT * FROM realm.seasons WHERE season_id = $1 LIMIT 1;`,
+      [String(seasonId)],
+    );
+    if (res?.rows?.[0]) return res.rows[0];
+  }
+  return tx?.season || null;
+}
+
+function resolveSegmentBiomeTimeMult(tile, stacks, wagonCount) {
+  if (!tile) return 1;
+  if (tile.road) return 0.65; // Quan Dao -35% travel time
+
+  const hasCavalry = stacks.some((s) => s.unitType === 'cavalry' && s.count > 0);
+  const hasShield = stacks.some((s) => s.unitType === 'shield' && s.count > 0);
+
+  switch (tile.biomeId) {
+    case 1:
+      return 1 / 1.2; // +20% speed
+    case 2:
+      return 1 / 0.75; // -25% speed
+    case 3:
+      return 1 / 0.65; // -35% speed
+    case 5:
+      return (hasCavalry || wagonCount > 0) ? (1 / 0.7) : 1; // Cav & Wagons -30%
+    case 7:
+      return 1 / 1.15; // +15% speed
+    case 11:
+      return (hasShield || wagonCount > 0) ? (1 / 0.6) : 1; // Wagons & Shield -40%
+    case 12:
+      return hasCavalry ? (1 / 1.1) : 1; // Cav +10%
+    default:
+      return 1;
+  }
+}
+
+function assertCommandRadiusWithinLimit(originRaw, pathSteps, limit, roleLabel) {
+  if (!originRaw) return;
+  const origin = normalizeHexCoord(originRaw);
+  for (const step of pathSteps) {
+    const dist = hexDistance(origin.q, origin.r, step.q, step.r);
+    if (dist > limit) {
+      throw makeRealmError(
+        'EXCEEDS_COMMAND_RADIUS',
+        `hex (${step.q}, ${step.r}) is distance ${dist} (> ${limit} ${roleLabel} limit) from (${origin.q}, ${origin.r})`,
+      );
+    }
+  }
+}
+
+function buildLockedFormationStacks(rawUnits, rawExplicitStacks, defaultTrainLevel, commanderCap) {
+  const isExplicitStacks = Array.isArray(rawExplicitStacks);
+  const sourceList = isExplicitStacks ? rawExplicitStacks : rawUnits;
+  if (!Array.isArray(sourceList) || sourceList.length === 0) {
+    throw makeRealmError('INVALID_MARCH_UNITS', 'march requires at least one unit entry');
+  }
+
+  let totalUnits = 0;
+  const normalizedEntries = [];
+
+  for (const entry of sourceList) {
+    if (!entry || typeof entry !== 'object') continue;
+    const unitType = String(entry.unitType ?? entry.unit_type ?? entry.type ?? '').trim();
+    const count = Math.floor(Number(entry.count ?? entry.qty ?? 0));
+    if (!Number.isFinite(count) || count <= 0) continue;
+
+    if (isExplicitStacks && count > MAX_UNITS_PER_HEX) {
+      throw makeRealmError(
+        'EXCEEDS_HEX_STACK_CAP',
+        `explicit stack (${unitType}: ${count}) exceeds MAX_UNITS_PER_HEX (${MAX_UNITS_PER_HEX})`,
+      );
+    }
+
+    const trained = applyEliteTrainingLv10(unitType, entry.trainLevel ?? entry.train_level ?? defaultTrainLevel);
+    totalUnits += count;
+    normalizedEntries.push({
+      unitType: trained.unitType,
+      count,
+      trainLevel: trained.level,
+      paceMinPerHex: trained.paceMinPerHex,
+      foodMult: trained.foodMult,
+      waterMult: trained.waterMult,
+      generalId: entry.generalId || null,
+    });
+  }
+
+  if (totalUnits <= 0) {
+    throw makeRealmError('INVALID_MARCH_UNITS', 'march total troop count must be greater than 0');
+  }
+
+  if (totalUnits > commanderCap) {
+    throw makeRealmError(
+      'EXCEEDS_COMMANDER_TROOP_CAP',
+      `total troops ${totalUnits} exceeds commander cap ${commanderCap}`,
+    );
+  }
+
+  const stacks = [];
+  let stackIndex = 0;
+  for (const entry of normalizedEntries) {
+    let remaining = entry.count;
+    while (remaining > 0) {
+      const chunk = Math.min(MAX_UNITS_PER_HEX, remaining);
+      stacks.push({
+        stackIndex,
+        unitType: entry.unitType,
+        count: chunk,
+        generalSlot: 1,
+        generalId: entry.generalId,
+        trainLevel: entry.trainLevel,
+        paceMinPerHex: entry.paceMinPerHex,
+        foodMult: entry.foodMult,
+        waterMult: entry.waterMult,
+        formationLocked: true,
+      });
+      remaining -= chunk;
+      stackIndex += 1;
+    }
+  }
+
+  return { stacks, totalUnits };
+}
+
+function validatePathWaterPassability(pathSteps, seasonState, opts, worldCtx) {
+  const useLinhChu = Boolean(opts.useLinhChu);
+  const hasBridge = Boolean(opts.hasBridge);
+  const tileFn = typeof opts.tileResolver === 'function'
+    ? opts.tileResolver
+    : (q, r) => getTile(q, r, worldCtx.seasonSeed, worldCtx.cfg);
+
+  const tiles = [];
+  for (const step of pathSteps) {
+    const tile = tileFn(step.q, step.r);
+    if (tile?.water === 'sea' && !useLinhChu) {
+      throw makeRealmError(
+        'SEA_IMPASSABLE_WITHOUT_LINH_CHU',
+        `sea hex (${step.q}, ${step.r}) is impassable without Linh Chu (even in winter)`,
+      );
+    }
+    if ((tile?.water === 'river' || tile?.water === 'lake') && !useLinhChu && !hasBridge && !seasonState.riversFrozenPassable) {
+      throw makeRealmError(
+        'WATER_IMPASSABLE_WITHOUT_BRIDGE_OR_BOAT',
+        `${tile.water} hex (${step.q}, ${step.r}) requires bridge, Linh Chu, or winter freeze`,
+      );
+    }
+    tiles.push(tile);
+  }
+  return tiles;
+}
+
+/**
+ * Resolves commander troop capacity (200..800) from a Pet type ID, Pet row, or rarity key.
+ */
+export function getCommanderTroopCap(petTypeOrRarity) {
+  if (petTypeOrRarity && typeof petTypeOrRarity === 'object') {
+    if (petTypeOrRarity.is_hon_nguyen || petTypeOrRarity.hon_nguyen) return 800;
+    if (petTypeOrRarity.is_evolved || petTypeOrRarity.evolved) return 700;
+    const objKey = String(
+      petTypeOrRarity.display_rarity_key ||
+      petTypeOrRarity.rarity_key ||
+      petTypeOrRarity.pet_type ||
+      '',
+    ).trim().toLowerCase();
+    if (Object.hasOwn(COMMANDER_CAP_BY_RARITY, objKey)) {
+      return COMMANDER_CAP_BY_RARITY[objKey];
+    }
+    if (petTypeOrRarity.pet_type) {
+      return getCommanderTroopCap(petTypeOrRarity.pet_type);
+    }
+    return 200;
+  }
+
+  const rawKey = String(petTypeOrRarity ?? '').trim();
+  if (!rawKey) return 200;
+
+  const petMeta = PET_BY_TYPE[rawKey];
+  const resolvedKey = String(
+    petMeta?.display_rarity_key || petMeta?.rarity_key || rawKey,
+  ).trim().toLowerCase();
+
+  return COMMANDER_CAP_BY_RARITY[resolvedKey] ?? 200;
+}
+
+/**
+ * Validates terrain, commander caps, 100/hex stack locking, command radii, forest drift,
+ * and 3-compartment cargo logistics, then creates a timestamp-based march.
+ */
+export async function createMarch(tx, userId, params = {}, nowMs = Date.now()) {
+  const uid = String(userId);
+  const now = toEpochMs(nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+  const seasonId = String(params.seasonId || tx?.season?.season_id || 'season_1');
+
+  if (!Array.isArray(params.path) || params.path.length === 0) {
+    throw makeRealmError('INVALID_MARCH_PATH', 'params.path must be a non-empty array of hex coordinates');
+  }
+  const normalizedPath = params.path.map(normalizeHexCoord);
+
+  const seasonRow = await resolveSeasonRow(tx, seasonId, params);
+  const worldCtx = resolveWorldContext(params, seasonRow);
+
+  const seasonState = getSeasonAndDaylightState(now, {
+    ...params,
+    seasonStartedAt: params.seasonStartedAt ?? seasonRow?.starts_at,
+  });
+
+  validatePathWaterPassability(normalizedPath, seasonState, params, worldCtx);
+
+  const commanderCap = params.commanderCap !== undefined && params.commanderCap !== null
+    ? Math.max(0, Math.floor(Number(params.commanderCap)))
+    : getCommanderTroopCap(params.commanderPetType ?? params.commanderRarity ?? 'common');
+
+  const rawUnits = params.units ?? tx?.units ?? [];
+  const { stacks, totalUnits } = buildLockedFormationStacks(
+    rawUnits,
+    params.stacks,
+    params.trainLevel ?? 0,
+    commanderCap,
+  );
+
+  const generalLimit = params.isStrategist ? STRATEGIST_RADIUS : GENERAL_RADIUS;
+  assertCommandRadiusWithinLimit(params.generalOrigin, normalizedPath, generalLimit, params.isStrategist ? 'strategist' : 'general');
+  assertCommandRadiusWithinLimit(params.marshalOrigin, normalizedPath, MARSHAL_RADIUS, 'marshal');
+
+  const hasScout = Boolean(params.hasScout || params.has_scout || stacks.some((s) => s.unitType === 'scout'));
+  const hasMage = Boolean(params.hasMage || params.has_mage || stacks.some((s) => s.unitType === 'mage'));
+
+  const bottleneckPace = stacks.reduce((maxPace, s) => Math.max(maxPace, s.paceMinPerHex), 0);
+  const onQuanDaoAll = normalizedPath.every((s) => isRoadHex(s.q, s.r, worldCtx.cfg));
+  const useLinhChu = Boolean(params.useLinhChu);
+  const rawGoodsList = Array.isArray(params.goodsList) ? params.goodsList : [];
+
+  const logistics = computeCargoCompartments(
+    totalUnits,
+    rawGoodsList,
+    params.wagonsCount ?? params.cartsCount ?? 0,
+    useLinhChu,
+    { ...params, onQuanDao: onQuanDaoAll },
+  );
+
+  const drift = resolveForestDriftPath(normalizedPath, {
+    ...params,
+    hasScout,
+    hasMage,
+    useLinhChu,
+    riversFrozenPassable: seasonState.riversFrozenPassable,
+    paceMinPerHex: bottleneckPace / Math.max(0.1, logistics.speedMultiplier),
+  });
+
+  const resolvedPath = drift.resolvedPath;
+  const tileFn = typeof params.tileResolver === 'function'
+    ? params.tileResolver
+    : (q, r) => getTile(q, r, worldCtx.seasonSeed, worldCtx.cfg);
+
+  let totalMinutes = 0;
+  let totalHexes = 0;
+  for (let i = 1; i < resolvedPath.length; i += 1) {
+    const prev = resolvedPath[i - 1];
+    const curr = resolvedPath[i];
+    const dist = hexDistance(prev.q, prev.r, curr.q, curr.r);
+    if (dist <= 0) continue;
+    const tile = tileFn(curr.q, curr.r);
+    let segSpeedMult = logistics.speedMultiplier;
+    let segTimeMult = 1;
+
+    if (useLinhChu && tile?.water) {
+      segSpeedMult = tile.biomeId === 14 ? 2.0 * 1.3 : 2.0;
+    } else {
+      segTimeMult = resolveSegmentBiomeTimeMult(tile, stacks, logistics.wagonCount);
+    }
+    const segPace = (bottleneckPace / Math.max(0.1, segSpeedMult)) * segTimeMult;
+    totalMinutes += dist * segPace;
+    totalHexes += dist;
+  }
+
+  const wheelBroken = Boolean(
+    logistics.stoneRoadWheelBreakChance > 0 && (params.wheelBroken === true || params.triggerWheelBreak === true),
+  );
+  if (wheelBroken) {
+    totalMinutes += logistics.wheelRepairMinutes;
+  }
+
+  const avgFoodMult = Number(
+    (stacks.reduce((acc, s) => acc + s.foodMult * s.count, 0) / totalUnits).toFixed(4),
+  );
+  const avgWaterMult = Number(
+    (stacks.reduce((acc, s) => acc + s.waterMult * s.count, 0) / totalUnits).toFixed(4),
+  );
+
+  const effectivePace = totalHexes > 0
+    ? Number((totalMinutes / totalHexes).toFixed(4))
+    : Number((bottleneckPace / Math.max(0.1, logistics.speedMultiplier)).toFixed(4));
+
+  const startStep = resolvedPath[0];
+  const endStep = resolvedPath[resolvedPath.length - 1];
+  const etaIso = new Date(now + Math.round(totalMinutes * MS_PER_MINUTE)).toISOString();
+  const marchId = String(params.marchId || `m_${seasonId}_${uid}_${now}`);
+  const missionType = String(params.missionType || 'march');
+  let citadelId = params.citadelId || tx?.citadel?.citadel_id || null;
+  let resolvedPlayerId = params.playerId || tx?.citadel?.player_id || null;
+
+  if (!citadelId && Array.isArray(tx?.citadels)) {
+    const foundCit = tx.citadels.find((c) => c && String(c.user_id) === uid);
+    citadelId = foundCit?.citadel_id || null;
+    if (!resolvedPlayerId) resolvedPlayerId = foundCit?.player_id || null;
+  }
+  if (!citadelId && isPgTx(tx)) {
+    const citRes = await tx.query(
+      `SELECT citadel_id, player_id FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1;`,
+      [seasonId, uid],
+    );
+    citadelId = citRes?.rows?.[0]?.citadel_id || null;
+    if (!resolvedPlayerId) resolvedPlayerId = citRes?.rows?.[0]?.player_id || null;
+  }
+  citadelId = String(citadelId || `cit_${seasonId}_${uid}`);
+  const playerId = String(resolvedPlayerId || `${seasonId}:${uid}`);
+
+  const unitsJson = {
+    stacks,
+    totalUnits,
+    commanderPetType: params.commanderPetType || null,
+    commanderCap,
+    avgFoodMult,
+    avgWaterMult,
+  };
+
+  const cargoJson = {
+    foodDaysLeft: logistics.foodDaysCapacity,
+    waterDaysLeft: logistics.waterDaysCapacity,
+    goodsList: rawGoodsList.map((g) => ({ ...g })),
+    totalGoodsTons: logistics.totalGoodsTons,
+    edibleGoodsTons: logistics.edibleGoodsTons,
+    eatTradeGoodsIfStarving: Boolean(params.eatTradeGoodsIfStarving),
+    useLinhChu,
+    resolvedPath,
+    driftedSteps: drift.driftedSteps,
+    extraHexes: drift.extraHexes,
+    wheelBroken,
+    wheelRepairApplied: wheelBroken,
+    wheelRepairMinutesApplied: wheelBroken ? logistics.wheelRepairMinutes : 0,
+  };
+
+  let marchRow;
+  if (isPgTx(tx)) {
+    const insRes = await tx.query(
+      `INSERT INTO realm.marches (
+         march_id, season_id, player_id, citadel_id, mission_type, status,
+         from_q, from_r, to_q, to_r, cur_q, cur_r,
+         units_json, cargo_json, carts_count, has_scout, has_mage,
+         pace_min_per_hex, started_at, eta_at, updated_at
+       )
+       VALUES (
+         $1, $2, $3, $4, $5, 'marching',
+         $6, $7, $8, $9, $10, $11,
+         $12::jsonb, $13::jsonb, $14, $15, $16,
+         $17, $18::timestamptz, $19::timestamptz, $20::timestamptz
+       )
+       RETURNING *;`,
+      [
+        marchId,
+        seasonId,
+        playerId,
+        citadelId,
+        missionType,
+        startStep.q,
+        startStep.r,
+        endStep.q,
+        endStep.r,
+        startStep.q,
+        startStep.r,
+        JSON.stringify(unitsJson),
+        JSON.stringify(cargoJson),
+        logistics.wagonCount,
+        hasScout,
+        hasMage,
+        effectivePace,
+        nowIso,
+        etaIso,
+        nowIso,
+      ],
+    );
+    marchRow = insRes?.rows?.[0] || {
+      march_id: marchId,
+      season_id: seasonId,
+      player_id: playerId,
+      citadel_id: citadelId,
+      mission_type: missionType,
+      status: 'marching',
+      from_q: startStep.q,
+      from_r: startStep.r,
+      to_q: endStep.q,
+      to_r: endStep.r,
+      cur_q: startStep.q,
+      cur_r: startStep.r,
+      units_json: unitsJson,
+      cargo_json: cargoJson,
+      carts_count: logistics.wagonCount,
+      has_scout: hasScout,
+      has_mage: hasMage,
+      pace_min_per_hex: effectivePace,
+      started_at: nowIso,
+      eta_at: etaIso,
+      updated_at: nowIso,
+    };
+  } else {
+    marchRow = {
+      march_id: marchId,
+      season_id: seasonId,
+      player_id: playerId,
+      citadel_id: citadelId,
+      mission_type: missionType,
+      status: 'marching',
+      from_q: startStep.q,
+      from_r: startStep.r,
+      to_q: endStep.q,
+      to_r: endStep.r,
+      cur_q: startStep.q,
+      cur_r: startStep.r,
+      units_json: unitsJson,
+      cargo_json: cargoJson,
+      carts_count: logistics.wagonCount,
+      has_scout: hasScout,
+      has_mage: hasMage,
+      pace_min_per_hex: effectivePace,
+      started_at: nowIso,
+      eta_at: etaIso,
+      updated_at: nowIso,
+    };
+    if (Array.isArray(tx?.marches)) {
+      tx.marches.push(marchRow);
+    }
+  }
+
+  return {
+    march: marchRow,
+    stacks,
+    logistics,
+    seasonState,
+    drift,
+  };
+}
+
+function consumeEdibleCargoForStarvation(goodsList, neededFoodDays, initialUnits) {
+  if (neededFoodDays <= 0 || initialUnits <= 0 || goodsList.length === 0) {
+    return { coveredFoodDays: 0, consumedTons: 0 };
+  }
+  // 100 units carry 100 tons for 3 days => 1 army-day requires (units / 3) tons
+  const tonsPerDay = Math.max(1, initialUnits / 3);
+  const neededTons = neededFoodDays * tonsPerDay;
+  let remainingNeed = neededTons;
+  let consumedTons = 0;
+
+  for (const item of goodsList) {
+    if (remainingNeed <= 0) break;
+    const metrics = resolveGoodsItemMetrics(item);
+    if (!metrics.edible || metrics.tons <= 0) continue;
+
+    const takeTons = Math.min(metrics.tons, remainingNeed);
+    if (item.tons !== undefined && item.tons !== null && Number.isFinite(Number(item.tons))) {
+      item.tons = Math.max(0, Number((metrics.tons - takeTons).toFixed(4)));
+    } else {
+      const unitTons = Math.max(0.0001, Number(item.unitTons ?? item.tonsPerUnit ?? 1) || 1);
+      const curQty = Math.max(0, Number(item.qty ?? item.quantity ?? item.amount ?? 0) || 0);
+      const nextQty = Math.max(0, Number((curQty - takeTons / unitTons).toFixed(4)));
+      if (item.qty !== undefined) item.qty = nextQty;
+      else if (item.quantity !== undefined) item.quantity = nextQty;
+      else if (item.amount !== undefined) item.amount = nextQty;
+    }
+    consumedTons += takeTons;
+    remainingNeed -= takeTons;
+  }
+
+  return {
+    coveredFoodDays: consumedTons / tonsPerDay,
+    consumedTons: Number(consumedTons.toFixed(4)),
+  };
+}
+
+function resolveCurrentMarchCoordinates(marchRow, resolvedPath, progress) {
+  if (progress >= 1 && marchRow.to_q !== undefined && marchRow.to_r !== undefined) {
+    return { cur_q: Math.trunc(Number(marchRow.to_q)), cur_r: Math.trunc(Number(marchRow.to_r)) };
+  }
+  if (Array.isArray(resolvedPath) && resolvedPath.length > 0) {
+    const idx = Math.min(
+      resolvedPath.length - 1,
+      Math.max(0, Math.floor(progress * (resolvedPath.length - 1))),
+    );
+    const step = resolvedPath[idx];
+    if (step) return { cur_q: Math.trunc(Number(step.q)), cur_r: Math.trunc(Number(step.r)) };
+  }
+  return {
+    cur_q: Math.trunc(Number(marchRow.cur_q ?? marchRow.from_q ?? 0) || 0),
+    cur_r: Math.trunc(Number(marchRow.cur_r ?? marchRow.from_r ?? 0) || 0),
+  };
+}
+
+function scaleStacksProportionally(stacks, survivingUnits) {
+  if (!Array.isArray(stacks) || stacks.length === 0) return [];
+  const totalBefore = stacks.reduce((sum, s) => sum + Math.max(0, Math.floor(Number(s.count) || 0)), 0);
+  if (totalBefore <= 0 || survivingUnits <= 0) {
+    return stacks.map((s) => ({ ...s, count: 0 }));
+  }
+  const ratio = survivingUnits / totalBefore;
+  let assigned = 0;
+  const scaled = stacks.map((s, idx) => {
+    if (idx === stacks.length - 1) {
+      return { ...s, count: Math.max(0, survivingUnits - assigned) };
+    }
+    const nextCount = Math.max(0, Math.floor((Number(s.count) || 0) * ratio));
+    assigned += nextCount;
+    return { ...s, count: nextCount };
+  });
+  return scaled;
+}
+
+/**
+ * Deterministic offline lazy settlement for in-flight, starved, or wheel-broken marches.
+ * Clamps all unit counts and food/water compartments strictly >= 0.
+ */
+export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.now(), opts = {}) {
+  const row = marchRow || {};
+  const now = toEpochMs(nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+  const seasonState = getSeasonAndDaylightState(now, opts);
+
+  const unitsJson = row.units_json && typeof row.units_json === 'object' ? { ...row.units_json } : {};
+  const cargoJson = row.cargo_json && typeof row.cargo_json === 'object' ? { ...row.cargo_json } : {};
+
+  const initialUnits = Math.max(
+    0,
+    Math.floor(
+      Number(
+        row.unit_count ??
+        unitsJson.totalUnits ??
+        (Array.isArray(unitsJson.stacks) ? unitsJson.stacks.reduce((s, st) => s + (Number(st.count) || 0), 0) : 0),
+      ) || 0,
+    ),
+  );
+
+  let foodDaysLeft = Math.max(0, Number(row.food_days_left ?? cargoJson.foodDaysLeft ?? 0) || 0);
+  let waterDaysLeft = Math.max(0, Number(row.water_days_left ?? cargoJson.waterDaysLeft ?? 0) || 0);
+  const rawGoods = row.goods_list ?? cargoJson.goodsList ?? [];
+  const goodsList = Array.isArray(rawGoods) ? rawGoods.map((g) => ({ ...g })) : [];
+  const eatTradeGoods = Boolean(row.eat_trade_goods_if_starving ?? cargoJson.eatTradeGoodsIfStarving);
+
+  const startedMs = toEpochMs(row.started_at, now);
+  let etaMs = toEpochMs(row.eta_at, now);
+  const wheelBroken = Boolean(opts.wheelBroken || row.wheelBroken || cargoJson.wheelBroken);
+  const needsWheelDelay = wheelBroken && !cargoJson.wheelRepairApplied;
+  const wheelRepairDelayMinutes = needsWheelDelay ? 15 : 0;
+  if (needsWheelDelay) {
+    etaMs += wheelRepairDelayMinutes * MS_PER_MINUTE;
+  }
+
+  const foodDrainMult = Math.max(0.1, Number(unitsJson.avgFoodMult ?? 1) * seasonState.winterWarmthFoodMult);
+  const waterDrainMult = Math.max(0.1, Number(unitsJson.avgWaterMult ?? 1) * seasonState.waterDrainMult);
+
+  let starvedFoodHours = 0;
+  let starvedWaterHours = 0;
+
+  if (row.elapsed_hours_starved !== undefined && row.elapsed_hours_starved !== null) {
+    const explicitStarved = Math.max(0, Number(row.elapsed_hours_starved) || 0);
+    starvedFoodHours = foodDaysLeft <= 0 ? explicitStarved : 0;
+    starvedWaterHours = waterDaysLeft <= 0 ? explicitStarved : 0;
+  } else {
+    const elapsedHours = Math.max(0, (Math.min(now, Math.max(startedMs, etaMs)) - startedMs) / MS_PER_HOUR);
+    const neededFoodDays = (elapsedHours / 24) * foodDrainMult;
+    const neededWaterDays = (elapsedHours / 24) * waterDrainMult;
+
+    if (foodDaysLeft >= neededFoodDays) {
+      foodDaysLeft -= neededFoodDays;
+    } else {
+      starvedFoodHours = ((neededFoodDays - foodDaysLeft) / foodDrainMult) * 24;
+      foodDaysLeft = 0;
+    }
+
+    if (waterDaysLeft >= neededWaterDays) {
+      waterDaysLeft -= neededWaterDays;
+    } else {
+      starvedWaterHours = ((neededWaterDays - waterDaysLeft) / waterDrainMult) * 24;
+      waterDaysLeft = 0;
+    }
+  }
+
+  let consumedEdibleTons = 0;
+  if (starvedFoodHours > 0 && eatTradeGoods) {
+    const neededFoodDays = (starvedFoodHours / 24) * foodDrainMult;
+    const eaten = consumeEdibleCargoForStarvation(goodsList, neededFoodDays, initialUnits);
+    consumedEdibleTons = eaten.consumedTons;
+    const uncoveredDays = Math.max(0, neededFoodDays - eaten.coveredFoodDays);
+    starvedFoodHours = (uncoveredDays / foodDrainMult) * 24;
+  }
+
+  const foodAttritionRate = starvedFoodHours * 0.01;
+  const waterAttritionRate = starvedWaterHours * 0.02;
+  const totalAttritionRate = Math.min(1, Math.max(0, foodAttritionRate + waterAttritionRate));
+  const starvedLosses = Math.min(initialUnits, Math.floor(initialUnits * totalAttritionRate));
+  const survivingUnits = Math.max(0, initialUnits - starvedLosses);
+
+  foodDaysLeft = Math.max(0, Number(foodDaysLeft.toFixed(4)));
+  waterDaysLeft = Math.max(0, Number(waterDaysLeft.toFixed(4)));
+
+  const durationMs = Math.max(0, etaMs - startedMs);
+  const progress = durationMs === 0 ? 1 : Math.max(0, Math.min(1, (now - startedMs) / durationMs));
+  const { cur_q, cur_r } = resolveCurrentMarchCoordinates(row, cargoJson.resolvedPath, progress);
+  const arrived = survivingUnits > 0 && now >= etaMs;
+
+  let status = row.status || 'marching';
+  if (survivingUnits === 0) status = 'starved_wiped';
+  else if (arrived) status = 'arrived';
+  else if (needsWheelDelay) status = 'repairing';
+  else status = 'marching';
+
+  const etaIso = new Date(etaMs).toISOString();
+  const nextUnitsJson = {
+    ...unitsJson,
+    totalUnits: survivingUnits,
+    ...(Array.isArray(unitsJson.stacks) ? { stacks: scaleStacksProportionally(unitsJson.stacks, survivingUnits) } : {}),
+  };
+  const nextCargoJson = {
+    ...cargoJson,
+    foodDaysLeft,
+    waterDaysLeft,
+    goodsList,
+    wheelBroken,
+    wheelRepairApplied: wheelBroken ? true : Boolean(cargoJson.wheelRepairApplied),
+  };
+
+  let updatedRow = {
+    ...row,
+    status,
+    cur_q,
+    cur_r,
+    eta_at: etaIso,
+    units_json: nextUnitsJson,
+    cargo_json: nextCargoJson,
+    updated_at: nowIso,
+  };
+
+  if (isPgTx(tx) && row.march_id) {
+    const updRes = await tx.query(
+      `UPDATE realm.marches
+       SET status = $1,
+           cur_q = $2,
+           cur_r = $3,
+           units_json = $4::jsonb,
+           cargo_json = $5::jsonb,
+           eta_at = $6::timestamptz,
+           updated_at = $8::timestamptz
+       WHERE march_id = $7
+       RETURNING *;`,
+      [
+        status,
+        cur_q,
+        cur_r,
+        JSON.stringify(nextUnitsJson),
+        JSON.stringify(nextCargoJson),
+        etaIso,
+        row.march_id,
+        nowIso,
+      ],
+    );
+    if (updRes?.rows?.[0]) updatedRow = updRes.rows[0];
+  } else if (Array.isArray(tx?.marches) && row.march_id) {
+    const idx = tx.marches.findIndex((m) => m?.march_id === row.march_id);
+    if (idx >= 0) tx.marches[idx] = updatedRow;
+  }
+
+  return {
+    march_id: row.march_id || null,
+    status,
+    arrived,
+    cur_q,
+    cur_r,
+    eta_at: etaIso,
+    initialUnits,
+    survivingUnits,
+    starvedLosses,
+    foodDaysLeft,
+    waterDaysLeft,
+    consumedEdibleTons,
+    wheelRepairDelayMinutes,
+    goodsList,
+    march: updatedRow,
+  };
+}
