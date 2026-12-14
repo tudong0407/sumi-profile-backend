@@ -734,3 +734,73 @@ test('PG tx.query paths work cleanly for shield break, upgrade, 4-slot citadel_t
   assert.ok(queries.some((q) => /DELETE FROM realm\.resource_nodes/i.test(q.sql)));
   assert.ok(queries.some((q) => /INSERT INTO realm\.resource_nodes/i.test(q.sql)));
 });
+
+test('Fix Round 1: PG placeCitadel loads realm.seasons (grid_size=1200, seed, capital, no_base_half) cleanly', async () => {
+  const seenSql = [];
+  const pgTx = {
+    async query(rawSql, params) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      seenSql.push({ sql, params });
+      if (/FROM realm\.seasons WHERE season_id = \$1/i.test(sql)) {
+        return {
+          rows: [{
+            season_id: 's_1200',
+            grid_size: 1200,
+            seed: 999,
+            capital_q: 600,
+            capital_r: 600,
+            capital_radius: 7,
+            no_base_half: 125,
+          }],
+        };
+      }
+      if (/FROM realm\.citadels WHERE season_id/i.test(sql)) return { rows: [] };
+      if (/FROM realm\.players WHERE season_id/i.test(sql)) return { rows: [] };
+      if (/INSERT INTO realm\.players/i.test(sql)) return { rows: [] };
+      if (/UPDATE realm\.players/i.test(sql)) {
+        return {
+          rows: [{
+            player_id: params[2],
+            season_id: 's_1200',
+            user_id: 'u_1200',
+            newbie_shield_until: params[0],
+            meta: {},
+          }],
+        };
+      }
+      if (/INSERT INTO realm\.citadels/i.test(sql)) {
+        return {
+          rows: [{
+            citadel_id: params[0],
+            season_id: params[1],
+            player_id: params[2],
+            user_id: params[3],
+            name: params[4],
+            center_q: params[5],
+            center_r: params[6],
+            biome_id: params[7],
+            level: params[8],
+            hp: params[9],
+            max_hp: params[10],
+            def_power: params[11],
+            stability: params[12],
+            water_stock: params[13],
+            food_stock: params[14],
+            auto_defend: params[15],
+            buildings_json: {},
+            inventory_json: {},
+            placed_at: params[18],
+            updated_at: params[19],
+          }],
+        };
+      }
+      return { rows: [] };
+    },
+  };
+
+  const placed = await placeCitadel(pgTx, 'u_1200', 1050, 1050, { seasonId: 's_1200' });
+  assert.equal(placed.center_q, 1050);
+  assert.equal(placed.center_r, 1050);
+  assert.equal(placed.biome_id, 15);
+  assert.ok(seenSql.some((s) => /FROM realm\.seasons WHERE season_id = \$1/i.test(s.sql)));
+});

@@ -163,6 +163,15 @@ function findMockCitadel(tx, userId, citadelId = null) {
   return pool.find((c) => String(c.user_id) === uid) || null;
 }
 
+async function resolveSeasonRow(tx, seasonId, opts = {}) {
+  if (opts?.season) return opts.season;
+  if (isPgTx(tx) && seasonId) {
+    const sRes = await tx.query(`SELECT * FROM realm.seasons WHERE season_id = $1 LIMIT 1;`, [String(seasonId)]);
+    return sRes?.rows?.[0] || null;
+  }
+  return tx?.season || null;
+}
+
 async function resolveCitadelForUser(tx, uid, opts = {}) {
   if (isPgTx(tx)) {
     const citRes = opts.citadelId
@@ -346,7 +355,8 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
   const seasonId = String(opts.seasonId || 'season_1');
   const now = toMs(opts.nowMs, Date.now());
   const nowIso = new Date(now).toISOString();
-  const { gridSize, seasonSeed, cfg } = resolveWorldCfgFromOpts(opts, tx);
+  const seasonRow = await resolveSeasonRow(tx, seasonId, opts);
+  const { gridSize, seasonSeed, cfg } = resolveWorldCfgFromOpts(opts, { season: seasonRow });
 
   if (cq < 0 || cq >= gridSize || cr < 0 || cr >= gridSize) {
     const err = new Error(`CITADEL_OUT_OF_BOUNDS: (${cq}, ${cr}) outside [0, ${gridSize - 1}]`);
@@ -571,21 +581,13 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
   const nowIso = new Date(now).toISOString();
 
   const citadel = await resolveCitadelForUser(tx, uid, opts);
-  let seasonRow = null;
-  if (isPgTx(tx)) {
-    if (citadel?.season_id) {
-      const sRes = await tx.query(`SELECT * FROM realm.seasons WHERE season_id = $1 LIMIT 1;`, [citadel.season_id]);
-      seasonRow = sRes?.rows?.[0] || null;
-    }
-  } else {
-    seasonRow = tx?.season || null;
-  }
-
   if (!citadel) {
     const err = new Error(`CITADEL_NOT_FOUND: no citadel found for user '${uid}'`);
     err.code = 'CITADEL_NOT_FOUND';
     throw err;
   }
+
+  const seasonRow = await resolveSeasonRow(tx, citadel.season_id || opts.seasonId, opts);
 
   const currentLevel = Math.max(1, Math.min(8, Math.floor(Number(citadel.level || 1))));
   const rawTarget = opts.targetLevel !== undefined && opts.targetLevel !== null
