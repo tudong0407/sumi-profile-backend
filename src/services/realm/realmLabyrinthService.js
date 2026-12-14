@@ -8,6 +8,7 @@
  */
 
 import crypto from 'node:crypto';
+import pg from 'pg';
 import { supabase as defaultSupabase } from '../../config/supabase.js';
 import {
   LABYRINTH_BOSS_PRESETS,
@@ -24,12 +25,25 @@ export const LABYRINTH_CHEST_COOLDOWN_MS = 7 * 86_400_000;
 export const MAX_ENTRANCE_FEE_TL = 5_000;
 export const MAX_OFFLINE_SETTLE_HOURS = 168;
 
+function isPgPoolLike(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  if (obj instanceof pg.Pool) return true;
+  if (obj instanceof pg.Client) return false;
+  if (typeof obj.release === 'function') return false;
+  return typeof obj.connect === 'function' && (
+    typeof obj.totalCount === 'number'
+    || typeof obj.idleCount === 'number'
+    || typeof obj.waitingCount === 'number'
+    || typeof obj.release !== 'function'
+  );
+}
+
 function isPgTx(tx) {
-  return Boolean(tx && typeof tx.query === 'function' && typeof tx.connect !== 'function');
+  return Boolean(tx && typeof tx.query === 'function' && !isPgPoolLike(tx));
 }
 
 function assertNotPoolPassedAsTx(tx) {
-  if (tx && typeof tx.connect === 'function') {
+  if (isPgPoolLike(tx)) {
     throw makeRealmError('REALM_POOL_PASSED_AS_TX', 'pg.Pool cannot be passed as tx; pass a transaction client');
   }
 }
@@ -528,7 +542,11 @@ export async function configureGateTownBoss(tx, userId, petId, entranceFeeTl, op
       priorSettlement = await settleOpenLabyrinthInternal(tx, cleanUid, player, existingLab, seasonId, now, {});
     }
 
-    const nextMeta = { ...(player.meta || {}), last_labyrinth_settled_at: nowIso };
+    const priorSettledMs = toEpochMs(player?.meta?.last_labyrinth_settled_at ?? existingLab?.updated_at, now) ?? now;
+    const effectiveSettledMs = Math.max(now, priorSettledMs);
+    const effectiveSettledIso = new Date(effectiveSettledMs).toISOString();
+
+    const nextMeta = { ...(player.meta || {}), last_labyrinth_settled_at: effectiveSettledIso };
     player.meta = nextMeta;
     await tx.query(
       `UPDATE realm.players
@@ -566,8 +584,8 @@ export async function configureGateTownBoss(tx, userId, petId, entranceFeeTl, op
       revive_bracelet_active: true,
       entry_fee_tl: clampedFee,
       floor_depth: floorDepth,
-      total_visitors: Number(existingLab?.total_visitors || 0),
-      revenue_tl: Number(existingLab?.revenue_tl || 0),
+      total_visitors: priorSettlement?.totalVisitors ?? Number(existingLab?.total_visitors || 0),
+      revenue_tl: priorSettlement?.revenueTl ?? Number(existingLab?.revenue_tl || 0),
       is_open: true,
       updated_at: nowIso,
     };
@@ -578,6 +596,9 @@ export async function configureGateTownBoss(tx, userId, petId, entranceFeeTl, op
     if (existing && existing.is_open === true) {
       priorSettlement = await settleOpenLabyrinthInternal(tx, cleanUid, player, existing, seasonId, now, {});
     }
+
+    const priorSettledMs = toEpochMs(tx?.lastSettledAt ?? player?.meta?.last_labyrinth_settled_at ?? existing?.updated_at, now) ?? now;
+    const effectiveSettledIso = new Date(Math.max(now, priorSettledMs)).toISOString();
 
     labyrinthRow = existing || {
       labyrinth_id: String(opts.labyrinthId || `lab_${citId}`),
@@ -598,9 +619,9 @@ export async function configureGateTownBoss(tx, userId, petId, entranceFeeTl, op
     if (tx && typeof tx === 'object') {
       if (Array.isArray(tx.labyrinths) && !existing) tx.labyrinths.push(labyrinthRow);
       else tx.labyrinth = labyrinthRow;
-      tx.lastSettledAt = nowIso;
+      tx.lastSettledAt = effectiveSettledIso;
       if (player) {
-        player.meta = { ...(player.meta || {}), last_labyrinth_settled_at: nowIso };
+        player.meta = { ...(player.meta || {}), last_labyrinth_settled_at: effectiveSettledIso };
       }
     }
   }

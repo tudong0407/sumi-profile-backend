@@ -8,6 +8,7 @@
  * and atomic cross-schema execution with `withGlobalUserLock` + DB idempotency + rollback.
  */
 
+import pg from 'pg';
 import {
   BRIDGE_BRACKETS,
   CITADEL_LEVELS,
@@ -34,12 +35,25 @@ const BANNED_WEB_SHOP_PATTERN = /dao_tinh|hong_mong_tinh|hong_mong|than_thach|cu
 const BRIDGE_TX_TYPES = new Set(['bridge_lt', 'bridge_lt_floor_penalty']);
 const SHOP_TX_TYPE = 'web_shop_purchase';
 
+function isPgPoolLike(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  if (obj instanceof pg.Pool) return true;
+  if (obj instanceof pg.Client) return false;
+  if (typeof obj.release === 'function') return false;
+  return typeof obj.connect === 'function' && (
+    typeof obj.totalCount === 'number'
+    || typeof obj.idleCount === 'number'
+    || typeof obj.waitingCount === 'number'
+    || typeof obj.release !== 'function'
+  );
+}
+
 function isPgTx(tx) {
-  return Boolean(tx && typeof tx.query === 'function' && typeof tx.connect !== 'function');
+  return Boolean(tx && typeof tx.query === 'function' && !isPgPoolLike(tx));
 }
 
 function assertNotPoolPassedAsTx(tx, label = 'deps.realmTx') {
-  if (tx && typeof tx.connect === 'function') {
+  if (isPgPoolLike(tx)) {
     throw makeRealmError('REALM_POOL_PASSED_AS_TX', `pg.Pool cannot be passed as ${label}; pass it as deps.pool`);
   }
 }
@@ -66,6 +80,15 @@ async function commitIdempotencyKey(store, key) {
     await store.add(key);
   } else if (typeof store.set === 'function') {
     await store.set(key, true);
+  }
+}
+
+async function rollbackIdempotencyKey(store, key) {
+  if (!store) return;
+  if (typeof store.delete === 'function') {
+    await store.delete(key);
+  } else if (typeof store.remove === 'function') {
+    await store.remove(key);
   }
 }
 
@@ -573,17 +596,31 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
     };
 
     let result;
+    let rolledBack = false;
+    let deferIdemCommit = false;
     if (isPgTx(deps?.realmTx)) {
       let publicCreditedLt = 0;
       const compensatePublic = async (err = new Error('MANAGED_REALM_TX_ROLLED_BACK')) => {
+        rolledBack = true;
         if (publicCreditedLt > 0) {
           const amt = publicCreditedLt;
           publicCreditedLt = 0;
           await reversePublicLt(amt, err);
         }
+        if (!result?.alreadyProcessed) {
+          await rollbackIdempotencyKey(deps?.idempotencyStore, cleanIdemKey);
+        }
       };
       if (typeof deps.onRealmRollback === 'function') {
         deps.onRealmRollback(compensatePublic);
+      }
+      if (typeof deps.onRealmCommit === 'function') {
+        deferIdemCommit = true;
+        deps.onRealmCommit(async () => {
+          if (!rolledBack && !result?.alreadyProcessed) {
+            await commitIdempotencyKey(deps?.idempotencyStore, cleanIdemKey);
+          }
+        });
       }
       try {
         result = await executeInsideRealm(deps.realmTx, (lt) => {
@@ -610,7 +647,7 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
       result = await executeInsideRealm(null);
     }
 
-    if (!result?.alreadyProcessed) {
+    if (!rolledBack && !deferIdemCommit && !result?.alreadyProcessed) {
       await commitIdempotencyKey(deps?.idempotencyStore, cleanIdemKey);
     }
     return result;
@@ -928,16 +965,30 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
     };
 
     let result;
+    let rolledBack = false;
+    let deferIdemCommit = false;
     if (isPgTx(deps?.realmTx)) {
       let grantedPublicItem = false;
       const compensatePublic = async (err = new Error('MANAGED_REALM_TX_ROLLED_BACK')) => {
+        rolledBack = true;
         if (grantedPublicItem) {
           grantedPublicItem = false;
           await reverseShopPublic(err);
         }
+        if (!result?.alreadyProcessed) {
+          await rollbackIdempotencyKey(deps?.idempotencyStore, cleanIdemKey);
+        }
       };
       if (typeof deps.onRealmRollback === 'function') {
         deps.onRealmRollback(compensatePublic);
+      }
+      if (typeof deps.onRealmCommit === 'function') {
+        deferIdemCommit = true;
+        deps.onRealmCommit(async () => {
+          if (!rolledBack && !result?.alreadyProcessed) {
+            await commitIdempotencyKey(deps?.idempotencyStore, cleanIdemKey);
+          }
+        });
       }
       try {
         result = await executePurchase(deps.realmTx, () => {
@@ -966,7 +1017,7 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
       result = await executePurchase(null);
     }
 
-    if (!result?.alreadyProcessed) {
+    if (!rolledBack && !deferIdemCommit && !result?.alreadyProcessed) {
       await commitIdempotencyKey(deps?.idempotencyStore, cleanIdemKey);
     }
     return result;

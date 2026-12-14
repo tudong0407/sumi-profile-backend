@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import pg from 'pg';
 
 import {
   BIOMES_BY_ID,
@@ -1181,6 +1182,205 @@ test('Fix Round 1: Gate Town reconfigure settles old fee first, Explorer fails c
   assert.equal(prefBuy.pvpSpoilsSpentTl, 100);
   assert.throws(() => evaluateAutoTradeRule({ minMult: 1.5, maxMult: 1.2 }, 1.3), /INVALID_AUTO_TRADE_RULE/);
 });
+
+test('Fix Round 2: accepts real pg.Client, rejects real pg.Pool, clears idempotencyStore on managed tx rollback, and polishes', async () => {
+  // 1. Real pg.Pool throws REALM_POOL_PASSED_AS_TX across Trade, Labyrinth, Bridge, and Shop
+  const realPool = new pg.Pool({ connectionString: 'postgres://u:p@127.0.0.1:5432/db' });
+  try {
+    await assert.rejects(
+      () => executeTradeAtRegionalCity(realPool, 'u_pg', 16, 'ref_01_luong_kho', 2),
+      /REALM_POOL_PASSED_AS_TX/,
+    );
+    await assert.rejects(
+      () => raidTempestLabyrinth(realPool, 'u_pg', { partyPower: 5000 }),
+      /REALM_POOL_PASSED_AS_TX/,
+    );
+    await assert.rejects(
+      () => bridgeTriLinhToLinhThach('u_pg', 5000, 'idem-real-pool', { realmTx: realPool }),
+      /REALM_POOL_PASSED_AS_TX/,
+    );
+    await assert.rejects(
+      () => purchaseWebShopItem('u_pg', 'enchant_stone', 'idem-real-pool-shop', { realmTx: realPool }),
+      /REALM_POOL_PASSED_AS_TX/,
+    );
+  } finally {
+    await realPool.end();
+  }
+
+  // 2. Real pg.Client (with stubbed .query) succeeds across Trade, Labyrinth, and managed Bridge
+  const now = Date.UTC(2026, 11, 14, 12, 0, 0);
+  const seasonStart = now - 5 * 86_400_000;
+  const realClient = new pg.Client({ connectionString: 'postgres://u:p@127.0.0.1:5432/db' });
+  const pgClientState = {
+    tri_linh: 200_000,
+    pvp_spoils_tl: 10_000,
+    weekly_lt_bridged: 0,
+    weekly_lt_week: '2026-12-14',
+    ledger: new Map(),
+  };
+  realClient.query = async (sql, params = []) => {
+    if (/FROM realm\.seasons/i.test(sql)) {
+      return { rows: [{ current_stage: 2, starts_at: new Date(seasonStart).toISOString() }] };
+    }
+    if (/FROM realm\.players/i.test(sql)) {
+      return {
+        rows: [{
+          player_id: 'p_real_client',
+          season_id: 's1',
+          user_id: 'u_real_client',
+          tri_linh: pgClientState.tri_linh,
+          pvp_spoils_tl: pgClientState.pvp_spoils_tl,
+          weekly_lt_bridged: pgClientState.weekly_lt_bridged,
+          weekly_lt_week: pgClientState.weekly_lt_week,
+          econ_tier: 'midgame',
+          meta: { discord_age_days: 90, bot_age_days: 60, active_days_this_week: 7 },
+        }],
+      };
+    }
+    if (/FROM realm\.citadels/i.test(sql)) return { rows: [{ citadel_id: 'cit_rc', level: 4 }] };
+    if (/COALESCE\(SUM\(tl_delta\), 0\)/i.test(sql)) return { rows: [{ weekly_gross_tl: 0 }] };
+    if (/SELECT ledger_id/i.test(sql)) {
+      const hit = pgClientState.ledger.get(params[0]);
+      return { rows: hit ? [hit] : [] };
+    }
+    if (/INSERT INTO realm\.economy_ledger/i.test(sql)) {
+      if (pgClientState.ledger.has(params[0])) return { rows: [] };
+      pgClientState.ledger.set(params[0], { ledger_id: params[0], player_id: params[2], tx_type: params[3] });
+      return { rows: [{ ledger_id: params[0] }] };
+    }
+    if (/UPDATE realm\.players/i.test(sql)) {
+      if (/tri_linh = tri_linh \+ \$1/i.test(sql)) {
+        pgClientState.tri_linh += Number(params[0]);
+      } else if (/tri_linh = tri_linh - \$1/i.test(sql)) {
+        pgClientState.tri_linh -= Number(params[0]);
+        pgClientState.weekly_lt_bridged += Number(params[2]);
+      }
+      return { rows: [{ tri_linh: pgClientState.tri_linh, weekly_lt_bridged: pgClientState.weekly_lt_bridged }] };
+    }
+    return { rows: [] };
+  };
+
+  const tradeClientRes = await executeTradeAtRegionalCity(realClient, 'u_real_client', 16, 'ref_01_luong_kho', 5, { nowMs: now });
+  assert.ok(tradeClientRes.pureTlEarned > 0);
+  const labClientRes = await raidTempestLabyrinth(realClient, 'u_real_client', { partyPower: 5000 }, now);
+  assert.equal(labClientRes.victory, true);
+  assert.equal(labClientRes.permanentLossCount, 0);
+
+  let clientLt = 0;
+  const bridgeClientRes = await bridgeTriLinhToLinhThach('u_real_client', 12_500, 'idem-real-client-1', {
+    realmTx: realClient,
+    allowManagedRealmTx: true,
+    nowMs: now,
+    creditPublicLt: async (_uid, lt) => { clientLt += lt; },
+  });
+  assert.equal(bridgeClientRes.ltOut, 10_000);
+  assert.equal(clientLt, 10_000);
+
+  // 3. Managed deps.realmTx + idempotencyStore outer rollback clears idempotencyStore & reverses public.*
+  const mngBridgeIdem = new Set();
+  let mngBridgeRollback = null;
+  let mngBridgePublicLt = 0;
+  await bridgeTriLinhToLinhThach('u_real_client', 12_500, 'idem-mng-rb-1', {
+    realmTx: realClient,
+    idempotencyStore: mngBridgeIdem,
+    onRealmRollback: (fn) => { mngBridgeRollback = fn; },
+    nowMs: now,
+    creditPublicLt: async (_uid, lt) => { mngBridgePublicLt += lt; },
+  });
+  assert.equal(mngBridgeIdem.has('idem-mng-rb-1'), true);
+  assert.equal(mngBridgePublicLt, 10_000);
+  await mngBridgeRollback(new Error('OUTER_ROLLBACK'));
+  assert.equal(mngBridgePublicLt, 0);
+  assert.equal(mngBridgeIdem.has('idem-mng-rb-1'), false);
+
+  // Retry succeeds cleanly with same key after rollback
+  pgClientState.ledger.delete('idem-mng-rb-1');
+  const retryBridge = await bridgeTriLinhToLinhThach('u_real_client', 12_500, 'idem-mng-rb-1', {
+    realmTx: realClient,
+    idempotencyStore: mngBridgeIdem,
+    onRealmRollback: () => {},
+    nowMs: now,
+    creditPublicLt: async (_uid, lt) => { mngBridgePublicLt += lt; },
+  });
+  assert.equal(retryBridge.alreadyProcessed, false);
+  assert.equal(mngBridgePublicLt, 10_000);
+
+  // Managed Web Shop outer rollback clears idempotencyStore & reverses granted item, plus onRealmCommit deferral
+  const mngShopIdem = new Set();
+  let mngShopRollback = null;
+  let mngShopCommit = null;
+  let mngShopQty = 0;
+  await purchaseWebShopItem('u_real_client', 'enchant_stone', 'idem-shop-mng-1', {
+    realmTx: realClient,
+    idempotencyStore: mngShopIdem,
+    onRealmRollback: (fn) => { mngShopRollback = fn; },
+    onRealmCommit: (fn) => { mngShopCommit = fn; },
+    nowMs: now,
+    qty: 2,
+    fetchUserState: async () => ({ pureTl: 50_000, pvpLootTl: 0, weeklyShopPurchases: {} }),
+    debitRealmTl: async () => {},
+    grantPublicItem: async (_u, _it, q) => { mngShopQty += q; },
+    refundPublicItem: async (_u, _it, q) => { mngShopQty -= q; },
+  });
+  // Deferred until onRealmCommit fires!
+  assert.equal(mngShopIdem.has('idem-shop-mng-1'), false);
+  assert.equal(mngShopQty, 2);
+  await mngShopRollback(new Error('OUTER_SHOP_ROLLBACK'));
+  assert.equal(mngShopQty, 0);
+  assert.equal(mngShopIdem.has('idem-shop-mng-1'), false);
+  await mngShopCommit();
+  assert.equal(mngShopIdem.has('idem-shop-mng-1'), false); // Rolled back so commit hook stays no-op
+
+  // Retry succeeds & commit hook commits idempotencyStore
+  await purchaseWebShopItem('u_real_client', 'enchant_stone', 'idem-shop-mng-1', {
+    realmTx: realClient,
+    idempotencyStore: mngShopIdem,
+    onRealmRollback: () => {},
+    onRealmCommit: (fn) => { mngShopCommit = fn; },
+    nowMs: now,
+    qty: 2,
+    fetchUserState: async () => ({ pureTl: 50_000, pvpLootTl: 0, weeklyShopPurchases: {} }),
+    debitRealmTl: async () => {},
+    grantPublicItem: async (_u, _it, q) => { mngShopQty += q; },
+    refundPublicItem: async (_u, _it, q) => { mngShopQty -= q; },
+  });
+  await mngShopCommit();
+  assert.equal(mngShopQty, 2);
+  assert.equal(mngShopIdem.has('idem-shop-mng-1'), true);
+
+  // 4. Minor polishes: non-numeric allianceFeeTl rejected & clock skew doesn't rewind last_labyrinth_settled_at
+  await assert.rejects(
+    () => signTradeCityAllianceOrContract(
+      { seasonStage: 2, player: { player_id: 'p1', user_id: 'u1', meta: { city_favorability: { 8: 0 } } } },
+      'u1',
+      8,
+      'alliance',
+      { allianceFeeTl: 'not_a_number' },
+    ),
+    /INVALID_ALLIANCE_FEE/,
+  );
+
+  const futureSettledIso = new Date(now + 10 * 3_600_000).toISOString();
+  const skewTx = {
+    labyrinthUnlocked: true,
+    freePet: true,
+    lastSettledAt: futureSettledIso,
+    player: { player_id: 'p_skew', user_id: 'u_skew', tri_linh: 0, meta: { last_labyrinth_settled_at: futureSettledIso } },
+    labyrinth: {
+      labyrinth_id: 'lab_skew',
+      preset_id: 'lab_preset_slime_sanctuary',
+      entry_fee_tl: 100,
+      floor_depth: 3,
+      total_visitors: 0,
+      revenue_tl: 0,
+      is_open: true,
+      updated_at: futureSettledIso,
+    },
+  };
+  await configureGateTownBoss(skewTx, 'u_skew', 11, 200, { nowMs: now });
+  assert.equal(skewTx.player.meta.last_labyrinth_settled_at, futureSettledIso);
+});
+
 
 
 

@@ -7,6 +7,7 @@
  */
 
 import crypto from 'node:crypto';
+import pg from 'pg';
 import {
   BIOMES_BY_ID,
   REFINED_GOOD_BY_ID,
@@ -33,12 +34,25 @@ const MERCENARY_QUALITY_BY_BIOME = Object.freeze({
   0: { tier: 'elite', qualityMult: 1.30, unitType: 'siege', unitCostTl: 120 },
 });
 
+function isPgPoolLike(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  if (obj instanceof pg.Pool) return true;
+  if (obj instanceof pg.Client) return false;
+  if (typeof obj.release === 'function') return false;
+  return typeof obj.connect === 'function' && (
+    typeof obj.totalCount === 'number'
+    || typeof obj.idleCount === 'number'
+    || typeof obj.waitingCount === 'number'
+    || typeof obj.release !== 'function'
+  );
+}
+
 function isPgTx(tx) {
-  return Boolean(tx && typeof tx.query === 'function' && typeof tx.connect !== 'function');
+  return Boolean(tx && typeof tx.query === 'function' && !isPgPoolLike(tx));
 }
 
 function assertNotPoolPassedAsTx(tx) {
-  if (tx && typeof tx.connect === 'function') {
+  if (isPgPoolLike(tx)) {
     throw makeRealmError('REALM_POOL_PASSED_AS_TX', 'pg.Pool cannot be passed as tx; pass a transaction client');
   }
 }
@@ -760,7 +774,16 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
       ? opts.favorability
       : (Object.hasOwn(favMap, String(bId)) ? favMap[String(bId)] : 0);
     const currentFavorability = Number(rawFav);
-    const feeTl = opts.allianceFeeTl != null ? Math.max(0, Math.floor(Number(opts.allianceFeeTl))) : 0;
+    let feeTl = 0;
+    if (opts.allianceFeeTl !== undefined && opts.allianceFeeTl !== null) {
+      const isValidFeeType = typeof opts.allianceFeeTl === 'number'
+        || (typeof opts.allianceFeeTl === 'string' && opts.allianceFeeTl.trim() !== '');
+      const parsedFee = isValidFeeType ? Number(opts.allianceFeeTl) : NaN;
+      if (!Number.isFinite(parsedFee) || parsedFee < 0) {
+        throw makeRealmError('INVALID_ALLIANCE_FEE', `allianceFeeTl '${opts.allianceFeeTl}' must be >= 0`);
+      }
+      feeTl = Math.floor(parsedFee);
+    }
 
     if (!Number.isFinite(currentFavorability) || (currentFavorability < DEFAULT_ALLIANCE_FAVORABILITY_MIN && feeTl <= 0)) {
       throw makeRealmError(
