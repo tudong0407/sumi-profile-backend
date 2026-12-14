@@ -1,0 +1,2132 @@
+/**
+ * sumi-realm/src/mapEngine.js
+ * Pure ESM 60 FPS Procedural 3-LOD Hex Map Engine for `realm.thodong.com`.
+ *
+ * Parity & Self-Containment:
+ * - Zero external imports outside `sumi-realm/` (Cloudflare Pages standalone safe).
+ * - Exact 1:1 world math parity with `realmWorldEngine.js` & `v28RealmCatalog.js`.
+ * - Pure geometry / window-culling exports run cleanly in Node.js without DOM.
+ */
+
+export const WORLD_SIZE_DEFAULT = 900;
+export const CAPITAL_Q = 450;
+export const CAPITAL_R = 450;
+export const CAPITAL_HEX_RADIUS = 7;
+export const NO_BASE_HALF = 125;
+export const MIN_CITADEL_SPACING = 12;
+export const DEFAULT_WORLD_SEED = 0x20260208;
+export const DEFAULT_CDN_BASE = 'https://cdn.thodong.com';
+
+const SQRT3 = Math.sqrt(3);
+const MAX_DRAW_HEXES = 900;
+
+export const CITADEL_LEVELS = Object.freeze({
+  1: Object.freeze({ level: 1, hexes: 1, garrison: 200, def: 300, aura: 8 }),
+  2: Object.freeze({ level: 2, hexes: 5, garrison: 250, def: 375, aura: 10 }),
+  3: Object.freeze({ level: 3, hexes: 7, garrison: 310, def: 465, aura: 12 }),
+  4: Object.freeze({ level: 4, hexes: 10, garrison: 370, def: 555, aura: 15 }),
+  5: Object.freeze({ level: 5, hexes: 13, garrison: 430, def: 645, aura: 17 }),
+  6: Object.freeze({ level: 6, hexes: 15, garrison: 490, def: 735, aura: 20 }),
+  7: Object.freeze({ level: 7, hexes: 17, garrison: 545, def: 820, aura: 22 }),
+  8: Object.freeze({ level: 8, hexes: 19, garrison: 600, def: 900, aura: 24 }),
+});
+
+export const CITADEL_LEVEL_COUNTS = Object.freeze({
+  1: 1,
+  2: 5,
+  3: 7,
+  4: 10,
+  5: 13,
+  6: 15,
+  7: 17,
+  8: 19,
+});
+
+export const CITADEL_CUBE_OFFSETS = Object.freeze([
+  Object.freeze([0, 0, 0]),
+  Object.freeze([1, 0, -1]),
+  Object.freeze([0, 1, -1]),
+  Object.freeze([0, -1, 1]),
+  Object.freeze([-1, 0, 1]),
+  Object.freeze([1, -1, 0]),
+  Object.freeze([-1, 1, 0]),
+  Object.freeze([1, 1, -2]),
+  Object.freeze([1, -2, 1]),
+  Object.freeze([-2, 1, 1]),
+  Object.freeze([-1, -1, 2]),
+  Object.freeze([2, -1, -1]),
+  Object.freeze([-1, 2, -1]),
+  Object.freeze([2, -2, 0]),
+  Object.freeze([-2, 2, 0]),
+  Object.freeze([2, 0, -2]),
+  Object.freeze([-2, 0, 2]),
+  Object.freeze([0, 2, -2]),
+  Object.freeze([0, -2, 2]),
+]);
+
+export const TRADE_ROADS = Object.freeze([
+  Object.freeze([[450, 450], [412, 488], [362, 526], [318, 552], [296, 558], [299, 457], [196, 547]]),
+  Object.freeze([[450, 450], [489, 497], [527, 538], [653, 534], [774, 531]]),
+  Object.freeze([[450, 450], [450, 410], [511, 302], [446, 149]]),
+  Object.freeze([[450, 450], [392, 387], [344, 331], [241, 351], [178, 221]]),
+  Object.freeze([[450, 450], [531, 432], [603, 414], [745, 302], [612, 194]]),
+  Object.freeze([[745, 302], [767, 149]]),
+  Object.freeze([[450, 450], [446, 547], [441, 623], [317, 632], [198, 731]]),
+  Object.freeze([[527, 538], [617, 709], [763, 722]]),
+]);
+
+export const RAW_RESOURCE_NAMES = Object.freeze({
+  raw_01_lua_gao: 'Lúa Gạo Thô',
+  raw_02_ngo_lua_mach: 'Ngô & Lúa Mạch Thô',
+  raw_03_gia_suc: 'Gia Súc (Bò / Heo / Cừu)',
+  raw_04_gia_cam: 'Gia Cầm (Gà / Vịt)',
+  raw_05_rau_xanh: 'Rau Xanh Nông Sản',
+  raw_06_ca_thuy_san: 'Cá & Thủy Sản Tươi',
+  raw_07_linh_nhan_qua: 'Linh Nhân Quả Thô',
+  raw_08_thao_duoc_co: 'Thảo Dược Cổ Thô',
+  raw_09_doc_thao_nam_den: 'Độc Thảo & Nấm Đen Thô',
+  raw_10_hoa_tien_tra_mang: 'Hoa Tiên, Trà & Măng Ngọc',
+  raw_11_quang_sat_dong: 'Quặng Sắt & Đồng Thô',
+  raw_12_da_tang_tho: 'Đá Tảng Thô',
+  raw_13_go_cung_tram: 'Gỗ Cứng & Gỗ Trầm Thô',
+  raw_14_than_da_tho: 'Than Đá Thô',
+  raw_15_muoi_trang_tho: 'Muối Trắng Thô',
+  raw_16_khoang_tho_linh_thach: 'Khoáng Thô Linh Thạch',
+  raw_17_bang_tinh_tho: 'Băng Tinh Thô',
+  raw_18_hoa_tinh_tho: 'Hỏa Tinh & Hắc Diện Thô',
+  raw_19_loi_phach_tho: 'Lôi Phách Thô',
+  raw_20_vang_ngoc_trai_tho: 'Vàng & Ngọc Trai Thô',
+  raw_21_quang_minh_huyet_tinh_tho: 'Quang Minh & Huyết Tinh Thô',
+  raw_22_hu_khong_hong_mong_tho: 'Hư Không & Hồng Mông Thô',
+});
+
+export const TOP_DOWN_TILE_FILES = Object.freeze({
+  1: 'vg_tile_01_dong_bang.webp',
+  2: 'vg_tile_02_cao_nguyen.webp',
+  3: 'vg_tile_03_tuyet_phong.webp',
+  4: 'vg_tile_04_hoa_son.webp',
+  5: 'vg_tile_05_rung_elf.webp',
+  6: 'vg_tile_06_rung_cao.webp',
+  7: 'vg_tile_07_van_dinh.webp',
+  8: 'vg_tile_08_thuong_cang.webp',
+  9: 'vg_tile_09_giang_chau.webp',
+  10: 'vg_tile_10_sa_mac.webp',
+  11: 'vg_tile_11_dam_lay.webp',
+  12: 'vg_tile_12_loi_coc.webp',
+  13: 'vg_tile_13_rung_truc.webp',
+  14: 'vg_tile_14_dao_ho.webp',
+  15: 'vg_tile_15_huyet_nguyet.webp',
+  16: 'vg_tile_16_khoang_mach.webp',
+  17: 'vg_tile_17_van_hoa.webp',
+  18: 'vg_tile_18_hu_khong.webp',
+  19: 'vg_tile_19_chien_truong.webp',
+  20: 'vg_tile_20_ban_co.webp',
+});
+
+const BIOMES_RAW = [
+  {
+    id: 0, iconId: 'ter_21_de_do_15x15', codexId: 'vg_capital_thien_do',
+    name: 'Vạn Giới Thiên Đô', sub: 'Đế Đô Vòng Tròn • 169 Ô (ĐK 15)',
+    faction: 'Hội Đồng Vạn Tộc', city: 'Vạn Giới Thiên Đô',
+    cx: 450, cy: 450, diff: 'Cực Cao', diffClass: 'high',
+    soil: 'Cấp A (Đất Hoàng Gia)', water: 'Hào Linh Thủy',
+    color: '#6E572A', polColor: '#D9A84E', soilScore: 4,
+    buff: 'Bán Sách Kỹ Năng & Quân Tinh Nhuệ bậc cao.',
+    debuff: 'Đường xa, thuế giao thương cao nếu chưa ký Đồng Minh.',
+    rawIds: ['raw_16_khoang_tho_linh_thach', 'raw_20_vang_ngoc_trai_tho', 'raw_22_hu_khong_hong_mong_tho'],
+    demands: ['Mọi Đặc Sản Tinh Luyện Cao Cấp', 'Đan Hồi Thương Binh', 'Hồng Mông Linh Lõi'],
+  },
+  {
+    id: 1, iconId: 'ter_01_binh_nguyen', codexId: 'vg_biome_01_dong_bang',
+    name: 'Thanh Thảo Bình Nguyên', sub: 'Đồng Bằng',
+    faction: 'Thú Nhân', city: 'Lang Trại Thành',
+    cx: 318, cy: 552, diff: 'Thấp', diffClass: 'low',
+    soil: 'Cấp A (+25% Nông Sản)', water: 'Mạch Sông & Giếng',
+    color: '#2F593A', polColor: '#3D8C57', soilScore: 4,
+    buff: '+20% tốc di chuyển; Trinh sát +2 ô tầm nhìn.',
+    debuff: 'Địa hình thoáng, địch cũng nhìn thấy quân mình xa hơn +2 ô.',
+    rawIds: ['raw_03_gia_suc', 'raw_02_ngo_lua_mach', 'raw_01_lua_gao'],
+    demands: ['Thịt Muối Hun Khói', 'Rượu Linh Quả', 'Vũ Khí Thép'],
+  },
+  {
+    id: 2, iconId: 'ter_02_cao_nguyen', codexId: 'vg_biome_02_cao_nguyen',
+    name: 'Hoàng Thổ Cao Nguyên', sub: 'Đồi Núi Trung',
+    faction: 'Orc & Dwarf', city: 'Thiết Lô Thành',
+    cx: 344, cy: 331, diff: 'Trung', diffClass: 'mid',
+    soil: 'Cấp C (-10% Nông Sản)', water: 'Giếng Mạch Ngầm',
+    color: '#5E462E', polColor: '#A66F3D', soilScore: 2,
+    buff: '+25% DEF phòng thủ đồi núi; Sản lượng Mỏ +30%.',
+    debuff: '-25% tốc hành quân; Trinh sát -1 ô; đường đá 15% dễ hư bánh xe.',
+    rawIds: ['raw_11_quang_sat_dong', 'raw_12_da_tang_tho', 'raw_14_than_da_tho'],
+    demands: ['Lương Khô Quân Nhu', 'Thịt Muối Hun Khói', 'Rượu Linh Quả', 'Đan Hồi Thương Binh'],
+  },
+  {
+    id: 3, iconId: 'ter_03_tuyet_phong', codexId: 'vg_biome_03_tuyet_phong',
+    name: 'Côn Lôn Tuyết Phong', sub: 'Núi Tuyết',
+    faction: 'Băng Tộc', city: 'Hàn Băng Thành',
+    cx: 446, cy: 149, diff: 'Cao', diffClass: 'high',
+    soil: 'Cấp D (Đóng Băng)', water: 'Băng Tuyết Tan',
+    color: '#465D73', polColor: '#74AED6', soilScore: 1,
+    buff: '+30% DEF hẻm đèo; Thực phẩm giảm 70% tốc độ hư hỏng.',
+    debuff: '-35% tốc hành quân; +25% tiêu hao lương giữ ấm.',
+    rawIds: ['raw_17_bang_tinh_tho', 'raw_08_thao_duoc_co', 'raw_03_gia_suc'],
+    demands: ['Than Tinh Luyện', 'Vũ Khí Hỏa Tinh', 'Vải Lụa Quý'],
+  },
+  {
+    id: 4, iconId: 'ter_04_hoa_son', codexId: 'vg_biome_04_hoa_son',
+    name: 'Liệt Diễm Hỏa Sơn', sub: 'Núi Lửa',
+    faction: 'Hỏa Long', city: 'Xích Diệm Thành',
+    cx: 178, cy: 221, diff: 'Rất Cao', diffClass: 'high',
+    soil: 'Cấp D (Tro Bazan)', water: 'Khô Cằn (2× Nước)',
+    color: '#592922', polColor: '#CC4A33', soilScore: 1,
+    buff: '+20% ATK hỏa hệ; Tốc độ lò tinh luyện +25%.',
+    debuff: 'Tiêu hao 2× Nước; thực phẩm tươi hư hỏng nhanh +60%.',
+    rawIds: ['raw_18_hoa_tinh_tho', 'raw_11_quang_sat_dong', 'raw_14_than_da_tho'],
+    demands: ['Nước Sạch Đóng Bình', 'Linh Ấn Băng Bảo Quản', 'Cá Muối', 'Trà Tĩnh Tâm'],
+  },
+  {
+    id: 5, iconId: 'ter_05_rung_elf', codexId: 'vg_biome_05_rung_elf',
+    name: 'Vĩnh Diệp Thánh Lâm', sub: 'Rừng Elf',
+    faction: 'Tinh Linh', city: 'Nguyệt Quang Thụ Thành',
+    cx: 299, cy: 457, diff: 'Trung', diffClass: 'mid',
+    soil: 'Cấp B (+10% Linh Thảo)', water: 'Suối Rừng Nguyên Sinh',
+    color: '#1E4A39', polColor: '#248F68', soilScore: 3,
+    buff: '+30% Ẩn Nấp/Mai Phục; Xạ Binh +15% sát thương.',
+    debuff: 'Kỵ & Xe -30% tốc; Dễ Lạc Đường ngoằn ngoèo ±60° khi thiếu Trinh Sát.',
+    rawIds: ['raw_07_linh_nhan_qua', 'raw_13_go_cung_tram', 'raw_08_thao_duoc_co'],
+    demands: ['Thép Tinh Luyện', 'Vật Liệu Tường Thành', 'Muối Bảo Quản Tinh'],
+  },
+  {
+    id: 6, iconId: 'ter_06_huyen_canh_cao', codexId: 'vg_biome_06_rung_cao',
+    name: 'Thanh Khâu Huyễn Cảnh', sub: 'Rừng Cáo',
+    faction: 'Hồ Tộc', city: 'Cửu Vĩ Huyễn Thành',
+    cx: 196, cy: 547, diff: 'Cao', diffClass: 'high',
+    soil: 'Cấp B (+15% Trà/Hoa)', water: 'Suối Sương Ảo',
+    color: '#4F2D42', polColor: '#B55B82', soilScore: 3,
+    buff: 'Pháp Sư & Thuần Thú Sư +20% chiến lực.',
+    debuff: 'Sương ảo giảm -2 tầm nhìn & Lạc vòng tròn nếu thiếu Pháp Sư/Trinh Sát.',
+    rawIds: ['raw_10_hoa_tien_tra_mang', 'raw_08_thao_duoc_co', 'raw_05_rau_xanh'],
+    demands: ['Trang Sức Vàng Ngọc', 'Lõi Sách Kỹ Năng', 'Rượu Linh Quả'],
+  },
+  {
+    id: 7, iconId: 'ter_07_van_dinh_angel', codexId: 'vg_biome_07_van_dinh',
+    name: 'Thánh Quang Vân Đỉnh', sub: 'Lãnh Địa Angel',
+    faction: 'Thiên Thần', city: 'Thánh Thành Cửu Dực',
+    cx: 612, cy: 194, diff: 'Rất Cao', diffClass: 'high',
+    soil: 'Cấp B (Thánh Thổ)', water: 'Mây Ngưng Tụ',
+    color: '#5C543A', polColor: '#D6BE72', soilScore: 3,
+    buff: 'Hồi Thương Binh +35%; Cầu mây tăng +15% tốc hành quân.',
+    debuff: 'Không khí loãng tăng mệt mỏi +15% khi hành quân dài.',
+    rawIds: ['raw_21_quang_minh_huyet_tinh_tho', 'raw_12_da_tang_tho', 'raw_07_linh_nhan_qua'],
+    demands: ['Vải Lụa Quý', 'Trà Tĩnh Tâm', 'Trang Sức Vàng Ngọc'],
+  },
+  {
+    id: 8, iconId: 'ter_08_thuong_cang', codexId: 'vg_biome_08_thuong_cang',
+    name: 'Đông Hải Thương Cảng', sub: 'Duyên Hải',
+    faction: 'Nhân Tộc', city: 'Hải Đăng Thương Thành',
+    cx: 774, cy: 531, diff: 'Thấp', diffClass: 'low',
+    soil: 'Cấp B (Đất Cát Pha)', water: 'Cửa Biển & Hải Cảng',
+    color: '#224563', polColor: '#367AB8', soilScore: 3,
+    buff: 'Tàu sông/biển +20% tải trọng; Đàm phán thương mại +10%.',
+    debuff: 'Nguy cơ Hải Tặc tập kích & Bão lớn vào Mùa Hạ.',
+    rawIds: ['raw_06_ca_thuy_san', 'raw_15_muoi_trang_tho', 'raw_20_vang_ngoc_trai_tho'],
+    demands: ['Gỗ Đóng Xe & Thuyền', 'Thép Tinh Luyện', 'Khẩu Phần Dinh Dưỡng'],
+  },
+  {
+    id: 9, iconId: 'ter_09_giang_chau', codexId: 'vg_biome_09_giang_chau',
+    name: 'Phì Nhiêu Giang Châu', sub: 'Châu Thổ',
+    faction: 'Nhân Tộc', city: 'Mễ Hương Thành',
+    cx: 527, cy: 538, diff: 'Thấp', diffClass: 'low',
+    soil: 'Cấp S (+40% Nông Sản)', water: 'Sông Cái Phù Sa',
+    color: '#3B663B', polColor: '#5DA64B', soilScore: 5,
+    buff: 'Đất & Nước cấp S (+40% sản lượng nông sản & chăn nuôi).',
+    debuff: 'Mùa Thu nước dâng dễ ngập lầy làm chậm xe thồ.',
+    rawIds: ['raw_01_lua_gao', 'raw_02_ngo_lua_mach', 'raw_04_gia_cam', 'raw_05_rau_xanh', 'raw_06_ca_thuy_san'],
+    demands: ['Thép Tinh Luyện', 'Gỗ Đóng Xe & Thuyền', 'Vải Lụa Quý'],
+  },
+  {
+    id: 10, iconId: 'ter_10_sa_mac', codexId: 'vg_biome_10_sa_mac',
+    name: 'Hoàng Sa Cô Mạc', sub: 'Sa Mạc',
+    faction: 'Lạc Đà Hội', city: 'Ốc Đảo Kim Sa',
+    cx: 198, cy: 731, diff: 'Cao', diffClass: 'high',
+    soil: 'Cấp D (Cát Trắng)', water: 'Khô Cằn (Ốc Đảo Rải Rác)',
+    color: '#6E5631', polColor: '#CC9844', soilScore: 1,
+    buff: 'Hàng xa xỉ bán +15%; Đoàn lạc đà 0% hư bánh xe.',
+    debuff: 'Tiêu hao 2,5× Nước, chỉ được tiếp nước tại các Ốc Đảo.',
+    rawIds: ['raw_20_vang_ngoc_trai_tho', 'raw_15_muoi_trang_tho'],
+    demands: ['Nước Sạch Đóng Bình', 'Gỗ Đóng Xe & Thuyền', 'Khẩu Phần Dinh Dưỡng', 'Vải Lụa Quý'],
+  },
+  {
+    id: 11, iconId: 'ter_11_dam_lay', codexId: 'vg_biome_11_dam_lay',
+    name: 'U Minh Đầm Lầy', sub: 'Độc Chướng',
+    faction: 'Độc Sư', city: 'Vạn Độc Trại',
+    cx: 617, cy: 709, diff: 'Cao', diffClass: 'high',
+    soil: 'Cấp C (Bùn Độc)', water: 'Đầm Lầy Nhiễm Độc',
+    color: '#324226', polColor: '#66823B', soilScore: 2,
+    buff: 'Quân Ẩn Nấp & Độc hệ +25% sát thương.',
+    debuff: 'Xe & Thuẫn -40% tốc độ; dễ nhiễm độc & nhanh hỏng lương.',
+    rawIds: ['raw_09_doc_thao_nam_den', 'raw_13_go_cung_tram', 'raw_03_gia_suc'],
+    demands: ['Thuốc Giải Độc', 'Muối Bảo Quản Tinh', 'Phù Hộ Mệnh Đêm', 'Lương Khô Quân Nhu'],
+  },
+  {
+    id: 12, iconId: 'ter_12_loi_coc', codexId: 'vg_biome_12_loi_coc',
+    name: 'Tử Tiêu Lôi Cốc', sub: 'Thung Lũng Sét',
+    faction: 'Lôi Tộc', city: 'Cửu Lôi Thành',
+    cx: 745, cy: 302, diff: 'Rất Cao', diffClass: 'high',
+    soil: 'Cấp C (Đá Từ Trường)', water: 'Suối Khe Đá',
+    color: '#3A325C', polColor: '#7B68CC', soilScore: 2,
+    buff: 'Kỵ Binh & Lính Lôi +15% ATK, +10% tốc hành quân.',
+    debuff: 'Sét đánh ban đêm vào quân giáp nặng không hạ doanh trại.',
+    rawIds: ['raw_19_loi_phach_tho', 'raw_11_quang_sat_dong', 'raw_04_gia_cam'],
+    demands: ['Gỗ Đóng Xe & Thuyền', 'Đan Hồi Thương Binh', 'Thịt Muối Hun Khói'],
+  },
+  {
+    id: 13, iconId: 'ter_13_rung_truc', codexId: 'vg_biome_13_rung_truc',
+    name: 'Trúc Lâm Tiên Cốc', sub: 'Rừng Trúc',
+    faction: 'Kiếm Tu', city: 'Thanh Trúc Sơn Trang',
+    cx: 441, cy: 623, diff: 'Thấp–Trung', diffClass: 'low',
+    soil: 'Cấp A (+20% Dược/Rau)', water: 'Suối Ngọc Thanh',
+    color: '#24523D', polColor: '#3BA36C', soilScore: 4,
+    buff: 'Tiêu hao Lương -15%; Giảm Bất An nội thành -20%.',
+    debuff: 'Hẻm núi trúc hẹp, khó dàn trận rộng cho đại quân kỵ.',
+    rawIds: ['raw_13_go_cung_tram', 'raw_10_hoa_tien_tra_mang', 'raw_05_rau_xanh'],
+    demands: ['Vũ Khí Thép', 'Rượu Linh Quả', 'Vải Lụa Quý'],
+  },
+  {
+    id: 14, iconId: 'ter_14_dao_ho', codexId: 'vg_biome_14_dao_ho',
+    name: 'Bích Ngọc Đảo Hồ', sub: 'Đảo Hồ',
+    faction: 'Thủy Tộc', city: 'Bích Thủy Cung',
+    cx: 603, cy: 414, diff: 'Trung', diffClass: 'mid',
+    soil: 'Cấp A (Phù Sa Đảo)', water: 'Hồ Ngọc Vô Tận',
+    color: '#1E5459', polColor: '#2B999E', soilScore: 4,
+    buff: 'Linh Chu +30% tốc độ; Nguồn nước ngọt vô tận quanh năm.',
+    debuff: 'Quân bộ bắt buộc qua cầu hoặc đi thuyền (trừ khi đóng băng mùa Đông).',
+    rawIds: ['raw_06_ca_thuy_san', 'raw_20_vang_ngoc_trai_tho', 'raw_05_rau_xanh'],
+    demands: ['Da Thuộc Tinh Chế', 'Than Tinh Luyện', 'Rượu Linh Quả', 'Vũ Khí Thép'],
+  },
+  {
+    id: 15, iconId: 'ter_15_huyet_nguyet', codexId: 'vg_biome_15_huyet_nguyet',
+    name: 'Huyết Nguyệt Cổ Địa', sub: 'Ma Vực',
+    faction: 'Ám Tộc & Hắc Elf', city: 'Vĩnh Dạ Thành',
+    cx: 763, cy: 722, diff: 'Rất Cao', diffClass: 'high',
+    soil: 'Cấp D (Đất Ma Nhiễm)', water: 'Giếng Huyết Thạch',
+    color: '#4F1E28', polColor: '#B53848', soilScore: 1,
+    buff: 'Miễn toàn bộ debuff Ban Đêm cho quân đồn trú!',
+    debuff: 'Ban ngày giảm nhẹ lực chiến; quái đêm cực kỳ hung hãn.',
+    rawIds: ['raw_21_quang_minh_huyet_tinh_tho', 'raw_09_doc_thao_nam_den', 'raw_13_go_cung_tram'],
+    demands: ['Vũ Khí Quang Minh', 'Thịt Muối Hun Khói', 'Phù Hộ Mệnh Đêm'],
+  },
+  {
+    id: 16, iconId: 'ter_16_bach_kim_khoang', codexId: 'vg_biome_16_khoang_mach',
+    name: 'Bạch Kim Khoáng Mạch', sub: 'Hẻm Tinh Thạch',
+    faction: 'Thợ Rèn Cổ', city: 'Kim Tinh Thành',
+    cx: 241, cy: 351, diff: 'Cao', diffClass: 'high',
+    soil: 'Cấp D (Đá Cằn Cỗi)', water: 'Giếng Sâu (-20%)',
+    color: '#424A59', polColor: '#8B9CB5', soilScore: 1,
+    buff: 'Sản lượng Mỏ Quặng & Khoáng Thô Linh Thạch +45%.',
+    debuff: 'Đất cấp D cằn cỗi không thể trồng trọt, phải nhập 100% lương.',
+    rawIds: ['raw_16_khoang_tho_linh_thach', 'raw_20_vang_ngoc_trai_tho', 'raw_11_quang_sat_dong'],
+    demands: ['Lương Khô Quân Nhu (1.7×)', 'Khẩu Phần Dinh Dưỡng (1.7×)', 'Nước Sạch Đóng Bình'],
+  },
+  {
+    id: 17, iconId: 'ter_17_van_hoa_coc', codexId: 'vg_biome_17_van_hoa',
+    name: 'Vạn Hoa Linh Cốc', sub: 'Thung Lũng Hoa',
+    faction: 'Hoa Tiên', city: 'Bách Hoa Thành',
+    cx: 317, cy: 632, diff: 'Thấp–Trung', diffClass: 'low',
+    soil: 'Cấp A (+30% Linh Quả)', water: 'Suối Hoa Ngọt',
+    color: '#543043', polColor: '#CC668B', soilScore: 4,
+    buff: 'Linh Quả, Trà & Dược phẩm +40%; Giải Trí nội thành +20%.',
+    debuff: 'DEF tường thành -15%, dễ bị các trại Sơn Tặc nhắm tới.',
+    rawIds: ['raw_07_linh_nhan_qua', 'raw_10_hoa_tien_tra_mang', 'raw_05_rau_xanh'],
+    demands: ['Gỗ Đóng Xe & Thuyền', 'Thép Tinh Luyện', 'Vũ Khí Thép'],
+  },
+  {
+    id: 18, iconId: 'ter_18_hu_khong', codexId: 'vg_biome_18_hu_khong',
+    name: 'Hư Không Liệt Phùng', sub: 'Khe Nứt',
+    faction: 'Hư Không Giả', city: 'Tinh Không Trạm',
+    cx: 767, cy: 149, diff: 'Cực Cao', diffClass: 'high',
+    soil: 'Cấp D (Hư Không)', water: 'Khô Cằn',
+    color: '#2D244D', polColor: '#7A63CC', soilScore: 1,
+    buff: 'Tỉ lệ rơi Sách Kỹ Năng hiếm; giảm 30% CD Truyền Tống.',
+    debuff: 'Quái Hư Không cực mạnh; sương mù nhiễu loạn la bàn.',
+    rawIds: ['raw_22_hu_khong_hong_mong_tho', 'raw_12_da_tang_tho'],
+    demands: ['Thạch Tinh Luyện', 'Đan Hồi Thương Binh', 'Lương Khô Quân Nhu'],
+  },
+  {
+    id: 19, iconId: 'ter_19_co_chien_truong', codexId: 'vg_biome_19_chien_truong',
+    name: 'Cổ Chiến Trường Di Tích', sub: 'Hoang Mạc Cổ',
+    faction: 'Mạo Hiểm Giả', city: 'Thiết Huyết Đồn',
+    cx: 511, cy: 302, diff: 'Cao', diffClass: 'high',
+    soil: 'Cấp D (Đất Chết)', water: 'Giếng Cũ Cạn',
+    color: '#4D3F33', polColor: '#9C7B5C', soilScore: 1,
+    buff: 'Tỉ lệ spawn Hầm Ngục & Mê Cung Slime gấp 2× toàn bản đồ!',
+    debuff: 'Đất chết không trồng trọt; Sơn Tặc & Vong Linh dày đặc.',
+    rawIds: ['raw_11_quang_sat_dong', 'raw_16_khoang_tho_linh_thach', 'raw_12_da_tang_tho'],
+    demands: ['Lương Khô Quân Nhu', 'Đan Hồi Thương Binh', 'Vũ Khí Nguyên Tố', 'Rượu Linh Quả'],
+  },
+  {
+    id: 20, iconId: 'ter_20_ban_co_dinh', codexId: 'vg_biome_20_ban_co',
+    name: 'Thiên Đạo Bàn Cổ Đỉnh', sub: 'Vùng Đệm Đế Đô',
+    faction: 'Hỗn Độn Thủ Hộ', city: 'Hồng Mông Quan',
+    cx: 450, cy: 410, diff: 'Cực Cao', diffClass: 'high',
+    soil: 'Cấp C (Linh Thạch)', water: 'Mạch Linh Thủy',
+    color: '#524429', polColor: '#C99842', soilScore: 2,
+    buff: 'Mỏ Nguyên Khoáng Siêu Hiếm (không reset tuần, cực giá trị).',
+    debuff: 'Khu vực PvP khốc liệt nhất; chi phí bảo trì thành +30%.',
+    rawIds: ['raw_22_hu_khong_hong_mong_tho', 'raw_16_khoang_tho_linh_thach'],
+    demands: ['Đạn Linh Pháo', 'Vũ Khí Nguyên Tố', 'Đan Hồi Thương Binh', 'Khẩu Phần Dinh Dưỡng'],
+  },
+];
+
+export const BIOMES_DATA = Object.freeze(
+  BIOMES_RAW.map((b) => Object.freeze({
+    ...b,
+    rawIds: Object.freeze([...b.rawIds]),
+    demands: Object.freeze([...b.demands]),
+  })),
+);
+
+function finiteIntOr(val, fallback) {
+  if (val === null || val === undefined || val === '') return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.floor(n) : fallback;
+}
+
+function resolveWorldCfg(cfg = {}) {
+  const gridSize = Math.max(
+    WORLD_SIZE_DEFAULT,
+    finiteIntOr(cfg?.WORLD_GRID_SIZE ?? cfg?.gridSize ?? cfg?.worldSize, WORLD_SIZE_DEFAULT),
+  );
+  const defaultCap = Math.floor(gridSize / 2);
+  const capQ = finiteIntOr(cfg?.CAPITAL_Q ?? cfg?.capitalQ, defaultCap);
+  const capR = finiteIntOr(cfg?.CAPITAL_R ?? cfg?.capitalR, defaultCap);
+  const capRad = Math.max(
+    1,
+    finiteIntOr(cfg?.CAPITAL_HEX_RADIUS ?? cfg?.capitalHexRadius, CAPITAL_HEX_RADIUS),
+  );
+  const noBaseHalf = Math.max(
+    1,
+    finiteIntOr(cfg?.NO_BASE_HALF ?? cfg?.noBaseHalf, NO_BASE_HALF),
+  );
+  return {
+    gridSize,
+    scale: gridSize / WORLD_SIZE_DEFAULT,
+    capQ,
+    capR,
+    capRad,
+    noBaseHalf,
+  };
+}
+
+function normalizeSeed(seasonSeed) {
+  if (seasonSeed === undefined || seasonSeed === null || seasonSeed === '') {
+    return DEFAULT_WORLD_SEED;
+  }
+  if (typeof seasonSeed === 'number' && Number.isFinite(seasonSeed)) {
+    return (Math.trunc(seasonSeed) ^ DEFAULT_WORLD_SEED) | 0;
+  }
+  const str = String(seasonSeed);
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h | 0;
+}
+
+export function hash2(x, y, seed = DEFAULT_WORLD_SEED) {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ (seed | 0);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+export function smoothNoise(x, y, seed = DEFAULT_WORLD_SEED) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const u = fx * fx * (3 - 2 * fx);
+  const v = fy * fy * (3 - 2 * fy);
+  const n00 = hash2(ix, iy, seed);
+  const n10 = hash2(ix + 1, iy, seed);
+  const n01 = hash2(ix, iy + 1, seed);
+  const n11 = hash2(ix + 1, iy + 1, seed);
+  return (n00 * (1 - u) + n10 * u) * (1 - v) + (n01 * (1 - u) + n11 * u) * v;
+}
+
+export function oddRToCube(q, r) {
+  const iq = Math.trunc(q);
+  const ir = Math.trunc(r);
+  const x = iq - ((ir - (ir & 1)) >> 1);
+  const z = ir;
+  return [x, -x - z, z];
+}
+
+export function cubeToOddR(x, z) {
+  const ix = Math.trunc(x);
+  const iz = Math.trunc(z);
+  return [ix + ((iz - (iz & 1)) >> 1), iz];
+}
+
+export function hexDistance(q1, r1, q2, r2) {
+  const [x1, y1, z1] = oddRToCube(q1, r1);
+  const [x2, y2, z2] = oddRToCube(q2, r2);
+  return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2), Math.abs(z1 - z2));
+}
+
+export function hexToWorldPixel(q, r, hexSize = 1) {
+  const sz = Number(hexSize) || 1;
+  return {
+    x: SQRT3 * sz * (q + 0.5 * (r & 1)),
+    y: 1.5 * sz * r,
+  };
+}
+
+export function worldPixelToHex(wx, wy, hexSize = 1, worldSize = WORLD_SIZE_DEFAULT) {
+  const sz = Math.max(0.0001, Number(hexSize) || 1);
+  const ux = wx / sz;
+  const uy = wy / sz;
+  const rApprox = Math.round(uy / 1.5);
+  let bestQ = Math.round(ux / SQRT3 - 0.5 * (rApprox & 1));
+  let bestR = rApprox;
+  let bestD = Infinity;
+
+  for (let dr = -1; dr <= 1; dr += 1) {
+    for (let dq = -1; dq <= 1; dq += 1) {
+      const rr = rApprox + dr;
+      const qq = bestQ + dq;
+      const p = hexToWorldPixel(qq, rr, 1);
+      const d = (p.x - ux) * (p.x - ux) + (p.y - uy) * (p.y - uy);
+      if (d < bestD) {
+        bestD = d;
+        bestQ = qq;
+        bestR = rr;
+      }
+    }
+  }
+
+  const maxCoord = Math.max(0, Math.floor(Number(worldSize) || WORLD_SIZE_DEFAULT) - 1);
+  return {
+    q: Math.max(0, Math.min(maxCoord, bestQ)),
+    r: Math.max(0, Math.min(maxCoord, bestR)),
+  };
+}
+
+export function isImperialCapitalHex(q, r, cfg = {}) {
+  const { capQ, capR, capRad } = resolveWorldCfg(cfg);
+  return hexDistance(q, r, capQ, capR) <= capRad;
+}
+
+export function isInsideNoBaseCore(q, r, cfg = {}) {
+  const { capQ, capR, noBaseHalf } = resolveWorldCfg(cfg);
+  return Math.abs(q - capQ) <= noBaseHalf && Math.abs(r - capR) <= noBaseHalf;
+}
+
+export function computeCitadelHexes(cq, cr, level = 1) {
+  const lv = Math.max(1, Math.min(8, Math.floor(Number(level) || 1)));
+  const count = CITADEL_LEVEL_COUNTS[lv] || 1;
+  const base = oddRToCube(cq, cr);
+  const out = [];
+  for (let i = 0; i < count; i += 1) {
+    const off = CITADEL_CUBE_OFFSETS[i];
+    const [q, r] = cubeToOddR(base[0] + off[0], base[2] + off[2]);
+    out.push({ q, r });
+  }
+  return out;
+}
+
+function distToSegmentSq(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return (px - x1) * (px - x1) + (py - y1) * (py - y1);
+  let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const cx = x1 + t * dx;
+  const cy = y1 + t * dy;
+  return (px - cx) * (px - cx) + (py - cy) * (py - cy);
+}
+
+export function isRoadHex(q, r, cfg = {}) {
+  const { scale } = resolveWorldCfg(cfg);
+  const nq = q / scale;
+  const nr = r / scale;
+  for (let i = 0; i < TRADE_ROADS.length; i += 1) {
+    const poly = TRADE_ROADS[i];
+    for (let j = 0; j < poly.length - 1; j += 1) {
+      const a = poly[j];
+      const b = poly[j + 1];
+      if (distToSegmentSq(nq, nr, a[0], a[1], b[0], b[1]) <= 1.35) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function isWaterFeature(q, r, seasonSeed = DEFAULT_WORLD_SEED, cfg = {}) {
+  const { scale } = resolveWorldCfg(cfg);
+  const seed = normalizeSeed(seasonSeed);
+  const nq = q / scale;
+  const nr = r / scale;
+
+  if (nq > 842 + Math.sin(nr * 0.028) * 16) return 'sea';
+
+  const ldx = (nq - 603) * 0.92;
+  const ldy = (nr - 414) * 1.1;
+  const ldist = Math.hypot(ldx, ldy);
+  if (ldist < 26 && ldist > 8.5) return 'lake';
+
+  if (nr >= 152 && nr <= 579) {
+    let rx;
+    if (nr < 501) {
+      const t = (nr - 152) / 349;
+      rx = 443 - t * 54 + Math.sin(nr * 0.042) * 15;
+    } else {
+      const t = (nr - 501) / 79;
+      rx = 389 + t * 158 + Math.sin(nr * 0.052) * 11;
+    }
+    if (Math.abs(nq - rx) < 2.2) return 'river';
+  }
+
+  if (nq >= 515 && nq <= 851) {
+    const ry = 540 + Math.sin(nq * 0.036) * 18;
+    if (Math.abs(nr - ry) < 2.3) return 'river';
+  }
+
+  if (nr >= 343 && nr <= 855) {
+    const rx2 = 342 - (nr - 343) * 0.06 + Math.cos(nr * 0.04) * 13;
+    if (Math.abs(nq - rx2) < 1.85) return 'river';
+  }
+
+  if (nq < 293 && nr > 647) {
+    if (
+      hash2(Math.floor(nq / 12), Math.floor(nr / 12), seed) > 0.91
+      && Math.hypot((nq % 12) - 6, (nr % 12) - 6) < 2.4
+    ) {
+      return 'oasis';
+    }
+  }
+
+  return null;
+}
+
+export function computeBiomeId(q, r, seasonSeed = DEFAULT_WORLD_SEED, cfg = {}) {
+  const { scale, capQ, capR } = resolveWorldCfg(cfg);
+  if (isImperialCapitalHex(q, r, cfg)) {
+    return 0;
+  }
+  const seed = normalizeSeed(seasonSeed);
+  const nq = q / scale;
+  const nr = r / scale;
+  const nCapQ = capQ / scale;
+  const nCapR = capR / scale;
+
+  const dCap = Math.hypot(nq - nCapQ, nr - nCapR);
+  if (dCap <= 30 + smoothNoise(nq * 0.08, nr * 0.08, seed) * 6) {
+    return 20;
+  }
+
+  const wx = nq + (smoothNoise(nq * 0.025, nr * 0.025, seed) - 0.5) * 44;
+  const wy = nr + (smoothNoise(nq * 0.025 + 31.7, nr * 0.025 + 17.3, seed) - 0.5) * 44;
+  let bestId = 1;
+  let bestDist = Infinity;
+  for (let i = 1; i <= 19; i += 1) {
+    const b = BIOMES_RAW[i];
+    const d = (wx - b.cx) * (wx - b.cx) + (wy - b.cy) * (wy - b.cy);
+    if (d < bestDist) {
+      bestDist = d;
+      bestId = i;
+    }
+  }
+  return bestId;
+}
+
+export function getTileData(q, r, seasonSeed = DEFAULT_WORLD_SEED, cfg = {}) {
+  const iq = Math.trunc(q);
+  const ir = Math.trunc(r);
+  const seed = normalizeSeed(seasonSeed);
+  const biomeId = computeBiomeId(iq, ir, seasonSeed, cfg);
+  const water = isWaterFeature(iq, ir, seasonSeed, cfg);
+  const road = isRoadHex(iq, ir, cfg);
+  const h = hash2(iq, ir, seed);
+  const hasMine = biomeId !== 0 && !water && !road && h > 0.972;
+  const isRareMine = hasMine
+    && (biomeId === 16 || biomeId === 20 || biomeId === 18 || biomeId === 4 || h > 0.992);
+
+  return {
+    q: iq,
+    r: ir,
+    biomeId,
+    water,
+    road,
+    hasMine,
+    isRareMine,
+    variant: h,
+  };
+}
+
+/**
+ * Maps Biome 1..20 to Top-Down seamless hex tile sprite WebP URLs on cdn.thodong.com.
+ */
+export function resolveTopDownTileSpriteUrl(
+  biomeId,
+  cdnBase = DEFAULT_CDN_BASE,
+  manifestMap = null,
+) {
+  const id = Math.trunc(Number(biomeId));
+  const file = TOP_DOWN_TILE_FILES[id];
+  if (!file) return null;
+  const cleanBase = String(cdnBase || DEFAULT_CDN_BASE).trim().replace(/\/+$/, '');
+  const relPath = `assets/realm/tiles/${file}`;
+  const mapped = manifestMap && typeof manifestMap === 'object' ? manifestMap[relPath] : null;
+  return `${cleanBase}/${mapped || relPath}`;
+}
+
+function clampCenteredSpan(minBound, maxBound, targetSpan, worldSize, centerCoord) {
+  const safeSpan = Math.max(1, Math.min(maxBound - minBound + 1, targetSpan));
+  const maxStart = worldSize - safeSpan;
+  const idealStart = Math.round(centerCoord - (safeSpan - 1) * 0.5);
+  const start = Math.max(minBound, Math.min(maxBound - safeSpan + 1, Math.max(0, Math.min(maxStart, idealStart))));
+  return [start, start + safeSpan - 1];
+}
+
+/**
+ * Computes tight visible hex bounds, LOD level (0/1/2), effective hex scale,
+ * and guarantees draw budget <= 900 hex cells per frame even on 1440×900 / 1200×1200.
+ */
+export function computeVisibleHexWindow({
+  camX = 0,
+  camY = 0,
+  hexSize = 22,
+  width = 1440,
+  height = 900,
+  worldSize = WORLD_SIZE_DEFAULT,
+  padding = 1,
+  maxHexes = MAX_DRAW_HEXES,
+} = {}) {
+  const safeWorld = Math.max(1, Math.floor(Number(worldSize) || WORLD_SIZE_DEFAULT));
+  const safeHexSize = Math.max(0.5, Number(hexSize) || 22);
+  const safeWidth = Math.max(1, Number(width) || 1440);
+  const safeHeight = Math.max(1, Number(height) || 900);
+  const safePad = Math.max(0, Math.floor(Number(padding) ?? 1));
+  const safeMax = Math.max(1, Math.floor(Number(maxHexes) || MAX_DRAW_HEXES));
+
+  const lod = safeHexSize >= 18 ? 0 : (safeHexSize >= 8 ? 1 : 2);
+  const halfW = (safeWidth * 0.5) / safeHexSize;
+  const halfH = (safeHeight * 0.5) / safeHexSize;
+
+  let rawRMin = Math.max(0, Math.floor((camY - halfH) / 1.5) - safePad);
+  let rawRMax = Math.min(safeWorld - 1, Math.ceil((camY + halfH) / 1.5) + safePad);
+  let rawQMin = Math.max(0, Math.floor((camX - halfW) / SQRT3) - safePad);
+  let rawQMax = Math.min(safeWorld - 1, Math.ceil((camX + halfW) / SQRT3) + safePad);
+
+  if (rawRMax < rawRMin) {
+    rawRMin = Math.max(0, Math.min(safeWorld - 1, Math.round(camY / 1.5)));
+    rawRMax = rawRMin;
+  }
+  if (rawQMax < rawQMin) {
+    rawQMin = Math.max(0, Math.min(safeWorld - 1, Math.round(camX / SQRT3)));
+    rawQMax = rawQMin;
+  }
+
+  const rawSpanQ = rawQMax - rawQMin + 1;
+  const rawSpanR = rawRMax - rawRMin + 1;
+  const rawCount = rawSpanQ * rawSpanR;
+
+  if (lod === 0) {
+    let qMin = rawQMin;
+    let qMax = rawQMax;
+    let rMin = rawRMin;
+    let rMax = rawRMax;
+
+    if (rawCount > safeMax) {
+      const ratio = Math.sqrt(safeMax / rawCount);
+      const targetQ = Math.max(1, Math.min(rawSpanQ, Math.floor(rawSpanQ * ratio)));
+      const targetR = Math.max(1, Math.min(rawSpanR, Math.floor(safeMax / targetQ)));
+      const centerQ = Math.round(camX / SQRT3);
+      const centerR = Math.round(camY / 1.5);
+      [qMin, qMax] = clampCenteredSpan(rawQMin, rawQMax, targetQ, safeWorld, centerQ);
+      [rMin, rMax] = clampCenteredSpan(rawRMin, rawRMax, targetR, safeWorld, centerR);
+    }
+
+    const estimatedHexCount = (qMax - qMin + 1) * (rMax - rMin + 1);
+    return {
+      qMin,
+      qMax,
+      rMin,
+      rMax,
+      lod,
+      step: 1,
+      effectiveHexSize: safeHexSize,
+      estimatedHexCount,
+    };
+  }
+
+  let step = Math.max(lod === 1 ? 2 : 4, Math.ceil(Math.sqrt(rawCount / safeMax)));
+  while (Math.ceil(rawSpanQ / step) * Math.ceil(rawSpanR / step) > safeMax) {
+    step += 1;
+  }
+  const estimatedHexCount = Math.ceil(rawSpanQ / step) * Math.ceil(rawSpanR / step);
+  return {
+    qMin: rawQMin,
+    qMax: rawQMax,
+    rMin: rawRMin,
+    rMax: rawRMax,
+    lod,
+    step,
+    effectiveHexSize: Number((safeHexSize * step).toFixed(3)),
+    estimatedHexCount,
+  };
+}
+
+function getSoilColor(score) {
+  if (score >= 5) return '#2EB886';
+  if (score === 4) return '#5DA668';
+  if (score === 3) return '#C9A84C';
+  if (score === 2) return '#B87442';
+  return '#4A4E5C';
+}
+
+function tintHexBySeason(hex, season) {
+  if (!season || season === 'spring') return hex;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  if (season === 'summer') {
+    return `rgb(${Math.min(255, Math.round(r * 1.1 + 8))},${Math.min(255, Math.round(g * 1.04))},${Math.max(0, Math.round(b * 0.92))})`;
+  }
+  if (season === 'autumn') {
+    return `rgb(${Math.min(255, Math.round(r * 1.18 + 14))},${Math.min(255, Math.round(g * 0.94 + 6))},${Math.max(0, Math.round(b * 0.78))})`;
+  }
+  if (season === 'winter') {
+    return `rgb(${Math.min(255, Math.round(r * 0.72 + 44))},${Math.min(255, Math.round(g * 0.78 + 50))},${Math.min(255, Math.round(b * 0.88 + 64))})`;
+  }
+  return hex;
+}
+
+function normalizeOverlayMode(mode) {
+  const m = String(mode || 'terrain').trim().toLowerCase();
+  if (m === 'politics' || m === 'political') return 'political';
+  if (m === 'soil' || m === 'logistics') return 'logistics';
+  if (m === 'trade') return 'trade';
+  return 'terrain';
+}
+
+/**
+ * Instantiates the 60 FPS Canvas2D + Minimap Hex Map Engine.
+ * Guards DOM/Canvas references cleanly so Node imports remain headless-safe.
+ */
+export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
+  const hasDom = typeof window !== 'undefined' && typeof document !== 'undefined' && Boolean(canvas);
+  const worldSize = Math.max(WORLD_SIZE_DEFAULT, finiteIntOr(opts.worldSize, WORLD_SIZE_DEFAULT));
+  const worldCfg = {
+    WORLD_GRID_SIZE: worldSize,
+    CAPITAL_Q: finiteIntOr(opts.capitalQ, Math.floor(worldSize / 2)),
+    CAPITAL_R: finiteIntOr(opts.capitalR, Math.floor(worldSize / 2)),
+    CAPITAL_HEX_RADIUS: finiteIntOr(opts.capitalHexRadius, CAPITAL_HEX_RADIUS),
+    NO_BASE_HALF: finiteIntOr(opts.noBaseHalf, NO_BASE_HALF),
+  };
+
+  const reducedMotion = opts.reducedMotion !== undefined
+    ? Boolean(opts.reducedMotion)
+    : Boolean(hasDom && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+
+  const initialCenter = opts.initialCenter || { q: 296, r: 558 };
+  const initWorld = hexToWorldPixel(initialCenter.q, initialCenter.r, 1);
+
+  const engineState = {
+    seasonSeed: opts.seasonSeed ?? DEFAULT_WORLD_SEED,
+    season: opts.season || 'spring',
+    timeOfDay: opts.timeOfDay || 'day',
+    overlay: normalizeOverlayMode(opts.overlay || 'terrain'),
+    fogEnabled: opts.fogEnabled !== false,
+    radarOverlay: Boolean(opts.radarOverlay),
+    noBaseBoundaryVisible: opts.noBaseBoundaryVisible !== false,
+    radarRadius: Math.max(120, Math.min(144, Number(opts.radarRadius || 120))),
+    citadels: [],
+    myCitadel: opts.showDemoCitadel === false ? null : { center_q: 296, center_r: 558, level: 3, ownerLabel: 'Thành Chính' },
+    watchtowers: [],
+    marches: [],
+    fogRevealedSet: new Set(),
+    fogExploredSet: new Set(),
+    selectedHex: { q: initialCenter.q, r: initialCenter.r },
+    hoverHex: null,
+    camX: initWorld.x,
+    camY: initWorld.y,
+    hexSize: Math.max(0.75, Math.min(44, Number(opts.initialHexSize || 22))),
+    targetCamX: null,
+    targetCamY: null,
+    targetHexSize: null,
+  };
+
+  const citadelOccupiedMap = new Map();
+
+  function rebuildCitadelCache() {
+    citadelOccupiedMap.clear();
+    const list = [];
+    if (engineState.myCitadel) list.push({ ...engineState.myCitadel, isMine: true });
+    for (const c of engineState.citadels) {
+      if (!c) continue;
+      const cq = finiteIntOr(c.center_q ?? c.q, -1);
+      const cr = finiteIntOr(c.center_r ?? c.r, -1);
+      if (cq < 0 || cr < 0) continue;
+      if (
+        engineState.myCitadel
+        && cq === finiteIntOr(engineState.myCitadel.center_q ?? engineState.myCitadel.q, -2)
+        && cr === finiteIntOr(engineState.myCitadel.center_r ?? engineState.myCitadel.r, -2)
+      ) {
+        continue;
+      }
+      list.push({ ...c, center_q: cq, center_r: cr, isMine: Boolean(c.isMine) });
+    }
+    for (const c of list) {
+      const cq = finiteIntOr(c.center_q ?? c.q, 296);
+      const cr = finiteIntOr(c.center_r ?? c.r, 558);
+      const lv = Math.max(1, Math.min(8, finiteIntOr(c.level, 1)));
+      const footprint = computeCitadelHexes(cq, cr, lv);
+      footprint.forEach((h, idx) => {
+        citadelOccupiedMap.set(`${h.q},${h.r}`, {
+          isCore: idx === 0,
+          isMine: c.isMine,
+          level: lv,
+          centerQ: cq,
+          centerR: cr,
+        });
+      });
+    }
+  }
+
+  rebuildCitadelCache();
+
+  if (!hasDom || typeof canvas.getContext !== 'function') {
+    return {
+      setWorldState(nextState = {}) {
+        if (nextState.seasonSeed !== undefined) engineState.seasonSeed = nextState.seasonSeed;
+        if (nextState.season) engineState.season = nextState.season;
+        if (nextState.timeOfDay) engineState.timeOfDay = nextState.timeOfDay;
+        if (nextState.myCitadel !== undefined) engineState.myCitadel = nextState.myCitadel;
+        if (Array.isArray(nextState.citadels)) engineState.citadels = nextState.citadels;
+        if (Array.isArray(nextState.marches)) engineState.marches = nextState.marches;
+        rebuildCitadelCache();
+      },
+      setOverlay(mode) {
+        engineState.overlay = normalizeOverlayMode(mode);
+      },
+      setFogEnabled(enabled) {
+        engineState.fogEnabled = Boolean(enabled);
+      },
+      setRadarOverlay(enabled) {
+        engineState.radarOverlay = Boolean(enabled);
+      },
+      setNoBaseBoundaryVisible(visible) {
+        engineState.noBaseBoundaryVisible = Boolean(visible);
+      },
+      setSeason(season) {
+        engineState.season = String(season || 'spring');
+      },
+      setTimeOfDay(timeOfDay) {
+        engineState.timeOfDay = timeOfDay === 'night' ? 'night' : 'day';
+      },
+      setZoom(hexSize) {
+        engineState.hexSize = Math.max(0.75, Math.min(44, Number(hexSize) || 22));
+      },
+      zoomBy(factor) {
+        engineState.hexSize = Math.max(0.75, Math.min(44, engineState.hexSize * (Number(factor) || 1)));
+      },
+      flyToHex(q, r, zoom) {
+        const w = hexToWorldPixel(q, r, 1);
+        engineState.camX = w.x;
+        engineState.camY = w.y;
+        if (zoom !== undefined) engineState.hexSize = Math.max(0.75, Math.min(44, Number(zoom) || 22));
+        engineState.selectedHex = { q, r };
+      },
+      getCameraState() {
+        return {
+          camX: engineState.camX,
+          camY: engineState.camY,
+          hexSize: engineState.hexSize,
+          centerHex: worldPixelToHex(engineState.camX, engineState.camY, 1, worldSize),
+          lod: engineState.hexSize >= 18 ? 0 : (engineState.hexSize >= 8 ? 1 : 2),
+          viewportWidth: 0,
+          viewportHeight: 0,
+        };
+      },
+      getState() {
+        return {
+          overlay: engineState.overlay,
+          fogEnabled: engineState.fogEnabled,
+          radarOverlay: engineState.radarOverlay,
+          noBaseBoundaryVisible: engineState.noBaseBoundaryVisible,
+          selectedHex: engineState.selectedHex,
+        };
+      },
+      resize() {},
+      start() {},
+      stop() {},
+      destroy() {},
+    };
+  }
+
+  const ctx = canvas.getContext('2d');
+  const minimapCtx = minimapCanvas && typeof minimapCanvas.getContext === 'function'
+    ? minimapCanvas.getContext('2d')
+    : null;
+
+  const OVERVIEW_RES = 200;
+  const overviewCanvas = document.createElement('canvas');
+  overviewCanvas.width = OVERVIEW_RES;
+  overviewCanvas.height = OVERVIEW_RES;
+  const overviewCtx = overviewCanvas.getContext('2d');
+
+  const tileCache = new Map();
+  function getCachedTile(q, r) {
+    const key = r * 2048 + q;
+    let t = tileCache.get(key);
+    if (t) return t;
+    t = getTileData(q, r, engineState.seasonSeed, worldCfg);
+    if (tileCache.size > 24000) tileCache.clear();
+    tileCache.set(key, t);
+    return t;
+  }
+
+  const spriteCache = new Map();
+  const useTileSprites = opts.useTileSprites !== false && typeof Image !== 'undefined';
+
+  function getOrLoadTileSprite(biomeId) {
+    if (!useTileSprites || biomeId < 1 || biomeId > 20) return null;
+    const cached = spriteCache.get(biomeId);
+    if (cached) {
+      return cached.status === 'ready' ? cached.img : null;
+    }
+    const url = resolveTopDownTileSpriteUrl(biomeId, opts.cdnBase || DEFAULT_CDN_BASE, opts.manifestMap);
+    if (!url) return null;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const entry = { status: 'loading', img };
+    spriteCache.set(biomeId, entry);
+    img.addEventListener('load', () => {
+      entry.status = 'ready';
+      markDirty();
+    });
+    img.addEventListener('error', () => {
+      entry.status = 'error';
+    });
+    img.src = url;
+    return null;
+  }
+
+  function getFogLevel(q, r) {
+    if (!engineState.fogEnabled) return 2;
+    const nightPenalty = engineState.timeOfDay === 'night' ? 2 : 0;
+
+    if (engineState.myCitadel) {
+      const cq = finiteIntOr(engineState.myCitadel.center_q ?? engineState.myCitadel.q, 296);
+      const cr = finiteIntOr(engineState.myCitadel.center_r ?? engineState.myCitadel.r, 558);
+      const lv = Math.max(1, Math.min(8, finiteIntOr(engineState.myCitadel.level, 3)));
+      const dCit = Math.hypot(q - cq, r - cr);
+      if (dCit <= 11 + lv * 1.8 - nightPenalty) return 2;
+      if (dCit <= 38) return 1;
+    }
+
+    for (const wt of engineState.watchtowers) {
+      if (Math.hypot(q - wt.q, r - wt.r) <= 10 - nightPenalty) return 2;
+    }
+
+    for (const m of engineState.marches) {
+      const mq = finiteIntOr(m.q ?? m.current_q ?? m.from?.q, -999);
+      const mr = finiteIntOr(m.r ?? m.current_r ?? m.from?.r, -999);
+      if (mq >= 0 && Math.hypot(q - mq, r - mr) <= 7 - nightPenalty) return 2;
+    }
+
+    if (Math.hypot(q - worldCfg.CAPITAL_Q, r - worldCfg.CAPITAL_R) <= 15) return 2;
+    for (let i = 1; i <= 20; i += 1) {
+      const b = BIOMES_RAW[i];
+      if (Math.hypot(q - b.cx, r - b.cy) <= 6.5) return 2;
+    }
+    if (isRoadHex(q, r, worldCfg)) return 2;
+
+    const k = `${q},${r}`;
+    if (engineState.fogRevealedSet.has(k)) return 2;
+    if (engineState.fogExploredSet.has(k)) return 1;
+    return 0;
+  }
+
+  let canvasW = 800;
+  let canvasH = 600;
+  let dpr = 1;
+  let dirty = true;
+  let overviewDirty = true;
+  let running = false;
+  let destroyed = false;
+  let rafId = null;
+  let lastTs = 0;
+  let simClock = 0;
+  let fpsFrames = 0;
+  let fpsTimer = 0;
+  let lastFps = 60;
+
+  function markDirty({ overview = false } = {}) {
+    dirty = true;
+    if (overview) overviewDirty = true;
+    if (running && rafId === null && !destroyed) {
+      lastTs = performance.now();
+      rafId = window.requestAnimationFrame(frame);
+    }
+  }
+
+  function resize() {
+    if (destroyed) return;
+    const host = canvas.parentElement || canvas;
+    const rect = host.getBoundingClientRect();
+    canvasW = Math.max(240, Math.floor(rect.width || canvas.clientWidth || 800));
+    canvasH = Math.max(240, Math.floor(rect.height || canvas.clientHeight || 600));
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.floor(canvasW * dpr);
+    canvas.height = Math.floor(canvasH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    markDirty();
+  }
+
+  function worldToScreen(wx, wy) {
+    return {
+      x: (wx - engineState.camX) * engineState.hexSize + canvasW * 0.5,
+      y: (wy - engineState.camY) * engineState.hexSize + canvasH * 0.5,
+    };
+  }
+
+  function screenToWorld(sx, sy) {
+    return {
+      x: (sx - canvasW * 0.5) / engineState.hexSize + engineState.camX,
+      y: (sy - canvasH * 0.5) / engineState.hexSize + engineState.camY,
+    };
+  }
+
+  function traceHex(targetCtx, cx, cy, rad) {
+    targetCtx.beginPath();
+    for (let i = 0; i < 6; i += 1) {
+      const ang = (Math.PI / 180) * (60 * i - 30);
+      const px = cx + rad * Math.cos(ang);
+      const py = cy + rad * Math.sin(ang);
+      if (i === 0) targetCtx.moveTo(px, py);
+      else targetCtx.lineTo(px, py);
+    }
+    targetCtx.closePath();
+  }
+
+  function drawTerrainGlyph(c, cx, cy, sz, biomeId, water, isFog, isWinter) {
+    const s = sz * 0.42;
+    if (s < 4.5) return;
+
+    c.save();
+    c.translate(cx, cy);
+    c.strokeStyle = isFog ? 'rgba(196, 214, 236, 0.34)' : 'rgba(244, 240, 228, 0.44)';
+    c.fillStyle = isFog ? 'rgba(184, 206, 232, 0.18)' : 'rgba(244, 240, 228, 0.2)';
+    c.lineWidth = Math.max(1, sz * 0.055);
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+
+    if (water) {
+      c.beginPath();
+      if (isWinter && water !== 'sea') {
+        c.moveTo(-s * 0.7, -s * 0.2);
+        c.lineTo(0, s * 0.15);
+        c.lineTo(s * 0.75, -s * 0.25);
+        c.moveTo(-s * 0.2, s * 0.5);
+        c.lineTo(s * 0.25, -s * 0.55);
+      } else {
+        c.moveTo(-s * 0.75, -s * 0.2);
+        c.quadraticCurveTo(-s * 0.35, -s * 0.55, 0, -s * 0.2);
+        c.quadraticCurveTo(s * 0.35, s * 0.15, s * 0.75, -s * 0.2);
+        c.moveTo(-s * 0.55, s * 0.35);
+        c.quadraticCurveTo(0, 0, s * 0.55, s * 0.35);
+      }
+      c.stroke();
+      c.restore();
+      return;
+    }
+
+    switch (biomeId) {
+      case 0:
+        c.beginPath();
+        c.moveTo(-s * 0.75, s * 0.45);
+        c.lineTo(s * 0.75, s * 0.45);
+        c.moveTo(-s * 0.6, s * 0.1);
+        c.lineTo(0, -s * 0.65);
+        c.lineTo(s * 0.6, s * 0.1);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        break;
+      case 5:
+      case 6:
+        c.beginPath();
+        c.moveTo(0, -s * 0.78);
+        c.lineTo(-s * 0.55, s * 0.18);
+        c.lineTo(s * 0.55, s * 0.18);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        c.beginPath();
+        c.moveTo(0, s * 0.18);
+        c.lineTo(0, s * 0.65);
+        c.stroke();
+        break;
+      case 2:
+      case 3:
+      case 16:
+      case 20:
+        c.beginPath();
+        c.moveTo(-s * 0.8, s * 0.55);
+        c.lineTo(-s * 0.15, -s * 0.65);
+        c.lineTo(s * 0.25, s * 0.05);
+        c.lineTo(s * 0.5, -s * 0.35);
+        c.lineTo(s * 0.85, s * 0.55);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        break;
+      case 4:
+        c.beginPath();
+        c.moveTo(-s * 0.75, s * 0.6);
+        c.lineTo(-s * 0.24, -s * 0.25);
+        c.lineTo(s * 0.24, -s * 0.25);
+        c.lineTo(s * 0.75, s * 0.6);
+        c.moveTo(0, -s * 0.3);
+        c.quadraticCurveTo(s * 0.25, -s * 0.75, -s * 0.1, -s * 0.85);
+        c.stroke();
+        break;
+      case 10:
+        c.beginPath();
+        c.moveTo(-s * 0.8, s * 0.35);
+        c.quadraticCurveTo(-s * 0.25, -s * 0.45, s * 0.25, s * 0.2);
+        c.quadraticCurveTo(s * 0.55, -s * 0.15, s * 0.8, s * 0.35);
+        c.stroke();
+        break;
+      case 12:
+        c.beginPath();
+        c.moveTo(s * 0.15, -s * 0.75);
+        c.lineTo(-s * 0.25, 0);
+        c.lineTo(s * 0.18, 0);
+        c.lineTo(-s * 0.2, s * 0.75);
+        c.stroke();
+        break;
+      default:
+        c.beginPath();
+        c.moveTo(-s * 0.35, s * 0.45);
+        c.lineTo(-s * 0.55, -s * 0.15);
+        c.moveTo(0, s * 0.45);
+        c.lineTo(0, -s * 0.38);
+        c.moveTo(s * 0.35, s * 0.45);
+        c.lineTo(s * 0.55, -s * 0.15);
+        c.stroke();
+        break;
+    }
+    c.restore();
+  }
+
+  function rebuildOverviewTexture() {
+    overviewDirty = false;
+    const step = worldSize / OVERVIEW_RES;
+    const img = overviewCtx.createImageData(OVERVIEW_RES, OVERVIEW_RES);
+    const data = img.data;
+    const isWinter = engineState.season === 'winter';
+
+    for (let py = 0; py < OVERVIEW_RES; py += 1) {
+      const r = Math.floor(py * step);
+      for (let px = 0; px < OVERVIEW_RES; px += 1) {
+        const q = Math.floor(px * step);
+        const bId = computeBiomeId(q, r, engineState.seasonSeed, worldCfg);
+        const biome = BIOMES_RAW[bId];
+        const water = isWaterFeature(q, r, engineState.seasonSeed, worldCfg);
+        let hexCol = biome.color;
+
+        if (engineState.overlay === 'political') {
+          hexCol = biome.polColor;
+        } else if (engineState.overlay === 'logistics') {
+          hexCol = water ? (isWinter && water !== 'sea' ? '#A8D8F0' : '#3B8CE6') : getSoilColor(biome.soilScore);
+        } else if (engineState.overlay === 'trade') {
+          hexCol = bId === 0 ? '#D9A84E' : '#1E212B';
+        } else if (water) {
+          hexCol = isWinter && water !== 'sea' ? '#A8D8F0' : '#1E4F7D';
+        }
+
+        let rr = parseInt(hexCol.slice(1, 3), 16);
+        let gg = parseInt(hexCol.slice(3, 5), 16);
+        let bb = parseInt(hexCol.slice(5, 7), 16);
+
+        if (engineState.overlay === 'terrain' && !water) {
+          if (engineState.season === 'autumn') {
+            rr = Math.min(255, rr + 16);
+            gg = Math.max(0, gg - 4);
+            bb = Math.max(0, bb - 10);
+          } else if (isWinter) {
+            rr = Math.min(255, Math.round(rr * 0.72 + 40));
+            gg = Math.min(255, Math.round(gg * 0.78 + 46));
+            bb = Math.min(255, Math.round(bb * 0.88 + 60));
+          }
+        }
+
+        if (engineState.fogEnabled && engineState.overlay !== 'trade') {
+          const fog = getFogLevel(q, r);
+          if (fog === 0) {
+            rr = Math.round(rr * 0.28 + 13);
+            gg = Math.round(gg * 0.28 + 16);
+            bb = Math.round(bb * 0.34 + 24);
+          } else if (fog === 1) {
+            rr = Math.round(rr * 0.68 + 10);
+            gg = Math.round(gg * 0.68 + 12);
+            bb = Math.round(bb * 0.72 + 16);
+          }
+        }
+
+        const idx = (py * OVERVIEW_RES + px) * 4;
+        data[idx] = rr;
+        data[idx + 1] = gg;
+        data[idx + 2] = bb;
+        data[idx + 3] = 255;
+      }
+    }
+    overviewCtx.putImageData(img, 0, 0);
+
+    overviewCtx.save();
+    overviewCtx.strokeStyle = engineState.overlay === 'trade' ? '#EBC374' : 'rgba(217, 168, 78, 0.72)';
+    overviewCtx.lineWidth = engineState.overlay === 'trade' ? 1.8 : 1.1;
+    TRADE_ROADS.forEach((poly) => {
+      overviewCtx.beginPath();
+      poly.forEach((pt, idx) => {
+        const x = (pt[0] / WORLD_SIZE_DEFAULT) * OVERVIEW_RES;
+        const y = (pt[1] / WORLD_SIZE_DEFAULT) * OVERVIEW_RES;
+        if (idx === 0) overviewCtx.moveTo(x, y);
+        else overviewCtx.lineTo(x, y);
+      });
+      overviewCtx.stroke();
+    });
+
+    if (engineState.noBaseBoundaryVisible) {
+      const nbX = ((worldCfg.CAPITAL_Q - worldCfg.NO_BASE_HALF) / worldSize) * OVERVIEW_RES;
+      const nbY = ((worldCfg.CAPITAL_R - worldCfg.NO_BASE_HALF) / worldSize) * OVERVIEW_RES;
+      const nbW = ((worldCfg.NO_BASE_HALF * 2) / worldSize) * OVERVIEW_RES;
+      overviewCtx.fillStyle = 'rgba(224, 82, 82, 0.08)';
+      overviewCtx.fillRect(nbX, nbY, nbW, nbW);
+      overviewCtx.strokeStyle = 'rgba(224, 82, 82, 0.82)';
+      overviewCtx.lineWidth = 1.2;
+      overviewCtx.setLineDash([3, 2]);
+      overviewCtx.strokeRect(nbX, nbY, nbW, nbW);
+      overviewCtx.setLineDash([]);
+    }
+
+    for (let i = 0; i <= 20; i += 1) {
+      const b = BIOMES_RAW[i];
+      const x = (b.cx / WORLD_SIZE_DEFAULT) * OVERVIEW_RES;
+      const y = (b.cy / WORLD_SIZE_DEFAULT) * OVERVIEW_RES;
+      overviewCtx.fillStyle = i === 0 ? '#FFF2B8' : '#EBC374';
+      overviewCtx.beginPath();
+      overviewCtx.arc(x, y, i === 0 ? 3.5 : 1.8, 0, Math.PI * 2);
+      overviewCtx.fill();
+    }
+
+    if (engineState.myCitadel) {
+      const cq = finiteIntOr(engineState.myCitadel.center_q ?? engineState.myCitadel.q, 296);
+      const cr = finiteIntOr(engineState.myCitadel.center_r ?? engineState.myCitadel.r, 558);
+      overviewCtx.fillStyle = '#2EB886';
+      overviewCtx.beginPath();
+      overviewCtx.arc((cq / worldSize) * OVERVIEW_RES, (cr / worldSize) * OVERVIEW_RES, 2.8, 0, Math.PI * 2);
+      overviewCtx.fill();
+    }
+    overviewCtx.restore();
+  }
+
+  function drawWorldOverviewBackdrop() {
+    const topLeft = worldToScreen(0, 0);
+    const botRight = worldToScreen(SQRT3 * worldSize, 1.5 * worldSize);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(overviewCanvas, topLeft.x, topLeft.y, botRight.x - topLeft.x, botRight.y - topLeft.y);
+  }
+
+  function renderStrategicLOD2() {
+    const topLeft = worldToScreen(0, 0);
+    const botRight = worldToScreen(SQRT3 * worldSize, 1.5 * worldSize);
+    const w = botRight.x - topLeft.x;
+    const h = botRight.y - topLeft.y;
+    drawWorldOverviewBackdrop();
+
+    ctx.strokeStyle = 'rgba(217, 168, 78, 0.32)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(topLeft.x, topLeft.y, w, h);
+
+    if (engineState.noBaseBoundaryVisible) {
+      drawNoBaseCoreOverlay();
+    }
+    drawCapitalRing();
+    drawRegionalCityPins(true);
+    drawCitadelsAndRadar();
+    drawActiveMarches();
+  }
+
+  function drawNoBaseCoreOverlay() {
+    const nbTLW = hexToWorldPixel(worldCfg.CAPITAL_Q - worldCfg.NO_BASE_HALF, worldCfg.CAPITAL_R - worldCfg.NO_BASE_HALF, 1);
+    const nbBRW = hexToWorldPixel(worldCfg.CAPITAL_Q + worldCfg.NO_BASE_HALF, worldCfg.CAPITAL_R + worldCfg.NO_BASE_HALF, 1);
+    const nbTLS = worldToScreen(nbTLW.x, nbTLW.y);
+    const nbBRS = worldToScreen(nbBRW.x, nbBRW.y);
+    if (nbBRS.x < -20 || nbTLS.x > canvasW + 20 || nbBRS.y < -20 || nbTLS.y > canvasH + 20) return;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(224, 82, 82, 0.05)';
+    ctx.fillRect(nbTLS.x, nbTLS.y, nbBRS.x - nbTLS.x, nbBRS.y - nbTLS.y);
+    ctx.strokeStyle = 'rgba(224, 82, 82, 0.8)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([7, 5]);
+    ctx.strokeRect(nbTLS.x, nbTLS.y, nbBRS.x - nbTLS.x, nbBRS.y - nbTLS.y);
+    ctx.setLineDash([]);
+
+    if (nbTLS.y >= 16 && nbTLS.y <= canvasH - 16) {
+      ctx.font = '700 10.5px "JetBrains Mono", monospace';
+      const lbl = 'VÙNG CẤM ĐẶT BASE 250×250';
+      const lx = Math.max(105, Math.min(canvasW - 105, (nbTLS.x + nbBRS.x) * 0.5));
+      const lw = ctx.measureText(lbl).width + 12;
+      ctx.fillStyle = 'rgba(18, 12, 14, 0.88)';
+      ctx.fillRect(lx - lw * 0.5, nbTLS.y - 20, lw, 17);
+      ctx.fillStyle = '#FCA5A5';
+      ctx.textAlign = 'center';
+      ctx.fillText(lbl, lx, nbTLS.y - 8);
+    }
+    ctx.restore();
+  }
+
+  function drawCapitalRing() {
+    const capW = hexToWorldPixel(worldCfg.CAPITAL_Q, worldCfg.CAPITAL_R, 1);
+    const capS = worldToScreen(capW.x, capW.y);
+    const sz = engineState.hexSize;
+    const capRingR = Math.max(12, (worldCfg.CAPITAL_HEX_RADIUS + 0.6) * SQRT3 * sz);
+    if (
+      capS.x + capRingR < -20 || capS.x - capRingR > canvasW + 20
+      || capS.y + capRingR < -20 || capS.y - capRingR > canvasH + 20
+    ) {
+      return;
+    }
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(245, 215, 122, 0.72)';
+    ctx.lineWidth = Math.max(1.6, sz * 0.11);
+    traceHex(ctx, capS.x, capS.y, capRingR);
+    ctx.stroke();
+
+    // 6 symmetric gate vertices
+    for (let i = 0; i < 6; i += 1) {
+      const ang = (Math.PI / 180) * (60 * i - 30);
+      const gx = capS.x + capRingR * Math.cos(ang);
+      const gy = capS.y + capRingR * Math.sin(ang);
+      ctx.fillStyle = '#EBC374';
+      ctx.beginPath();
+      ctx.arc(gx, gy, Math.max(2.5, Math.min(5, sz * 0.22)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawRegionalCityPins(isMacro) {
+    ctx.save();
+    ctx.font = '600 11px "Be Vietnam Pro", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let i = 0; i <= 20; i += 1) {
+      const b = BIOMES_RAW[i];
+      const w = hexToWorldPixel(b.cx, b.cy, 1);
+      const s = worldToScreen(w.x, w.y);
+      if (s.x < -120 || s.x > canvasW + 120 || s.y < -60 || s.y > canvasH + 60) continue;
+
+      ctx.fillStyle = i === 0 ? '#FFF2B8' : '#D9A84E';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, i === 0 ? Math.max(5.5, engineState.hexSize * 0.34) : Math.max(3.5, engineState.hexSize * 0.26), 0, Math.PI * 2);
+      ctx.fill();
+
+      const label = i === 0
+        ? (isMacro ? 'VẠN GIỚI THIÊN ĐÔ (169 Ô)' : b.city)
+        : (isMacro ? b.name : `${b.city}${engineState.overlay === 'trade' ? ' (1.5×)' : ''}`);
+      const tw = ctx.measureText(label).width + 12;
+      const ly = s.y + (isMacro ? 14 : Math.max(12, engineState.hexSize * 0.68));
+      ctx.fillStyle = 'rgba(14, 14, 20, 0.86)';
+      ctx.fillRect(s.x - tw * 0.5, ly - 9, tw, 18);
+      ctx.fillStyle = i === 0 ? '#F5D77A' : '#EBC374';
+      ctx.fillText(label, s.x, ly);
+    }
+    ctx.restore();
+  }
+
+  function drawCitadelsAndRadar() {
+    const sz = engineState.hexSize;
+    const allCitadels = [];
+    if (engineState.myCitadel) allCitadels.push({ ...engineState.myCitadel, isMine: true });
+    for (const c of engineState.citadels) {
+      if (!c) continue;
+      if (
+        engineState.myCitadel
+        && finiteIntOr(c.center_q ?? c.q, -1) === finiteIntOr(engineState.myCitadel.center_q ?? engineState.myCitadel.q, -2)
+        && finiteIntOr(c.center_r ?? c.r, -1) === finiteIntOr(engineState.myCitadel.center_r ?? engineState.myCitadel.r, -2)
+      ) {
+        continue;
+      }
+      allCitadels.push(c);
+    }
+
+    for (const cit of allCitadels) {
+      const cq = finiteIntOr(cit.center_q ?? cit.q, 296);
+      const cr = finiteIntOr(cit.center_r ?? cit.r, 558);
+      const lv = Math.max(1, Math.min(8, finiteIntOr(cit.level, 1)));
+      const lvData = CITADEL_LEVELS[lv];
+      const cw = hexToWorldPixel(cq, cr, 1);
+      const cs = worldToScreen(cw.x, cw.y);
+
+      if (cit.isMine && engineState.radarOverlay) {
+        const radPx = engineState.radarRadius * SQRT3 * sz * 0.96;
+        ctx.save();
+        ctx.fillStyle = 'rgba(224, 82, 82, 0.05)';
+        ctx.beginPath();
+        ctx.arc(cs.x, cs.y, radPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(224, 82, 82, 0.78)';
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.arc(cs.x, cs.y, radPx, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      if (sz >= 8) {
+        const footprint = computeCitadelHexes(cq, cr, lv);
+        for (let i = 0; i < footprint.length; i += 1) {
+          const fw = hexToWorldPixel(footprint[i].q, footprint[i].r, 1);
+          const fs = worldToScreen(fw.x, fw.y);
+          traceHex(ctx, fs.x, fs.y, sz * 0.94);
+          ctx.fillStyle = cit.isMine ? (i === 0 ? '#78571C' : '#4A3A1E') : (i === 0 ? '#5C2228' : '#3B1E24');
+          ctx.fill();
+          ctx.strokeStyle = cit.isMine ? (i === 0 ? '#FFF0B8' : '#D9A84E') : '#E05252';
+          ctx.lineWidth = i === 0 ? 2.2 : 1.5;
+          ctx.stroke();
+
+          if (i === 0 && sz >= 12) {
+            ctx.fillStyle = cit.isMine ? '#F5D77A' : '#FCA5A5';
+            ctx.beginPath();
+            ctx.moveTo(fs.x, fs.y - sz * 0.46);
+            ctx.lineTo(fs.x + sz * 0.4, fs.y);
+            ctx.lineTo(fs.x, fs.y + sz * 0.46);
+            ctx.lineTo(fs.x - sz * 0.4, fs.y);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+      } else {
+        ctx.fillStyle = cit.isMine ? '#2EB886' : '#E05252';
+        ctx.beginPath();
+        ctx.arc(cs.x, cs.y, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#EEEEEE';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+
+      if (sz >= 11) {
+        ctx.save();
+        ctx.font = '700 11px "Be Vietnam Pro", sans-serif';
+        const label = `${cit.ownerLabel || (cit.isMine ? 'Thành Chính' : 'Thành Địch')} Lv.${lv} (${lvData.hexes} Ô)`;
+        const tw = ctx.measureText(label).width + 12;
+        ctx.fillStyle = 'rgba(12, 12, 16, 0.88)';
+        ctx.fillRect(cs.x - tw * 0.5, cs.y - sz * 1.7 - 9, tw, 18);
+        ctx.strokeStyle = cit.isMine ? 'rgba(217, 168, 78, 0.65)' : 'rgba(224, 82, 82, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cs.x - tw * 0.5, cs.y - sz * 1.7 - 9, tw, 18);
+        ctx.fillStyle = cit.isMine ? '#F5D77A' : '#FCA5A5';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, cs.x, cs.y - sz * 1.7);
+        ctx.restore();
+      }
+    }
+
+    for (const wt of engineState.watchtowers) {
+      const w = hexToWorldPixel(wt.q, wt.r, 1);
+      const s = worldToScreen(w.x, w.y);
+      if (s.x < -30 || s.x > canvasW + 30 || s.y < -30 || s.y > canvasH + 30) continue;
+      ctx.fillStyle = '#2EB886';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, Math.max(4, sz * 0.25), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#EEEEEE';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+  }
+
+  function drawActiveMarches() {
+    if (!engineState.marches || engineState.marches.length === 0) return;
+    ctx.save();
+    for (const m of engineState.marches) {
+      const fromQ = finiteIntOr(m.from?.q ?? m.from_q, -1);
+      const fromR = finiteIntOr(m.from?.r ?? m.from_r, -1);
+      const toQ = finiteIntOr(m.to?.q ?? m.to_q, -1);
+      const toR = finiteIntOr(m.to?.r ?? m.to_r, -1);
+      if (fromQ >= 0 && toQ >= 0) {
+        const fs = worldToScreen(hexToWorldPixel(fromQ, fromR, 1).x, hexToWorldPixel(fromQ, fromR, 1).y);
+        const ts = worldToScreen(hexToWorldPixel(toQ, toR, 1).x, hexToWorldPixel(toQ, toR, 1).y);
+        ctx.strokeStyle = m.isHostile ? 'rgba(224, 82, 82, 0.85)' : 'rgba(46, 184, 134, 0.85)';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(fs.x, fs.y);
+        ctx.lineTo(ts.x, ts.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const cq = finiteIntOr(m.q ?? m.current_q ?? fromQ, -1);
+      const cr = finiteIntOr(m.r ?? m.current_r ?? fromR, -1);
+      if (cq >= 0 && cr >= 0) {
+        const ms = worldToScreen(hexToWorldPixel(cq, cr, 1).x, hexToWorldPixel(cq, cr, 1).y);
+        ctx.fillStyle = m.isHostile ? '#E05252' : '#2EB886';
+        ctx.beginPath();
+        ctx.arc(ms.x, ms.y, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#0C0C0E';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  function renderHexLOD01(win) {
+    drawWorldOverviewBackdrop();
+    const sz = engineState.hexSize;
+    const step = win.step;
+    const drawRad = sz * step * 0.99;
+    const isWinter = engineState.season === 'winter';
+
+    for (let r = win.rMin; r <= win.rMax; r += step) {
+      for (let q = win.qMin; q <= win.qMax; q += step) {
+        const wp = hexToWorldPixel(q, r, 1);
+        const sp = worldToScreen(wp.x, wp.y);
+        if (sp.x < -drawRad * 1.3 || sp.x > canvasW + drawRad * 1.3 || sp.y < -drawRad * 1.3 || sp.y > canvasH + drawRad * 1.3) {
+          continue;
+        }
+
+        const tile = getCachedTile(q, r);
+        const biome = BIOMES_RAW[tile.biomeId];
+        const fog = getFogLevel(q, r);
+
+        traceHex(ctx, sp.x, sp.y, drawRad);
+
+        if (fog === 0) {
+          ctx.fillStyle = '#111520';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(160, 185, 215, 0.09)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          if (sz >= 13 && step === 1) {
+            drawTerrainGlyph(ctx, sp.x, sp.y, sz, tile.biomeId, tile.water, true, isWinter);
+          }
+          continue;
+        }
+
+        const sprite = win.lod === 0 && engineState.overlay === 'terrain' && !tile.water
+          ? getOrLoadTileSprite(tile.biomeId)
+          : null;
+
+        if (sprite) {
+          ctx.save();
+          ctx.clip();
+          const sprW = drawRad * 2.15;
+          const sprH = drawRad * 2.15;
+          ctx.drawImage(sprite, sp.x - sprW * 0.5, sp.y - sprH * 0.5, sprW, sprH);
+          ctx.restore();
+          traceHex(ctx, sp.x, sp.y, drawRad);
+        } else {
+          let fillCol;
+          if (engineState.overlay === 'political') {
+            fillCol = biome.polColor;
+          } else if (engineState.overlay === 'logistics') {
+            fillCol = tile.water ? (isWinter && tile.water !== 'sea' ? '#A4D8F0' : '#2E7DD1') : getSoilColor(biome.soilScore);
+          } else if (engineState.overlay === 'trade') {
+            fillCol = tile.road ? '#6E5528' : (tile.hasMine ? '#423828' : '#191C24');
+          } else if (tile.water) {
+            fillCol = isWinter && tile.water !== 'sea' ? '#9FD0EA' : (tile.water === 'oasis' ? '#2EA8B8' : '#1E4E7A');
+          } else {
+            fillCol = tintHexBySeason(biome.color, engineState.season);
+          }
+          ctx.fillStyle = fillCol;
+          ctx.fill();
+        }
+
+        if (fog === 1) {
+          ctx.fillStyle = 'rgba(12, 15, 24, 0.44)';
+          ctx.fill();
+        }
+
+        if (tile.road) {
+          ctx.fillStyle = engineState.overlay === 'trade' ? 'rgba(235, 195, 116, 0.42)' : 'rgba(217, 168, 78, 0.24)';
+          ctx.fill();
+        }
+
+        ctx.strokeStyle = fog === 2 ? 'rgba(255, 255, 255, 0.11)' : 'rgba(255, 255, 255, 0.05)';
+        ctx.lineWidth = sz >= 16 ? 1 : 0.65;
+        ctx.stroke();
+
+        if (win.lod === 0 && !sprite && !citadelOccupiedMap.has(`${q},${r}`)) {
+          if (tile.hasMine && (fog === 2 || engineState.overlay === 'trade')) {
+            ctx.fillStyle = tile.isRareMine ? '#EBC374' : '#A6B5C9';
+            ctx.beginPath();
+            ctx.moveTo(sp.x, sp.y - sz * 0.28);
+            ctx.lineTo(sp.x + sz * 0.24, sp.y);
+            ctx.lineTo(sp.x, sp.y + sz * 0.28);
+            ctx.lineTo(sp.x - sz * 0.24, sp.y);
+            ctx.closePath();
+            ctx.fill();
+          } else if (tile.variant > 0.35 || tile.water || tile.biomeId === 0) {
+            drawTerrainGlyph(ctx, sp.x, sp.y, sz, tile.biomeId, tile.water, false, isWinter);
+          }
+        }
+
+        if (engineState.overlay === 'logistics' && sz >= 18 && step === 1 && !tile.water) {
+          const grades = ['D', 'D', 'C', 'B', 'A', 'S'];
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+          ctx.font = `700 ${Math.round(sz * 0.36)}px "JetBrains Mono", monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(grades[biome.soilScore], sp.x, sp.y);
+        }
+      }
+    }
+
+    // Continuous Quan Đạo Golden Roads
+    ctx.save();
+    ctx.strokeStyle = engineState.overlay === 'trade' ? 'rgba(235, 195, 116, 0.88)' : 'rgba(217, 168, 78, 0.48)';
+    ctx.lineWidth = Math.max(2, sz * 0.14);
+    ctx.setLineDash([sz * 0.38, sz * 0.24]);
+    TRADE_ROADS.forEach((poly) => {
+      ctx.beginPath();
+      poly.forEach((pt, idx) => {
+        const w = hexToWorldPixel(pt[0], pt[1], 1);
+        const s = worldToScreen(w.x, w.y);
+        if (idx === 0) ctx.moveTo(s.x, s.y);
+        else ctx.lineTo(s.x, s.y);
+      });
+      ctx.stroke();
+    });
+    ctx.restore();
+
+    if (engineState.noBaseBoundaryVisible) {
+      drawNoBaseCoreOverlay();
+    }
+    drawCapitalRing();
+    drawCitadelsAndRadar();
+    drawRegionalCityPins(false);
+    drawActiveMarches();
+
+    if (engineState.hoverHex) {
+      const hw = hexToWorldPixel(engineState.hoverHex.q, engineState.hoverHex.r, 1);
+      const hs = worldToScreen(hw.x, hw.y);
+      traceHex(ctx, hs.x, hs.y, sz * 0.98);
+      ctx.strokeStyle = 'rgba(238, 238, 238, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    if (engineState.selectedHex) {
+      const sw = hexToWorldPixel(engineState.selectedHex.q, engineState.selectedHex.r, 1);
+      const ss = worldToScreen(sw.x, sw.y);
+      traceHex(ctx, ss.x, ss.y, sz * 1.02);
+      ctx.strokeStyle = '#F5D77A';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+  }
+
+  function renderMinimap() {
+    if (!minimapCtx) return;
+    const mw = minimapCanvas.width || 160;
+    const mh = minimapCanvas.height || 160;
+    minimapCtx.clearRect(0, 0, mw, mh);
+    minimapCtx.drawImage(overviewCanvas, 0, 0, mw, mh);
+
+    const tl = screenToWorld(0, 0);
+    const br = screenToWorld(canvasW, canvasH);
+    const x1 = Math.max(0, (tl.x / (SQRT3 * worldSize)) * mw);
+    const y1 = Math.max(0, (tl.y / (1.5 * worldSize)) * mh);
+    const x2 = Math.min(mw, (br.x / (SQRT3 * worldSize)) * mw);
+    const y2 = Math.min(mh, (br.y / (1.5 * worldSize)) * mh);
+
+    minimapCtx.strokeStyle = '#F5D77A';
+    minimapCtx.lineWidth = 1.6;
+    minimapCtx.strokeRect(x1, y1, Math.max(4, x2 - x1), Math.max(4, y2 - y1));
+  }
+
+  function renderFrame(dt) {
+    if (overviewDirty) rebuildOverviewTexture();
+
+    ctx.fillStyle = '#0C0C0E';
+    ctx.fillRect(0, 0, canvasW, canvasH);
+
+    const win = computeVisibleHexWindow({
+      camX: engineState.camX,
+      camY: engineState.camY,
+      hexSize: engineState.hexSize,
+      width: canvasW,
+      height: canvasH,
+      worldSize,
+    });
+
+    if (win.lod === 2) {
+      renderStrategicLOD2();
+    } else {
+      renderHexLOD01(win);
+    }
+
+    if (engineState.timeOfDay === 'night') {
+      ctx.fillStyle = 'rgba(8, 13, 28, 0.34)';
+      ctx.fillRect(0, 0, canvasW, canvasH);
+    }
+
+    renderMinimap();
+    dirty = false;
+
+    if (typeof opts.onTelemetry === 'function') {
+      const centerHex = worldPixelToHex(engineState.camX, engineState.camY, 1, worldSize);
+      opts.onTelemetry({
+        coords: centerHex,
+        fps: lastFps,
+        lod: win.lod + 1,
+        hexSize: engineState.hexSize,
+        estimatedHexCount: win.estimatedHexCount,
+      });
+    }
+    void dt;
+  }
+
+  function frame(now) {
+    rafId = null;
+    if (!running || destroyed) return;
+
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+    lastTs = now;
+
+    let animating = false;
+    if (engineState.targetCamX !== null) {
+      const k = reducedMotion ? 1 : Math.min(1, dt * 8);
+      engineState.camX += (engineState.targetCamX - engineState.camX) * k;
+      engineState.camY += (engineState.targetCamY - engineState.camY) * k;
+      engineState.hexSize += (engineState.targetHexSize - engineState.hexSize) * k;
+      dirty = true;
+      if (
+        Math.abs(engineState.targetCamX - engineState.camX) < 0.08
+        && Math.abs(engineState.targetCamY - engineState.camY) < 0.08
+        && Math.abs(engineState.targetHexSize - engineState.hexSize) < 0.08
+      ) {
+        engineState.camX = engineState.targetCamX;
+        engineState.camY = engineState.targetCamY;
+        engineState.hexSize = engineState.targetHexSize;
+        engineState.targetCamX = null;
+      } else {
+        animating = true;
+      }
+    }
+
+    if (engineState.marches.length > 0 && !reducedMotion) {
+      simClock += dt;
+      animating = true;
+      dirty = true;
+      void simClock;
+    }
+
+    fpsFrames += 1;
+    fpsTimer += dt;
+    if (fpsTimer >= 0.35) {
+      lastFps = Math.min(60, Math.round(fpsFrames / fpsTimer));
+      fpsFrames = 0;
+      fpsTimer = 0;
+    }
+
+    if (dirty || animating) {
+      renderFrame(dt);
+    }
+
+    if (animating) {
+      rafId = window.requestAnimationFrame(frame);
+    }
+  }
+
+  function clampCamera() {
+    const maxW = SQRT3 * worldSize;
+    const maxH = 1.5 * worldSize;
+    engineState.camX = Math.max(-20, Math.min(maxW + 20, engineState.camX));
+    engineState.camY = Math.max(-20, Math.min(maxH + 20, engineState.camY));
+  }
+
+  function selectHexAt(q, r) {
+    engineState.selectedHex = { q, r };
+    markDirty();
+    if (typeof opts.onSelectHex === 'function') {
+      const tile = getCachedTile(q, r);
+      const biome = BIOMES_RAW[tile.biomeId];
+      opts.onSelectHex({
+        ...tile,
+        biome,
+        fog: getFogLevel(q, r),
+        inNoBaseCore: isInsideNoBaseCore(q, r, worldCfg),
+        isCapital: isImperialCapitalHex(q, r, worldCfg),
+        citadelCell: citadelOccupiedMap.get(`${q},${r}`) || null,
+      });
+    }
+  }
+
+  let isDragging = false;
+  let dragMoved = false;
+  let lastPointerX = 0;
+  let lastPointerY = 0;
+  let miniDrag = false;
+
+  const onPointerDown = (e) => {
+    isDragging = true;
+    dragMoved = false;
+    engineState.targetCamX = null;
+    lastPointerX = e.clientX;
+    lastPointerY = e.clientY;
+    canvas.classList.add('is-dragging');
+    if (typeof canvas.setPointerCapture === 'function') {
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic pointer ids
+      }
+    }
+  };
+
+  const onPointerMove = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    if (isDragging) {
+      const dx = e.clientX - lastPointerX;
+      const dy = e.clientY - lastPointerY;
+      if (Math.hypot(dx, dy) > 2.5) dragMoved = true;
+      engineState.camX -= dx / engineState.hexSize;
+      engineState.camY -= dy / engineState.hexSize;
+      clampCamera();
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
+      markDirty();
+    } else if (engineState.hexSize >= 8) {
+      const w = screenToWorld(sx, sy);
+      const hovered = worldPixelToHex(w.x, w.y, 1, worldSize);
+      if (!engineState.hoverHex || engineState.hoverHex.q !== hovered.q || engineState.hoverHex.r !== hovered.r) {
+        engineState.hoverHex = hovered;
+        markDirty();
+        if (typeof opts.onHoverHex === 'function') {
+          opts.onHoverHex({ ...getCachedTile(hovered.q, hovered.r), fog: getFogLevel(hovered.q, hovered.r) });
+        }
+      }
+    }
+  };
+
+  const onPointerUp = (e) => {
+    if (isDragging && !dragMoved) {
+      const rect = canvas.getBoundingClientRect();
+      const w = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+      const hex = worldPixelToHex(w.x, w.y, 1, worldSize);
+      selectHexAt(hex.q, hex.r);
+    }
+    isDragging = false;
+    canvas.classList.remove('is-dragging');
+  };
+
+  const onWheel = (e) => {
+    e.preventDefault();
+    engineState.targetCamX = null;
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const before = screenToWorld(sx, sy);
+
+    const zoomFactor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    engineState.hexSize = Math.max(0.75, Math.min(44, engineState.hexSize * zoomFactor));
+
+    const after = screenToWorld(sx, sy);
+    engineState.camX += before.x - after.x;
+    engineState.camY += before.y - after.y;
+    clampCamera();
+    markDirty();
+  };
+
+  function jumpFromMinimap(e) {
+    if (!minimapCanvas) return;
+    const rect = minimapCanvas.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    const q = Math.min(worldSize - 1, Math.floor(nx * worldSize));
+    const r = Math.min(worldSize - 1, Math.floor(ny * worldSize));
+    const w = hexToWorldPixel(q, r, 1);
+    engineState.targetCamX = null;
+    engineState.camX = w.x;
+    engineState.camY = w.y;
+    selectHexAt(q, r);
+  }
+
+  const onMiniDown = (e) => {
+    miniDrag = true;
+    jumpFromMinimap(e);
+  };
+  const onWinMove = (e) => {
+    if (miniDrag) jumpFromMinimap(e);
+  };
+  const onWinUp = () => {
+    miniDrag = false;
+    isDragging = false;
+    canvas.classList.remove('is-dragging');
+  };
+  const onWinResize = () => resize();
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onWinUp);
+  canvas.addEventListener('wheel', onWheel, { passive: false });
+  if (minimapCanvas) minimapCanvas.addEventListener('pointerdown', onMiniDown);
+  window.addEventListener('pointermove', onWinMove);
+  window.addEventListener('pointerup', onWinUp);
+  window.addEventListener('resize', onWinResize);
+
+  return {
+    setWorldState(nextState = {}) {
+      if (!nextState || typeof nextState !== 'object') return;
+      if (nextState.seasonSeed !== undefined && nextState.seasonSeed !== engineState.seasonSeed) {
+        engineState.seasonSeed = nextState.seasonSeed;
+        tileCache.clear();
+      }
+      if (nextState.season) engineState.season = nextState.season;
+      if (nextState.timeOfDay) engineState.timeOfDay = nextState.timeOfDay === 'night' ? 'night' : 'day';
+      if (nextState.myCitadel !== undefined) engineState.myCitadel = nextState.myCitadel;
+      if (Array.isArray(nextState.citadels)) engineState.citadels = nextState.citadels;
+      if (Array.isArray(nextState.watchtowers)) engineState.watchtowers = nextState.watchtowers;
+      if (Array.isArray(nextState.marches)) engineState.marches = nextState.marches;
+      if (nextState.radarRadius !== undefined) {
+        engineState.radarRadius = Math.max(120, Math.min(144, Number(nextState.radarRadius) || 120));
+      }
+      if (Array.isArray(nextState.fogRevealedHexes)) {
+        engineState.fogRevealedSet = new Set(nextState.fogRevealedHexes.map((h) => `${h.q},${h.r}`));
+      }
+      if (Array.isArray(nextState.fogExploredHexes)) {
+        engineState.fogExploredSet = new Set(nextState.fogExploredHexes.map((h) => `${h.q},${h.r}`));
+      }
+      rebuildCitadelCache();
+      markDirty({ overview: true });
+    },
+    setOverlay(mode) {
+      engineState.overlay = normalizeOverlayMode(mode);
+      markDirty({ overview: true });
+    },
+    setFogEnabled(enabled) {
+      engineState.fogEnabled = Boolean(enabled);
+      markDirty({ overview: true });
+    },
+    setRadarOverlay(enabled) {
+      engineState.radarOverlay = Boolean(enabled);
+      markDirty();
+    },
+    setNoBaseBoundaryVisible(visible) {
+      engineState.noBaseBoundaryVisible = Boolean(visible);
+      markDirty({ overview: true });
+    },
+    setSeason(season) {
+      engineState.season = String(season || 'spring');
+      markDirty({ overview: true });
+    },
+    setTimeOfDay(timeOfDay) {
+      engineState.timeOfDay = timeOfDay === 'night' ? 'night' : 'day';
+      markDirty({ overview: true });
+    },
+    setZoom(hexSize) {
+      engineState.targetCamX = null;
+      engineState.hexSize = Math.max(0.75, Math.min(44, Number(hexSize) || 22));
+      markDirty();
+    },
+    zoomBy(factor) {
+      engineState.targetCamX = null;
+      engineState.hexSize = Math.max(0.75, Math.min(44, engineState.hexSize * (Number(factor) || 1)));
+      markDirty();
+    },
+    flyToHex(q, r, zoom) {
+      const targetW = hexToWorldPixel(q, r, 1);
+      const targetZoom = zoom !== undefined
+        ? Math.max(0.75, Math.min(44, Number(zoom) || engineState.hexSize))
+        : engineState.hexSize;
+
+      if (reducedMotion) {
+        engineState.camX = targetW.x;
+        engineState.camY = targetW.y;
+        engineState.hexSize = targetZoom;
+        engineState.targetCamX = null;
+        selectHexAt(q, r);
+      } else {
+        engineState.targetCamX = targetW.x;
+        engineState.targetCamY = targetW.y;
+        engineState.targetHexSize = targetZoom;
+        selectHexAt(q, r);
+      }
+    },
+    getCameraState() {
+      return {
+        camX: engineState.camX,
+        camY: engineState.camY,
+        hexSize: engineState.hexSize,
+        centerHex: worldPixelToHex(engineState.camX, engineState.camY, 1, worldSize),
+        lod: engineState.hexSize >= 18 ? 0 : (engineState.hexSize >= 8 ? 1 : 2),
+        viewportWidth: canvasW,
+        viewportHeight: canvasH,
+      };
+    },
+    getState() {
+      return {
+        overlay: engineState.overlay,
+        fogEnabled: engineState.fogEnabled,
+        radarOverlay: engineState.radarOverlay,
+        noBaseBoundaryVisible: engineState.noBaseBoundaryVisible,
+        season: engineState.season,
+        timeOfDay: engineState.timeOfDay,
+        selectedHex: engineState.selectedHex,
+      };
+    },
+    resize,
+    start() {
+      if (destroyed || running) return;
+      running = true;
+      resize();
+      markDirty({ overview: true });
+    },
+    stop() {
+      running = false;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    },
+    destroy() {
+      destroyed = true;
+      running = false;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onWinUp);
+      canvas.removeEventListener('wheel', onWheel);
+      if (minimapCanvas) minimapCanvas.removeEventListener('pointerdown', onMiniDown);
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('resize', onWinResize);
+    },
+  };
+}
