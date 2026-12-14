@@ -297,3 +297,179 @@ test('migrate_v2_8_realm_schema enforces isolated realm.* schema and rejects --t
   assert.deepEqual(dry.targets, ['legacy', 'tuf']);
   assert.ok(dry.statementCount > 15);
 });
+
+test('Fix Round 1 (#1): uses state_seq (not max_seq) for pull cursor and triggers snapshot on peer DB reset (latestSeq < localSeq)', async () => {
+  // Case A: Active-active node with local max_seq=500 but peer cursor state_seq=10; peer pruned <=250
+  const callsA = [];
+  const poolA = {
+    async query(sql, params) {
+      callsA.push({ sql, params });
+      if (/MAX\(seq\)/i.test(sql)) return { rows: [{ max_seq: 500, state_seq: 10 }] };
+      if (/snapshot_cutoff/i.test(sql)) return { rows: [{ ok: true }] };
+      return { rows: [] };
+    },
+  };
+  let seenAfterSeqA = null;
+  const resA = await catchupRealmPeerOrSnapshot(poolA, async (afterSeq) => {
+    seenAfterSeqA = afterSeq;
+    return {
+      mode: 'deltas',
+      minAvailableSeq: 251,
+      latestSeq: 400,
+      snapshot: { 'realm.seasons': [{ season_id: 's1' }] },
+    };
+  });
+  assert.equal(seenAfterSeqA, 10);
+  assert.equal(resA.usedSnapshot, true);
+  assert.equal(resA.appliedSeq, 400);
+
+  // Case B: Peer DB reset (latestSeq=50 < localSeq=400) triggers snapshot and resets state_seq to 50
+  const callsB = [];
+  const poolB = {
+    async query(sql, params) {
+      callsB.push({ sql, params });
+      if (/MAX\(seq\)/i.test(sql)) return { rows: [{ max_seq: 400, state_seq: 400 }] };
+      if (/snapshot_cutoff/i.test(sql)) return { rows: [{ ok: true }] };
+      return { rows: [] };
+    },
+  };
+  const resB = await catchupRealmPeerOrSnapshot(poolB, async (afterSeq) => {
+    assert.equal(afterSeq, 400);
+    return {
+      mode: 'deltas',
+      minAvailableSeq: 1,
+      latestSeq: 50,
+      deltas: [],
+      snapshot: { 'realm.seasons': [{ season_id: 's_reset' }] },
+    };
+  });
+  assert.equal(resB.usedSnapshot, true);
+  assert.equal(resB.appliedSeq, 50);
+  const stateUpdateB = callsB.find((c) => /INSERT INTO realm\.realm_sync_state/i.test(c.sql));
+  assert.ok(stateUpdateB);
+  assert.equal(stateUpdateB.params[1], 50);
+  assert.equal(/GREATEST\(realm\.realm_sync_state\.last_applied_seq/i.test(stateUpdateB.sql), false);
+});
+
+test('Fix Round 1 (#2): paginates incremental pulls while hasMore=true and never over-advances cursor past maxSeq', async () => {
+  const seenCursors = [];
+  const appliedPayloads = [];
+  const stateUpdates = [];
+  const pagedPool = {
+    async query(sql, params) {
+      if (/MAX\(seq\)/i.test(sql)) return { rows: [{ max_seq: 100, state_seq: 100 }] };
+      if (/rpc_realm_sync_apply/i.test(sql)) {
+        appliedPayloads.push(JSON.parse(params[0]));
+        return { rows: [{ result: { ok: true } }] };
+      }
+      if (/INSERT INTO realm\.realm_sync_state/i.test(sql)) {
+        stateUpdates.push(params);
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+  };
+
+  const pagedRes = await catchupRealmPeerOrSnapshot(pagedPool, async (cursor) => {
+    seenCursors.push(cursor);
+    if (cursor === 100) {
+      return {
+        mode: 'deltas',
+        minAvailableSeq: 50,
+        maxSeq: 300,
+        latestSeq: 550,
+        hasMore: true,
+        deltas: [
+          { seq: 101, table_name: 'seasons', op: 'I', pk_json: { season_id: 's1' }, row_json: { season_id: 's1' } },
+          { seq: 300, table_name: 'players', op: 'I', pk_json: { player_id: 'p1' }, row_json: { player_id: 'p1' } },
+        ],
+      };
+    }
+    assert.equal(cursor, 300);
+    return {
+      mode: 'deltas',
+      minAvailableSeq: 50,
+      maxSeq: 550,
+      latestSeq: 550,
+      hasMore: false,
+      deltas: [
+        { seq: 301, table_name: 'citadels', op: 'I', pk_json: { citadel_id: 'c1' }, row_json: { citadel_id: 'c1' } },
+        { seq: 550, table_name: 'citadels', op: 'U', pk_json: { citadel_id: 'c1' }, row_json: { level: 2 } },
+      ],
+    };
+  });
+
+  assert.deepEqual(seenCursors, [100, 300]);
+  assert.equal(pagedRes.usedSnapshot, false);
+  assert.equal(pagedRes.appliedCount, 4);
+  assert.equal(pagedRes.appliedSeq, 550);
+  assert.equal(appliedPayloads.flat().length, 4);
+  assert.equal(stateUpdates[0][1], 550);
+
+  // When maxPages stops while hasMore=true, appliedSeq MUST stay at maxSeq (300), not latestSeq (900)
+  const cappedStateUpdates = [];
+  const cappedPool = {
+    async query(sql, params) {
+      if (/MAX\(seq\)/i.test(sql)) return { rows: [{ max_seq: 100, state_seq: 100 }] };
+      if (/INSERT INTO realm\.realm_sync_state/i.test(sql)) {
+        cappedStateUpdates.push(params);
+      }
+      return { rows: [] };
+    },
+  };
+  const cappedRes = await catchupRealmPeerOrSnapshot(
+    cappedPool,
+    async () => ({
+      mode: 'deltas',
+      minAvailableSeq: 50,
+      maxSeq: 300,
+      latestSeq: 900,
+      hasMore: true,
+      deltas: [{ seq: 300, table_name: 'seasons', op: 'U', pk_json: { season_id: 's1' }, row_json: { status: 'active' } }],
+    }),
+    { maxPages: 1 },
+  );
+  assert.equal(cappedRes.appliedSeq, 300);
+  assert.equal(cappedRes.hasMore, true);
+  assert.equal(cappedStateUpdates[0][1], 300);
+
+  // Stagnant pagination with hasMore=true fails cleanly
+  await assert.rejects(
+    () =>
+      catchupRealmPeerOrSnapshot(cappedPool, async () => ({
+        mode: 'deltas',
+        minAvailableSeq: 50,
+        maxSeq: 100,
+        latestSeq: 900,
+        hasMore: true,
+        deltas: [],
+      })),
+    /REALM_DELTA_PAGINATION_STALLED/,
+  );
+});
+
+test('Fix Round 1 (#3): rejects MISSING_REALM_SNAPSHOT_PAYLOAD before transaction when snapshot is missing or empty', async () => {
+  for (const badSnapshot of [undefined, null, {}]) {
+    const txCalls = [];
+    const pool = {
+      async query(sql) {
+        txCalls.push(sql.trim());
+        if (/MAX\(seq\)/i.test(sql)) return { rows: [{ max_seq: 10, state_seq: 10 }] };
+        return { rows: [] };
+      },
+    };
+    await assert.rejects(
+      () =>
+        catchupRealmPeerOrSnapshot(pool, async () => ({
+          mode: 'snapshot',
+          minAvailableSeq: 250,
+          latestSeq: 900,
+          snapshot: badSnapshot,
+        })),
+      /MISSING_REALM_SNAPSHOT_PAYLOAD/,
+    );
+    assert.equal(txCalls.some((s) => /^BEGIN$/i.test(s)), false);
+    assert.equal(txCalls.some((s) => /rpc_realm_apply_snapshot/i.test(s)), false);
+    assert.equal(txCalls.some((s) => /INSERT\s+INTO\s+realm\.realm_sync_state/i.test(s)), false);
+  }
+});

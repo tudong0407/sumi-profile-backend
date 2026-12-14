@@ -78,11 +78,94 @@ export async function pruneRealmSyncLog6h(
   };
 }
 
+function parseFiniteSeq(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+async function resolveLocalPeerCursor(pool) {
+  const localRes = await pool.query(
+    `SELECT
+       COALESCE(MAX(seq), 0)::bigint AS max_seq,
+       (SELECT last_applied_seq FROM realm.realm_sync_state WHERE id = 'default' LIMIT 1)::bigint AS state_seq
+     FROM realm.realm_sync_log;`,
+  );
+  const row = localRes?.rows?.[0] || {};
+  const stateSeq = parseFiniteSeq(row.state_seq);
+  const maxSeq = parseFiniteSeq(row.max_seq);
+  // Use peer-tracked last_applied_seq whenever available; fall back to max_seq only for minimal mocks
+  return Math.max(0, stateSeq !== null ? stateSeq : (maxSeq ?? 0));
+}
+
+function shouldTriggerSnapshot(peerResp, cursor) {
+  if (!peerResp || typeof peerResp !== 'object') return false;
+  const minAvailable = parseFiniteSeq(peerResp.minAvailableSeq);
+  const latestSeq = parseFiniteSeq(peerResp.latestSeq ?? peerResp.headSeq);
+  return (
+    peerResp.mode === 'snapshot' ||
+    (minAvailable !== null && minAvailable > cursor + 1) ||
+    (latestSeq !== null && latestSeq < cursor)
+  );
+}
+
+async function applyRealmSnapshotCatchup(pool, peerResp, localSeq, nodeName, opts = {}) {
+  let rawSnapshot = peerResp.snapshot;
+  const isEmptyObj =
+    !rawSnapshot ||
+    typeof rawSnapshot !== 'object' ||
+    Array.isArray(rawSnapshot) ||
+    Object.keys(rawSnapshot).length === 0;
+  if (isEmptyObj && typeof opts.snapshotFetcher === 'function') {
+    rawSnapshot = await opts.snapshotFetcher();
+  }
+
+  const normalizedSnapshot =
+    rawSnapshot && typeof rawSnapshot === 'object' && !Array.isArray(rawSnapshot)
+      ? normalizeSnapshotTables(rawSnapshot)
+      : {};
+  const appliedTables = Object.keys(normalizedSnapshot);
+  if (appliedTables.length === 0) {
+    throw new Error('MISSING_REALM_SNAPSHOT_PAYLOAD: peer returned missing or empty snapshot');
+  }
+
+  const latestSeq = parseFiniteSeq(peerResp.latestSeq ?? peerResp.headSeq);
+  const targetSeq = latestSeq !== null ? Math.max(0, latestSeq) : localSeq;
+  const snapshotAt = new Date().toISOString();
+
+  await withRealmTransaction(
+    async (tx) => {
+      await tx.query("SELECT set_config('realm.sync_applying', '1', true);");
+      await tx.query(
+        'SELECT realm.rpc_realm_apply_snapshot($1::jsonb, $2::bigint) AS result;',
+        [JSON.stringify(normalizedSnapshot), targetSeq],
+      );
+      await tx.query(
+        `INSERT INTO realm.realm_sync_state (id, node_name, last_applied_seq, last_synced_at, meta)
+         VALUES ('default', $1, $2::bigint, now(), jsonb_build_object('snapshot_cutoff', $2::bigint, 'last_snapshot_at', $3::text))
+         ON CONFLICT (id) DO UPDATE SET
+           last_applied_seq = EXCLUDED.last_applied_seq,
+           last_synced_at = now(),
+           meta = COALESCE(realm.realm_sync_state.meta, '{}'::jsonb) || jsonb_build_object('snapshot_cutoff', $2::bigint, 'last_snapshot_at', $3::text);`,
+        [nodeName, targetSeq, snapshotAt],
+      );
+    },
+    { pool },
+  );
+
+  return {
+    ok: true,
+    usedSnapshot: true,
+    appliedSeq: targetSeq,
+    appliedTables,
+  };
+}
+
 /**
  * Reconciles `realm.*` against the LAN peer:
- * - Applies atomic full-schema snapshot when `peerResp.mode === 'snapshot'`
- *   or `peerResp.minAvailableSeq > localSeq + 1` (e.g., node offline > 6h).
- * - Otherwise replays incremental deltas atomically inside a transaction.
+ * - Applies atomic full-schema snapshot when `peerResp.mode === 'snapshot'`,
+ *   `peerResp.minAvailableSeq > localSeq + 1` (e.g. >6h offline), or `latestSeq < localSeq` (peer DB reset).
+ * - Otherwise paginates and replays incremental deltas atomically inside a transaction.
  */
 export async function catchupRealmPeerOrSnapshot(pool, peerFetcher, opts = {}) {
   if (typeof peerFetcher !== 'function') {
@@ -101,17 +184,9 @@ export async function catchupRealmPeerOrSnapshot(pool, peerFetcher, opts = {}) {
     .toLowerCase();
   assertNeverSupaTarget(nodeName);
 
-  const localRes = await targetPool.query(
-    `SELECT
-       COALESCE(MAX(seq), 0)::bigint AS max_seq,
-       COALESCE((SELECT last_applied_seq FROM realm.realm_sync_state WHERE id = 'default' LIMIT 1), 0)::bigint AS state_seq
-     FROM realm.realm_sync_log;`,
-  );
-  const row = localRes?.rows?.[0] || {};
-  const localSeq = Math.max(0, Number(row.max_seq || 0), Number(row.state_seq || 0));
-
-  const peerResp = await peerFetcher(localSeq);
-  if (!peerResp || typeof peerResp !== 'object') {
+  const localSeq = await resolveLocalPeerCursor(targetPool);
+  const firstResp = await peerFetcher(localSeq);
+  if (!firstResp || typeof firstResp !== 'object') {
     return {
       ok: false,
       usedSnapshot: false,
@@ -121,60 +196,66 @@ export async function catchupRealmPeerOrSnapshot(pool, peerFetcher, opts = {}) {
     };
   }
 
-  const minAvailable = Number(peerResp.minAvailableSeq ?? 0);
-  const needsSnapshot =
-    peerResp.mode === 'snapshot' ||
-    (Number.isFinite(minAvailable) && minAvailable > localSeq + 1);
-
-  if (needsSnapshot) {
-    let rawSnapshot = peerResp.snapshot;
-    if (!rawSnapshot && typeof opts.snapshotFetcher === 'function') {
-      rawSnapshot = await opts.snapshotFetcher();
-    }
-    const normalizedSnapshot = normalizeSnapshotTables(rawSnapshot || {});
-    const targetSeq = Math.max(localSeq, Number(peerResp.latestSeq ?? peerResp.headSeq ?? localSeq));
-    const snapshotAt = new Date().toISOString();
-
-    await withRealmTransaction(
-      async (tx) => {
-        await tx.query("SELECT set_config('realm.sync_applying', '1', true);");
-        await tx.query(
-          'SELECT realm.rpc_realm_apply_snapshot($1::jsonb, $2::bigint) AS result;',
-          [JSON.stringify(normalizedSnapshot), targetSeq],
-        );
-        await tx.query(
-          `INSERT INTO realm.realm_sync_state (id, node_name, last_applied_seq, last_synced_at, meta)
-           VALUES ('default', $1, $2::bigint, now(), jsonb_build_object('snapshot_cutoff', $2::bigint, 'last_snapshot_at', $3::text))
-           ON CONFLICT (id) DO UPDATE SET
-             last_applied_seq = GREATEST(realm.realm_sync_state.last_applied_seq, EXCLUDED.last_applied_seq),
-             last_synced_at = now(),
-             meta = COALESCE(realm.realm_sync_state.meta, '{}'::jsonb) || jsonb_build_object('snapshot_cutoff', $2::bigint, 'last_snapshot_at', $3::text);`,
-          [nodeName, targetSeq, snapshotAt],
-        );
-      },
-      { pool: targetPool },
-    );
-
-    return {
-      ok: true,
-      usedSnapshot: true,
-      appliedSeq: targetSeq,
-      appliedTables: Object.keys(normalizedSnapshot),
-    };
+  if (shouldTriggerSnapshot(firstResp, localSeq)) {
+    return applyRealmSnapshotCatchup(targetPool, firstResp, localSeq, nodeName, opts);
   }
 
-  const deltas = Array.isArray(peerResp.deltas)
-    ? peerResp.deltas
-    : (Array.isArray(peerResp.rows) ? peerResp.rows : []);
-  const maxDeltaSeq = deltas.reduce((acc, d) => Math.max(acc, Number(d?.seq || 0)), 0);
-  const targetSeq = Math.max(localSeq, Number(peerResp.latestSeq ?? peerResp.maxSeq ?? maxDeltaSeq));
+  const maxPages = Math.max(1, Math.floor(Number(opts.maxPages ?? 100) || 100));
+  const deltaBatches = [];
+  let totalApplied = 0;
+  let cursor = localSeq;
+  let finalTargetSeq = localSeq;
+  let hasMore = false;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const pageResp = page === 0 ? firstResp : await peerFetcher(cursor);
+    if (!pageResp || typeof pageResp !== 'object') {
+      throw new Error(`REALM_DELTA_PAGINATION_EMPTY_PAGE: peer returned invalid response at cursor ${cursor}`);
+    }
+    if (page > 0 && shouldTriggerSnapshot(pageResp, cursor)) {
+      return applyRealmSnapshotCatchup(targetPool, pageResp, cursor, nodeName, opts);
+    }
+
+    const deltas = Array.isArray(pageResp.deltas)
+      ? pageResp.deltas
+      : (Array.isArray(pageResp.rows) ? pageResp.rows : []);
+    const maxDeltaSeq = deltas.reduce((acc, d) => Math.max(acc, Number(d?.seq || 0)), 0);
+    const explicitMaxSeq = parseFiniteSeq(pageResp.maxSeq);
+    const pageLatestSeq = parseFiniteSeq(pageResp.latestSeq ?? pageResp.headSeq);
+    const pageHasMore = pageResp.hasMore === true;
+    const pageSeq = explicitMaxSeq !== null ? explicitMaxSeq : (deltas.length > 0 ? maxDeltaSeq : cursor);
+
+    if (pageHasMore) {
+      if (pageSeq <= cursor) {
+        throw new Error(`REALM_DELTA_PAGINATION_STALLED: cursor remained at ${cursor}`);
+      }
+      if (deltas.length > 0) {
+        deltaBatches.push(deltas);
+        totalApplied += deltas.length;
+      }
+      cursor = pageSeq;
+      finalTargetSeq = cursor;
+      hasMore = true;
+      continue;
+    }
+
+    if (deltas.length > 0) {
+      deltaBatches.push(deltas);
+      totalApplied += deltas.length;
+    }
+    finalTargetSeq = pageLatestSeq !== null
+      ? Math.max(cursor, pageSeq, pageLatestSeq)
+      : Math.max(cursor, pageSeq);
+    hasMore = false;
+    break;
+  }
 
   await withRealmTransaction(
     async (tx) => {
-      if (deltas.length > 0) {
+      for (const batch of deltaBatches) {
         await tx.query(
           'SELECT realm.rpc_realm_sync_apply($1::jsonb, false, $2::text) AS result;',
-          [JSON.stringify(deltas), String(opts.originNode || 'peer')],
+          [JSON.stringify(batch), String(opts.originNode || 'peer')],
         );
       }
       await tx.query(
@@ -183,7 +264,7 @@ export async function catchupRealmPeerOrSnapshot(pool, peerFetcher, opts = {}) {
          ON CONFLICT (id) DO UPDATE SET
            last_applied_seq = GREATEST(realm.realm_sync_state.last_applied_seq, EXCLUDED.last_applied_seq),
            last_synced_at = now();`,
-        [nodeName, targetSeq],
+        [nodeName, finalTargetSeq],
       );
     },
     { pool: targetPool },
@@ -192,8 +273,9 @@ export async function catchupRealmPeerOrSnapshot(pool, peerFetcher, opts = {}) {
   return {
     ok: true,
     usedSnapshot: false,
-    appliedSeq: targetSeq,
-    appliedCount: deltas.length,
+    appliedSeq: finalTargetSeq,
+    appliedCount: totalApplied,
+    ...(hasMore ? { hasMore: true } : {}),
   };
 }
 
