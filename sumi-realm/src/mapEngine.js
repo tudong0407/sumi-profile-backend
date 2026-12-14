@@ -487,14 +487,15 @@ export function worldPixelToHex(wx, wy, hexSize = 1, worldSize = WORLD_SIZE_DEFA
   const ux = wx / sz;
   const uy = wy / sz;
   const rApprox = Math.round(uy / 1.5);
-  let bestQ = Math.round(ux / SQRT3 - 0.5 * (rApprox & 1));
+  const qApprox = Math.round(ux / SQRT3 - 0.5 * (rApprox & 1));
+  let bestQ = qApprox;
   let bestR = rApprox;
   let bestD = Infinity;
 
   for (let dr = -1; dr <= 1; dr += 1) {
     for (let dq = -1; dq <= 1; dq += 1) {
       const rr = rApprox + dr;
-      const qq = bestQ + dq;
+      const qq = qApprox + dq;
       const p = hexToWorldPixel(qq, rr, 1);
       const d = (p.x - ux) * (p.x - ux) + (p.y - uy) * (p.y - uy);
       if (d < bestD) {
@@ -692,9 +693,15 @@ function clampCenteredSpan(minBound, maxBound, targetSpan, worldSize, centerCoor
   return [start, start + safeSpan - 1];
 }
 
+function countSnappedMacroCells(rawQMin, rawQMax, rawRMin, rawRMax, step) {
+  const cols = Math.floor(rawQMax / step) - Math.floor(rawQMin / step) + 1;
+  const rows = Math.floor(rawRMax / step) - Math.floor(rawRMin / step) + 1;
+  return cols * rows;
+}
+
 /**
- * Computes tight visible hex bounds, LOD level (0/1/2), effective hex scale,
- * and guarantees draw budget <= 900 hex cells per frame even on 1440×900 / 1200×1200.
+ * Computes tight visible hex bounds, LOD level (0/1/2), snapped macro renderStep,
+ * effective hex scale, and guarantees draw budget <= 900 hex cells per frame even on 1440×900 / 1200×1200.
  */
 export function computeVisibleHexWindow({
   camX = 0,
@@ -735,6 +742,21 @@ export function computeVisibleHexWindow({
   const rawSpanR = rawRMax - rawRMin + 1;
   const rawCount = rawSpanQ * rawSpanR;
 
+  let renderStep = 1;
+  if (lod > 0 || rawCount > safeMax) {
+    const minStep = lod === 2 ? 4 : 2;
+    renderStep = Math.max(minStep, Math.ceil(Math.sqrt(rawCount / safeMax)));
+    while (countSnappedMacroCells(rawQMin, rawQMax, rawRMin, rawRMax, renderStep) > safeMax) {
+      renderStep += 1;
+    }
+  }
+
+  const qStart = Math.floor(rawQMin / renderStep) * renderStep;
+  const rStart = Math.floor(rawRMin / renderStep) * renderStep;
+  const estimatedHexCount = renderStep === 1
+    ? rawCount
+    : countSnappedMacroCells(rawQMin, rawQMax, rawRMin, rawRMax, renderStep);
+
   if (lod === 0) {
     let qMin = rawQMin;
     let qMax = rawQMax;
@@ -751,32 +773,40 @@ export function computeVisibleHexWindow({
       [rMin, rMax] = clampCenteredSpan(rawRMin, rawRMax, targetR, safeWorld, centerR);
     }
 
-    const estimatedHexCount = (qMax - qMin + 1) * (rMax - rMin + 1);
     return {
       qMin,
       qMax,
       rMin,
       rMax,
+      rawQMin,
+      rawQMax,
+      rawRMin,
+      rawRMax,
+      qStart,
+      rStart,
       lod,
-      step: 1,
-      effectiveHexSize: safeHexSize,
+      step: renderStep,
+      renderStep,
+      effectiveHexSize: Number((safeHexSize * renderStep).toFixed(3)),
       estimatedHexCount,
     };
   }
 
-  let step = Math.max(lod === 1 ? 2 : 4, Math.ceil(Math.sqrt(rawCount / safeMax)));
-  while (Math.ceil(rawSpanQ / step) * Math.ceil(rawSpanR / step) > safeMax) {
-    step += 1;
-  }
-  const estimatedHexCount = Math.ceil(rawSpanQ / step) * Math.ceil(rawSpanR / step);
   return {
     qMin: rawQMin,
     qMax: rawQMax,
     rMin: rawRMin,
     rMax: rawRMax,
+    rawQMin,
+    rawQMax,
+    rawRMin,
+    rawRMax,
+    qStart,
+    rStart,
     lod,
-    step,
-    effectiveHexSize: Number((safeHexSize * step).toFixed(3)),
+    step: renderStep,
+    renderStep,
+    effectiveHexSize: Number((safeHexSize * renderStep).toFixed(3)),
     estimatedHexCount,
   };
 }
@@ -821,6 +851,7 @@ function normalizeOverlayMode(mode) {
 export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   const hasDom = typeof window !== 'undefined' && typeof document !== 'undefined' && Boolean(canvas);
   const worldSize = Math.max(WORLD_SIZE_DEFAULT, finiteIntOr(opts.worldSize, WORLD_SIZE_DEFAULT));
+  const worldScale = worldSize / WORLD_SIZE_DEFAULT;
   const worldCfg = {
     WORLD_GRID_SIZE: worldSize,
     CAPITAL_Q: finiteIntOr(opts.capitalQ, Math.floor(worldSize / 2)),
@@ -1043,7 +1074,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     if (Math.hypot(q - worldCfg.CAPITAL_Q, r - worldCfg.CAPITAL_R) <= 15) return 2;
     for (let i = 1; i <= 20; i += 1) {
       const b = BIOMES_RAW[i];
-      if (Math.hypot(q - b.cx, r - b.cy) <= 6.5) return 2;
+      if (Math.hypot(q - b.cx * worldScale, r - b.cy * worldScale) <= 6.5) return 2;
     }
     if (isRoadHex(q, r, worldCfg)) return 2;
 
@@ -1434,7 +1465,9 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
 
     for (let i = 0; i <= 20; i += 1) {
       const b = BIOMES_RAW[i];
-      const w = hexToWorldPixel(b.cx, b.cy, 1);
+      const cx = i === 0 ? worldCfg.CAPITAL_Q : b.cx * worldScale;
+      const cy = i === 0 ? worldCfg.CAPITAL_R : b.cy * worldScale;
+      const w = hexToWorldPixel(cx, cy, 1);
       const s = worldToScreen(w.x, w.y);
       if (s.x < -120 || s.x > canvasW + 120 || s.y < -60 || s.y > canvasH + 60) continue;
 
@@ -1482,19 +1515,36 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
 
       if (cit.isMine && engineState.radarOverlay) {
         const radPx = engineState.radarRadius * SQRT3 * sz * 0.96;
-        ctx.save();
-        ctx.fillStyle = 'rgba(224, 82, 82, 0.05)';
-        ctx.beginPath();
-        ctx.arc(cs.x, cs.y, radPx, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(224, 82, 82, 0.78)';
-        ctx.lineWidth = 1.8;
-        ctx.setLineDash([8, 6]);
-        ctx.beginPath();
-        ctx.arc(cs.x, cs.y, radPx, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
+        if (
+          cs.x + radPx >= -24
+          && cs.x - radPx <= canvasW + 24
+          && cs.y + radPx >= -24
+          && cs.y - radPx <= canvasH + 24
+        ) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(224, 82, 82, 0.05)';
+          ctx.beginPath();
+          ctx.arc(cs.x, cs.y, radPx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(224, 82, 82, 0.78)';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([8, 6]);
+          ctx.beginPath();
+          ctx.arc(cs.x, cs.y, radPx, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+      }
+
+      const citMargin = Math.max(96, sz * 4);
+      if (
+        cs.x < -citMargin
+        || cs.x > canvasW + citMargin
+        || cs.y < -citMargin
+        || cs.y > canvasH + citMargin
+      ) {
+        continue;
       }
 
       if (sz >= 8) {
@@ -1565,6 +1615,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   function drawActiveMarches() {
     if (!engineState.marches || engineState.marches.length === 0) return;
     ctx.save();
+    const dashOffset = reducedMotion ? 0 : -((simClock * 24) % 20);
     for (const m of engineState.marches) {
       const fromQ = finiteIntOr(m.from?.q ?? m.from_q, -1);
       const fromR = finiteIntOr(m.from?.r ?? m.from_r, -1);
@@ -1573,26 +1624,37 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       if (fromQ >= 0 && toQ >= 0) {
         const fs = worldToScreen(hexToWorldPixel(fromQ, fromR, 1).x, hexToWorldPixel(fromQ, fromR, 1).y);
         const ts = worldToScreen(hexToWorldPixel(toQ, toR, 1).x, hexToWorldPixel(toQ, toR, 1).y);
-        ctx.strokeStyle = m.isHostile ? 'rgba(224, 82, 82, 0.85)' : 'rgba(46, 184, 134, 0.85)';
-        ctx.lineWidth = 2.2;
-        ctx.setLineDash([6, 4]);
-        ctx.beginPath();
-        ctx.moveTo(fs.x, fs.y);
-        ctx.lineTo(ts.x, ts.y);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        if (
+          Math.max(fs.x, ts.x) >= -24
+          && Math.min(fs.x, ts.x) <= canvasW + 24
+          && Math.max(fs.y, ts.y) >= -24
+          && Math.min(fs.y, ts.y) <= canvasH + 24
+        ) {
+          ctx.strokeStyle = m.isHostile ? 'rgba(224, 82, 82, 0.85)' : 'rgba(46, 184, 134, 0.85)';
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([6, 4]);
+          ctx.lineDashOffset = dashOffset;
+          ctx.beginPath();
+          ctx.moveTo(fs.x, fs.y);
+          ctx.lineTo(ts.x, ts.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.lineDashOffset = 0;
+        }
       }
       const cq = finiteIntOr(m.q ?? m.current_q ?? fromQ, -1);
       const cr = finiteIntOr(m.r ?? m.current_r ?? fromR, -1);
       if (cq >= 0 && cr >= 0) {
         const ms = worldToScreen(hexToWorldPixel(cq, cr, 1).x, hexToWorldPixel(cq, cr, 1).y);
-        ctx.fillStyle = m.isHostile ? '#E05252' : '#2EB886';
-        ctx.beginPath();
-        ctx.arc(ms.x, ms.y, 6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#0C0C0E';
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
+        if (ms.x >= -24 && ms.x <= canvasW + 24 && ms.y >= -24 && ms.y <= canvasH + 24) {
+          ctx.fillStyle = m.isHostile ? '#E05252' : '#2EB886';
+          ctx.beginPath();
+          ctx.arc(ms.x, ms.y, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#0C0C0E';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+        }
       }
     }
     ctx.restore();
@@ -1601,25 +1663,35 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   function renderHexLOD01(win) {
     drawWorldOverviewBackdrop();
     const sz = engineState.hexSize;
-    const step = win.step;
-    const drawRad = sz * step * 0.99;
+    const step = win.renderStep || win.step || 1;
+    const drawRad = sz * step * (step >= 2 ? 1.005 : 1.002);
     const isWinter = engineState.season === 'winter';
+    const isTradeOverlay = engineState.overlay === 'trade';
+    const rStart = win.rStart ?? Math.floor((win.rawRMin ?? win.rMin) / step) * step;
+    const qStart = win.qStart ?? Math.floor((win.rawQMin ?? win.qMin) / step) * step;
+    const rEnd = win.rawRMax ?? win.rMax;
+    const qEnd = win.rawQMax ?? win.qMax;
 
-    for (let r = win.rMin; r <= win.rMax; r += step) {
-      for (let q = win.qMin; q <= win.qMax; q += step) {
-        const wp = hexToWorldPixel(q, r, 1);
+    for (let r = rStart; r <= rEnd; r += step) {
+      const macroRow = step === 1 ? r : Math.floor(r / step);
+      const rowStagger = step === 1 ? 0.5 * (r & 1) : 0.5 * step * (macroRow & 1);
+      for (let q = qStart; q <= qEnd; q += step) {
+        const macroCenterQ = q + rowStagger;
+        const wp = { x: SQRT3 * macroCenterQ, y: 1.5 * r };
         const sp = worldToScreen(wp.x, wp.y);
         if (sp.x < -drawRad * 1.3 || sp.x > canvasW + drawRad * 1.3 || sp.y < -drawRad * 1.3 || sp.y > canvasH + drawRad * 1.3) {
           continue;
         }
 
-        const tile = getCachedTile(q, r);
+        const sampleQ = Math.max(0, Math.min(worldSize - 1, Math.round(macroCenterQ)));
+        const sampleR = Math.max(0, Math.min(worldSize - 1, r));
+        const tile = getCachedTile(sampleQ, sampleR);
         const biome = BIOMES_RAW[tile.biomeId];
-        const fog = getFogLevel(q, r);
+        const fog = getFogLevel(sampleQ, sampleR);
 
         traceHex(ctx, sp.x, sp.y, drawRad);
 
-        if (fog === 0) {
+        if (fog === 0 && !isTradeOverlay) {
           ctx.fillStyle = '#111520';
           ctx.fill();
           ctx.strokeStyle = 'rgba(160, 185, 215, 0.09)';
@@ -1631,6 +1703,21 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
           continue;
         }
 
+        let fillCol;
+        if (engineState.overlay === 'political') {
+          fillCol = biome.polColor;
+        } else if (engineState.overlay === 'logistics') {
+          fillCol = tile.water ? (isWinter && tile.water !== 'sea' ? '#A4D8F0' : '#2E7DD1') : getSoilColor(biome.soilScore);
+        } else if (isTradeOverlay) {
+          fillCol = tile.road ? '#6E5528' : (tile.hasMine ? '#423828' : '#191C24');
+        } else if (tile.water) {
+          fillCol = isWinter && tile.water !== 'sea' ? '#9FD0EA' : (tile.water === 'oasis' ? '#2EA8B8' : '#1E4E7A');
+        } else {
+          fillCol = tintHexBySeason(biome.color, engineState.season);
+        }
+        ctx.fillStyle = fillCol;
+        ctx.fill();
+
         const sprite = win.lod === 0 && engineState.overlay === 'terrain' && !tile.water
           ? getOrLoadTileSprite(tile.biomeId)
           : null;
@@ -1638,35 +1725,30 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         if (sprite) {
           ctx.save();
           ctx.clip();
-          const sprW = drawRad * 2.15;
-          const sprH = drawRad * 2.15;
+          const sprW = drawRad * 2.42;
+          const sprH = drawRad * 2.42;
           ctx.drawImage(sprite, sp.x - sprW * 0.5, sp.y - sprH * 0.5, sprW, sprH);
+          if (engineState.season === 'summer') {
+            ctx.fillStyle = 'rgba(255, 196, 92, 0.08)';
+            ctx.fillRect(sp.x - sprW * 0.5, sp.y - sprH * 0.5, sprW, sprH);
+          } else if (engineState.season === 'autumn') {
+            ctx.fillStyle = 'rgba(214, 128, 56, 0.14)';
+            ctx.fillRect(sp.x - sprW * 0.5, sp.y - sprH * 0.5, sprW, sprH);
+          } else if (isWinter) {
+            ctx.fillStyle = 'rgba(182, 224, 250, 0.24)';
+            ctx.fillRect(sp.x - sprW * 0.5, sp.y - sprH * 0.5, sprW, sprH);
+          }
           ctx.restore();
           traceHex(ctx, sp.x, sp.y, drawRad);
-        } else {
-          let fillCol;
-          if (engineState.overlay === 'political') {
-            fillCol = biome.polColor;
-          } else if (engineState.overlay === 'logistics') {
-            fillCol = tile.water ? (isWinter && tile.water !== 'sea' ? '#A4D8F0' : '#2E7DD1') : getSoilColor(biome.soilScore);
-          } else if (engineState.overlay === 'trade') {
-            fillCol = tile.road ? '#6E5528' : (tile.hasMine ? '#423828' : '#191C24');
-          } else if (tile.water) {
-            fillCol = isWinter && tile.water !== 'sea' ? '#9FD0EA' : (tile.water === 'oasis' ? '#2EA8B8' : '#1E4E7A');
-          } else {
-            fillCol = tintHexBySeason(biome.color, engineState.season);
-          }
-          ctx.fillStyle = fillCol;
-          ctx.fill();
         }
 
-        if (fog === 1) {
-          ctx.fillStyle = 'rgba(12, 15, 24, 0.44)';
+        if (fog === 1 || (fog === 0 && isTradeOverlay)) {
+          ctx.fillStyle = fog === 0 ? 'rgba(12, 15, 24, 0.34)' : 'rgba(12, 15, 24, 0.44)';
           ctx.fill();
         }
 
         if (tile.road) {
-          ctx.fillStyle = engineState.overlay === 'trade' ? 'rgba(235, 195, 116, 0.42)' : 'rgba(217, 168, 78, 0.24)';
+          ctx.fillStyle = isTradeOverlay ? 'rgba(235, 195, 116, 0.42)' : 'rgba(217, 168, 78, 0.24)';
           ctx.fill();
         }
 
@@ -1674,8 +1756,8 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         ctx.lineWidth = sz >= 16 ? 1 : 0.65;
         ctx.stroke();
 
-        if (win.lod === 0 && !sprite && !citadelOccupiedMap.has(`${q},${r}`)) {
-          if (tile.hasMine && (fog === 2 || engineState.overlay === 'trade')) {
+        if (win.lod === 0 && !citadelOccupiedMap.has(`${sampleQ},${sampleR}`)) {
+          if (tile.hasMine && (fog === 2 || isTradeOverlay)) {
             ctx.fillStyle = tile.isRareMine ? '#EBC374' : '#A6B5C9';
             ctx.beginPath();
             ctx.moveTo(sp.x, sp.y - sz * 0.28);
@@ -1684,7 +1766,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
             ctx.lineTo(sp.x - sz * 0.24, sp.y);
             ctx.closePath();
             ctx.fill();
-          } else if (tile.variant > 0.35 || tile.water || tile.biomeId === 0) {
+          } else if (!sprite && step === 1 && (tile.variant > 0.35 || tile.water || tile.biomeId === 0)) {
             drawTerrainGlyph(ctx, sp.x, sp.y, sz, tile.biomeId, tile.water, false, isWinter);
           }
         }
@@ -1702,13 +1784,13 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
 
     // Continuous Quan Đạo Golden Roads
     ctx.save();
-    ctx.strokeStyle = engineState.overlay === 'trade' ? 'rgba(235, 195, 116, 0.88)' : 'rgba(217, 168, 78, 0.48)';
+    ctx.strokeStyle = isTradeOverlay ? 'rgba(235, 195, 116, 0.88)' : 'rgba(217, 168, 78, 0.48)';
     ctx.lineWidth = Math.max(2, sz * 0.14);
     ctx.setLineDash([sz * 0.38, sz * 0.24]);
     TRADE_ROADS.forEach((poly) => {
       ctx.beginPath();
       poly.forEach((pt, idx) => {
-        const w = hexToWorldPixel(pt[0], pt[1], 1);
+        const w = hexToWorldPixel(pt[0] * worldScale, pt[1] * worldScale, 1);
         const s = worldToScreen(w.x, w.y);
         if (idx === 0) ctx.moveTo(s.x, s.y);
         else ctx.lineTo(s.x, s.y);
@@ -1796,7 +1878,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       opts.onTelemetry({
         coords: centerHex,
         fps: lastFps,
-        lod: win.lod + 1,
+        lod: win.lod,
         hexSize: engineState.hexSize,
         estimatedHexCount: win.estimatedHexCount,
       });

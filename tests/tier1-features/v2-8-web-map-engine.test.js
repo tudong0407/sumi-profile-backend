@@ -428,3 +428,325 @@ test('sumi-realm static bundle is 100% self-contained, craft-compliant, and expo
   assert.equal(typeof headless.destroy, 'function');
   headless.destroy();
 });
+
+test('Fix Round 1 (#1): worldPixelToHex avoids base mutation bug and resolves off-center odd/even hexes', () => {
+  assert.deepEqual(worldPixelToHex(19.043, 0.76, 1, 900), { q: 11, r: 0 });
+
+  for (const [q, r] of [[0, 0], [11, 0], [11, 1], [12, 2], [296, 558], [297, 559], [450, 450]]) {
+    const c = hexToWorldPixel(q, r, 1);
+    for (const [dx, dy] of [[0, 0], [0.32, 0.28], [-0.32, -0.28], [0.35, -0.25], [-0.35, 0.25]]) {
+      assert.deepEqual(
+        worldPixelToHex(c.x + dx, c.y + dy, 1, 900),
+        { q, r },
+        `interior offset (${dx},${dy}) around (${q},${r})`,
+      );
+    }
+  }
+});
+
+test('Fix Round 1 (#2 & #3): computeVisibleHexWindow snaps macro-grid starts, preserves renderStep, and avoids edge cropping', () => {
+  const win22 = computeVisibleHexWindow({ camX: 500, camY: 800, hexSize: 22, width: 1440, height: 900, worldSize: 900 });
+  assert.equal((win22.qMax - win22.qMin + 1) * (win22.rMax - win22.rMin + 1) <= 900, true);
+  assert.equal(win22.renderStep, 2);
+  assert.equal(win22.qStart % win22.renderStep, 0);
+  assert.equal(win22.rStart % win22.renderStep, 0);
+  assert.equal(win22.rawQMax - win22.rawQMin >= 38, true);
+
+  const win18 = computeVisibleHexWindow({ camX: 500, camY: 800, hexSize: 18, width: 1440, height: 900, worldSize: 900 });
+  assert.equal(win18.lod, 0);
+  assert.equal(win18.renderStep >= 2, true);
+  assert.equal(win18.estimatedHexCount > 0 && win18.estimatedHexCount <= 900, true);
+
+  // Panning by +1 hex keeps snapped lattice anchored on exact multiples of step (no pan strobing)
+  const panA = computeVisibleHexWindow({ camX: 779, camY: 675, hexSize: 12, width: 1440, height: 900, worldSize: 900 });
+  const panB = computeVisibleHexWindow({ camX: 779 + Math.sqrt(3), camY: 675, hexSize: 12, width: 1440, height: 900, worldSize: 900 });
+  assert.equal(panA.lod, 1);
+  assert.equal(panA.qStart % panA.renderStep, 0);
+  assert.equal(panB.qStart % panB.renderStep, 0);
+  assert.equal(panA.renderStep, panB.renderStep);
+});
+
+test('Fix Round 1 (#6): wsClient rejects unauthenticated user:* channels and flushes CONNECTING subscriptions on open', () => {
+  assert.throws(
+    () => buildRealmWsUrl('s28', { channels: ['user:999'] }),
+    (err) => err.code === 'FORBIDDEN_WILDCARD_CHANNEL',
+  );
+
+  const createdSockets = [];
+  class MockSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0; // CONNECTING
+      this.sent = [];
+      this.listeners = new Map();
+      createdSockets.push(this);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      this.listeners.get(type)?.delete(fn);
+    }
+    send(msg) {
+      this.sent.push(String(msg));
+    }
+    close() {
+      this.readyState = 3;
+    }
+    _open() {
+      this.readyState = 1;
+      for (const fn of this.listeners.get('open') || []) fn({});
+    }
+  }
+
+  const ctrl = connectRealmHubWs('s28', () => {}, {
+    WebSocketImpl: MockSocket,
+    pingIntervalMs: 0,
+  });
+
+  // Guest cannot subscribe to user:999 even while connecting
+  assert.throws(
+    () => ctrl.subscribe('user:999'),
+    (err) => err.code === 'FORBIDDEN_WILDCARD_CHANNEL',
+  );
+
+  // Queue channel subscriptions during CONNECTING (readyState === 0)
+  ctrl.subscribe('alliance:sumi');
+  ctrl.subscribe('season:s28');
+  assert.equal(createdSockets[0].sent.length, 0);
+
+  // Upon open, queued subscriptions flush automatically
+  createdSockets[0]._open();
+  assert.equal(createdSockets[0].sent.length, 1);
+  const flushed = JSON.parse(createdSockets[0].sent[0]);
+  assert.equal(flushed.type, 'subscribe');
+  assert.deepEqual(flushed.channels, ['alliance:sumi', 'season:s28']);
+
+  ctrl.close();
+});
+
+test('Fix Round 1 (#2, #4, #5, #7, #10): Canvas2D renders LOD 1 stagger, 2.42x sprites + Mines, 1200x1200 scaling, 0-indexed lod & march dash', () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevImg = globalThis.Image;
+
+  const drawImages = [];
+  const fillTexts = [];
+  const marchDashes = [];
+  const polyCenters = [];
+
+  function makeCtx() {
+    let curPathPts = [];
+    let isDashed = false;
+    return {
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      lineDashOffset: 0,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      imageSmoothingEnabled: true,
+      setTransform() {},
+      save() {},
+      restore() {},
+      translate() {},
+      clip() {},
+      clearRect() {},
+      fillRect() {},
+      strokeRect() {},
+      createImageData(w, h) {
+        return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+      },
+      putImageData() {},
+      beginPath() { curPathPts = []; },
+      closePath() {
+        if (curPathPts.length === 6) {
+          const sx = curPathPts.reduce((a, p) => a + p[0], 0) / 6;
+          const sy = curPathPts.reduce((a, p) => a + p[1], 0) / 6;
+          polyCenters.push({ sx, sy });
+        }
+      },
+      moveTo(x, y) { curPathPts.push([x, y]); },
+      lineTo(x, y) { curPathPts.push([x, y]); },
+      quadraticCurveTo() {},
+      arc() {},
+      fill() {
+        if (curPathPts.length === 4) {
+          // 4-point diamond path (mine or keep crest)
+          polyCenters.push({ diamond: true, x: curPathPts[0][0], y: curPathPts[0][1] });
+        }
+      },
+      stroke() {
+        if (isDashed && this.lineDashOffset !== undefined) {
+          marchDashes.push(this.lineDashOffset);
+        }
+      },
+      setLineDash(arr) { isDashed = Array.isArray(arr) && arr.length > 0; },
+      measureText(txt) { return { width: String(txt || '').length * 6 }; },
+      fillText(txt, x, y) { fillTexts.push({ txt: String(txt), x, y }); },
+      drawImage(img, x, y, w, h) { drawImages.push({ img, x, y, w, h }); },
+    };
+  }
+
+  function makeCanvas(w, h) {
+    const c2d = makeCtx();
+    return {
+      width: w,
+      height: h,
+      clientWidth: w,
+      clientHeight: h,
+      classList: { add() {}, remove() {} },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: w, height: h }),
+      getContext: () => c2d,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+  }
+
+  let rafCb = null;
+  const loadedImages = [];
+  class MockImage {
+    constructor() {
+      this.listeners = new Map();
+      this.complete = false;
+      this.naturalWidth = 0;
+      loadedImages.push(this);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    set src(val) {
+      this._src = val;
+      this.complete = true;
+      this.naturalWidth = 256;
+      for (const fn of this.listeners.get('load') || []) fn({});
+    }
+    get src() { return this._src; }
+  }
+
+  globalThis.window = {
+    devicePixelRatio: 1,
+    matchMedia: () => ({ matches: false }),
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame(fn) {
+      rafCb = fn;
+      return 1;
+    },
+    cancelAnimationFrame() { rafCb = null; },
+  };
+  globalThis.document = {
+    createElement: () => makeCanvas(200, 200),
+  };
+  globalThis.Image = MockImage;
+
+  try {
+    const telemetryEvents = [];
+    const mainCanvas = makeCanvas(900, 700);
+    const miniCanvas = makeCanvas(160, 160);
+
+    // Find a verified tile with hasMine === true & biomeId === 1 close to scaled Lang Trại (424, 736)
+    let mineCoord = null;
+    for (let r = 730; r <= 742 && !mineCoord; r += 1) {
+      for (let q = 418; q <= 430 && !mineCoord; q += 1) {
+        const t = getTileData(q, r, undefined, { WORLD_GRID_SIZE: 1200 });
+        if (t.hasMine && t.biomeId === 1) mineCoord = { q, r };
+      }
+    }
+    assert.ok(mineCoord, 'Expected at least one mine hex near scaled Lang Trại (424, 736)');
+
+    const engine = createHexMapEngine(mainCanvas, miniCanvas, {
+      worldSize: 1200,
+      initialCenter: mineCoord,
+      initialHexSize: 22,
+      fogEnabled: false,
+      reducedMotion: false,
+      showDemoCitadel: false,
+      onTelemetry: (t) => telemetryEvents.push(t),
+    });
+
+    engine.setWorldState({
+      citadels: [{ center_q: 1180, center_r: 1180, level: 4, ownerLabel: 'FarEnemy' }],
+      marches: [{ from: mineCoord, to: { q: mineCoord.q + 3, r: mineCoord.r }, q: mineCoord.q + 1, r: mineCoord.r }],
+    });
+
+    engine.start();
+    if (rafCb) {
+      const cb = rafCb;
+      rafCb = null;
+      cb(performance.now() + 16);
+    }
+
+    // 1. Telemetry emits 0-indexed lod === 0
+    assert.equal(telemetryEvents.length > 0, true);
+    assert.equal(telemetryEvents[0].lod, 0);
+
+    // 2. Top-Down sprites scaled to drawRad * 2.42 & Mine diamond still rendered even when sprite loaded
+    const spriteDraws = drawImages.filter((d) => d.img instanceof MockImage);
+    assert.equal(spriteDraws.length > 0, true);
+    const expectedSprSize = 22 * 1.002 * 2.42;
+    assert.ok(Math.abs(spriteDraws[0].w - expectedSprSize) < 0.05);
+    assert.equal(polyCenters.some((p) => p.diamond === true), true, 'Mine diamond must render with Top-Down sprite');
+
+    // 3. 1200x1200 city scaling: Lang Trại Thành at (318 * 4/3 = 424, 552 * 4/3 = 736) appears, off-screen citadel FarEnemy is culled
+    assert.equal(fillTexts.some((t) => t.txt.includes('Lang Trại Thành')), true);
+    assert.equal(fillTexts.some((t) => t.txt.includes('FarEnemy')), false);
+
+    // 4. March dash offset animates when simClock advances
+    if (rafCb) {
+      const cb2 = rafCb;
+      rafCb = null;
+      cb2(performance.now() + 40);
+    }
+    assert.equal(marchDashes.some((off) => off < 0), true);
+
+    // 5. LOD 1 staggered macro-hex spacing check (hexSize = 12)
+    polyCenters.length = 0;
+    engine.setZoom(12);
+    if (rafCb) {
+      const cb3 = rafCb;
+      rafCb = null;
+      cb3(performance.now() + 56);
+    }
+    assert.equal(telemetryEvents[telemetryEvents.length - 1].lod, 1);
+
+    const winLod1 = computeVisibleHexWindow({
+      ...engine.getCameraState(),
+      width: 900,
+      height: 700,
+      worldSize: 1200,
+    });
+    const macroStep = winLod1.renderStep;
+    const hexCenters = polyCenters.filter((p) => !p.diamond);
+    assert.equal(hexCenters.length > 4, true);
+
+    // Group centers by y-row and verify exact horizontal spacing & odd macroRow stagger
+    const rowsByY = new Map();
+    for (const pt of hexCenters) {
+      const key = Math.round(pt.sy * 10);
+      if (!rowsByY.has(key)) rowsByY.set(key, []);
+      rowsByY.get(key).push(pt.sx);
+    }
+    const sortedRows = [...rowsByY.entries()].sort((a, b) => a[0] - b[0]);
+    assert.equal(sortedRows.length >= 2, true);
+    const row0Xs = sortedRows[0][1].sort((a, b) => a - b);
+    const row1Xs = sortedRows[1][1].sort((a, b) => a - b);
+    const expectedDx = Math.sqrt(3) * 12 * macroStep;
+    const expectedDy = 1.5 * 12 * macroStep;
+    assert.ok(Math.abs((row0Xs[1] - row0Xs[0]) - expectedDx) < 0.1);
+    assert.ok(Math.abs(((sortedRows[1][0] - sortedRows[0][0]) / 10) - expectedDy) < 0.2);
+    const dxBetweenRows = Math.abs(row1Xs[0] - row0Xs[0]) % expectedDx;
+    assert.ok(Math.abs(dxBetweenRows - expectedDx * 0.5) < 0.2);
+
+    engine.destroy();
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.Image = prevImg;
+  }
+});

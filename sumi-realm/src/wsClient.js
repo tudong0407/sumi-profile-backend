@@ -23,10 +23,11 @@ function validateChannel(rawChannel, expectedUserId = null) {
   if (!clean || clean === '*' || clean.includes('*')) {
     throw createChannelError(rawChannel, 'Wildcard "*" channel is prohibited');
   }
-  if (expectedUserId && clean.startsWith('user:')) {
+  if (clean.startsWith('user:')) {
     const targetId = clean.slice('user:'.length);
-    if (!targetId || targetId !== String(expectedUserId).trim()) {
-      throw createChannelError(clean, 'Cannot subscribe to another user channel');
+    const expected = expectedUserId ? String(expectedUserId).trim() : '';
+    if (!expected || !targetId || targetId !== expected) {
+      throw createChannelError(clean, 'Cannot subscribe to unauthorized or foreign user channel');
     }
   }
   return clean;
@@ -195,7 +196,8 @@ export function connectRealmHubWs(seasonKey = 'default', onEvent = () => {}, opt
 
   function openSocket() {
     if (closedByClient) return;
-    currentUrl = buildRealmWsUrl(seasonKey, { ...opts, channels: [...activeChannels] });
+    const handshakeChannels = new Set(activeChannels);
+    currentUrl = buildRealmWsUrl(seasonKey, { ...opts, channels: [...handshakeChannels] });
     emitStatus(reconnectAttempt > 0 ? 'reconnecting' : 'connecting');
 
     socket = new WsCtor(currentUrl);
@@ -205,6 +207,14 @@ export function connectRealmHubWs(seasonKey = 'default', onEvent = () => {}, opt
         reconnectAttempt = 0;
         lastError = null;
         emitStatus('open');
+        const pendingSubscribe = [...activeChannels].filter((ch) => !handshakeChannels.has(ch));
+        if (pendingSubscribe.length > 0) {
+          sendJson({ type: 'subscribe', channels: pendingSubscribe });
+        }
+        const pendingUnsubscribe = [...handshakeChannels].filter((ch) => !activeChannels.has(ch));
+        if (pendingUnsubscribe.length > 0) {
+          sendJson({ type: 'unsubscribe', channels: pendingUnsubscribe });
+        }
         if (pingIntervalMs > 0) {
           if (pingTimer !== null) clearIntervalFn(pingTimer);
           pingTimer = setIntervalFn(() => {

@@ -40,7 +40,7 @@
         <span class="tele-div" aria-hidden="true">|</span>
         <span id="teleFps">60 FPS</span>
         <span class="tele-div" aria-hidden="true">|</span>
-        <span id="teleLod">LOD 1</span>
+        <span id="teleLod">LOD 0</span>
         <span class="tele-div" aria-hidden="true">|</span>
         <span class="ws-status-pill" id="wsStatusPill" data-ws-state="offline">
           <i class="ws-dot" aria-hidden="true"></i>
@@ -422,23 +422,44 @@
           baseRuleEl.className = 'meta-v meta-v--jade';
         }
 
+        const waterLabels = {
+          river: 'Sông',
+          lake: 'Hồ',
+          sea: 'Biển',
+          oasis: 'Ốc Đảo',
+        };
         document.getElementById('inspSoil').textContent = tileInfo.water ? 'Mặt Nước' : biome.soil;
-        document.getElementById('inspWater').textContent = tileInfo.water || biome.water;
+        document.getElementById('inspWater').textContent = tileInfo.water
+          ? (waterLabels[tileInfo.water] || tileInfo.water)
+          : biome.water;
         document.getElementById('inspBuff').textContent = biome.buff;
         document.getElementById('inspDebuff').textContent = biome.debuff;
 
         const rawWrap = document.getElementById('inspRawList');
+        const rawChips = [];
         if (tileInfo.fog === 0) {
-          rawWrap.innerHTML = '<span class="res-chip">Phủ Sương Mù — Cần Trinh Sát mở ô</span>';
+          const chip = document.createElement('span');
+          chip.className = 'res-chip';
+          chip.textContent = 'Phủ Sương Mù — Cần Trinh Sát mở ô';
+          rawChips.push(chip);
         } else {
-          rawWrap.innerHTML = biome.rawIds
-            .map((id) => `<span class="res-chip">${RAW_RESOURCE_NAMES[id] || id}</span>`)
-            .join('');
+          for (const id of biome.rawIds) {
+            const chip = document.createElement('span');
+            chip.className = 'res-chip';
+            chip.textContent = RAW_RESOURCE_NAMES[id] || id;
+            rawChips.push(chip);
+          }
         }
+        rawWrap.replaceChildren(...rawChips);
 
-        document.getElementById('inspDemandList').innerHTML = biome.demands
-          .map((d) => `<span class="res-chip res-chip--demand">${d}</span>`)
-          .join('');
+        const demandWrap = document.getElementById('inspDemandList');
+        const demandChips = biome.demands.map((d) => {
+          const chip = document.createElement('span');
+          chip.className = 'res-chip res-chip--demand';
+          chip.textContent = d;
+          return chip;
+        });
+        demandWrap.replaceChildren(...demandChips);
 
         const dist = hexDistance(activeOrigin.q, activeOrigin.r, tileInfo.q, tileInfo.r);
         document.getElementById('inspDistance').textContent = `${dist} ô`;
@@ -467,6 +488,7 @@
       const toggleDockBtn = document.getElementById('toggleDockBtn');
       const syncDock = (collapsed) => {
         dock.classList.toggle('is-collapsed', collapsed);
+        dock.inert = Boolean(collapsed);
         toggleDockBtn.setAttribute('aria-expanded', String(!collapsed));
       };
       syncDock(window.innerWidth < 1024);
@@ -620,6 +642,7 @@
             wsText.textContent = 'Ngoại tuyến';
           }
         } else {
+          window.__SUMI_REALM_SHELL__.ws = null;
           authPill.classList.remove('is-authed');
           authLabel.textContent = session.configured === false ? 'OAuth Đang Bảo Trì' : 'Chế Độ Quan Sát';
           loginBtn.hidden = session.configured === false;
@@ -639,6 +662,7 @@
           wsCtrl.close();
           wsCtrl = null;
         }
+        window.__SUMI_REALM_SHELL__.ws = null;
         await bootSession();
       });
 
