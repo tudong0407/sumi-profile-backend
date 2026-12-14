@@ -771,7 +771,9 @@ function insidePointyHexForTest(px, py, cx, cy, rad) {
 
 test('Fix Round 2 (#1): renderStep & lod are camera-invariant across 50 pan positions and desktop 1092x836@22 is true 1x1 LOD 0', () => {
   const html = fs.readFileSync('sumi-realm/index.html', 'utf8');
-  assert.match(html, /jumpCapital[\s\S]*flyToHex\(CAPITAL_Q,\s*CAPITAL_R,\s*22\)/);
+  const appJs = fs.readFileSync('sumi-realm/src/app.js', 'utf8');
+  assert.equal(html.includes('id="jumpCapital"'), true);
+  assert.match(appJs, /jumpCapital[\s\S]*flyToHex\(CAPITAL_Q,\s*CAPITAL_R,\s*22\)/);
 
   // Desktop canvas 1092x836 @ hexSize=22 -> true 1x1 LOD 0
   const desktopWin = computeVisibleHexWindow({ camX: 779, camY: 675, hexSize: 22, width: 1092, height: 836, worldSize: 900 });

@@ -1,0 +1,788 @@
+/**
+ * sumi-realm/src/app.js
+ * Unified bootstrapper for Vạn Giới Chinh Đồ (`realm.thodong.com`):
+ * - Boots 60 FPS 3-LOD Hex Engine, Minimap, Fog, Overlays, Inspector & Auth/WS.
+ * - Mounts all 6 Task 8 interactive gameplay panels + 2-Step Pet Permadeath Modal.
+ * - Runs clean Guest Preview simulation (zero unauthenticated 401 calls) or live `/api/realm/*` sync when authenticated.
+ */
+
+import {
+  BIOMES_DATA,
+  CAPITAL_Q,
+  CAPITAL_R,
+  CITADEL_LEVELS,
+  DEFAULT_CDN_BASE,
+  RAW_RESOURCE_NAMES,
+  createHexMapEngine,
+  getTileData,
+  hexDistance,
+  isInsideNoBaseCore,
+} from './mapEngine.js';
+import {
+  apiGet,
+  apiPost,
+  buildDiscordLoginUrl,
+  fetchRealmSession,
+  logoutRealmSession,
+} from './authClient.js';
+import { connectRealmHubWs } from './wsClient.js';
+import { mountPetPermadeathModal } from './panels/petPermadeathModal.js';
+import { mountCitadelPanel } from './panels/citadelPanel.js';
+import { mountMarchPanel } from './panels/marchPanel.js';
+import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js';
+import { mountLabyrinthPanel } from './panels/labyrinthPanel.js';
+import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js';
+
+function makeClientIdemKey(prefix) {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * Creates a complete, realistic Vietnamese demo state for Guest Preview mode
+ * so every panel & the 2-step Pet Permadeath modal work interactively with 0 network 401s.
+ */
+export function createInitialDemoState() {
+  const initCoord = { q: 296, r: 558 };
+  const initTile = getTileData(initCoord.q, initCoord.r);
+  return {
+    authenticated: false,
+    mode: 'guest_preview',
+    currentStage: 3,
+    season: 'spring',
+    timeOfDay: 'day',
+    seasonSeed: undefined,
+    newbieShieldRemainingMs: 4 * 86_400_000 + 6 * 3_600_000,
+    citadel: {
+      citadel_id: 'demo_cit_1',
+      name: 'Thanh Thảo Thành',
+      center_q: initCoord.q,
+      center_r: initCoord.r,
+      level: 3,
+      biomeId: initTile.biomeId,
+      foodGroups: 3,
+      hasSpiritFruit: true,
+    },
+    otherCitadels: [
+      { citadel_id: 'demo_npc_1', center_q: 265, center_r: 545, level: 4, ownerLabel: 'Huyết Lang Bang' },
+      { citadel_id: 'demo_npc_2', center_q: 330, center_r: 585, level: 2, ownerLabel: 'Thiết Lô Trại' },
+    ],
+    facilities: [
+      { q: initCoord.q, r: initCoord.r, slotIndex: 0, facilityId: 'tuong_thanh', level: 2 },
+      { q: initCoord.q, r: initCoord.r, slotIndex: 1, facilityId: 'gieng_nuoc', level: 2 },
+      { q: initCoord.q, r: initCoord.r, slotIndex: 2, facilityId: 'an_ninh', level: 1 },
+    ],
+    selectedHex: { ...initCoord },
+    selectedTile: {
+      ...initTile,
+      biome: BIOMES_DATA[initTile.biomeId],
+      fog: 2,
+      inNoBaseCore: isInsideNoBaseCore(initCoord.q, initCoord.r),
+    },
+    marches: [],
+    pets: [
+      {
+        pet_id: 101,
+        name: 'Hồng Liên Hồ Đế',
+        tier: 'Hồn Nguyên (Unique 1/1)',
+        is_unique: true,
+        commanderCap: 800,
+        wallet_lt: 48500,
+        status: 'idle',
+        busyInExplorer: false,
+        injured: false,
+        equippedItems: [
+          { item_id: 'weapon_chan_than_9', name: 'Thiên Hỏa Kiếm (Chân Thần)', category: 'weapon', is_signature: false, is_unique: false },
+          { item_id: 'gem_unique_7', name: 'Hỗn Nguyên Châu 1/1', category: 'gem', is_signature: false, is_unique: true },
+          { item_id: 'domain_than_canh_1', name: 'Thần Cảnh Cửu Vĩ', category: 'domain', is_signature: false, is_unique: false },
+          { item_id: 'sig_hong_1', name: 'Hồng Liên Trấn (Cứu Cực)', category: 'signature', is_signature: true, is_unique: true },
+        ],
+      },
+      {
+        pet_id: 102,
+        name: 'Vĩnh Dạ Tinh Linh',
+        tier: 'Chân Thần',
+        is_unique: false,
+        commanderCap: 700,
+        wallet_lt: 22000,
+        status: 'idle',
+        busyInExplorer: false,
+        injured: false,
+        equippedItems: [
+          { item_id: 'weapon_chan_than_3', name: 'Nguyệt Quang Cung (Chân Thần)', category: 'weapon', is_signature: false, is_unique: false },
+          { item_id: 'sig_vinh_da_1', name: 'Dạ Nguyệt Ấn (Cứu Cực)', category: 'signature', is_signature: true, is_unique: true },
+        ],
+      },
+      {
+        pet_id: 103,
+        name: 'Hoàng Tuyền Minh Hậu',
+        tier: 'Tối Thượng',
+        is_unique: false,
+        commanderCap: 600,
+        wallet_lt: 15000,
+        status: 'idle',
+        busyInExplorer: true,
+        injured: false,
+        equippedItems: [
+          { item_id: 'soul_chan_than_5', name: 'U Minh Hồn Thạch', category: 'soul', is_signature: false, is_unique: false },
+        ],
+      },
+      {
+        pet_id: 104,
+        name: 'Bạch Trạch Thần Thú',
+        tier: 'Thần Thoại',
+        is_unique: false,
+        commanderCap: 500,
+        wallet_lt: 9500,
+        status: 'idle',
+        busyInExplorer: false,
+        injured: false,
+        equippedItems: [
+          { item_id: 'gem_chan_than_2', name: 'Linh Tê Ngọc', category: 'gem', is_signature: false, is_unique: false },
+        ],
+      },
+      {
+        pet_id: 105,
+        name: 'Băng Phượng Linh Tôn',
+        tier: 'Tiên Phẩm',
+        is_unique: false,
+        commanderCap: 400,
+        wallet_lt: 5200,
+        status: 'idle',
+        busyInExplorer: false,
+        injured: false,
+        equippedItems: [
+          { item_id: 'weapon_tien_pham_1', name: 'Sương Hàn Phiến', category: 'weapon', is_signature: false, is_unique: false },
+        ],
+      },
+    ],
+    commerceLevel: 3,
+    alliances: { 1: true },
+    cityFavorability: { 1: 35, 16: 22, 8: 18, 0: 12 },
+    labyrinth: {
+      lastChestClaimedAt: null,
+      isOpen: true,
+      pendingRevenueTl: 5500,
+    },
+    economy: {
+      tierId: 'midgame',
+      pureTl: 92000,
+      pvpLootTl: 16500,
+      claimedWeekLt: 24000,
+      weeklyGrossTl: 140000,
+      weeklySpentTl: 78000,
+      activitySealPassed: true,
+      weeklyShopPurchases: {},
+    },
+  };
+}
+
+function formatEta(minutes) {
+  if (minutes <= 0.1) return 'Tại chỗ';
+  if (minutes < 60) return `${Math.round(minutes)} phút`;
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  return `${h}g ${String(m).padStart(2, '0')}p`;
+}
+
+/**
+ * Boots the unified Vạn Giới Chinh Đồ Web Portal application.
+ */
+export async function bootRealmApp(opts = {}) {
+  const appState = createInitialDemoState();
+  const hexCanvas = document.getElementById('hexCanvas');
+  const minimapCanvas = document.getElementById('minimapCanvas');
+  const teleCoords = document.getElementById('teleCoords');
+  const teleFps = document.getElementById('teleFps');
+  const teleLod = document.getElementById('teleLod');
+  const wsPill = document.getElementById('wsStatusPill');
+  const wsText = document.getElementById('wsStatusText');
+  const toastEl = document.getElementById('realmToast');
+  const stageBadgeEl = document.getElementById('seasonStageBadge');
+
+  let toastTimer = null;
+  function showToast(msg, tone = 'jade') {
+    if (!toastEl) return;
+    toastEl.textContent = String(msg || '');
+    toastEl.dataset.tone = tone;
+    toastEl.hidden = false;
+    if (toastTimer !== null) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.hidden = true;
+      toastTimer = null;
+    }, 4200);
+  }
+
+  function syncStageBadge() {
+    if (!stageBadgeEl) return;
+    const modeTag = appState.authenticated ? 'ĐỒNG BỘ LIVE' : 'MÔ PHỎNG';
+    stageBadgeEl.textContent = `VER 2.8 • STAGE ${appState.currentStage}/4 • ${modeTag}`;
+  }
+  syncStageBadge();
+
+  function renderInspector(tileInfo) {
+    if (!tileInfo) return;
+    const biome = tileInfo.biome || BIOMES_DATA[tileInfo.biomeId] || BIOMES_DATA[1];
+    appState.selectedHex = { q: tileInfo.q, r: tileInfo.r };
+    appState.selectedTile = { ...tileInfo, biome };
+
+    const setTxt = (id, txt) => {
+      const node = document.getElementById(id);
+      if (node) node.textContent = txt;
+    };
+
+    setTxt('inspBiome', biome.name);
+    setTxt('inspCoords', `(${tileInfo.q}, ${tileInfo.r})`);
+
+    const diffEl = document.getElementById('inspDifficulty');
+    if (diffEl) {
+      diffEl.textContent = biome.diff;
+      diffEl.className = `diff-pill diff-pill--${biome.diffClass}`;
+    }
+
+    const fogLabels = ['Sương Mờ (Lộ Bóng)', 'Đã Khám Phá', 'Sáng Trực Tiếp'];
+    setTxt('inspFogState', fogLabels[tileInfo.fog ?? 2]);
+    setTxt('inspFaction', biome.faction);
+    setTxt('inspTradeCity', biome.city);
+
+    const baseRuleEl = document.getElementById('inspBaseRule');
+    if (baseRuleEl) {
+      if (tileInfo.biomeId === 0) {
+        baseRuleEl.textContent = 'Đế Đô (Cấm Đặt Base)';
+        baseRuleEl.className = 'meta-v meta-v--danger';
+      } else if (tileInfo.inNoBaseCore ?? isInsideNoBaseCore(tileInfo.q, tileInfo.r)) {
+        baseRuleEl.textContent = 'Cấm Đặt Base (Lõi 250×250)';
+        baseRuleEl.className = 'meta-v meta-v--danger';
+      } else if (tileInfo.water) {
+        baseRuleEl.textContent = 'Mặt Nước (Không Thể Đặt)';
+        baseRuleEl.className = 'meta-v meta-v--danger';
+      } else {
+        baseRuleEl.textContent = 'Hợp Lệ Đặt Thành Chính';
+        baseRuleEl.className = 'meta-v meta-v--jade';
+      }
+    }
+
+    const waterLabels = { river: 'Sông', lake: 'Hồ', sea: 'Biển', oasis: 'Ốc Đảo' };
+    setTxt('inspSoil', tileInfo.water ? 'Mặt Nước' : biome.soil);
+    setTxt('inspWater', tileInfo.water ? (waterLabels[tileInfo.water] || tileInfo.water) : biome.water);
+    setTxt('inspBuff', biome.buff);
+    setTxt('inspDebuff', biome.debuff);
+
+    const rawWrap = document.getElementById('inspRawList');
+    if (rawWrap) {
+      const rawChips = [];
+      if (tileInfo.fog === 0) {
+        const chip = document.createElement('span');
+        chip.className = 'res-chip';
+        chip.textContent = 'Phủ Sương Mù — Cần Trinh Sát mở ô';
+        rawChips.push(chip);
+      } else {
+        for (const id of biome.rawIds) {
+          const chip = document.createElement('span');
+          chip.className = 'res-chip';
+          chip.textContent = RAW_RESOURCE_NAMES[id] || id;
+          rawChips.push(chip);
+        }
+      }
+      rawWrap.replaceChildren(...rawChips);
+    }
+
+    const demandWrap = document.getElementById('inspDemandList');
+    if (demandWrap) {
+      const demandChips = biome.demands.map((d) => {
+        const chip = document.createElement('span');
+        chip.className = 'res-chip res-chip--demand';
+        chip.textContent = d;
+        return chip;
+      });
+      demandWrap.replaceChildren(...demandChips);
+    }
+
+    const originQ = appState.citadel?.center_q ?? 296;
+    const originR = appState.citadel?.center_r ?? 558;
+    const dist = hexDistance(originQ, originR, tileInfo.q, tileInfo.r);
+    setTxt('inspDistance', `${dist} ô`);
+    setTxt('etaCav', formatEta(dist * 2.0));
+    setTxt('etaPet', formatEta(dist * 2.05));
+    setTxt('etaScout', formatEta(dist * 2.5));
+    setTxt('etaInf', formatEta(dist * 3.0));
+    setTxt('etaOther', formatEta(dist * 5.0));
+
+    refreshAllPanels();
+  }
+
+  const cdnBase = (typeof window !== 'undefined' && window.__SUMI_REALM_CDN_BASE__) || DEFAULT_CDN_BASE;
+  const engine = createHexMapEngine(hexCanvas, minimapCanvas, {
+    cdnBase,
+    initialCenter: { q: appState.citadel.center_q, r: appState.citadel.center_r },
+    initialHexSize: 22,
+    onSelectHex: renderInspector,
+    onTelemetry: ({ coords, fps, lod }) => {
+      if (teleCoords) teleCoords.textContent = `(${coords.q}, ${coords.r})`;
+      if (teleFps) teleFps.textContent = `${fps} FPS`;
+      if (teleLod) teleLod.textContent = `LOD ${lod}`;
+    },
+  });
+
+  // Panel & Modal Mounts
+  const modalBackdrop = document.getElementById('modalSlotPermadeath');
+  const permadeathModal = mountPetPermadeathModal(modalBackdrop);
+  const openPetPermadeathModal = (petContext, onConfirm) => permadeathModal.open(petContext, onConfirm);
+
+  async function handlePanelAction(actionType, payload = {}) {
+    const guestSuffix = appState.authenticated
+      ? ''
+      : ' (Chế độ mô phỏng — Đăng nhập Discord để lưu thật)';
+
+    if (appState.authenticated) {
+      const idemKey = payload.idempotencyKey || makeClientIdemKey(actionType);
+      const endpointMap = {
+        citadel_place: '/api/realm/citadel/place',
+        citadel_upgrade: '/api/realm/citadel/upgrade',
+        citadel_facility: '/api/realm/citadel/facility',
+        march_dispatch: '/api/realm/marches/dispatch',
+        pet_deploy: '/api/realm/marches/dispatch',
+        trade_sell: '/api/realm/trade/sell',
+        trade_auto_rule: '/api/realm/trade/auto-rule',
+        trade_alliance: '/api/realm/trade/alliance',
+        labyrinth_raid: '/api/realm/labyrinth/raid',
+        labyrinth_gate: '/api/realm/labyrinth/gate-town',
+        bridge_convert: '/api/realm/bridge/convert',
+        shop_buy: '/api/realm/shop/buy',
+      };
+      const apiPath = endpointMap[actionType];
+      if (apiPath) {
+        try {
+          const serverRes = await apiPost(apiPath, payload, {
+            idempotencyKey: idemKey,
+            fetchImpl: opts.fetchImpl,
+          });
+          if (serverRes?.state) {
+            Object.assign(appState, serverRes.state);
+          }
+          const okMsg = serverRes?.message || 'Đã đồng bộ máy chủ Thành Công!';
+          showToast(okMsg, 'jade');
+          syncEngineFromState();
+          refreshAllPanels();
+          return { ok: true, message: okMsg, serverRes };
+        } catch (err) {
+          const errMsg = err?.message || 'Yêu cầu thất bại.';
+          showToast(errMsg, 'danger');
+          return { ok: false, message: errMsg };
+        }
+      }
+    }
+
+    // Local preview simulation updates (zero 401 network calls in Guest Preview!)
+    let message = 'Đã cập nhật mô phỏng.';
+    switch (actionType) {
+      case 'citadel_place': {
+        const tile = getTileData(payload.q, payload.r, appState.seasonSeed);
+        appState.citadel = {
+          ...appState.citadel,
+          center_q: payload.q,
+          center_r: payload.r,
+          level: 1,
+          biomeId: tile.biomeId,
+        };
+        message = `Đã đặt Thành Chính tại (${payload.q}, ${payload.r})${guestSuffix}`;
+        break;
+      }
+      case 'citadel_upgrade': {
+        const lv = Math.min(8, Number(payload.targetLevel || (appState.citadel.level + 1)));
+        appState.citadel.level = lv;
+        const lvInfo = CITADEL_LEVELS[lv] || CITADEL_LEVELS[1];
+        message = `Đã nâng Thành Trì lên Lv.${lv} (${lvInfo.hexes} Ô)${guestSuffix}`;
+        break;
+      }
+      case 'citadel_facility': {
+        appState.facilities.push({
+          q: payload.q,
+          r: payload.r,
+          slotIndex: payload.slotIndex,
+          facilityId: payload.facilityId,
+          level: 1,
+        });
+        message = `Đã xây công trình tại Ô ${payload.slotIndex + 1} (${payload.q}, ${payload.r})${guestSuffix}`;
+        break;
+      }
+      case 'march_dispatch': {
+        appState.marches.push({
+          from: payload.origin,
+          to: payload.target,
+          q: payload.origin.q,
+          r: payload.origin.r,
+          isHostile: false,
+        });
+        message = `Đã xuất quân hướng (${payload.target.q}, ${payload.target.r})${guestSuffix}`;
+        break;
+      }
+      case 'pet_deploy': {
+        const p = appState.pets.find((x) => String(x.pet_id) === String(payload.petId));
+        if (p) p.status = 'deployed';
+        message = `Đã ký Khế Ước Sinh Tử & điều ${p?.name || 'Linh Thú'} xuất trận${guestSuffix}`;
+        break;
+      }
+      case 'trade_sell': {
+        const earned = Math.max(0, Math.floor(Number(payload.totalPureTl || 0)));
+        appState.economy.pureTl += earned;
+        appState.economy.weeklyGrossTl += earned;
+        message = `Giao thương thành công +${earned.toLocaleString('vi-VN')} Tri Linh sạch${guestSuffix}`;
+        break;
+      }
+      case 'trade_auto_rule':
+        message = `Đã lưu biên độ Auto-Trade ${payload.minMult}×–${payload.maxMult}×${guestSuffix}`;
+        break;
+      case 'trade_alliance':
+        if (payload.contractType === 'alliance') {
+          appState.alliances[String(payload.biomeId)] = true;
+          message = `Đã ký Hiệp Ước Đồng Minh với Vùng ${payload.biomeId}${guestSuffix}`;
+        } else {
+          const cost = Math.max(0, Math.floor(Number(payload.costTl || 0)));
+          if (appState.economy.pureTl >= cost) {
+            appState.economy.pureTl -= cost;
+            appState.economy.weeklySpentTl += cost;
+            message = `Đã thuê ${payload.count} lính đánh thuê (-${cost.toLocaleString('vi-VN')} TL)${guestSuffix}`;
+          } else {
+            return { ok: false, message: 'Không đủ Tri Linh để thuê lính đánh thuê.' };
+          }
+        }
+        break;
+      case 'labyrinth_raid': {
+        const reward = Math.max(0, Math.floor(Number(payload.rewardTl || 0)));
+        if (reward > 0) {
+          appState.economy.pureTl += reward;
+          appState.economy.weeklyGrossTl += reward;
+          appState.labyrinth.lastChestClaimedAt = Date.now();
+        }
+        message = reward > 0
+          ? `Chinh phục Mê Cung & nhận Rương +${reward.toLocaleString('vi-VN')} TL (Vòng Tay Hồi Sinh bảo hộ)${guestSuffix}`
+          : `Đã luyện tập an toàn trong Mê Cung (0% chết thật)${guestSuffix}`;
+        break;
+      }
+      case 'labyrinth_gate':
+        if (payload.mode === 'settle') {
+          const rev = Math.max(0, Math.floor(Number(payload.revenueTl || 0)));
+          appState.economy.pureTl += rev;
+          appState.economy.weeklyGrossTl += rev;
+          appState.labyrinth.pendingRevenueTl = 0;
+          message = `Đã thu +${rev.toLocaleString('vi-VN')} Tri Linh từ Thị Trấn Cổng Mê Cung${guestSuffix}`;
+        } else {
+          appState.labyrinth.isOpen = true;
+          message = `Đã mở Cổng Mê Cung phí ${payload.entranceFeeTl} TL (Vòng Tay Hồi Sinh 0% rủi ro)${guestSuffix}`;
+        }
+        break;
+      case 'bridge_convert': {
+        const tlUsed = Math.max(0, Math.floor(Number(payload.tlAmount || 0)));
+        const ltOut = Math.max(0, Math.floor(Number(payload.ltOut || 0)));
+        appState.economy.pureTl = Math.max(0, appState.economy.pureTl - tlUsed);
+        appState.economy.claimedWeekLt += ltOut;
+        message = `Đã quy đổi ${tlUsed.toLocaleString('vi-VN')} TL → +${ltOut.toLocaleString('vi-VN')} Linh Thạch${guestSuffix}`;
+        break;
+      }
+      case 'shop_buy': {
+        const price = Math.max(0, Math.floor(Number(payload.priceTl || 0)));
+        if (appState.economy.pvpLootTl >= price) {
+          appState.economy.pvpLootTl -= price;
+        } else {
+          const rem = price - appState.economy.pvpLootTl;
+          appState.economy.pvpLootTl = 0;
+          appState.economy.pureTl = Math.max(0, appState.economy.pureTl - rem);
+        }
+        appState.economy.weeklySpentTl += price;
+        appState.economy.weeklyShopPurchases[payload.itemId] =
+          (appState.economy.weeklyShopPurchases[payload.itemId] || 0) + 1;
+        message = `Đã mua vật phẩm Shop Web (-${price.toLocaleString('vi-VN')} TL)${guestSuffix}`;
+        break;
+      }
+      default:
+        break;
+    }
+
+    syncEngineFromState();
+    refreshAllPanels();
+    showToast(message, 'jade');
+    return { ok: true, message };
+  }
+
+  const panelCtx = {
+    state: appState,
+    onAction: handlePanelAction,
+    openPetPermadeathModal,
+  };
+
+  const mountedPanels = [
+    mountCitadelPanel(document.getElementById('panelSlotCitadel'), panelCtx),
+    mountMarchPanel(document.getElementById('panelSlotMarch'), panelCtx),
+    mountTradeDiplomacyPanel(document.getElementById('panelSlotTrade'), panelCtx),
+    mountLabyrinthPanel(document.getElementById('panelSlotLabyrinth'), panelCtx),
+    mountBridgeShopPanel(document.getElementById('panelSlotBridge'), panelCtx),
+  ];
+
+  function refreshAllPanels() {
+    for (const p of mountedPanels) {
+      p.update(appState);
+    }
+  }
+
+  function syncEngineFromState() {
+    engine.setWorldState({
+      seasonSeed: appState.seasonSeed,
+      season: appState.season,
+      timeOfDay: appState.timeOfDay,
+      myCitadel: appState.citadel ? { ...appState.citadel, ownerLabel: appState.citadel.name || 'Thành Chính' } : null,
+      citadels: appState.otherCitadels || [],
+      marches: appState.marches || [],
+    });
+  }
+
+  const slotMap = {
+    inspector: 'railViewInspector',
+    citadel: 'panelSlotCitadel',
+    march: 'panelSlotMarch',
+    trade: 'panelSlotTrade',
+    labyrinth: 'panelSlotLabyrinth',
+    bridge: 'panelSlotBridge',
+  };
+
+  function activateRailTab(key) {
+    document.querySelectorAll('[data-rail-tab]').forEach((btn) => {
+      const active = btn.dataset.railTab === key;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    document.querySelectorAll('[data-rail-target]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.railTarget === key);
+    });
+    Object.entries(slotMap).forEach(([k, id]) => {
+      const elNode = document.getElementById(id);
+      if (elNode) elNode.hidden = k !== key;
+    });
+  }
+
+  document.querySelectorAll('[data-rail-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => activateRailTab(btn.dataset.railTab));
+  });
+  document.querySelectorAll('[data-rail-target]').forEach((btn) => {
+    btn.addEventListener('click', () => activateRailTab(btn.dataset.railTarget));
+  });
+
+  // Dock open / collapse
+  const dock = document.getElementById('tacticalDock');
+  const toggleDockBtn = document.getElementById('toggleDockBtn');
+  const syncDock = (collapsed) => {
+    if (!dock || !toggleDockBtn) return;
+    dock.classList.toggle('is-collapsed', collapsed);
+    dock.inert = Boolean(collapsed);
+    toggleDockBtn.setAttribute('aria-expanded', String(!collapsed));
+  };
+  syncDock(typeof window !== 'undefined' ? window.innerWidth < 1024 : false);
+  document.getElementById('closeDockBtn')?.addEventListener('click', () => syncDock(true));
+  toggleDockBtn?.addEventListener('click', () => syncDock(!dock?.classList.contains('is-collapsed')));
+
+  // Quick Jumps & Zoom (Ruling 12: #jumpCapital -> flyToHex(CAPITAL_Q, CAPITAL_R, 22))
+  document.getElementById('jumpCapital')?.addEventListener('click', () => engine.flyToHex(CAPITAL_Q, CAPITAL_R, 22));
+  document.getElementById('jumpCitadel')?.addEventListener('click', () => {
+    engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 22);
+  });
+  document.getElementById('jumpElf')?.addEventListener('click', () => engine.flyToHex(308, 459, 22));
+  document.getElementById('zoomInBtn')?.addEventListener('click', () => engine.zoomBy(1.35));
+  document.getElementById('zoomOutBtn')?.addEventListener('click', () => engine.zoomBy(1 / 1.35));
+  document.getElementById('zoomOverviewBtn')?.addEventListener('click', () => engine.flyToHex(CAPITAL_Q, CAPITAL_R, 1.05));
+
+  // Fog, Overlays, Season, Time, Rings
+  document.querySelectorAll('[data-fog]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const on = btn.dataset.fog === 'on';
+      document.querySelectorAll('[data-fog]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      const badge = document.getElementById('fogStateBadge');
+      if (badge) badge.textContent = on ? '3 LỚP' : 'SÁNG';
+      engine.setFogEnabled(on);
+    });
+  });
+
+  const overlayLabels = { terrain: 'Địa Hình', political: 'Chính Trị', logistics: 'Hậu Cần', trade: 'Thương Mại' };
+  document.querySelectorAll('[data-overlay]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.overlay;
+      document.querySelectorAll('[data-overlay]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      const miniLbl = document.getElementById('minimapOverlayLabel');
+      if (miniLbl) miniLbl.textContent = overlayLabels[mode] || 'Địa Hình';
+      engine.setOverlay(mode);
+    });
+  });
+
+  document.querySelectorAll('[data-time]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.timeOfDay = btn.dataset.time === 'night' ? 'night' : 'day';
+      document.querySelectorAll('[data-time]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      engine.setTimeOfDay(appState.timeOfDay);
+      refreshAllPanels();
+    });
+  });
+
+  document.querySelectorAll('[data-season]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const season = btn.dataset.season || 'spring';
+      appState.season = season;
+      document.querySelectorAll('[data-season]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      const legWater = document.getElementById('legendWaterText');
+      if (legWater) legWater.textContent = season === 'winter' ? 'Sông Băng' : 'Sông / Hồ';
+      engine.setSeason(season);
+      refreshAllPanels();
+    });
+  });
+
+  const radarBtn = document.getElementById('toggleRadarBtn');
+  radarBtn?.addEventListener('click', () => {
+    const next = radarBtn.getAttribute('aria-pressed') !== 'true';
+    radarBtn.setAttribute('aria-pressed', String(next));
+    radarBtn.classList.toggle('is-active', next);
+    const rb = document.getElementById('radarBadge');
+    if (rb) rb.textContent = next ? 'BẬT' : 'TẮT';
+    engine.setRadarOverlay(next);
+  });
+
+  const noBaseBtn = document.getElementById('toggleNoBaseBtn');
+  noBaseBtn?.addEventListener('click', () => {
+    const next = noBaseBtn.getAttribute('aria-pressed') !== 'true';
+    noBaseBtn.setAttribute('aria-pressed', String(next));
+    noBaseBtn.classList.toggle('is-active', next);
+    const nb = document.getElementById('noBaseBadge');
+    if (nb) nb.textContent = next ? 'HIỆN' : 'ẨN';
+    engine.setNoBaseBoundaryVisible(next);
+  });
+
+  // Boot initial map & inspector
+  syncEngineFromState();
+  renderInspector(appState.selectedTile);
+  engine.start();
+
+  // Discord Session & Live WS Boot
+  const loginBtn = document.getElementById('authLoginBtn');
+  const logoutBtn = document.getElementById('authLogoutBtn');
+  const authPill = document.getElementById('authUserPill');
+  const authLabel = document.getElementById('authUserLabel');
+  if (loginBtn) loginBtn.href = buildDiscordLoginUrl();
+
+  let wsCtrl = null;
+  const wsLabels = {
+    open: 'Trực tuyến',
+    connecting: 'Đang nối',
+    reconnecting: 'Thử lại',
+    closed: 'Đã ngắt',
+  };
+
+  const shellApi = {
+    engine,
+    renderInspector,
+    ws: null,
+    appState,
+    activateRailTab,
+    openPetPermadeathModal,
+  };
+
+  if (typeof window !== 'undefined') {
+    window.__SUMI_REALM_APP_MOUNTED__ = true;
+    window.__SUMI_REALM_SHELL__ = shellApi;
+  }
+
+  async function bootSession() {
+    if (opts.skipAutoNetwork) return;
+    const session = await fetchRealmSession({ fetchImpl: opts.fetchImpl });
+    if (session.authenticated && session.user) {
+      appState.authenticated = true;
+      appState.mode = 'live';
+      authPill?.classList.add('is-authed');
+      if (authLabel) authLabel.textContent = session.user.global_name || session.user.username || session.user.id;
+      if (loginBtn) loginBtn.hidden = true;
+      if (logoutBtn) logoutBtn.hidden = false;
+
+      try {
+        const liveRes = await apiGet('/api/realm/state', { fetchImpl: opts.fetchImpl });
+        if (liveRes && typeof liveRes === 'object') {
+          if (liveRes.state) Object.assign(appState, liveRes.state);
+          else Object.assign(appState, liveRes);
+          syncEngineFromState();
+          refreshAllPanels();
+        }
+      } catch {
+        // Backend `/api/realm/state` mounts in Task 10; keep authenticated shell active
+      }
+
+      try {
+        wsCtrl = connectRealmHubWs(
+          'active',
+          (evt) => {
+            if (evt?.type === 'world_state' && evt.payload) {
+              engine.setWorldState(evt.payload);
+            }
+          },
+          {
+            userId: session.user.id,
+            onStatusChange: (status) => {
+              if (wsPill) wsPill.dataset.wsState = status;
+              if (wsText) wsText.textContent = wsLabels[status] || status;
+            },
+          },
+        );
+        shellApi.ws = wsCtrl;
+      } catch {
+        if (wsPill) wsPill.dataset.wsState = 'closed';
+        if (wsText) wsText.textContent = 'Ngoại tuyến';
+      }
+    } else {
+      appState.authenticated = false;
+      appState.mode = 'guest_preview';
+      shellApi.ws = null;
+      authPill?.classList.remove('is-authed');
+      if (authLabel) {
+        authLabel.textContent = session.configured === false ? 'OAuth Đang Bảo Trì' : 'Chế Độ Quan Sát';
+      }
+      if (loginBtn) loginBtn.hidden = session.configured === false;
+      if (logoutBtn) logoutBtn.hidden = true;
+      if (wsPill) wsPill.dataset.wsState = 'offline';
+      if (wsText) wsText.textContent = 'Khách';
+    }
+    syncStageBadge();
+  }
+
+  logoutBtn?.addEventListener('click', async () => {
+    try {
+      await logoutRealmSession({ fetchImpl: opts.fetchImpl });
+    } catch {
+      // Ignore network errors on logout
+    }
+    if (wsCtrl) {
+      wsCtrl.close();
+      wsCtrl = null;
+    }
+    shellApi.ws = null;
+    await bootSession();
+  });
+
+  await bootSession();
+
+  return {
+    engine,
+    appState,
+    activateRailTab,
+    openPetPermadeathModal,
+    destroy() {
+      if (toastTimer !== null) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      if (wsCtrl) {
+        wsCtrl.close();
+        wsCtrl = null;
+      }
+      for (const p of mountedPanels) p.destroy();
+      permadeathModal.destroy();
+      engine.destroy();
+    },
+  };
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.getElementById('hexCanvas')) {
+  bootRealmApp();
+}
