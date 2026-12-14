@@ -34,7 +34,13 @@ const MERCENARY_QUALITY_BY_BIOME = Object.freeze({
 });
 
 function isPgTx(tx) {
-  return Boolean(tx && typeof tx.query === 'function');
+  return Boolean(tx && typeof tx.query === 'function' && typeof tx.connect !== 'function');
+}
+
+function assertNotPoolPassedAsTx(tx) {
+  if (tx && typeof tx.connect === 'function') {
+    throw makeRealmError('REALM_POOL_PASSED_AS_TX', 'pg.Pool cannot be passed as tx; pass a transaction client');
+  }
 }
 
 function parseStrictBiomeId(rawBiomeId) {
@@ -140,11 +146,15 @@ async function resolveExplicitSeasonStage(tx, opts = {}, nowMs = Date.now()) {
     const elp = mockSeason.starts_at != null ? getSeasonStageState(mockSeason.starts_at, nowMs).stage : 1;
     return Math.max(exp, elp);
   }
-  if (isPgTx(tx) && opts.seasonId) {
-    const sRes = await tx.query(
-      `SELECT current_stage, starts_at FROM realm.seasons WHERE season_id = $1 LIMIT 1;`,
-      [String(opts.seasonId)],
-    );
+  if (isPgTx(tx)) {
+    const sRes = opts.seasonId
+      ? await tx.query(
+          `SELECT current_stage, starts_at FROM realm.seasons WHERE season_id = $1 LIMIT 1;`,
+          [String(opts.seasonId)],
+        )
+      : await tx.query(
+          `SELECT current_stage, starts_at FROM realm.seasons WHERE status = 'active' ORDER BY starts_at DESC LIMIT 1;`,
+        );
     const sRow = sRes?.rows?.[0];
     if (sRow) {
       const exp = sRow.current_stage != null ? Math.floor(Number(sRow.current_stage)) : 1;
@@ -163,9 +173,9 @@ export function computeRegionalDemandMultiplier(biomeId, refinedItemId, opts = {
   const bId = parseStrictBiomeId(biomeId);
   const biome = BIOMES_BY_ID[bId];
   const itemKey = String(refinedItemId ?? '').trim();
-  const good = REFINED_GOOD_BY_ID[itemKey];
+  const good = Object.hasOwn(REFINED_GOOD_BY_ID, itemKey) ? REFINED_GOOD_BY_ID[itemKey] : null;
   if (!good) {
-    throw makeRealmError('INVALID_REFINED_GOOD', `refinedItemId '${refinedItemId}' is not in REFINED_GOOD_BY_ID`);
+    throw makeRealmError('UNKNOWN_REFINED_GOOD', `refinedItemId '${refinedItemId}' is not in REFINED_GOOD_BY_ID`);
   }
 
   const { isHighDemand, explicit17x } = matchBiomeDemand(bId, biome, good);
@@ -233,6 +243,7 @@ export function computeRegionalDemandMultiplier(biomeId, refinedItemId, opts = {
  * (never `pvp_spoils_tl`) with optional PG `FOR UPDATE` locking and `economy_ledger` logging.
  */
 export async function executeTradeAtRegionalCity(tx, userId, biomeId, refinedItemId, qty, opts = {}) {
+  assertNotPoolPassedAsTx(tx);
   const cleanUid = String(userId ?? '').trim();
   if (!cleanUid) {
     throw makeRealmError('INVALID_USER_ID', 'userId is required');
@@ -255,7 +266,7 @@ export async function executeTradeAtRegionalCity(tx, userId, biomeId, refinedIte
   }
 
   const playerAlliances = player?.meta?.alliances || {};
-  const isAllied = opts.isAllied ?? Boolean(playerAlliances[String(bId)]?.allied);
+  const isAllied = opts.isAllied ?? (Object.hasOwn(playerAlliances, String(bId)) && Boolean(playerAlliances[String(bId)]?.allied));
   const hasMerchantPass = opts.hasMerchantPass ?? Boolean(player?.meta?.has_merchant_pass);
   const tradeBonusPct = opts.tradeBonusPct ?? Number(player?.meta?.trade_bonus_pct || 0);
 
@@ -267,31 +278,39 @@ export async function executeTradeAtRegionalCity(tx, userId, biomeId, refinedIte
   });
   const pureTlEarned = Math.floor(demand.basePriceTl * demand.multiplier * cleanQty);
 
+  const buildAlreadyProcessedResult = () => ({
+    ok: true,
+    alreadyProcessed: true,
+    userId: cleanUid,
+    biomeId: bId,
+    cityName: demand.cityName,
+    refinedItemId: demand.refinedItemId,
+    qty: 0,
+    demandMultiplier: demand.multiplier,
+    isHighDemand: demand.isHighDemand,
+    unitPriceTl: demand.unitPriceTl,
+    pureTlEarned: 0,
+    tlBucket: 'tri_linh',
+    isPvpSpoils: false,
+    newTriLinh: Number(player.tri_linh || 0),
+  });
+
   if (isPgTx(tx) && idempotencyKey) {
     const dupCheck = await tx.query(
-      `SELECT ledger_id FROM realm.economy_ledger WHERE ledger_id = $1 LIMIT 1;`,
+      `SELECT ledger_id, player_id, tx_type FROM realm.economy_ledger WHERE ledger_id = $1 LIMIT 1;`,
       [idempotencyKey],
     );
-    if (dupCheck?.rows?.length) {
-      return {
-        ok: true,
-        alreadyProcessed: true,
-        userId: cleanUid,
-        biomeId: bId,
-        cityName: demand.cityName,
-        refinedItemId: demand.refinedItemId,
-        qty: 0,
-        demandMultiplier: demand.multiplier,
-        isHighDemand: demand.isHighDemand,
-        unitPriceTl: demand.unitPriceTl,
-        pureTlEarned: 0,
-        tlBucket: 'tri_linh',
-        isPvpSpoils: false,
-        newTriLinh: Number(player.tri_linh || 0),
-      };
+    const dupRow = dupCheck?.rows?.[0];
+    if (dupRow) {
+      if (dupRow.player_id !== player.player_id || dupRow.tx_type !== 'regional_trade') {
+        throw makeRealmError('IDEMPOTENCY_KEY_CONFLICT', `idempotencyKey '${idempotencyKey}' already belongs to another player or tx_type`);
+      }
+      return buildAlreadyProcessedResult();
     }
   }
 
+  let pgCitadel = null;
+  let pgNextInv = null;
   if (opts.deductInventory === true || opts.requireInventory === true) {
     if (isPgTx(tx)) {
       const citRes = opts.citadelId
@@ -303,12 +322,12 @@ export async function executeTradeAtRegionalCity(tx, userId, biomeId, refinedIte
             `SELECT citadel_id, inventory_json FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`,
             [seasonId, cleanUid],
           );
-      const cit = citRes?.rows?.[0];
-      if (!cit) {
+      pgCitadel = citRes?.rows?.[0] || null;
+      if (!pgCitadel) {
         throw makeRealmError('CITADEL_NOT_FOUND', `no citadel found for user '${cleanUid}'`);
       }
-      const inv = { ...(cit.inventory_json || {}) };
-      const available = Math.max(0, Math.floor(Number(inv[demand.refinedItemId] || 0)));
+      const inv = { ...(pgCitadel.inventory_json || {}) };
+      const available = Math.max(0, Math.floor(Number(Object.hasOwn(inv, demand.refinedItemId) ? inv[demand.refinedItemId] : 0)));
       if (available < cleanQty) {
         throw makeRealmError(
           'INSUFFICIENT_TRADE_GOODS',
@@ -316,16 +335,13 @@ export async function executeTradeAtRegionalCity(tx, userId, biomeId, refinedIte
         );
       }
       inv[demand.refinedItemId] = available - cleanQty;
-      await tx.query(
-        `UPDATE realm.citadels SET inventory_json = $1::jsonb, updated_at = $2::timestamptz WHERE citadel_id = $3;`,
-        [JSON.stringify(inv), nowIso, cit.citadel_id],
-      );
+      pgNextInv = inv;
     } else {
       const cit = opts.citadel || tx?.citadel || null;
       if (!cit || !cit.inventory_json) {
         throw makeRealmError('INSUFFICIENT_TRADE_GOODS', `no inventory available for ${demand.refinedItemId}`);
       }
-      const available = Math.max(0, Math.floor(Number(cit.inventory_json[demand.refinedItemId] || 0)));
+      const available = Math.max(0, Math.floor(Number(Object.hasOwn(cit.inventory_json, demand.refinedItemId) ? cit.inventory_json[demand.refinedItemId] : 0)));
       if (available < cleanQty) {
         throw makeRealmError(
           'INSUFFICIENT_TRADE_GOODS',
@@ -354,23 +370,23 @@ export async function executeTradeAtRegionalCity(tx, userId, biomeId, refinedIte
       ],
     );
     if (!ledgerIns?.rows?.length) {
-      return {
-        ok: true,
-        alreadyProcessed: true,
-        userId: cleanUid,
-        biomeId: bId,
-        cityName: demand.cityName,
-        refinedItemId: demand.refinedItemId,
-        qty: 0,
-        demandMultiplier: demand.multiplier,
-        isHighDemand: demand.isHighDemand,
-        unitPriceTl: demand.unitPriceTl,
-        pureTlEarned: 0,
-        tlBucket: 'tri_linh',
-        isPvpSpoils: false,
-        newTriLinh: Number(player.tri_linh || 0),
-      };
+      const conflictRes = await tx.query(
+        `SELECT ledger_id, player_id, tx_type FROM realm.economy_ledger WHERE ledger_id = $1 LIMIT 1;`,
+        [idempotencyKey],
+      );
+      const conflictRow = conflictRes?.rows?.[0];
+      if (conflictRow && (conflictRow.player_id !== player.player_id || conflictRow.tx_type !== 'regional_trade')) {
+        throw makeRealmError('IDEMPOTENCY_KEY_CONFLICT', `idempotencyKey '${idempotencyKey}' already belongs to another player or tx_type`);
+      }
+      return buildAlreadyProcessedResult();
     }
+  }
+
+  if (isPgTx(tx) && pgCitadel && pgNextInv) {
+    await tx.query(
+      `UPDATE realm.citadels SET inventory_json = $1::jsonb, updated_at = $2::timestamptz WHERE citadel_id = $3;`,
+      [JSON.stringify(pgNextInv), nowIso, pgCitadel.citadel_id],
+    );
   }
 
   let newTriLinh;
@@ -448,7 +464,8 @@ export async function executeTradeAtRegionalCity(tx, userId, biomeId, refinedIte
  * Evaluates an incoming offer multiplier (and optional unit price bounds) against an Auto-Trade rule.
  */
 export function evaluateAutoTradeRule(listing = {}, offerPriceMult) {
-  const mult = Number(offerPriceMult);
+  const isValidOfferType = typeof offerPriceMult === 'number' || (typeof offerPriceMult === 'string' && offerPriceMult.trim() !== '');
+  const mult = isValidOfferType ? Number(offerPriceMult) : NaN;
   if (!Number.isFinite(mult) || mult <= 0) {
     throw makeRealmError('INVALID_OFFER_PRICE_MULT', `offerPriceMult '${offerPriceMult}' must be a finite positive number`);
   }
@@ -457,6 +474,15 @@ export function evaluateAutoTradeRule(listing = {}, offerPriceMult) {
   const rawMax = listing?.maxMult ?? listing?.max_mult;
   const minMult = rawMin !== undefined && rawMin !== null ? Number(rawMin) : null;
   const maxMult = rawMax !== undefined && rawMax !== null ? Number(rawMax) : null;
+  if (minMult !== null && (!Number.isFinite(minMult) || minMult <= 0)) {
+    throw makeRealmError('INVALID_AUTO_TRADE_RULE', `minMult '${rawMin}' must be a finite positive number`);
+  }
+  if (maxMult !== null && (!Number.isFinite(maxMult) || maxMult <= 0)) {
+    throw makeRealmError('INVALID_AUTO_TRADE_RULE', `maxMult '${rawMax}' must be a finite positive number`);
+  }
+  if (minMult !== null && maxMult !== null && minMult > maxMult) {
+    throw makeRealmError('INVALID_AUTO_TRADE_RULE', `minMult (${minMult}) cannot exceed maxMult (${maxMult})`);
+  }
 
   if (minMult !== null && mult < minMult) {
     return {
@@ -535,6 +561,7 @@ function findMockOffer(tx, offerId, opts = {}) {
  * to walk away and reduce Trade Prestige and City Favorability (`prestigeDelta < 0`, `favorabilityDelta < 0`).
  */
 export async function resolveManualNegotiation(tx, offerId, action, nowMs = Date.now(), opts = {}) {
+  assertNotPoolPassedAsTx(tx);
   const cleanOfferId = String(offerId ?? '').trim();
   if (!cleanOfferId) {
     throw makeRealmError('INVALID_OFFER_ID', 'offerId is required');
@@ -689,6 +716,7 @@ export async function resolveManualNegotiation(tx, offerId, action, nowMs = Date
  * (`'long_term_contract'`), or hires regional mercenaries (`'hire_mercenaries'`).
  */
 export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contractType, opts = {}) {
+  assertNotPoolPassedAsTx(tx);
   const cleanUid = String(userId ?? '').trim();
   if (!cleanUid) {
     throw makeRealmError('INVALID_USER_ID', 'userId is required');
@@ -704,14 +732,6 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
 
   const now = toEpochMs(opts.nowMs, Date.now());
   const nowIso = new Date(now).toISOString();
-  const stage = await resolveExplicitSeasonStage(tx, opts, now);
-
-  if ((type === 'alliance' || type === 'long_term_contract') && stage !== null && stage < TRADE_ALLIANCE_MIN_STAGE) {
-    throw makeRealmError(
-      'STAGE_LOCKED_FOR_DIPLOMACY',
-      `${type} unlocks in Stage ${TRADE_ALLIANCE_MIN_STAGE} (current Stage ${stage})`,
-    );
-  }
 
   let player = null;
   let seasonId = String(opts.seasonId || 'season_1');
@@ -723,16 +743,26 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
     if (player?.season_id) seasonId = String(player.season_id);
   }
 
+  const stage = await resolveExplicitSeasonStage(tx, { ...opts, seasonId }, now);
+
+  if ((type === 'alliance' || type === 'long_term_contract') && ((stage !== null && stage < TRADE_ALLIANCE_MIN_STAGE) || (isPgTx(tx) && stage === null))) {
+    throw makeRealmError(
+      'STAGE_LOCKED_FOR_DIPLOMACY',
+      `${type} unlocks in Stage ${TRADE_ALLIANCE_MIN_STAGE} (current Stage ${stage ?? 1})`,
+    );
+  }
+
   const biome = BIOMES_BY_ID[bId];
 
   if (type === 'alliance') {
     const favMap = player?.meta?.city_favorability || player?.meta?.favorability || {};
-    const currentFavorability = opts.favorability != null
-      ? Number(opts.favorability)
-      : (favMap[String(bId)] != null ? Number(favMap[String(bId)]) : null);
+    const rawFav = opts.favorability !== undefined && opts.favorability !== null
+      ? opts.favorability
+      : (Object.hasOwn(favMap, String(bId)) ? favMap[String(bId)] : 0);
+    const currentFavorability = Number(rawFav);
     const feeTl = opts.allianceFeeTl != null ? Math.max(0, Math.floor(Number(opts.allianceFeeTl))) : 0;
 
-    if (currentFavorability !== null && currentFavorability < DEFAULT_ALLIANCE_FAVORABILITY_MIN && feeTl <= 0) {
+    if (!Number.isFinite(currentFavorability) || (currentFavorability < DEFAULT_ALLIANCE_FAVORABILITY_MIN && feeTl <= 0)) {
       throw makeRealmError(
         'INSUFFICIENT_CITY_FAVORABILITY',
         `Biome ${bId} favorability ${currentFavorability} < ${DEFAULT_ALLIANCE_FAVORABILITY_MIN}`,
@@ -798,19 +828,28 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
 
   if (type === 'long_term_contract') {
     const goodsId = String(opts.goodsId ?? opts.refinedItemId ?? '').trim();
-    if (!REFINED_GOOD_BY_ID[goodsId]) {
-      throw makeRealmError('INVALID_REFINED_GOOD', `goodsId '${goodsId}' must be in REFINED_GOOD_BY_ID`);
+    if (!Object.hasOwn(REFINED_GOOD_BY_ID, goodsId)) {
+      throw makeRealmError('UNKNOWN_REFINED_GOOD', `goodsId '${goodsId}' must be in REFINED_GOOD_BY_ID`);
     }
     const qtyPerRun = parseStrictPositiveInt(opts.qtyPerRun ?? 10, 'INVALID_CONTRACT_QTY', 'qtyPerRun');
-    const isAllied = Boolean(player?.meta?.alliances?.[String(bId)]?.allied);
+    const playerAlliances = player?.meta?.alliances || {};
+    const isAllied = Object.hasOwn(playerAlliances, String(bId)) && Boolean(playerAlliances[String(bId)]?.allied);
     const computed = computeRegionalDemandMultiplier(bId, goodsId, { isAllied });
     const priceMult = opts.priceMult != null ? Number(opts.priceMult) : computed.multiplier;
     if (!Number.isFinite(priceMult) || priceMult <= 0) {
       throw makeRealmError('INVALID_PRICE_MULT', 'priceMult must be positive');
     }
 
+    const rawInterval = opts.intervalMs !== undefined && opts.intervalMs !== null ? opts.intervalMs : 3_600_000;
+    const intervalMs = typeof rawInterval === 'number' || (typeof rawInterval === 'string' && rawInterval.trim() !== '')
+      ? Number(rawInterval)
+      : NaN;
+    if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
+      throw makeRealmError('INVALID_CONTRACT_INTERVAL_MS', `intervalMs '${rawInterval}' must be a finite positive number`);
+    }
+
     const contractId = String(opts.contractId || `ctr_${seasonId}_${cleanUid}_${bId}_${crypto.randomUUID().slice(0, 8)}`);
-    const nextRunAt = new Date(now + Number(opts.intervalMs ?? 3_600_000)).toISOString();
+    const nextRunAt = new Date(now + intervalMs).toISOString();
     let citadelId = opts.citadelId || tx?.citadel?.citadel_id || null;
 
     if (isPgTx(tx)) {
@@ -879,17 +918,40 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
 
   // 'hire_mercenaries': regional mercenary quality scales by faction/biome
   const count = parseStrictPositiveInt(opts.count ?? 10, 'INVALID_MERCENARY_COUNT', 'count');
-  const mercCfg = MERCENARY_QUALITY_BY_BIOME[bId] || {
-    tier: 'standard',
-    qualityMult: 1.0,
-    unitType: 'infantry',
-    unitCostTl: 55,
-  };
-  const isAllied = Boolean(opts.isAllied ?? player?.meta?.alliances?.[String(bId)]?.allied);
+  const mercCfg = Object.hasOwn(MERCENARY_QUALITY_BY_BIOME, bId)
+    ? MERCENARY_QUALITY_BY_BIOME[bId]
+    : {
+        tier: 'standard',
+        qualityMult: 1.0,
+        unitType: 'infantry',
+        unitCostTl: 55,
+      };
+  const playerAlliances = player?.meta?.alliances || {};
+  const isAllied = Boolean(opts.isAllied ?? (Object.hasOwn(playerAlliances, String(bId)) && playerAlliances[String(bId)]?.allied));
   const allianceDiscount = isAllied ? 0.90 : 1.0;
   const costTl = Math.floor(count * mercCfg.unitCostTl * allianceDiscount);
 
+  let citadelId = opts.citadelId || tx?.citadel?.citadel_id || null;
+  let armyUnitStack = null;
+
   if (isPgTx(tx)) {
+    if (!citadelId) {
+      const citRes = await tx.query(
+        `SELECT citadel_id FROM realm.citadels WHERE season_id = $1 AND user_id = $2 ORDER BY placed_at ASC LIMIT 1 FOR UPDATE;`,
+        [seasonId, cleanUid],
+      );
+      citadelId = citRes?.rows?.[0]?.citadel_id || null;
+    } else {
+      const citRes = await tx.query(
+        `SELECT citadel_id FROM realm.citadels WHERE citadel_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`,
+        [String(citadelId), cleanUid],
+      );
+      citadelId = citRes?.rows?.[0]?.citadel_id || null;
+    }
+    if (!citadelId) {
+      throw makeRealmError('CITADEL_NOT_FOUND', `no citadel found for user '${cleanUid}'`);
+    }
+
     if (opts.deductCost !== false) {
       const upd = await tx.query(
         `UPDATE realm.players
@@ -911,18 +973,67 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
           seasonId,
           player.player_id,
           -costTl,
-          JSON.stringify({ biomeId: bId, tier: mercCfg.tier, unitType: mercCfg.unitType, count }),
+          JSON.stringify({ biomeId: bId, tier: mercCfg.tier, unitType: mercCfg.unitType, count, citadelId }),
           nowIso,
         ],
       );
     }
-  } else if (opts.deductCost !== false && player && player.tri_linh != null) {
-    const curTl = Number(player.tri_linh || 0);
-    if (curTl < costTl) {
-      throw makeRealmError('INSUFFICIENT_TRI_LINH', `need ${costTl} Tri Linh to hire ${count} mercenaries`);
+
+    const unitStackId = `stack_${citadelId}_${mercCfg.unitType}`;
+    const armyRes = await tx.query(
+      `INSERT INTO realm.army_units (
+         unit_stack_id, season_id, player_id, citadel_id, unit_type, count, wounded, train_level, updated_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7::timestamptz)
+       ON CONFLICT (citadel_id, unit_type) DO UPDATE SET
+         count = realm.army_units.count + EXCLUDED.count,
+         updated_at = EXCLUDED.updated_at
+       RETURNING *;`,
+      [unitStackId, seasonId, player.player_id, citadelId, mercCfg.unitType, count, nowIso],
+    );
+    armyUnitStack = armyRes?.rows?.[0] || {
+      unit_stack_id: unitStackId,
+      season_id: seasonId,
+      player_id: player.player_id,
+      citadel_id: citadelId,
+      unit_type: mercCfg.unitType,
+      count,
+      wounded: 0,
+      train_level: 0,
+      updated_at: nowIso,
+    };
+  } else {
+    if (opts.deductCost !== false && player && player.tri_linh != null) {
+      const curTl = Number(player.tri_linh || 0);
+      if (curTl < costTl) {
+        throw makeRealmError('INSUFFICIENT_TRI_LINH', `need ${costTl} Tri Linh to hire ${count} mercenaries`);
+      }
+      player.tri_linh = curTl - costTl;
+      player.updated_at = nowIso;
     }
-    player.tri_linh = curTl - costTl;
-    player.updated_at = nowIso;
+    const armyList = Array.isArray(tx?.armyUnits) ? tx.armyUnits : (Array.isArray(tx?.army_units) ? tx.army_units : null);
+    if (armyList) {
+      const targetCitId = String(citadelId || `cit_${seasonId}_${cleanUid}`);
+      const existingStack = armyList.find((u) => u && u.unit_type === mercCfg.unitType && (!u.citadel_id || u.citadel_id === targetCitId));
+      if (existingStack) {
+        existingStack.count = Number(existingStack.count || 0) + count;
+        existingStack.updated_at = nowIso;
+        armyUnitStack = existingStack;
+      } else {
+        armyUnitStack = {
+          unit_stack_id: `stack_${targetCitId}_${mercCfg.unitType}`,
+          season_id: seasonId,
+          player_id: player?.player_id || `${seasonId}:${cleanUid}`,
+          citadel_id: targetCitId,
+          unit_type: mercCfg.unitType,
+          count,
+          wounded: 0,
+          train_level: 0,
+          updated_at: nowIso,
+        };
+        armyList.push(armyUnitStack);
+      }
+    }
   }
 
   return {
@@ -938,5 +1049,7 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
     count,
     costTl,
     isAllied,
+    citadelId,
+    armyUnitStack,
   };
 }

@@ -25,7 +25,13 @@ export const MAX_ENTRANCE_FEE_TL = 5_000;
 export const MAX_OFFLINE_SETTLE_HOURS = 168;
 
 function isPgTx(tx) {
-  return Boolean(tx && typeof tx.query === 'function');
+  return Boolean(tx && typeof tx.query === 'function' && typeof tx.connect !== 'function');
+}
+
+function assertNotPoolPassedAsTx(tx) {
+  if (tx && typeof tx.connect === 'function') {
+    throw makeRealmError('REALM_POOL_PASSED_AS_TX', 'pg.Pool cannot be passed as tx; pass a transaction client');
+  }
 }
 
 function findMockPlayer(tx, userId) {
@@ -177,24 +183,36 @@ async function assertPetIdleForGateTown(tx, uid, petId, seasonId, opts = {}) {
     : (isPgTx(tx) && opts.checkPublicExplorer !== false && opts.freePet === undefined ? defaultSupabase : null);
 
   if (publicSupabase) {
-    const { data: expRow } = await publicSupabase
+    const { data: expRow, error: expErr } = await publicSupabase
       .from('explorer_expeditions')
       .select('pet_id')
       .eq('user_id', uid)
       .eq('status', 'active')
       .eq('pet_id', Number(petId))
       .maybeSingle();
+    if (expErr) {
+      throw makeRealmError('EXPLORER_CHECK_FAILED', `cannot verify /explorer status for pet '${petKey}': ${expErr.message || expErr}`);
+    }
     if (expRow) {
       throw makeRealmError('PET_BUSY_CANNOT_GUARD_LABYRINTH', `pet '${petKey}' is active in /explorer`);
     }
-    const { data: petRow } = await publicSupabase
+    const { data: petRow, error: petErr } = await publicSupabase
       .from('user_pets')
-      .select('status')
+      .select('pet_id, user_id, status')
       .eq('user_id', uid)
       .eq('pet_id', Number(petId))
       .maybeSingle();
-    if (petRow?.status === 'exploring') {
-      throw makeRealmError('PET_BUSY_CANNOT_GUARD_LABYRINTH', `pet '${petKey}' has status 'exploring'`);
+    if (petErr) {
+      throw makeRealmError('PET_OWNERSHIP_CHECK_FAILED', `cannot verify ownership for pet '${petKey}': ${petErr.message || petErr}`);
+    }
+    if (!petRow) {
+      throw makeRealmError('PET_NOT_OWNED_FOR_LABYRINTH', `pet '${petKey}' is not owned by user '${uid}'`);
+    }
+    if (petRow.status && petRow.status !== 'ready' && petRow.status !== 'idle') {
+      throw makeRealmError(
+        'PET_BUSY_CANNOT_GUARD_LABYRINTH',
+        `pet '${petKey}' has status '${petRow.status}' and cannot guard labyrinth`,
+      );
     }
   }
 }
@@ -205,6 +223,7 @@ async function assertPetIdleForGateTown(tx, uid, petId, seasonId, opts = {}) {
  * Enforces the 7-day big chest cooldown and credits pure Tri Linh (`tri_linh`).
  */
 export async function raidTempestLabyrinth(tx, userId, partyLoadout = {}, nowMs = Date.now(), opts = {}) {
+  assertNotPoolPassedAsTx(tx);
   const cleanUid = String(userId ?? '').trim();
   if (!cleanUid) {
     throw makeRealmError('INVALID_USER_ID', 'userId is required');
@@ -214,10 +233,10 @@ export async function raidTempestLabyrinth(tx, userId, partyLoadout = {}, nowMs 
   const nowIso = new Date(now).toISOString();
   await assertLabyrinthUnlocked(tx, opts, now);
 
-  const presetId = String(opts.presetId || partyLoadout?.presetId || LABYRINTH_BOSS_PRESETS[0].id);
-  const preset = LABYRINTH_PRESET_BY_ID[presetId];
+  const presetId = String(opts.presetId || partyLoadout?.presetId || LABYRINTH_BOSS_PRESETS[0].id).trim();
+  const preset = Object.hasOwn(LABYRINTH_PRESET_BY_ID, presetId) ? LABYRINTH_PRESET_BY_ID[presetId] : null;
   if (!preset) {
-    throw makeRealmError('INVALID_LABYRINTH_PRESET', `presetId '${presetId}' does not exist`);
+    throw makeRealmError('UNKNOWN_LABYRINTH_PRESET', `presetId '${presetId}' does not exist`);
   }
 
   const petIds = Array.isArray(partyLoadout?.petIds) ? [...partyLoadout.petIds] : [];
@@ -251,8 +270,7 @@ export async function raidTempestLabyrinth(tx, userId, partyLoadout = {}, nowMs 
   const chestEligible = victory && !chestOnCooldown;
 
   const bigChestTl = Math.floor(preset.recommendedPower * 0.45) + preset.floorDepth * 250;
-  const repeatClearTl = Math.floor(preset.floorDepth * 80);
-  const pureTlReward = !victory ? 0 : (chestEligible ? bigChestTl : repeatClearTl);
+  const pureTlReward = chestEligible ? bigChestTl : 0;
   const nextChestAvailableAt = chestEligible
     ? new Date(now + LABYRINTH_CHEST_COOLDOWN_MS).toISOString()
     : (lastChestMs !== null ? new Date(lastChestMs + LABYRINTH_CHEST_COOLDOWN_MS).toISOString() : null);
@@ -318,183 +336,15 @@ export async function raidTempestLabyrinth(tx, userId, partyLoadout = {}, nowMs 
   };
 }
 
-/**
- * Configures a Gate Town Tempest Labyrinth boss using an idle Pet (not in `/explorer` or field)
- * with mandatory Vong Tay Hoi Sinh (`revive_bracelet_active = TRUE`).
- */
-export async function configureGateTownBoss(tx, userId, petId, entranceFeeTl, opts = {}) {
-  const cleanUid = String(userId ?? '').trim();
-  if (!cleanUid) {
-    throw makeRealmError('INVALID_USER_ID', 'userId is required');
-  }
-
-  const numericPetId = Number(petId);
-  if (petId === null || petId === undefined || petId === '' || !Number.isSafeInteger(numericPetId) || numericPetId <= 0) {
-    throw makeRealmError('INVALID_PET_ID', `petId '${petId}' must be a positive safe integer`);
-  }
-
-  const rawFee = Number(entranceFeeTl);
-  if (!Number.isFinite(rawFee) || rawFee < 0) {
-    throw makeRealmError('INVALID_ENTRANCE_FEE_TL', `entranceFeeTl '${entranceFeeTl}' must be >= 0`);
-  }
-  const clampedFee = Math.min(MAX_ENTRANCE_FEE_TL, Math.floor(rawFee));
-
-  const now = toEpochMs(opts.nowMs, Date.now());
+async function settleOpenLabyrinthInternal(tx, cleanUid, player, labyrinth, seasonId, now, opts = {}) {
   const nowIso = new Date(now).toISOString();
-  await assertLabyrinthUnlocked(tx, opts, now);
-
-  const presetId = String(opts.presetId || LABYRINTH_BOSS_PRESETS[0].id);
-  const preset = LABYRINTH_PRESET_BY_ID[presetId];
-  if (!preset) {
-    throw makeRealmError('INVALID_LABYRINTH_PRESET', `presetId '${presetId}' does not exist`);
-  }
-
-  let player = null;
-  let seasonId = String(opts.seasonId || 'season_1');
-  if (isPgTx(tx)) {
-    player = await resolvePlayerPg(tx, cleanUid, opts, { forUpdate: true });
-    seasonId = String(player.season_id || seasonId);
-  } else {
-    player = findMockPlayer(tx, cleanUid);
-    if (player?.season_id) seasonId = String(player.season_id);
-  }
-
-  await assertPetIdleForGateTown(tx, cleanUid, numericPetId, seasonId, opts);
-
-  const floorDepth = Math.max(1, Math.min(10, Math.floor(Number(opts.floorDepth ?? preset.floorDepth))));
-  let labyrinthRow;
-
-  if (isPgTx(tx)) {
-    const citRes = opts.citadelId
-      ? await tx.query(
-          `SELECT citadel_id FROM realm.citadels WHERE citadel_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`,
-          [String(opts.citadelId), cleanUid],
-        )
-      : await tx.query(
-          `SELECT citadel_id FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`,
-          [seasonId, cleanUid],
-        );
-    const citId = citRes?.rows?.[0]?.citadel_id;
-    if (!citId) {
-      throw makeRealmError('CITADEL_NOT_FOUND', `no citadel found for user '${cleanUid}'`);
-    }
-    const labyrinthId = String(opts.labyrinthId || `lab_${citId}`);
-    const upsertRes = await tx.query(
-      `INSERT INTO realm.labyrinths (
-         labyrinth_id, season_id, player_id, citadel_id, preset_id, boss_pet_id,
-         revive_bracelet_active, entry_fee_tl, floor_depth, total_visitors, revenue_tl, is_open, updated_at
-       )
-       VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, $8, 0, 0, TRUE, $9::timestamptz)
-       ON CONFLICT (citadel_id) DO UPDATE SET
-         preset_id = EXCLUDED.preset_id,
-         boss_pet_id = EXCLUDED.boss_pet_id,
-         revive_bracelet_active = TRUE,
-         entry_fee_tl = EXCLUDED.entry_fee_tl,
-         floor_depth = EXCLUDED.floor_depth,
-         is_open = TRUE,
-         updated_at = EXCLUDED.updated_at
-       RETURNING *;`,
-      [labyrinthId, seasonId, player.player_id, citId, preset.id, numericPetId, clampedFee, floorDepth, nowIso],
-    );
-    labyrinthRow = upsertRes?.rows?.[0] || {
-      labyrinth_id: labyrinthId,
-      season_id: seasonId,
-      player_id: player.player_id,
-      citadel_id: citId,
-      preset_id: preset.id,
-      boss_pet_id: numericPetId,
-      revive_bracelet_active: true,
-      entry_fee_tl: clampedFee,
-      floor_depth: floorDepth,
-      total_visitors: 0,
-      revenue_tl: 0,
-      is_open: true,
-      updated_at: nowIso,
-    };
-  } else {
-    const cit = findMockCitadel(tx, cleanUid);
-    const citId = String(opts.citadelId || cit?.citadel_id || `cit_${seasonId}_${cleanUid}`);
-    const existing = findMockLabyrinth(tx, cleanUid);
-    labyrinthRow = existing || {
-      labyrinth_id: String(opts.labyrinthId || `lab_${citId}`),
-      season_id: seasonId,
-      player_id: player?.player_id || `${seasonId}:${cleanUid}`,
-      citadel_id: citId,
-      total_visitors: 0,
-      revenue_tl: 0,
-    };
-    labyrinthRow.preset_id = preset.id;
-    labyrinthRow.boss_pet_id = numericPetId;
-    labyrinthRow.revive_bracelet_active = true;
-    labyrinthRow.entry_fee_tl = clampedFee;
-    labyrinthRow.floor_depth = floorDepth;
-    labyrinthRow.is_open = true;
-    labyrinthRow.updated_at = nowIso;
-
-    if (tx && typeof tx === 'object') {
-      if (Array.isArray(tx.labyrinths) && !existing) tx.labyrinths.push(labyrinthRow);
-      else tx.labyrinth = labyrinthRow;
-      if (player) {
-        player.meta = { ...(player.meta || {}), last_labyrinth_settled_at: nowIso };
-      }
-    }
-  }
-
-  return {
-    ok: true,
-    labyrinthId: labyrinthRow.labyrinth_id,
-    userId: cleanUid,
-    presetId: preset.id,
-    floorDepth,
-    bossPetId: numericPetId,
-    entranceFeeTl: clampedFee,
-    reviveBraceletActive: true,
-    isOpen: true,
-    labyrinth: labyrinthRow,
-  };
-}
-
-/**
- * Settles passive Gate Town Tri Linh revenue from NPC & player adventurers idempotently.
- */
-export async function settleGateTownRevenue(tx, userId, nowMs = Date.now(), opts = {}) {
-  const cleanUid = String(userId ?? '').trim();
-  if (!cleanUid) {
-    throw makeRealmError('INVALID_USER_ID', 'userId is required');
-  }
-
-  const now = toEpochMs(nowMs, Date.now());
-  const nowIso = new Date(now).toISOString();
-  await assertLabyrinthUnlocked(tx, opts, now);
-
-  let player = null;
-  let labyrinth = null;
-  let seasonId = String(opts.seasonId || 'season_1');
-
-  if (isPgTx(tx)) {
-    player = await resolvePlayerPg(tx, cleanUid, opts, { forUpdate: true });
-    seasonId = String(player.season_id || seasonId);
-    const labRes = await tx.query(
-      `SELECT * FROM realm.labyrinths WHERE player_id = $1 LIMIT 1 FOR UPDATE;`,
-      [player.player_id],
-    );
-    labyrinth = labRes?.rows?.[0] || null;
-  } else {
-    player = findMockPlayer(tx, cleanUid);
-    if (player?.season_id) seasonId = String(player.season_id);
-    labyrinth = findMockLabyrinth(tx, cleanUid);
-  }
-
-  if (!labyrinth || labyrinth.is_open !== true) {
-    throw makeRealmError('LABYRINTH_NOT_OPEN', `Gate Town labyrinth is not open for user '${cleanUid}'`);
-  }
-
   const lastSettledMs = toEpochMs(
     opts.lastSettledAt ?? tx?.lastSettledAt ?? player?.meta?.last_labyrinth_settled_at ?? labyrinth.updated_at,
     now,
   );
+  const pendingPlayerVisitors = Math.max(0, Math.floor(Number(opts.playerVisitors ?? tx?.pendingPlayerVisitors ?? 0)));
 
-  if (now <= lastSettledMs && !(opts.playerVisitors > 0 || tx?.pendingPlayerVisitors > 0)) {
+  if (now <= lastSettledMs && pendingPlayerVisitors === 0) {
     return {
       ok: true,
       settled: false,
@@ -514,13 +364,14 @@ export async function settleGateTownRevenue(tx, userId, nowMs = Date.now(), opts
   }
 
   const elapsedHours = Math.min(MAX_OFFLINE_SETTLE_HOURS, Math.max(0, (now - lastSettledMs) / 3_600_000));
-  const preset = LABYRINTH_PRESET_BY_ID[labyrinth.preset_id] || LABYRINTH_BOSS_PRESETS[0];
+  const preset = Object.hasOwn(LABYRINTH_PRESET_BY_ID, labyrinth.preset_id)
+    ? LABYRINTH_PRESET_BY_ID[labyrinth.preset_id]
+    : LABYRINTH_BOSS_PRESETS[0];
   const floorDepth = Math.max(1, Math.floor(Number(labyrinth.floor_depth ?? preset.floorDepth ?? 1)));
   const entryFeeTl = Math.max(0, Math.floor(Number(labyrinth.entry_fee_tl ?? preset.defaultEntryFeeTl ?? 0)));
 
   const npcVisitors = Math.floor(preset.npcVisitorsPerHour * elapsedHours * (1 + (floorDepth - 1) * 0.05));
-  const playerVisitors = Math.max(0, Math.floor(Number(opts.playerVisitors ?? tx?.pendingPlayerVisitors ?? 0)));
-  const totalVisitorsAdded = npcVisitors + playerVisitors;
+  const totalVisitorsAdded = npcVisitors + pendingPlayerVisitors;
   const pureTlEarned = Math.floor(totalVisitorsAdded * entryFeeTl);
 
   let totalVisitors;
@@ -540,6 +391,7 @@ export async function settleGateTownRevenue(tx, userId, nowMs = Date.now(), opts
     revenueTl = Number(updLab?.rows?.[0]?.revenue_tl ?? (Number(labyrinth.revenue_tl || 0) + pureTlEarned));
 
     const nextMeta = { ...(player.meta || {}), last_labyrinth_settled_at: nowIso };
+    player.meta = nextMeta;
     await tx.query(
       `UPDATE realm.players
        SET tri_linh = tri_linh + $1,
@@ -560,7 +412,7 @@ export async function settleGateTownRevenue(tx, userId, nowMs = Date.now(), opts
           seasonId,
           player.player_id,
           pureTlEarned,
-          JSON.stringify({ labyrinthId: labyrinth.labyrinth_id, npcVisitors, playerVisitors }),
+          JSON.stringify({ labyrinthId: labyrinth.labyrinth_id, npcVisitors, playerVisitors: pendingPlayerVisitors }),
           nowIso,
         ],
       );
@@ -592,7 +444,7 @@ export async function settleGateTownRevenue(tx, userId, nowMs = Date.now(), opts
     presetId: preset.id,
     elapsedHours,
     npcVisitors,
-    playerVisitors,
+    playerVisitors: pendingPlayerVisitors,
     totalVisitorsAdded,
     pureTlEarned,
     tlBucket: 'tri_linh',
@@ -600,4 +452,208 @@ export async function settleGateTownRevenue(tx, userId, nowMs = Date.now(), opts
     revenueTl,
     lastSettledAt: nowIso,
   };
+}
+
+/**
+ * Configures a Gate Town Tempest Labyrinth boss using an idle Pet (not in `/explorer` or field)
+ * with mandatory Vong Tay Hoi Sinh (`revive_bracelet_active = TRUE`).
+ * If an open labyrinth already exists with accrued revenue, settles it at the OLD fee/preset first.
+ */
+export async function configureGateTownBoss(tx, userId, petId, entranceFeeTl, opts = {}) {
+  assertNotPoolPassedAsTx(tx);
+  const cleanUid = String(userId ?? '').trim();
+  if (!cleanUid) {
+    throw makeRealmError('INVALID_USER_ID', 'userId is required');
+  }
+
+  const numericPetId = Number(petId);
+  if (petId === null || petId === undefined || petId === '' || !Number.isSafeInteger(numericPetId) || numericPetId <= 0) {
+    throw makeRealmError('INVALID_PET_ID', `petId '${petId}' must be a positive safe integer`);
+  }
+
+  const isValidFeeType = typeof entranceFeeTl === 'number' || (typeof entranceFeeTl === 'string' && entranceFeeTl.trim() !== '');
+  const rawFee = isValidFeeType ? Number(entranceFeeTl) : NaN;
+  if (!Number.isFinite(rawFee) || rawFee < 0) {
+    throw makeRealmError('INVALID_ENTRANCE_FEE_TL', `entranceFeeTl '${entranceFeeTl}' must be >= 0`);
+  }
+  const clampedFee = Math.min(MAX_ENTRANCE_FEE_TL, Math.floor(rawFee));
+
+  const now = toEpochMs(opts.nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+  await assertLabyrinthUnlocked(tx, opts, now);
+
+  const presetId = String(opts.presetId || LABYRINTH_BOSS_PRESETS[0].id).trim();
+  const preset = Object.hasOwn(LABYRINTH_PRESET_BY_ID, presetId) ? LABYRINTH_PRESET_BY_ID[presetId] : null;
+  if (!preset) {
+    throw makeRealmError('UNKNOWN_LABYRINTH_PRESET', `presetId '${presetId}' does not exist`);
+  }
+
+  let player = null;
+  let seasonId = String(opts.seasonId || 'season_1');
+  if (isPgTx(tx)) {
+    player = await resolvePlayerPg(tx, cleanUid, opts, { forUpdate: true });
+    seasonId = String(player.season_id || seasonId);
+  } else {
+    player = findMockPlayer(tx, cleanUid);
+    if (player?.season_id) seasonId = String(player.season_id);
+  }
+
+  await assertPetIdleForGateTown(tx, cleanUid, numericPetId, seasonId, opts);
+
+  const floorDepth = Math.max(1, Math.min(10, Math.floor(Number(opts.floorDepth ?? preset.floorDepth))));
+  let labyrinthRow;
+  let priorSettlement = null;
+
+  if (isPgTx(tx)) {
+    const citRes = opts.citadelId
+      ? await tx.query(
+          `SELECT citadel_id FROM realm.citadels WHERE citadel_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`,
+          [String(opts.citadelId), cleanUid],
+        )
+      : await tx.query(
+          `SELECT citadel_id FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`,
+          [seasonId, cleanUid],
+        );
+    const citId = citRes?.rows?.[0]?.citadel_id;
+    if (!citId) {
+      throw makeRealmError('CITADEL_NOT_FOUND', `no citadel found for user '${cleanUid}'`);
+    }
+
+    const existingLabRes = await tx.query(
+      `SELECT * FROM realm.labyrinths WHERE citadel_id = $1 LIMIT 1 FOR UPDATE;`,
+      [citId],
+    );
+    const existingLab = existingLabRes?.rows?.[0] || null;
+    if (existingLab && existingLab.is_open === true) {
+      priorSettlement = await settleOpenLabyrinthInternal(tx, cleanUid, player, existingLab, seasonId, now, {});
+    }
+
+    const nextMeta = { ...(player.meta || {}), last_labyrinth_settled_at: nowIso };
+    player.meta = nextMeta;
+    await tx.query(
+      `UPDATE realm.players
+       SET meta = $1::jsonb,
+           updated_at = $2::timestamptz
+       WHERE player_id = $3;`,
+      [JSON.stringify(nextMeta), nowIso, player.player_id],
+    );
+
+    const labyrinthId = String(opts.labyrinthId || existingLab?.labyrinth_id || `lab_${citId}`);
+    const upsertRes = await tx.query(
+      `INSERT INTO realm.labyrinths (
+         labyrinth_id, season_id, player_id, citadel_id, preset_id, boss_pet_id,
+         revive_bracelet_active, entry_fee_tl, floor_depth, total_visitors, revenue_tl, is_open, updated_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, $8, 0, 0, TRUE, $9::timestamptz)
+       ON CONFLICT (citadel_id) DO UPDATE SET
+         preset_id = EXCLUDED.preset_id,
+         boss_pet_id = EXCLUDED.boss_pet_id,
+         revive_bracelet_active = TRUE,
+         entry_fee_tl = EXCLUDED.entry_fee_tl,
+         floor_depth = EXCLUDED.floor_depth,
+         is_open = TRUE,
+         updated_at = EXCLUDED.updated_at
+       RETURNING *;`,
+      [labyrinthId, seasonId, player.player_id, citId, preset.id, numericPetId, clampedFee, floorDepth, nowIso],
+    );
+    labyrinthRow = upsertRes?.rows?.[0] || {
+      labyrinth_id: labyrinthId,
+      season_id: seasonId,
+      player_id: player.player_id,
+      citadel_id: citId,
+      preset_id: preset.id,
+      boss_pet_id: numericPetId,
+      revive_bracelet_active: true,
+      entry_fee_tl: clampedFee,
+      floor_depth: floorDepth,
+      total_visitors: Number(existingLab?.total_visitors || 0),
+      revenue_tl: Number(existingLab?.revenue_tl || 0),
+      is_open: true,
+      updated_at: nowIso,
+    };
+  } else {
+    const cit = findMockCitadel(tx, cleanUid);
+    const citId = String(opts.citadelId || cit?.citadel_id || `cit_${seasonId}_${cleanUid}`);
+    const existing = findMockLabyrinth(tx, cleanUid);
+    if (existing && existing.is_open === true) {
+      priorSettlement = await settleOpenLabyrinthInternal(tx, cleanUid, player, existing, seasonId, now, {});
+    }
+
+    labyrinthRow = existing || {
+      labyrinth_id: String(opts.labyrinthId || `lab_${citId}`),
+      season_id: seasonId,
+      player_id: player?.player_id || `${seasonId}:${cleanUid}`,
+      citadel_id: citId,
+      total_visitors: 0,
+      revenue_tl: 0,
+    };
+    labyrinthRow.preset_id = preset.id;
+    labyrinthRow.boss_pet_id = numericPetId;
+    labyrinthRow.revive_bracelet_active = true;
+    labyrinthRow.entry_fee_tl = clampedFee;
+    labyrinthRow.floor_depth = floorDepth;
+    labyrinthRow.is_open = true;
+    labyrinthRow.updated_at = nowIso;
+
+    if (tx && typeof tx === 'object') {
+      if (Array.isArray(tx.labyrinths) && !existing) tx.labyrinths.push(labyrinthRow);
+      else tx.labyrinth = labyrinthRow;
+      tx.lastSettledAt = nowIso;
+      if (player) {
+        player.meta = { ...(player.meta || {}), last_labyrinth_settled_at: nowIso };
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    labyrinthId: labyrinthRow.labyrinth_id,
+    userId: cleanUid,
+    presetId: preset.id,
+    floorDepth,
+    bossPetId: numericPetId,
+    entranceFeeTl: clampedFee,
+    reviveBraceletActive: true,
+    isOpen: true,
+    priorSettlement,
+    labyrinth: labyrinthRow,
+  };
+}
+
+/**
+ * Settles passive Gate Town Tri Linh revenue from NPC & player adventurers idempotently.
+ */
+export async function settleGateTownRevenue(tx, userId, nowMs = Date.now(), opts = {}) {
+  assertNotPoolPassedAsTx(tx);
+  const cleanUid = String(userId ?? '').trim();
+  if (!cleanUid) {
+    throw makeRealmError('INVALID_USER_ID', 'userId is required');
+  }
+
+  const now = toEpochMs(nowMs, Date.now());
+  await assertLabyrinthUnlocked(tx, opts, now);
+
+  let player = null;
+  let labyrinth = null;
+  let seasonId = String(opts.seasonId || 'season_1');
+
+  if (isPgTx(tx)) {
+    player = await resolvePlayerPg(tx, cleanUid, opts, { forUpdate: true });
+    seasonId = String(player.season_id || seasonId);
+    const labRes = await tx.query(
+      `SELECT * FROM realm.labyrinths WHERE player_id = $1 LIMIT 1 FOR UPDATE;`,
+      [player.player_id],
+    );
+    labyrinth = labRes?.rows?.[0] || null;
+  } else {
+    player = findMockPlayer(tx, cleanUid);
+    if (player?.season_id) seasonId = String(player.season_id);
+    labyrinth = findMockLabyrinth(tx, cleanUid);
+  }
+
+  if (!labyrinth || labyrinth.is_open !== true) {
+    throw makeRealmError('LABYRINTH_NOT_OPEN', `Gate Town labyrinth is not open for user '${cleanUid}'`);
+  }
+
+  return settleOpenLabyrinthInternal(tx, cleanUid, player, labyrinth, seasonId, now, opts);
 }

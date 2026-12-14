@@ -91,7 +91,7 @@ test('Regional Trade multipliers (1.4x-1.7x), pure Tri Linh credit, Auto-Trade, 
   assert.ok(capAllied.multiplier > capUnallied.multiplier);
 
   assert.throws(() => computeRegionalDemandMultiplier(99, 'ref_01_luong_kho'), /INVALID_BIOME_ID/);
-  assert.throws(() => computeRegionalDemandMultiplier(1, 'bad_good'), /INVALID_REFINED_GOOD/);
+  assert.throws(() => computeRegionalDemandMultiplier(1, 'bad_good'), /UNKNOWN_REFINED_GOOD/);
 
   // Execute trade into pure tri_linh (both mock & PG FOR UPDATE)
   const mockTx = {
@@ -212,6 +212,8 @@ test('Slime Labyrinth Stage 2 gate, 7d chest cooldown, busy Pet lock & Gate Town
   );
   assert.equal(secondClearSameWeek.chestOpened, false);
   assert.equal(secondClearSameWeek.chestOnCooldown, true);
+  assert.equal(secondClearSameWeek.pureTlReward, 0);
+  assert.equal(labPlayer.tri_linh, firstClear.pureTlReward);
 
   const after7dClear = await raidTempestLabyrinth(
     { player: labPlayer },
@@ -536,8 +538,9 @@ test('All 4 economy tiers (60k/120k/180k/225k), PG FOR UPDATE + economy_ledger D
             }
             return { rows: [] };
           }
-          if (/SELECT ledger_id FROM realm\.economy_ledger/i.test(sql)) {
-            return { rows: db.ledger.has(params[0]) ? [{ ledger_id: params[0] }] : [] };
+          if (/SELECT ledger_id/i.test(sql)) {
+            const hit = db.ledger.get(params[0]);
+            return { rows: hit ? [hit] : [] };
           }
           if (/FROM realm\.players/i.test(sql) && /FOR UPDATE/i.test(sql)) {
             return { rows: [{ ...db.player }] };
@@ -545,9 +548,18 @@ test('All 4 economy tiers (60k/120k/180k/225k), PG FOR UPDATE + economy_ledger D
           if (/FROM realm\.citadels/i.test(sql) && /FOR UPDATE/i.test(sql)) {
             return { rows: [{ ...db.citadel }] };
           }
+          if (/COALESCE\(SUM\(tl_delta\), 0\)/i.test(sql)) {
+            return { rows: [{ weekly_gross_tl: 0 }] };
+          }
           if (/INSERT INTO realm\.economy_ledger/i.test(sql)) {
             if (db.ledger.has(params[0])) return { rows: [] };
-            db.ledger.set(params[0], { ledger_id: params[0], tl_delta: params[3], lt_delta: params[4] });
+            db.ledger.set(params[0], {
+              ledger_id: params[0],
+              player_id: params[2],
+              tx_type: params[3],
+              tl_delta: params[4],
+              lt_delta: params[5],
+            });
             return { rows: [{ ledger_id: params[0] }] };
           }
           if (/UPDATE realm\.players/i.test(sql)) {
@@ -706,5 +718,469 @@ test('All 4 economy tiers (60k/120k/180k/225k), PG FOR UPDATE + economy_ledger D
   assert.equal(pgExpiredOffer.prestigeDelta, -5);
   assert.equal(pgExpiredOffer.favorabilityDelta, -10);
 });
+
+test('Fix Round 1: PG COMMIT failure keeps idempotency clean, rejects pg.Pool as realmTx, and blocks prototype keys', async () => {
+  // 1. Prototype-property bypass rejected across Web Shop, Trade, and Labyrinth
+  for (const protoKey of ['toString', 'constructor', '__proto__']) {
+    await assert.rejects(() => purchaseWebShopItem('u1', protoKey, `idem-p-${protoKey}`), /UNKNOWN_WEB_SHOP_ITEM/);
+    assert.throws(() => computeRegionalDemandMultiplier(1, protoKey), /UNKNOWN_REFINED_GOOD/);
+    await assert.rejects(
+      () => raidTempestLabyrinth({ labyrinthUnlocked: true }, 'u1', { presetId: protoKey }),
+      /UNKNOWN_LABYRINTH_PRESET/,
+    );
+    await assert.rejects(
+      () => configureGateTownBoss({ labyrinthUnlocked: true, freePet: true }, 'u1', 55, 100, { presetId: protoKey }),
+      /UNKNOWN_LABYRINTH_PRESET/,
+    );
+  }
+  await assert.rejects(() => purchaseWebShopItem('u1', '   ', 'idem-empty'), /INVALID_WEB_SHOP_ITEM/);
+
+  // 2. pg.Pool passed as realmTx/tx rejected, and unmanaged realmTx rejected
+  const fakePool = { connect: async () => {}, query: async () => ({ rows: [] }) };
+  await assert.rejects(
+    () => bridgeTriLinhToLinhThach('u1', 5000, 'idem-pool', { realmTx: fakePool }),
+    /REALM_POOL_PASSED_AS_TX/,
+  );
+  await assert.rejects(
+    () => purchaseWebShopItem('u1', 'enchant_stone', 'idem-pool-shop', { realmTx: fakePool }),
+    /REALM_POOL_PASSED_AS_TX/,
+  );
+  await assert.rejects(
+    () => executeTradeAtRegionalCity(fakePool, 'u1', 1, 'ref_02_thit_muoi', 1),
+    /REALM_POOL_PASSED_AS_TX/,
+  );
+  await assert.rejects(
+    () => configureGateTownBoss(fakePool, 'u1', 55, 100),
+    /REALM_POOL_PASSED_AS_TX/,
+  );
+
+  const rawTx = { query: async () => ({ rows: [] }) };
+  await assert.rejects(
+    () => bridgeTriLinhToLinhThach('u1', 5000, 'idem-unmanaged', { realmTx: rawTx }),
+    /UNMANAGED_REALM_TX_FORBIDDEN/,
+  );
+
+  // Managed realmTx invokes onRealmRollback on public compensation
+  let rollbackHookFn = null;
+  let publicBal = 0;
+  const managedRes = await bridgeTriLinhToLinhThach('u_mng', 12_500, 'idem-mng-1', {
+    realmTx: { query: async () => ({ rows: [] }) },
+    onRealmRollback: (fn) => { rollbackHookFn = fn; },
+    fetchUserState: async () => ({
+      tier: 'midgame',
+      pureTl: 50_000,
+      pvpLootTl: 0,
+      claimedWeekLt: 0,
+      discordAgeDays: 40,
+      botAgeDays: 20,
+      activeDaysThisWeek: 5,
+    }),
+    debitRealmTl: async () => {},
+    creditPublicLt: async (_uid, lt) => { publicBal += lt; },
+  });
+  assert.equal(managedRes.ltOut, 10_000);
+  assert.equal(publicBal, 10_000);
+  assert.equal(typeof rollbackHookFn, 'function');
+  await rollbackHookFn(new Error('OUTER_TX_ABORTED'));
+  assert.equal(publicBal, 0);
+
+  // 3. PG COMMIT failure rolls back public LT AND leaves idempotencyStore unpoisoned so retry succeeds
+  const idemStore = new Set();
+  const db = {
+    player: {
+      player_id: 'p_commit_1',
+      season_id: 's1',
+      user_id: 'u_commit',
+      tri_linh: 200_000,
+      pvp_spoils_tl: 10_000,
+      weekly_lt_bridged: 0,
+      weekly_lt_week: '2026-12-14',
+      econ_tier: 'midgame',
+      meta: { discord_age_days: 90, bot_age_days: 60, active_days_this_week: 7 },
+    },
+    citadel: { citadel_id: 'cit_c_1', level: 4 },
+    ledger: new Map(),
+  };
+  let failNextCommit = true;
+  let publicWalletLt = 0;
+  let snap = null;
+
+  const commitFailPool = {
+    async connect() {
+      return {
+        async query(sql, params = []) {
+          if (sql === 'BEGIN') {
+            snap = {
+              player: { ...db.player, meta: { ...db.player.meta } },
+              ledger: new Map(db.ledger),
+            };
+            return { rows: [] };
+          }
+          if (sql === 'COMMIT') {
+            if (failNextCommit) {
+              failNextCommit = false;
+              throw new Error('PG_COMMIT_SERIALIZATION_FAILURE');
+            }
+            snap = null;
+            return { rows: [] };
+          }
+          if (sql === 'ROLLBACK') {
+            if (snap) {
+              db.player = snap.player;
+              db.ledger = snap.ledger;
+              snap = null;
+            }
+            return { rows: [] };
+          }
+          if (/SELECT ledger_id/i.test(sql)) {
+            const hit = db.ledger.get(params[0]);
+            return { rows: hit ? [hit] : [] };
+          }
+          if (/FROM realm\.players/i.test(sql) && /FOR UPDATE/i.test(sql)) {
+            return { rows: [{ ...db.player }] };
+          }
+          if (/FROM realm\.citadels/i.test(sql) && /FOR UPDATE/i.test(sql)) {
+            return { rows: [{ ...db.citadel }] };
+          }
+          if (/COALESCE\(SUM\(tl_delta\), 0\)/i.test(sql)) {
+            return { rows: [{ weekly_gross_tl: 0 }] };
+          }
+          if (/INSERT INTO realm\.economy_ledger/i.test(sql)) {
+            if (db.ledger.has(params[0])) return { rows: [] };
+            db.ledger.set(params[0], {
+              ledger_id: params[0],
+              player_id: params[2],
+              tx_type: params[3],
+              meta: JSON.parse(params[6]),
+            });
+            return { rows: [{ ledger_id: params[0] }] };
+          }
+          if (/UPDATE realm\.players/i.test(sql)) {
+            db.player.tri_linh -= Number(params[0]);
+            db.player.weekly_lt_bridged += Number(params[2]);
+            return { rows: [{ tri_linh: db.player.tri_linh, weekly_lt_bridged: db.player.weekly_lt_bridged }] };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  };
+
+  const now = Date.UTC(2026, 11, 14, 12, 0, 0);
+  await assert.rejects(
+    () => bridgeTriLinhToLinhThach('u_commit', 12_500, 'idem-commit-fail', {
+      pool: commitFailPool,
+      nowMs: now,
+      idempotencyStore: idemStore,
+      creditPublicLt: async (_uid, lt) => { publicWalletLt += lt; },
+    }),
+    /PG_COMMIT_SERIALIZATION_FAILURE/,
+  );
+  assert.equal(publicWalletLt, 0);
+  assert.equal(db.player.tri_linh, 200_000);
+  assert.equal(idemStore.has('idem-commit-fail'), false);
+
+  // Retry with the exact same idempotencyKey now succeeds cleanly!
+  const retryOk = await bridgeTriLinhToLinhThach('u_commit', 12_500, 'idem-commit-fail', {
+    pool: commitFailPool,
+    nowMs: now,
+    idempotencyStore: idemStore,
+    creditPublicLt: async (_uid, lt) => { publicWalletLt += lt; },
+  });
+  assert.equal(retryOk.alreadyProcessed, false);
+  assert.equal(retryOk.ltOut, 10_000);
+  assert.equal(publicWalletLt, 10_000);
+  assert.equal(idemStore.has('idem-commit-fail'), true);
+
+  // Cross-user / cross-tx_type ledger_id collision throws IDEMPOTENCY_KEY_CONFLICT
+  await assert.rejects(
+    () => purchaseWebShopItem('u_commit', 'enchant_stone', 'idem-commit-fail', {
+      pool: commitFailPool,
+      nowMs: now,
+      grantPublicItem: async () => ({ ok: true }),
+    }),
+    /IDEMPOTENCY_KEY_CONFLICT/,
+  );
+
+  db.player.user_id = 'u_other';
+  db.player.player_id = 'p_other';
+  await assert.rejects(
+    () => bridgeTriLinhToLinhThach('u_other', 12_500, 'idem-commit-fail', {
+      pool: commitFailPool,
+      nowMs: now,
+      creditPublicLt: async () => {},
+    }),
+    /IDEMPOTENCY_KEY_CONFLICT/,
+  );
+});
+
+test('Fix Round 1: Gate Town reconfigure settles old fee first, Explorer fails closed, Mercenaries persist, Trade dedupes before inventory, and Floor PG cap', async () => {
+  const t0 = Date.UTC(2026, 11, 10, 0, 0, 0);
+  const t1 = t0 + 4 * 3_600_000;
+
+  // 1. Mock Gate Town reconfigure settles 4h at OLD 100 TL fee before setting NEW 5000 TL fee
+  const gtMock = {
+    labyrinthUnlocked: true,
+    freePet: true,
+    player: { player_id: 'p_gt', season_id: 's1', user_id: 'u_gt', tri_linh: 0, meta: { last_labyrinth_settled_at: new Date(t0).toISOString() } },
+    citadel: { citadel_id: 'cit_gt', user_id: 'u_gt' },
+    labyrinth: {
+      labyrinth_id: 'lab_gt',
+      season_id: 's1',
+      player_id: 'p_gt',
+      citadel_id: 'cit_gt',
+      preset_id: 'lab_preset_slime_sanctuary',
+      boss_pet_id: 11,
+      entry_fee_tl: 100,
+      floor_depth: 3,
+      total_visitors: 0,
+      revenue_tl: 0,
+      is_open: true,
+      updated_at: new Date(t0).toISOString(),
+    },
+  };
+  const reconf = await configureGateTownBoss(gtMock, 'u_gt', 11, 5000, {
+    nowMs: t1,
+    presetId: 'lab_preset_supreme_vault',
+  });
+  assert.ok(reconf.priorSettlement);
+  assert.equal(reconf.priorSettlement.pureTlEarned, reconf.priorSettlement.npcVisitors * 100);
+  assert.equal(gtMock.player.tri_linh, reconf.priorSettlement.pureTlEarned);
+  assert.equal(gtMock.player.meta.last_labyrinth_settled_at, new Date(t1).toISOString());
+
+  // Immediate settle right after reconfig does NOT retroactively grant 4h at 5000 TL!
+  const afterReconf = await settleGateTownRevenue(gtMock, 'u_gt', t1);
+  assert.equal(afterReconf.alreadySettled, true);
+  assert.equal(afterReconf.pureTlEarned, 0);
+
+  // PG-mode Gate Town reconfigure settles 2h at OLD 150 TL fee FIRST & updates last_labyrinth_settled_at
+  const pgLabState = {
+    player: {
+      player_id: 'p_pg_gt',
+      season_id: 's1',
+      user_id: 'u_pg_gt',
+      tri_linh: 0,
+      meta: { last_labyrinth_settled_at: new Date(t0).toISOString() },
+    },
+    labyrinth: {
+      labyrinth_id: 'lab_pg_gt',
+      season_id: 's1',
+      player_id: 'p_pg_gt',
+      citadel_id: 'cit_pg_gt',
+      preset_id: 'lab_preset_slime_sanctuary',
+      boss_pet_id: 11,
+      entry_fee_tl: 150,
+      floor_depth: 3,
+      total_visitors: 0,
+      revenue_tl: 0,
+      is_open: true,
+      updated_at: new Date(t0).toISOString(),
+    },
+  };
+  const t2 = t0 + 2 * 3_600_000;
+  const pgGtTx = {
+    query: async (sql, params = []) => {
+      if (/FROM realm\.seasons/i.test(sql)) return { rows: [{ current_stage: 2, starts_at: new Date(t0 - 5 * 86_400_000).toISOString() }] };
+      if (/FROM realm\.players/i.test(sql)) return { rows: [{ ...pgLabState.player, meta: { ...pgLabState.player.meta } }] };
+      if (/FROM realm\.pet_deployments/i.test(sql)) return { rows: [] };
+      if (/FROM realm\.citadels/i.test(sql)) return { rows: [{ citadel_id: 'cit_pg_gt' }] };
+      if (/FROM realm\.labyrinths/i.test(sql)) return { rows: [{ ...pgLabState.labyrinth }] };
+      if (/UPDATE realm\.labyrinths/i.test(sql)) {
+        pgLabState.labyrinth.total_visitors += Number(params[0]);
+        pgLabState.labyrinth.revenue_tl += Number(params[1]);
+        return { rows: [{ total_visitors: pgLabState.labyrinth.total_visitors, revenue_tl: pgLabState.labyrinth.revenue_tl }] };
+      }
+      if (/UPDATE realm\.players/i.test(sql)) {
+        if (/tri_linh = tri_linh \+/i.test(sql)) {
+          pgLabState.player.tri_linh += Number(params[0]);
+          pgLabState.player.meta = JSON.parse(params[1]);
+        } else {
+          pgLabState.player.meta = JSON.parse(params[0]);
+        }
+        return { rows: [pgLabState.player] };
+      }
+      if (/INSERT INTO realm\.labyrinths/i.test(sql)) {
+        pgLabState.labyrinth.preset_id = params[4];
+        pgLabState.labyrinth.boss_pet_id = params[5];
+        pgLabState.labyrinth.entry_fee_tl = params[6];
+        pgLabState.labyrinth.floor_depth = params[7];
+        pgLabState.labyrinth.updated_at = params[8];
+        return { rows: [{ ...pgLabState.labyrinth }] };
+      }
+      return { rows: [] };
+    },
+  };
+  const pgReconf = await configureGateTownBoss(pgGtTx, 'u_pg_gt', 11, 5000, {
+    nowMs: t2,
+    presetId: 'lab_preset_supreme_vault',
+    checkPublicExplorer: false,
+  });
+  assert.ok(pgReconf.priorSettlement);
+  assert.equal(pgReconf.priorSettlement.pureTlEarned, pgReconf.priorSettlement.npcVisitors * 150);
+  assert.equal(pgLabState.player.tri_linh, pgReconf.priorSettlement.pureTlEarned);
+  assert.equal(pgLabState.player.meta.last_labyrinth_settled_at, new Date(t2).toISOString());
+  const pgImmediate = await settleGateTownRevenue(pgGtTx, 'u_pg_gt', t2);
+  assert.equal(pgImmediate.alreadySettled, true);
+  assert.equal(pgImmediate.pureTlEarned, 0);
+
+  // Strict entranceFeeTl validation rejects null / boolean
+  await assert.rejects(() => configureGateTownBoss({ labyrinthUnlocked: true, freePet: true }, 'u_gt', 11, null), /INVALID_ENTRANCE_FEE_TL/);
+  await assert.rejects(() => configureGateTownBoss({ labyrinthUnlocked: true, freePet: true }, 'u_gt', 11, ''), /INVALID_ENTRANCE_FEE_TL/);
+
+  // 2. assertPetIdleForGateTown fails closed on Supabase error, unowned petId, and injured status
+  const mkSb = ({ expErr = null, expData = null, petErr = null, petData = null }) => ({
+    from(tbl) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        async maybeSingle() {
+          if (tbl === 'explorer_expeditions') return { data: expData, error: expErr };
+          return { data: petData, error: petErr };
+        },
+      };
+    },
+  });
+  await assert.rejects(
+    () => configureGateTownBoss({ labyrinthUnlocked: true }, 'u_gt', 11, 200, {
+      supabase: mkSb({ expErr: { message: 'TIMEOUT' } }),
+    }),
+    /EXPLORER_CHECK_FAILED/,
+  );
+  await assert.rejects(
+    () => configureGateTownBoss({ labyrinthUnlocked: true }, 'u_gt', 11, 200, {
+      supabase: mkSb({ petData: null }),
+    }),
+    /PET_NOT_OWNED_FOR_LABYRINTH/,
+  );
+  await assert.rejects(
+    () => configureGateTownBoss({ labyrinthUnlocked: true }, 'u_gt', 11, 200, {
+      supabase: mkSb({ petData: { pet_id: 11, user_id: 'u_gt', status: 'injured' } }),
+    }),
+    /PET_BUSY_CANNOT_GUARD_LABYRINTH/,
+  );
+
+  // 3. 0-favorability Alliance rejected without fee & PG Stage 2 enforced without opts.seasonId
+  await assert.rejects(
+    () => signTradeCityAllianceOrContract({ seasonStage: 2, player: { player_id: 'p1', user_id: 'u1', meta: {} } }, 'u1', 8, 'alliance'),
+    /INSUFFICIENT_CITY_FAVORABILITY/,
+  );
+  const pgStage1Tx = {
+    query: async (sql) => {
+      if (/FROM realm\.players/i.test(sql)) return { rows: [{ player_id: 'p1', season_id: 's1', user_id: 'u1', tri_linh: 50_000, meta: { city_favorability: { 8: 40 } } }] };
+      if (/FROM realm\.seasons/i.test(sql)) return { rows: [{ current_stage: 1, starts_at: new Date(t1).toISOString() }] };
+      return { rows: [] };
+    },
+  };
+  await assert.rejects(
+    () => signTradeCityAllianceOrContract(pgStage1Tx, 'u1', 8, 'alliance', { nowMs: t1 }),
+    /STAGE_LOCKED_FOR_DIPLOMACY/,
+  );
+
+  // 4. PG hire_mercenaries persists into realm.army_units
+  const armyQueries = [];
+  const pgMercTx = {
+    query: async (sql, params = []) => {
+      armyQueries.push({ sql, params });
+      if (/FROM realm\.players/i.test(sql)) return { rows: [{ player_id: 'p1', season_id: 's1', user_id: 'u1', tri_linh: 50_000, meta: {} }] };
+      if (/FROM realm\.citadels/i.test(sql)) return { rows: [{ citadel_id: 'cit_1' }] };
+      if (/UPDATE realm\.players/i.test(sql)) return { rows: [{ tri_linh: 48_700 }] };
+      if (/INSERT INTO realm\.army_units/i.test(sql)) {
+        return { rows: [{ unit_stack_id: params[0], unit_type: params[4], count: params[5] }] };
+      }
+      return { rows: [] };
+    },
+  };
+  const hired = await signTradeCityAllianceOrContract(pgMercTx, 'u1', 19, 'hire_mercenaries', { count: 20 });
+  assert.equal(hired.citadelId, 'cit_1');
+  assert.equal(hired.armyUnitStack.count, 20);
+  assert.ok(armyQueries.some((q) => /INSERT INTO realm\.army_units/i.test(q.sql)));
+
+  // 5. PG executeTradeAtRegionalCity duplicate idempotencyKey does NOT deduct citadel inventory_json
+  const tradeLedger = new Map([['dup-trade-1', { ledger_id: 'dup-trade-1', player_id: 'p1', tx_type: 'regional_trade' }]]);
+  let citadelUpdateCalled = false;
+  const pgTradeDupTx = {
+    query: async (sql, params = []) => {
+      if (/FROM realm\.players/i.test(sql)) return { rows: [{ player_id: 'p1', season_id: 's1', user_id: 'u1', tri_linh: 1000, meta: {} }] };
+      if (/SELECT ledger_id, player_id, tx_type FROM realm\.economy_ledger/i.test(sql)) {
+        const hit = tradeLedger.get(params[0]);
+        return { rows: hit ? [hit] : [] };
+      }
+      if (/UPDATE realm\.citadels/i.test(sql)) {
+        citadelUpdateCalled = true;
+      }
+      return { rows: [] };
+    },
+  };
+  const dupTrade = await executeTradeAtRegionalCity(pgTradeDupTx, 'u1', 16, 'ref_01_luong_kho', 5, {
+    deductInventory: true,
+    idempotencyKey: 'dup-trade-1',
+  });
+  assert.equal(dupTrade.alreadyProcessed, true);
+  assert.equal(citadelUpdateCalled, false);
+
+  // 6. Operating Floor PG weekly_gross_tl derivation + excess TL cap protection + tlAmount < 10 rejection
+  let floorPureTl = 70_002;
+  const pgFloorTx = {
+    query: async (sql) => {
+      if (/FROM realm\.players/i.test(sql)) {
+        return {
+          rows: [{
+            player_id: 'p_fl',
+            season_id: 's1',
+            user_id: 'u_fl',
+            tri_linh: floorPureTl,
+            pvp_spoils_tl: 0,
+            weekly_lt_bridged: 59_500,
+            weekly_lt_week: '2026-12-14',
+            econ_tier: 'casual',
+            meta: { discord_age_days: 90, bot_age_days: 60, active_days_this_week: 7 },
+          }],
+        };
+      }
+      if (/FROM realm\.citadels/i.test(sql)) return { rows: [{ citadel_id: 'cit_fl', level: 2 }] };
+      if (/COALESCE\(SUM\(tl_delta\), 0\)/i.test(sql)) return { rows: [{ weekly_gross_tl: 100_000 }] };
+      if (/SELECT ledger_id/i.test(sql)) return { rows: [] };
+      if (/INSERT INTO realm\.economy_ledger/i.test(sql)) return { rows: [{ ledger_id: 'fl-1' }] };
+      if (/UPDATE realm\.players/i.test(sql)) return { rows: [{ tri_linh: 0, weekly_lt_bridged: 60_000 }] };
+      return { rows: [] };
+    },
+  };
+  await assert.rejects(
+    () => bridgeTriLinhToLinhThach('u_fl', 5, 'fl-too-small', {
+      realmTx: pgFloorTx,
+      allowManagedRealmTx: true,
+      nowMs: Date.UTC(2026, 11, 14, 12, 0, 0),
+      creditPublicLt: async () => {},
+    }),
+    /BRIDGE_AMOUNT_TOO_SMALL_FOR_PENALTY_RATE/,
+  );
+
+  // Remaining cap is 500 LT -> asking 50,000 TL under floor collapse only consumes 5,000 TL (500 * 10), never burning excess 45k!
+  floorPureTl = 100_000;
+  const cappedFloor = await bridgeTriLinhToLinhThach('u_fl', 50_000, 'fl-cap-1', {
+    realmTx: pgFloorTx,
+    allowManagedRealmTx: true,
+    nowMs: Date.UTC(2026, 11, 14, 12, 0, 0),
+    creditPublicLt: async () => {},
+  });
+  assert.equal(cappedFloor.breachedOperatingFloor, true);
+  assert.equal(cappedFloor.ltOut, 500);
+  assert.equal(cappedFloor.tlConsumed, 5_000);
+  assert.equal(cappedFloor.citadelLevelDelta, -1); // Lv.2 -> Lv.1
+
+  // 7. preferPureTlFirst fallback to pvpLootTl + evaluateAutoTradeRule invalid range guard
+  const prefState = { pureTl: 1000, pvpLootTl: 1000, weeklyShopPurchases: {} };
+  const prefBuy = await purchaseWebShopItem('u_pref', 'pet_star_stone', 'idem-pref-1', {
+    preferPureTlFirst: true,
+    fetchUserState: async () => ({ ...prefState }),
+    debitRealmTl: async (d) => { prefState.pureTl -= d.pureSpent; prefState.pvpLootTl -= d.pvpSpent; },
+    grantPublicItem: async () => ({ ok: true }),
+  });
+  assert.equal(prefBuy.pureTlSpentTl, 1000);
+  assert.equal(prefBuy.pvpSpoilsSpentTl, 100);
+  assert.throws(() => evaluateAutoTradeRule({ minMult: 1.5, maxMult: 1.2 }, 1.3), /INVALID_AUTO_TRADE_RULE/);
+});
+
 
 

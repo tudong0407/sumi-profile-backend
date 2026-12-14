@@ -31,9 +31,17 @@ export const PVP_LOOT_BURN_RATIO = 0.60;
 
 const MS_PER_DAY = 86_400_000;
 const BANNED_WEB_SHOP_PATTERN = /dao_tinh|hong_mong_tinh|hong_mong|than_thach|cuu_cuc|signature|^sig_/i;
+const BRIDGE_TX_TYPES = new Set(['bridge_lt', 'bridge_lt_floor_penalty']);
+const SHOP_TX_TYPE = 'web_shop_purchase';
 
 function isPgTx(tx) {
-  return Boolean(tx && typeof tx.query === 'function');
+  return Boolean(tx && typeof tx.query === 'function' && typeof tx.connect !== 'function');
+}
+
+function assertNotPoolPassedAsTx(tx, label = 'deps.realmTx') {
+  if (tx && typeof tx.connect === 'function') {
+    throw makeRealmError('REALM_POOL_PASSED_AS_TX', `pg.Pool cannot be passed as ${label}; pass it as deps.pool`);
+  }
 }
 
 function parseStrictPositiveSafeInt(raw, errorCode, label) {
@@ -162,7 +170,7 @@ export function applyPvpLootBurn(rawLootTl) {
   };
 }
 
-async function fetchPgPlayerAndBridgeLock(tx, cleanUid, deps) {
+async function fetchPgPlayerAndBridgeLock(tx, cleanUid, deps, weekKey) {
   const seasonId = deps.seasonId ? String(deps.seasonId) : null;
   const pRes = seasonId
     ? await tx.query(
@@ -182,7 +190,28 @@ async function fetchPgPlayerAndBridgeLock(tx, cleanUid, deps) {
     [player.player_id],
   );
   const citadel = citRes?.rows?.[0] || null;
+
+  const weekStartIso = new Date(Date.parse(`${weekKey}T00:00:00+07:00`)).toISOString();
+  const grossRes = await tx.query(
+    `SELECT COALESCE(SUM(tl_delta), 0) AS weekly_gross_tl
+     FROM realm.economy_ledger
+     WHERE player_id = $1
+       AND tl_delta > 0
+       AND is_pvp_spoils = FALSE
+       AND created_at >= $2::timestamptz;`,
+    [player.player_id, weekStartIso],
+  );
+  const ledgerGrossTl = Math.max(0, Math.floor(Number(grossRes?.rows?.[0]?.weekly_gross_tl || 0)));
+
   const meta = player.meta || {};
+  const metaGrossValid = !meta.weekly_gross_week || meta.weekly_gross_week === weekKey;
+  const metaGrossTl = metaGrossValid && meta.weekly_gross_tl != null
+    ? Math.max(0, Math.floor(Number(meta.weekly_gross_tl)))
+    : 0;
+  const weeklyGrossTl = (ledgerGrossTl > 0 || (metaGrossValid && meta.weekly_gross_tl != null))
+    ? Math.max(ledgerGrossTl, metaGrossTl)
+    : null;
+
   return {
     player,
     citadel,
@@ -191,7 +220,7 @@ async function fetchPgPlayerAndBridgeLock(tx, cleanUid, deps) {
       tier: player.econ_tier || 'casual',
       pureTl: Number(player.tri_linh || 0),
       pvpLootTl: Number(player.pvp_spoils_tl || 0),
-      weeklyGrossTl: meta.weekly_gross_tl ?? null,
+      weeklyGrossTl,
       floorReserveRequiredTl: meta.floor_reserve_required_tl ?? null,
       claimedWeekLt: Number(player.weekly_lt_bridged || 0),
       weeklyLtWeek: player.weekly_lt_week || null,
@@ -224,6 +253,19 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
     throw makeRealmError('PVP_LOOT_CANNOT_BRIDGE_LT', 'PvP spoils cannot be bridged to Linh Thach');
   }
 
+  if (deps?.realmTx) {
+    assertNotPoolPassedAsTx(deps.realmTx, 'deps.realmTx');
+    if (!isPgTx(deps.realmTx)) {
+      throw makeRealmError('INVALID_REALM_TX', 'deps.realmTx must be a valid PG transaction client');
+    }
+    if (typeof deps.onRealmRollback !== 'function' && deps.allowManagedRealmTx !== true) {
+      throw makeRealmError(
+        'UNMANAGED_REALM_TX_FORBIDDEN',
+        'pass deps.pool or provide deps.onRealmRollback hook for cross-schema atomicity',
+      );
+    }
+  }
+
   const lockFn = deps?.withGlobalUserLock || withGlobalUserLock;
   return lockFn(cleanUid, async () => {
     const nowMs = toEpochMs(deps?.nowMs, Date.now());
@@ -241,13 +283,34 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
       };
     }
 
+    const assertNoLedgerConflict = (dupRow, expectedPlayerId) => {
+      if (!dupRow) return;
+      if (!BRIDGE_TX_TYPES.has(dupRow.tx_type)) {
+        throw makeRealmError('IDEMPOTENCY_KEY_CONFLICT', `idempotencyKey '${cleanIdemKey}' belongs to tx_type '${dupRow.tx_type}'`);
+      }
+      if (expectedPlayerId && dupRow.player_id && dupRow.player_id !== expectedPlayerId) {
+        throw makeRealmError('IDEMPOTENCY_KEY_CONFLICT', `idempotencyKey '${cleanIdemKey}' belongs to another player`);
+      }
+      if (!expectedPlayerId && dupRow.meta?.user_id && String(dupRow.meta.user_id) !== cleanUid) {
+        throw makeRealmError('IDEMPOTENCY_KEY_CONFLICT', `idempotencyKey '${cleanIdemKey}' belongs to another user`);
+      }
+    };
+
     const executeInsideRealm = async (pgTx, onPublicCredited = null) => {
+      let pgMeta = null;
+      let state;
+      if (pgTx && typeof deps?.debitRealmTl !== 'function') {
+        pgMeta = await fetchPgPlayerAndBridgeLock(pgTx, cleanUid, deps, weekKey);
+      }
+
       if (pgTx) {
         const dupRes = await pgTx.query(
-          `SELECT ledger_id FROM realm.economy_ledger WHERE ledger_id = $1 LIMIT 1;`,
+          `SELECT ledger_id, player_id, tx_type, meta FROM realm.economy_ledger WHERE ledger_id = $1 LIMIT 1;`,
           [cleanIdemKey],
         );
-        if (dupRes?.rows?.length) {
+        const dupRow = dupRes?.rows?.[0];
+        if (dupRow) {
+          assertNoLedgerConflict(dupRow, pgMeta?.player?.player_id || null);
           return {
             ok: true,
             alreadyProcessed: true,
@@ -259,17 +322,12 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
         }
       }
 
-      let pgMeta = null;
-      let state;
-      if (pgTx && typeof deps?.debitRealmTl !== 'function') {
-        pgMeta = await fetchPgPlayerAndBridgeLock(pgTx, cleanUid, deps);
-      }
       if (typeof deps?.fetchUserState === 'function') {
         state = await deps.fetchUserState(cleanUid, { weekKey, nowMs, idempotencyKey: cleanIdemKey });
       } else if (pgMeta) {
         state = pgMeta.state;
       } else if (pgTx) {
-        pgMeta = await fetchPgPlayerAndBridgeLock(pgTx, cleanUid, deps);
+        pgMeta = await fetchPgPlayerAndBridgeLock(pgTx, cleanUid, deps, weekKey);
         state = pgMeta.state;
       } else {
         throw makeRealmError('BRIDGE_DEPS_REQUIRED', 'fetchUserState or PG realmTx/pool is required');
@@ -298,7 +356,7 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
       }
 
       const tierKey = String(state.tier || state.econ_tier || 'casual').toLowerCase();
-      const tierMeta = ECONOMY_TIERS[tierKey] || ECONOMY_TIERS.casual;
+      const tierMeta = Object.hasOwn(ECONOMY_TIERS, tierKey) ? ECONOMY_TIERS[tierKey] : ECONOMY_TIERS.casual;
       const baseTierCapLt = Math.max(0, Math.floor(Number(state.tierCapLt ?? tierMeta.weeklyCapLt ?? tierMeta.cap ?? 60_000)));
 
       const isNewWeek = Boolean(state.weeklyLtWeek && state.weeklyLtWeek !== weekKey);
@@ -343,11 +401,19 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
       let bridgeLockedUntil = null;
 
       if (breachedOperatingFloor) {
+        if (tlAmount < OPERATING_FLOOR_PENALTY_RATE) {
+          throw makeRealmError(
+            'BRIDGE_AMOUNT_TOO_SMALL_FOR_PENALTY_RATE',
+            `Operating floor collapse rate (${OPERATING_FLOOR_PENALTY_RATE} TL = 1 LT) requires at least ${OPERATING_FLOOR_PENALTY_RATE} Tri Linh`,
+          );
+        }
         ltOut = Math.min(remainingCapLt, Math.floor(tlAmount / OPERATING_FLOOR_PENALTY_RATE));
-        tlConsumed = tlAmount;
+        tlConsumed = Math.min(tlAmount, ltOut * OPERATING_FLOOR_PENALTY_RATE);
         const remainingReserveAfterWithdraw = Math.max(0, pureTl - tlConsumed);
         reserveBurnedTl = Math.floor(remainingReserveAfterWithdraw * OPERATING_FLOOR_RESERVE_BURN_RATIO);
-        citadelLevelDelta = -2;
+        const currentCitLv = Math.max(1, Math.min(8, Math.floor(Number(state.citadelLevel ?? pgMeta?.citadel?.level ?? 1))));
+        const nextCitLv = Math.max(1, currentCitLv - 2);
+        citadelLevelDelta = nextCitLv - currentCitLv;
         bridgeLockedUntil = new Date(nowMs + BRIDGE_LOCK_DAYS * MS_PER_DAY).toISOString();
       } else {
         const payout = computeProgressiveBridgePayout(tlAmount, alreadyClaimedLt, effectiveCapLt);
@@ -391,11 +457,16 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
             breachedOperatingFloor ? 'bridge_lt_floor_penalty' : 'bridge_lt',
             -totalTlDeducted,
             ltOut,
-            JSON.stringify({ weekKey, breachedOperatingFloor, reserveBurnedTl, citadelLevelDelta }),
+            JSON.stringify({ user_id: cleanUid, weekKey, breachedOperatingFloor, reserveBurnedTl, citadelLevelDelta }),
             nowIso,
           ],
         );
         if (!ledgerRes?.rows?.length) {
+          const conflictRes = await pgTx.query(
+            `SELECT ledger_id, player_id, tx_type, meta FROM realm.economy_ledger WHERE ledger_id = $1 LIMIT 1;`,
+            [cleanIdemKey],
+          );
+          assertNoLedgerConflict(conflictRes?.rows?.[0], pgMeta.player.player_id);
           return {
             ok: true,
             alreadyProcessed: true,
@@ -427,7 +498,7 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
 
         if (breachedOperatingFloor && citadelLevelDelta < 0 && pgMeta.citadel?.citadel_id) {
           const nextLv = Math.max(1, Math.min(8, Math.floor(Number(pgMeta.citadel.level || 1)) + citadelLevelDelta));
-          const nextDefPower = CITADEL_LEVELS[nextLv]?.def ?? 300;
+          const nextDefPower = Object.hasOwn(CITADEL_LEVELS, nextLv) ? (CITADEL_LEVELS[nextLv]?.def ?? 300) : 300;
           await pgTx.query(
             `UPDATE realm.citadels
              SET level = $1,
@@ -468,8 +539,6 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
         throw err;
       }
 
-      await commitIdempotencyKey(deps?.idempotencyStore, cleanIdemKey);
-
       return {
         ok: true,
         alreadyProcessed: false,
@@ -492,33 +561,59 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
       };
     };
 
+    const reversePublicLt = async (ltToReverse, targetErr) => {
+      if (ltToReverse <= 0) return;
+      await runCheckedRollback(
+        `reversePublicLtAfterCommitError:${cleanIdemKey}`,
+        () => (typeof deps.creditPublicLt === 'function'
+          ? deps.creditPublicLt(cleanUid, -ltToReverse, { rollbackOf: cleanIdemKey })
+          : adjustUserLinhThachAtomic(cleanUid, -ltToReverse, { client: deps?.supabase })),
+        targetErr,
+      );
+    };
+
+    let result;
     if (isPgTx(deps?.realmTx)) {
-      return executeInsideRealm(deps.realmTx);
-    }
-    if (deps?.pool) {
+      let publicCreditedLt = 0;
+      const compensatePublic = async (err = new Error('MANAGED_REALM_TX_ROLLED_BACK')) => {
+        if (publicCreditedLt > 0) {
+          const amt = publicCreditedLt;
+          publicCreditedLt = 0;
+          await reversePublicLt(amt, err);
+        }
+      };
+      if (typeof deps.onRealmRollback === 'function') {
+        deps.onRealmRollback(compensatePublic);
+      }
+      try {
+        result = await executeInsideRealm(deps.realmTx, (lt) => {
+          publicCreditedLt += Number(lt || 0);
+        });
+      } catch (err) {
+        await compensatePublic(err);
+        throw err;
+      }
+    } else if (deps?.pool) {
       let publicCreditedLt = 0;
       try {
-        return await withRealmTransaction(
+        result = await withRealmTransaction(
           (txClient) => executeInsideRealm(txClient, (lt) => {
             publicCreditedLt += Number(lt || 0);
           }),
           { pool: deps.pool },
         );
       } catch (err) {
-        if (publicCreditedLt > 0) {
-          await runCheckedRollback(
-            `reversePublicLtAfterCommitError:${cleanIdemKey}`,
-            () => (typeof deps.creditPublicLt === 'function'
-              ? deps.creditPublicLt(cleanUid, -publicCreditedLt, { rollbackOf: cleanIdemKey })
-              : adjustUserLinhThachAtomic(cleanUid, -publicCreditedLt, { client: deps?.supabase })),
-            err,
-          );
-        }
+        await reversePublicLt(publicCreditedLt, err);
         throw err;
       }
+    } else {
+      result = await executeInsideRealm(null);
     }
 
-    return executeInsideRealm(null);
+    if (!result?.alreadyProcessed) {
+      await commitIdempotencyKey(deps?.idempotencyStore, cleanIdemKey);
+    }
+    return result;
   });
 }
 
@@ -534,13 +629,16 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
     throw makeRealmError('INVALID_USER_ID', 'userId is required');
   }
   const cleanItemId = String(itemId ?? '').trim();
-  if (!cleanItemId || BANNED_WEB_SHOP_PATTERN.test(cleanItemId)) {
+  if (!cleanItemId) {
+    throw makeRealmError('INVALID_WEB_SHOP_ITEM', 'itemId is required');
+  }
+  if (BANNED_WEB_SHOP_PATTERN.test(cleanItemId)) {
     throw makeRealmError(
       'BANNED_WEB_SHOP_ITEM',
       `item '${itemId}' is permanently banned from the Ver 2.8 Web Shop`,
     );
   }
-  const item = WEB_SHOP_ITEM_BY_ID[cleanItemId];
+  const item = Object.hasOwn(WEB_SHOP_ITEM_BY_ID, cleanItemId) ? WEB_SHOP_ITEM_BY_ID[cleanItemId] : null;
   if (!item) {
     throw makeRealmError('UNKNOWN_WEB_SHOP_ITEM', `item '${cleanItemId}' is not in WEB_SHOP_ITEMS`);
   }
@@ -550,6 +648,19 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
     throw makeRealmError('MISSING_IDEMPOTENCY_KEY', 'idempotencyKey is required');
   }
   const qty = parseStrictPositiveSafeInt(deps?.qty ?? 1, 'INVALID_SHOP_QTY', 'qty');
+
+  if (deps?.realmTx) {
+    assertNotPoolPassedAsTx(deps.realmTx, 'deps.realmTx');
+    if (!isPgTx(deps.realmTx)) {
+      throw makeRealmError('INVALID_REALM_TX', 'deps.realmTx must be a valid PG transaction client');
+    }
+    if (typeof deps.onRealmRollback !== 'function' && deps.allowManagedRealmTx !== true) {
+      throw makeRealmError(
+        'UNMANAGED_REALM_TX_FORBIDDEN',
+        'pass deps.pool or provide deps.onRealmRollback hook for cross-schema atomicity',
+      );
+    }
+  }
 
   const lockFn = deps?.withGlobalUserLock || withGlobalUserLock;
   return lockFn(cleanUid, async () => {
@@ -569,25 +680,20 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
       };
     }
 
-    const executePurchase = async (pgTx, onPublicGranted = null) => {
-      if (pgTx) {
-        const dupRes = await pgTx.query(
-          `SELECT ledger_id FROM realm.economy_ledger WHERE ledger_id = $1 LIMIT 1;`,
-          [cleanIdemKey],
-        );
-        if (dupRes?.rows?.length) {
-          return {
-            ok: true,
-            alreadyProcessed: true,
-            idempotencyKey: cleanIdemKey,
-            userId: cleanUid,
-            itemId: item.itemId,
-            qty: 0,
-            totalCostTl: 0,
-          };
-        }
+    const assertNoShopLedgerConflict = (dupRow, expectedPlayerId) => {
+      if (!dupRow) return;
+      if (dupRow.tx_type !== SHOP_TX_TYPE) {
+        throw makeRealmError('IDEMPOTENCY_KEY_CONFLICT', `idempotencyKey '${cleanIdemKey}' belongs to tx_type '${dupRow.tx_type}'`);
       }
+      if (expectedPlayerId && dupRow.player_id && dupRow.player_id !== expectedPlayerId) {
+        throw makeRealmError('IDEMPOTENCY_KEY_CONFLICT', `idempotencyKey '${cleanIdemKey}' belongs to another player`);
+      }
+      if (!expectedPlayerId && dupRow.meta?.user_id && String(dupRow.meta.user_id) !== cleanUid) {
+        throw makeRealmError('IDEMPOTENCY_KEY_CONFLICT', `idempotencyKey '${cleanIdemKey}' belongs to another user`);
+      }
+    };
 
+    const executePurchase = async (pgTx, onPublicGranted = null) => {
       let pgPlayer = null;
       if (pgTx && typeof deps?.debitRealmTl !== 'function') {
         const seasonId = deps.seasonId ? String(deps.seasonId) : null;
@@ -603,6 +709,26 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
         pgPlayer = pRes?.rows?.[0] || null;
         if (!pgPlayer) {
           throw makeRealmError('PLAYER_NOT_FOUND', `player for user '${cleanUid}' not found`);
+        }
+      }
+
+      if (pgTx) {
+        const dupRes = await pgTx.query(
+          `SELECT ledger_id, player_id, tx_type, meta FROM realm.economy_ledger WHERE ledger_id = $1 LIMIT 1;`,
+          [cleanIdemKey],
+        );
+        const dupRow = dupRes?.rows?.[0];
+        if (dupRow) {
+          assertNoShopLedgerConflict(dupRow, pgPlayer?.player_id || null);
+          return {
+            ok: true,
+            alreadyProcessed: true,
+            idempotencyKey: cleanIdemKey,
+            userId: cleanUid,
+            itemId: item.itemId,
+            qty: 0,
+            totalCostTl: 0,
+          };
         }
       }
 
@@ -647,9 +773,12 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
       }
 
       const isNewShopWeek = Boolean(state.weeklyShopWeek && state.weeklyShopWeek !== weekKey);
+      const rawBought = state.weeklyShopPurchases && Object.hasOwn(state.weeklyShopPurchases, item.itemId)
+        ? state.weeklyShopPurchases[item.itemId]
+        : 0;
       const weeklyBought = isNewShopWeek
         ? 0
-        : Math.max(0, Math.floor(Number(state.weeklyShopPurchases?.[item.itemId] ?? 0) || 0));
+        : Math.max(0, Math.floor(Number(rawBought ?? 0) || 0));
       if (item.weeklyLimit > 0 && weeklyBought + qty > item.weeklyLimit) {
         throw makeRealmError(
           'WEB_SHOP_WEEKLY_LIMIT_EXCEEDED',
@@ -668,10 +797,14 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
         );
       }
 
-      const pvpSpent = deps?.preferPureTlFirst ? 0 : Math.min(pvpLootTl, totalCostTl);
-      const pureSpent = totalCostTl - pvpSpent;
-      if (pureSpent > pureTl) {
-        throw makeRealmError('INSUFFICIENT_TRI_LINH', `need ${pureSpent} pure Tri Linh, have ${pureTl}`);
+      let pvpSpent;
+      let pureSpent;
+      if (deps?.preferPureTlFirst) {
+        pureSpent = Math.min(pureTl, totalCostTl);
+        pvpSpent = totalCostTl - pureSpent;
+      } else {
+        pvpSpent = Math.min(pvpLootTl, totalCostTl);
+        pureSpent = totalCostTl - pvpSpent;
       }
 
       const debitPayload = {
@@ -704,11 +837,16 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
             pgPlayer.player_id,
             -totalCostTl,
             pvpSpent > 0 && pureSpent === 0,
-            JSON.stringify({ item_id: item.itemId, category: item.category, qty, week_key: weekKey, pvpSpent, pureSpent }),
+            JSON.stringify({ user_id: cleanUid, item_id: item.itemId, category: item.category, qty, week_key: weekKey, pvpSpent, pureSpent }),
             nowIso,
           ],
         );
         if (!ledgerIns?.rows?.length) {
+          const conflictRes = await pgTx.query(
+            `SELECT ledger_id, player_id, tx_type, meta FROM realm.economy_ledger WHERE ledger_id = $1 LIMIT 1;`,
+            [cleanIdemKey],
+          );
+          assertNoShopLedgerConflict(conflictRes?.rows?.[0], pgPlayer.player_id);
           return {
             ok: true,
             alreadyProcessed: true,
@@ -762,8 +900,6 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
         throw err;
       }
 
-      await commitIdempotencyKey(deps?.idempotencyStore, cleanIdemKey);
-
       return {
         ok: true,
         alreadyProcessed: false,
@@ -781,13 +917,40 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
       };
     };
 
+    const reverseShopPublic = async (targetErr) => {
+      await runCheckedRollback(
+        `reverseShopPublicGrant:${cleanIdemKey}`,
+        () => (typeof deps.refundPublicItem === 'function'
+          ? deps.refundPublicItem(cleanUid, item, qty, { rollbackOf: cleanIdemKey })
+          : adjustInventoryQtyAtomic(cleanUid, item.itemId, item.category || 'consumable', -qty, null, { client: deps?.supabase })),
+        targetErr,
+      );
+    };
+
+    let result;
     if (isPgTx(deps?.realmTx)) {
-      return executePurchase(deps.realmTx);
-    }
-    if (deps?.pool) {
+      let grantedPublicItem = false;
+      const compensatePublic = async (err = new Error('MANAGED_REALM_TX_ROLLED_BACK')) => {
+        if (grantedPublicItem) {
+          grantedPublicItem = false;
+          await reverseShopPublic(err);
+        }
+      };
+      if (typeof deps.onRealmRollback === 'function') {
+        deps.onRealmRollback(compensatePublic);
+      }
+      try {
+        result = await executePurchase(deps.realmTx, () => {
+          grantedPublicItem = true;
+        });
+      } catch (err) {
+        await compensatePublic(err);
+        throw err;
+      }
+    } else if (deps?.pool) {
       let grantedPublicItem = false;
       try {
-        return await withRealmTransaction(
+        result = await withRealmTransaction(
           (txClient) => executePurchase(txClient, () => {
             grantedPublicItem = true;
           }),
@@ -795,18 +958,17 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
         );
       } catch (err) {
         if (grantedPublicItem) {
-          await runCheckedRollback(
-            `reverseShopPublicGrant:${cleanIdemKey}`,
-            () => (typeof deps.refundPublicItem === 'function'
-              ? deps.refundPublicItem(cleanUid, item, qty, { rollbackOf: cleanIdemKey })
-              : adjustInventoryQtyAtomic(cleanUid, item.itemId, item.category || 'consumable', -qty, null, { client: deps?.supabase })),
-            err,
-          );
+          await reverseShopPublic(err);
         }
         throw err;
       }
+    } else {
+      result = await executePurchase(null);
     }
 
-    return executePurchase(null);
+    if (!result?.alreadyProcessed) {
+      await commitIdempotencyKey(deps?.idempotencyStore, cleanIdemKey);
+    }
+    return result;
   });
 }
