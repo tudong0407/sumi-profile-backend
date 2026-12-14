@@ -27,10 +27,10 @@ const WILDLIFE_RAW_IDS = Object.freeze([
 ]);
 
 function parseStrictInt(val) {
-  if (typeof val === 'number') return Number.isFinite(val) ? Math.trunc(val) : null;
+  if (typeof val === 'number') return Number.isInteger(val) ? val : null;
   if (typeof val === 'string' && val.trim() !== '') {
     const n = Number(val);
-    return Number.isFinite(n) ? Math.trunc(n) : null;
+    return Number.isInteger(n) ? n : null;
   }
   return null;
 }
@@ -208,7 +208,8 @@ export async function claimOrHarvestResourceNode(tx, userId, q, r, workersCount,
       `SELECT *
        FROM realm.resource_nodes
        WHERE season_id = $1 AND q = $2 AND r = $3
-       LIMIT 1;`,
+       LIMIT 1
+       FOR UPDATE;`,
       [seasonId, iq, ir],
     );
     node = nodeRes?.rows?.[0] || null;
@@ -226,13 +227,45 @@ export async function claimOrHarvestResourceNode(tx, userId, q, r, workersCount,
     throw err;
   }
 
-  // Only deduct from Citadel food/water stocks when opts.citadel or opts.deductFromCitadel === true is supplied
-  if (opts.citadel || opts.deductFromCitadel === true) {
+  const harvestPerWorkerPerHour = Number.isFinite(Number(opts.harvestPerWorkerPerHour)) && Number(opts.harvestPerWorkerPerHour) > 0
+    ? Number(opts.harvestPerWorkerPerHour)
+    : 25;
+  const requestedQty = opts.requestedQty !== undefined && opts.requestedQty !== null
+    ? Math.max(0, Math.floor(Number(opts.requestedQty)))
+    : Math.floor(workers * harvestPerWorkerPerHour * durationHours);
+
+  const currentRemaining = Math.max(0, Math.floor(Number(node.remaining_qty ?? 0)));
+  const harvestedQty = Math.min(currentRemaining, requestedQty);
+  const remainingQty = Math.max(0, currentRemaining - harvestedQty);
+  const depleted = remainingQty === 0;
+  const isPermanent = Boolean(node.is_permanent);
+
+  if (currentRemaining === 0 || harvestedQty === 0) {
+    return {
+      node_id: node.node_id,
+      q: iq,
+      r: ir,
+      raw_id: node.raw_id,
+      node_kind: node.node_kind,
+      is_permanent: isPermanent,
+      workersCount: workers,
+      workerStats,
+      consumedFood: 0,
+      consumedWater: 0,
+      harvestedQty: 0,
+      remaining_qty: currentRemaining,
+      depleted: currentRemaining === 0,
+      node,
+    };
+  }
+
+  // Deduct from Citadel food/water stocks when opts.citadel or opts.deductFromCitadel === true is supplied (unless opts.deductFromCitadel === false)
+  if ((opts.citadel || opts.deductFromCitadel === true) && opts.deductFromCitadel !== false) {
     let citadel = opts.citadel || null;
     if (!citadel) {
       if (isPgTx(tx)) {
         const citRes = await tx.query(
-          `SELECT * FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1;`,
+          `SELECT * FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`,
           [seasonId, uid],
         );
         citadel = citRes?.rows?.[0] || null;
@@ -249,24 +282,9 @@ export async function claimOrHarvestResourceNode(tx, userId, q, r, workersCount,
       throw err;
     }
 
-    const curFood = Number(citadel.food_stock ?? 0);
-    const curWater = Number(citadel.water_stock ?? 0);
-    if (curFood < consumedFood) {
-      const err = new Error(
-        `INSUFFICIENT_FOOD_FOR_WORKERS: need ${consumedFood} food, have ${curFood}`,
-      );
-      err.code = 'INSUFFICIENT_FOOD_FOR_WORKERS';
-      throw err;
-    }
-    if (curWater < consumedWater) {
-      const err = new Error(
-        `INSUFFICIENT_WATER_FOR_WORKERS: need ${consumedWater} water, have ${curWater}`,
-      );
-      err.code = 'INSUFFICIENT_WATER_FOR_WORKERS';
-      throw err;
-    }
-
-    if (isPgTx(tx) && opts.deductFromCitadel === true && citadel.citadel_id) {
+    if (isPgTx(tx) && citadel.citadel_id) {
+      const foodCost = Math.ceil(consumedFood);
+      const waterCost = Math.ceil(consumedWater);
       const updCit = await tx.query(
         `UPDATE realm.citadels
          SET food_stock = food_stock - $1,
@@ -274,33 +292,55 @@ export async function claimOrHarvestResourceNode(tx, userId, q, r, workersCount,
              updated_at = $3::timestamptz
          WHERE citadel_id = $4 AND food_stock >= $1 AND water_stock >= $2
          RETURNING *;`,
-        [Math.ceil(consumedFood), Math.ceil(consumedWater), nowIso, citadel.citadel_id],
+        [foodCost, waterCost, nowIso, citadel.citadel_id],
       );
       if (!updCit?.rows?.length) {
-        const err = new Error('INSUFFICIENT_FOOD_OR_WATER_FOR_WORKERS');
+        const freshRes = await tx.query(
+          `SELECT food_stock, water_stock FROM realm.citadels WHERE citadel_id = $1 FOR UPDATE;`,
+          [citadel.citadel_id],
+        );
+        const freshCit = freshRes?.rows?.[0] || null;
+        if (!freshCit) {
+          const err = new Error(`CITADEL_NOT_FOUND: citadel '${citadel.citadel_id}' not found`);
+          err.code = 'CITADEL_NOT_FOUND';
+          throw err;
+        }
+        const dbFood = Number(freshCit.food_stock ?? 0);
+        const dbWater = Number(freshCit.water_stock ?? 0);
+        if (dbFood < foodCost) {
+          const err = new Error(`INSUFFICIENT_FOOD_FOR_WORKERS: need ${foodCost} food, have ${dbFood}`);
+          err.code = 'INSUFFICIENT_FOOD_FOR_WORKERS';
+          throw err;
+        }
+        if (dbWater < waterCost) {
+          const err = new Error(`INSUFFICIENT_WATER_FOR_WORKERS: need ${waterCost} water, have ${dbWater}`);
+          err.code = 'INSUFFICIENT_WATER_FOR_WORKERS';
+          throw err;
+        }
+        const err = new Error('INSUFFICIENT_FOOD_FOR_WORKERS');
         err.code = 'INSUFFICIENT_FOOD_FOR_WORKERS';
         throw err;
       }
       citadel.food_stock = Number(updCit.rows[0].food_stock);
       citadel.water_stock = Number(updCit.rows[0].water_stock);
     } else {
+      const curFood = Number(citadel.food_stock ?? 0);
+      const curWater = Number(citadel.water_stock ?? 0);
+      if (curFood < consumedFood) {
+        const err = new Error(`INSUFFICIENT_FOOD_FOR_WORKERS: need ${consumedFood} food, have ${curFood}`);
+        err.code = 'INSUFFICIENT_FOOD_FOR_WORKERS';
+        throw err;
+      }
+      if (curWater < consumedWater) {
+        const err = new Error(`INSUFFICIENT_WATER_FOR_WORKERS: need ${consumedWater} water, have ${curWater}`);
+        err.code = 'INSUFFICIENT_WATER_FOR_WORKERS';
+        throw err;
+      }
       citadel.food_stock = Number((curFood - consumedFood).toFixed(4));
       citadel.water_stock = Number((curWater - consumedWater).toFixed(4));
     }
   }
 
-  const harvestPerWorkerPerHour = Number.isFinite(Number(opts.harvestPerWorkerPerHour)) && Number(opts.harvestPerWorkerPerHour) > 0
-    ? Number(opts.harvestPerWorkerPerHour)
-    : 25;
-  const requestedQty = opts.requestedQty !== undefined && opts.requestedQty !== null
-    ? Math.max(0, Math.floor(Number(opts.requestedQty)))
-    : Math.floor(workers * harvestPerWorkerPerHour * durationHours);
-
-  const currentRemaining = Math.max(0, Math.floor(Number(node.remaining_qty ?? 0)));
-  const harvestedQty = Math.min(currentRemaining, requestedQty);
-  const remainingQty = Math.max(0, currentRemaining - harvestedQty);
-  const depleted = remainingQty === 0;
-  const isPermanent = Boolean(node.is_permanent);
   const nextRespawnAt = !isPermanent && depleted
     ? (node.respawn_at || nowIso)
     : (node.respawn_at || null);
@@ -317,13 +357,13 @@ export async function claimOrHarvestResourceNode(tx, userId, q, r, workersCount,
     }
     const updRes = await tx.query(
       `UPDATE realm.resource_nodes
-       SET remaining_qty = $1,
+       SET remaining_qty = GREATEST(0, remaining_qty - $1),
            owner_player_id = $2,
            respawn_at = $3::timestamptz,
            updated_at = $4::timestamptz
        WHERE node_id = $5
        RETURNING *;`,
-      [remainingQty, ownerPlayerId, nextRespawnAt, nowIso, node.node_id],
+      [harvestedQty, ownerPlayerId, nextRespawnAt, nowIso, node.node_id],
     );
     updatedNode = updRes?.rows?.[0] || {
       ...node,
@@ -341,6 +381,10 @@ export async function claimOrHarvestResourceNode(tx, userId, q, r, workersCount,
     updatedNode = node;
   }
 
+  const finalRemainingQty = updatedNode?.remaining_qty != null
+    ? Math.max(0, Math.floor(Number(updatedNode.remaining_qty)))
+    : remainingQty;
+
   return {
     node_id: updatedNode.node_id,
     q: iq,
@@ -353,8 +397,8 @@ export async function claimOrHarvestResourceNode(tx, userId, q, r, workersCount,
     consumedFood,
     consumedWater,
     harvestedQty,
-    remaining_qty: remainingQty,
-    depleted,
+    remaining_qty: finalRemainingQty,
+    depleted: finalRemainingQty === 0,
     node: updatedNode,
   };
 }
@@ -371,10 +415,20 @@ export async function runMondayMineReset(tx, nowMs = Date.now(), opts = {}) {
 
   if (isPgTx(tx)) {
     const seasonRes = opts.seasonId
-      ? await tx.query(`SELECT season_id, config_json FROM realm.seasons WHERE season_id = $1 LIMIT 1;`, [String(opts.seasonId)])
-      : await tx.query(`SELECT season_id, config_json FROM realm.seasons WHERE status = 'active' ORDER BY starts_at DESC LIMIT 1;`);
+      ? await tx.query(`SELECT season_id, config_json FROM realm.seasons WHERE season_id = $1 LIMIT 1 FOR UPDATE;`, [String(opts.seasonId)])
+      : await tx.query(`SELECT season_id, config_json FROM realm.seasons WHERE status = 'active' ORDER BY starts_at DESC LIMIT 1 FOR UPDATE;`);
     const season = seasonRes?.rows?.[0] || null;
     const seasonId = opts.seasonId ? String(opts.seasonId) : (season?.season_id || null);
+
+    if (!seasonId) {
+      return {
+        ok: true,
+        skipped: true,
+        reason: 'NO_ACTIVE_SEASON',
+        weekKey,
+        resetCount: 0,
+      };
+    }
 
     if (season?.config_json?.lastMineResetWeekKey === weekKey) {
       return {
@@ -389,7 +443,7 @@ export async function runMondayMineReset(tx, nowMs = Date.now(), opts = {}) {
     const resetRes = await tx.query(
       `UPDATE realm.resource_nodes
        SET remaining_qty = $1, updated_at = $2::timestamptz
-       WHERE is_permanent = TRUE AND ($3::text IS NULL OR season_id = $3)
+       WHERE is_permanent = TRUE AND season_id = $3
        RETURNING node_id;`,
       [defaultPermanentQty, nowIso, seasonId],
     );
@@ -451,34 +505,24 @@ export async function runMondayMineReset(tx, nowMs = Date.now(), opts = {}) {
  * Deterministically respawns depleted Ancient Rare Mines (Biomes 16, 18, 20) and Wildlife
  * outside every Citadel's (aura_radius + 2), avoiding water, capital, roads, and occupiedCoords.
  */
-export async function respawnDepletedAncientMinesAndWildlife(tx, seasonSeed = 20261214, nowMs = Date.now(), opts = {}) {
+export async function respawnDepletedAncientMinesAndWildlife(tx, seasonSeed = undefined, nowMs = Date.now(), opts = {}) {
   const now = toMs(nowMs, Date.now());
   const nowIso = new Date(now).toISOString();
   const seasonId = String(opts.seasonId || 'season_1');
-  const gridSize = Math.max(
-    REALM_CONSTANTS.WORLD_GRID_SIZE,
-    Math.floor(Number(opts.gridSize ?? REALM_CONSTANTS.WORLD_GRID_SIZE) || REALM_CONSTANTS.WORLD_GRID_SIZE),
-  );
-  const cfg = {
-    WORLD_GRID_SIZE: gridSize,
-    ...(opts.capitalQ != null ? { CAPITAL_Q: Math.floor(Number(opts.capitalQ)) } : {}),
-    ...(opts.capitalR != null ? { CAPITAL_R: Math.floor(Number(opts.capitalR)) } : {}),
-    ...(opts.capitalHexRadius != null ? { CAPITAL_HEX_RADIUS: Math.floor(Number(opts.capitalHexRadius)) } : {}),
-    ...(opts.noBaseHalf != null ? { NO_BASE_HALF: Math.floor(Number(opts.noBaseHalf)) } : {}),
-  };
-  const seedInt = normalizeSeedInt(seasonSeed);
 
+  let seasonRow = null;
   let nodes = [];
   let citadels = [];
 
   if (isPgTx(tx)) {
-    const [nRes, cRes] = await Promise.all([
-      tx.query(`SELECT * FROM realm.resource_nodes WHERE season_id = $1;`, [seasonId]),
-      tx.query(`SELECT citadel_id, center_q, center_r, level FROM realm.citadels WHERE season_id = $1;`, [seasonId]),
-    ]);
+    const sRes = await tx.query(`SELECT * FROM realm.seasons WHERE season_id = $1 FOR UPDATE;`, [seasonId]);
+    seasonRow = opts.season || sRes?.rows?.[0] || null;
+    const nRes = await tx.query(`SELECT * FROM realm.resource_nodes WHERE season_id = $1;`, [seasonId]);
     nodes = Array.isArray(nRes?.rows) ? nRes.rows : [];
+    const cRes = await tx.query(`SELECT citadel_id, center_q, center_r, level FROM realm.citadels WHERE season_id = $1;`, [seasonId]);
     citadels = Array.isArray(cRes?.rows) ? cRes.rows : [];
   } else {
+    seasonRow = opts.season || tx?.season || null;
     nodes = Array.isArray(tx?.nodes) ? tx.nodes : Array.isArray(opts.nodes) ? opts.nodes : [];
     citadels = [
       ...(tx?.citadel ? [tx.citadel] : []),
@@ -487,6 +531,26 @@ export async function respawnDepletedAncientMinesAndWildlife(tx, seasonSeed = 20
       ...(Array.isArray(opts.citadels) ? opts.citadels : []),
     ];
   }
+
+  const gridSize = Math.max(
+    REALM_CONSTANTS.WORLD_GRID_SIZE,
+    Math.floor(Number(opts.gridSize ?? seasonRow?.grid_size ?? REALM_CONSTANTS.WORLD_GRID_SIZE) || REALM_CONSTANTS.WORLD_GRID_SIZE),
+  );
+  const capQ = opts.capitalQ ?? seasonRow?.capital_q;
+  const capR = opts.capitalR ?? seasonRow?.capital_r;
+  const capRad = opts.capitalHexRadius ?? seasonRow?.capital_radius;
+  const noBaseHalf = opts.noBaseHalf ?? seasonRow?.no_base_half;
+  const cfg = {
+    WORLD_GRID_SIZE: gridSize,
+    ...(capQ != null ? { CAPITAL_Q: Math.floor(Number(capQ)) } : {}),
+    ...(capR != null ? { CAPITAL_R: Math.floor(Number(capR)) } : {}),
+    ...(capRad != null ? { CAPITAL_HEX_RADIUS: Math.floor(Number(capRad)) } : {}),
+    ...(noBaseHalf != null ? { NO_BASE_HALF: Math.floor(Number(noBaseHalf)) } : {}),
+  };
+  const effectiveSeed = (seasonSeed !== undefined && seasonSeed !== null && seasonSeed !== '')
+    ? seasonSeed
+    : (opts.seasonSeed ?? seasonRow?.seed ?? 20261214);
+  const seedInt = normalizeSeedInt(effectiveSeed);
 
   const occupiedSet = parseOccupiedSet(opts.occupiedCoords, nodes);
 
@@ -523,7 +587,7 @@ export async function respawnDepletedAncientMinesAndWildlife(tx, seasonSeed = 20
     const salt = (Math.trunc(now / 1000) | 0) + i * 97 + 101;
     const tile = findDeterministicLandTile({
       targetBiomes: ancientBiomes,
-      seasonSeed,
+      seasonSeed: effectiveSeed,
       seedInt,
       gridSize,
       cfg,
@@ -556,7 +620,7 @@ export async function respawnDepletedAncientMinesAndWildlife(tx, seasonSeed = 20
     const salt = (Math.trunc(now / 1000) | 0) + i * 131 + 5003;
     const tile = findDeterministicLandTile({
       targetBiomes: landBiomes,
-      seasonSeed,
+      seasonSeed: effectiveSeed,
       seedInt,
       gridSize,
       cfg,
@@ -633,7 +697,7 @@ export async function respawnDepletedAncientMinesAndWildlife(tx, seasonSeed = 20
 
   return {
     ok: true,
-    seasonSeed,
+    seasonSeed: effectiveSeed,
     spawnedAncientMines,
     spawnedWildlife,
     removedDepletedIds,

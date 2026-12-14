@@ -47,10 +47,10 @@ const CITADEL_STAGE_GATE_BY_LEVEL = Object.freeze({
 });
 
 function parseStrictInt(val) {
-  if (typeof val === 'number') return Number.isFinite(val) ? Math.trunc(val) : null;
+  if (typeof val === 'number') return Number.isInteger(val) ? val : null;
   if (typeof val === 'string' && val.trim() !== '') {
     const n = Number(val);
-    return Number.isFinite(n) ? Math.trunc(n) : null;
+    return Number.isInteger(n) ? n : null;
   }
   return null;
 }
@@ -163,22 +163,24 @@ function findMockCitadel(tx, userId, citadelId = null) {
   return pool.find((c) => String(c.user_id) === uid) || null;
 }
 
-async function resolveSeasonRow(tx, seasonId, opts = {}) {
-  if (opts?.season) return opts.season;
-  if (isPgTx(tx) && seasonId) {
-    const sRes = await tx.query(`SELECT * FROM realm.seasons WHERE season_id = $1 LIMIT 1;`, [String(seasonId)]);
-    return sRes?.rows?.[0] || null;
+async function resolveSeasonRow(tx, seasonId, opts = {}, { forUpdate = false } = {}) {
+  if (isPgTx(tx) && seasonId && (forUpdate || !opts?.season)) {
+    const lockClause = forUpdate ? ' FOR UPDATE' : '';
+    const sRes = await tx.query(`SELECT * FROM realm.seasons WHERE season_id = $1${lockClause};`, [String(seasonId)]);
+    return opts?.season || sRes?.rows?.[0] || null;
   }
+  if (opts?.season) return opts.season;
   return tx?.season || null;
 }
 
-async function resolveCitadelForUser(tx, uid, opts = {}) {
+async function resolveCitadelForUser(tx, uid, opts = {}, { forUpdate = false } = {}) {
   if (isPgTx(tx)) {
+    const lockClause = forUpdate ? ' FOR UPDATE' : '';
     const citRes = opts.citadelId
-      ? await tx.query(`SELECT * FROM realm.citadels WHERE citadel_id = $1 AND user_id = $2 LIMIT 1;`, [String(opts.citadelId), uid])
+      ? await tx.query(`SELECT * FROM realm.citadels WHERE citadel_id = $1 AND user_id = $2 LIMIT 1${lockClause};`, [String(opts.citadelId), uid])
       : opts.seasonId
-        ? await tx.query(`SELECT * FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1;`, [String(opts.seasonId), uid])
-        : await tx.query(`SELECT * FROM realm.citadels WHERE user_id = $1 ORDER BY placed_at DESC LIMIT 1;`, [uid]);
+        ? await tx.query(`SELECT * FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1${lockClause};`, [String(opts.seasonId), uid])
+        : await tx.query(`SELECT * FROM realm.citadels WHERE user_id = $1 ORDER BY placed_at DESC LIMIT 1${lockClause};`, [uid]);
     return citRes?.rows?.[0] || null;
   }
   return findMockCitadel(tx, uid, opts.citadelId || null);
@@ -355,7 +357,7 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
   const seasonId = String(opts.seasonId || 'season_1');
   const now = toMs(opts.nowMs, Date.now());
   const nowIso = new Date(now).toISOString();
-  const seasonRow = await resolveSeasonRow(tx, seasonId, opts);
+  const seasonRow = await resolveSeasonRow(tx, seasonId, opts, { forUpdate: true });
   const { gridSize, seasonSeed, cfg } = resolveWorldCfgFromOpts(opts, { season: seasonRow });
 
   if (cq < 0 || cq >= gridSize || cr < 0 || cr >= gridSize) {
@@ -580,7 +582,7 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
   const now = toMs(opts.nowMs, Date.now());
   const nowIso = new Date(now).toISOString();
 
-  const citadel = await resolveCitadelForUser(tx, uid, opts);
+  const citadel = await resolveCitadelForUser(tx, uid, opts, { forUpdate: true });
   if (!citadel) {
     const err = new Error(`CITADEL_NOT_FOUND: no citadel found for user '${uid}'`);
     err.code = 'CITADEL_NOT_FOUND';
@@ -608,16 +610,16 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
   let seasonStage = null;
   if (opts.seasonStage !== undefined && opts.seasonStage !== null) {
     seasonStage = Math.floor(Number(opts.seasonStage));
+  } else if (opts.currentStage !== undefined && opts.currentStage !== null) {
+    seasonStage = Math.floor(Number(opts.currentStage));
   } else if (opts.seasonStartedAt !== undefined && opts.seasonStartedAt !== null) {
     seasonStage = getSeasonStageState(opts.seasonStartedAt, now).stage;
   } else if (tx?.seasonStage !== undefined && tx?.seasonStage !== null) {
     seasonStage = Math.floor(Number(tx.seasonStage));
-  } else if (seasonRow?.current_stage != null) {
-    seasonStage = Math.floor(Number(seasonRow.current_stage));
-  } else if (seasonRow?.starts_at != null) {
-    seasonStage = getSeasonStageState(seasonRow.starts_at, now).stage;
   } else {
-    seasonStage = 1;
+    const explicitStage = seasonRow?.current_stage != null ? Math.floor(Number(seasonRow.current_stage)) : 1;
+    const elapsedStage = seasonRow?.starts_at != null ? getSeasonStageState(seasonRow.starts_at, now).stage : 1;
+    seasonStage = Math.max(explicitStage, elapsedStage);
   }
 
   const requiredStage = CITADEL_STAGE_GATE_BY_LEVEL[rawTarget];
@@ -646,11 +648,16 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
     const updRes = await tx.query(
       `UPDATE realm.citadels
        SET level = $1, def_power = $2, max_hp = $3, hp = $4, updated_at = $5::timestamptz
-       WHERE citadel_id = $6
+       WHERE citadel_id = $6 AND level < $1
        RETURNING *;`,
       [rawTarget, lvMeta.def, nextMaxHp, nextHp, nowIso, citadel.citadel_id],
     );
-    updatedRow = updRes?.rows?.[0] || citadel;
+    if (!updRes?.rows?.length) {
+      const err = new Error(`CITADEL_CONCURRENT_UPGRADE_CONFLICT: citadel '${citadel.citadel_id}' already at or above Lv.${rawTarget}`);
+      err.code = 'CITADEL_CONCURRENT_UPGRADE_CONFLICT';
+      throw err;
+    }
+    updatedRow = updRes.rows[0];
   } else {
     citadel.level = rawTarget;
     citadel.def_power = lvMeta.def;
@@ -718,12 +725,16 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
   let explicitStage = null;
   if (opts.seasonStage !== undefined && opts.seasonStage !== null) {
     explicitStage = Math.floor(Number(opts.seasonStage));
+  } else if (opts.currentStage !== undefined && opts.currentStage !== null) {
+    explicitStage = Math.floor(Number(opts.currentStage));
   } else if (opts.seasonStartedAt !== undefined && opts.seasonStartedAt !== null) {
     explicitStage = getSeasonStageState(opts.seasonStartedAt, now).stage;
   } else if (tx?.seasonStage !== undefined && tx?.seasonStage !== null) {
     explicitStage = Math.floor(Number(tx.seasonStage));
-  } else if (tx?.season?.current_stage != null) {
-    explicitStage = Math.floor(Number(tx.season.current_stage));
+  } else if (tx?.season) {
+    const exp = tx.season.current_stage != null ? Math.floor(Number(tx.season.current_stage)) : 1;
+    const elp = tx.season.starts_at != null ? getSeasonStageState(tx.season.starts_at, now).stage : 1;
+    explicitStage = Math.max(exp, elp);
   }
 
   if (explicitStage !== null && explicitStage < buildingMeta.unlockStage) {
@@ -868,6 +879,8 @@ export function evaluateNutritionResonance(foodGroupsPresent, hasSpiritFruit = f
   let groupCount = 0;
   if (typeof foodGroupsPresent === 'number') {
     groupCount = Math.max(0, Math.floor(foodGroupsPresent));
+  } else if (typeof foodGroupsPresent === 'string') {
+    groupCount = foodGroupsPresent.trim() ? 1 : 0;
   } else if (foodGroupsPresent && typeof foodGroupsPresent[Symbol.iterator] === 'function') {
     const uniq = new Set();
     for (const g of foodGroupsPresent) {
@@ -936,7 +949,7 @@ export function computeWaterSupplyRate(tile, facilities = []) {
     const bid = f.buildingId || f.building_id;
     const role = f.slotRole || f.slot_role || f.facilityType;
     if (bid === 'bld_13_gieng_nuoc' || role === 'well') {
-      wellLv += Math.max(1, Math.floor(Number(f.buildingLevel ?? f.building_level ?? f.level ?? 1) || 1));
+      wellLv += Math.max(0, Math.floor(Number(f.buildingLevel ?? f.building_level ?? f.level ?? 1) || 0));
     }
   }
   if (wellLv > 0) {

@@ -198,18 +198,18 @@ test('Review Focus #3: N/S/E/W 250x250 Lv.8 spills, water/bounds blocks, odd-r 1
             center_q: params[5],
             center_r: params[6],
             biome_id: params[7],
-            level: params[8],
-            hp: params[9],
-            max_hp: params[10],
-            def_power: params[11],
-            stability: params[12],
-            water_stock: params[13],
-            food_stock: params[14],
-            auto_defend: params[15],
+            level: 1,
+            hp: 1000,
+            max_hp: 1000,
+            def_power: params[8],
+            stability: 100,
+            water_stock: 200,
+            food_stock: 200,
+            auto_defend: true,
             buildings_json: {},
             inventory_json: {},
-            placed_at: params[18],
-            updated_at: params[19],
+            placed_at: params[9],
+            updated_at: params[10],
           }],
         };
       }
@@ -653,7 +653,7 @@ test('PG tx.query paths work cleanly for shield break, upgrade, 4-slot citadel_t
           }],
         };
       }
-      if (/UPDATE realm\.resource_nodes\s+SET remaining_qty = \$1,\s+owner_player_id/i.test(sql)) {
+      if (/UPDATE realm\.resource_nodes\s+SET remaining_qty = GREATEST\(0, remaining_qty - \$1\)/i.test(sql)) {
         return {
           rows: [{
             node_id: 'n_pg_1',
@@ -662,7 +662,7 @@ test('PG tx.query paths work cleanly for shield break, upgrade, 4-slot citadel_t
             raw_id: 'raw_11_quang_sat_dong',
             node_kind: 'mine',
             is_permanent: true,
-            remaining_qty: params[0],
+            remaining_qty: Math.max(0, 30 - params[0]),
           }],
         };
       }
@@ -779,18 +779,18 @@ test('Fix Round 1: PG placeCitadel loads realm.seasons (grid_size=1200, seed, ca
             center_q: params[5],
             center_r: params[6],
             biome_id: params[7],
-            level: params[8],
-            hp: params[9],
-            max_hp: params[10],
-            def_power: params[11],
-            stability: params[12],
-            water_stock: params[13],
-            food_stock: params[14],
-            auto_defend: params[15],
+            level: 1,
+            hp: 1000,
+            max_hp: 1000,
+            def_power: params[8],
+            stability: 100,
+            water_stock: 200,
+            food_stock: 200,
+            auto_defend: true,
             buildings_json: {},
             inventory_json: {},
-            placed_at: params[18],
-            updated_at: params[19],
+            placed_at: params[9],
+            updated_at: params[10],
           }],
         };
       }
@@ -803,4 +803,276 @@ test('Fix Round 1: PG placeCitadel loads realm.seasons (grid_size=1200, seed, ca
   assert.equal(placed.center_r, 1050);
   assert.equal(placed.biome_id, 15);
   assert.ok(seenSql.some((s) => /FROM realm\.seasons WHERE season_id = \$1/i.test(s.sql)));
+});
+
+test('Fix Round 2: PG FOR UPDATE locks, 4-day auto-stage on current_stage=1, sequential respawn, mine guards & minor polish', async () => {
+  // Minor #7 & #8: string food group, float coordinates rejection, buildingLevel=0 well
+  assert.equal(evaluateNutritionResonance('grain').groupCount, 1);
+  assert.equal(evaluateNutritionResonance('grain').recoveryBonusPct, 0);
+  await assert.rejects(() => placeCitadel({ existingCitadels: [] }, 'u1', 296.7, 558), /INVALID_COORDINATES/);
+  await assert.rejects(
+    () => buildCitadelTileFacility({ citadel: { citadel_id: 'c1', user_id: 'u1', center_q: 296, center_r: 558, level: 1 } }, 'u1', 296.7, 558, 'trade', 0),
+    /INVALID_COORDINATES/,
+  );
+  await assert.rejects(
+    () => claimOrHarvestResourceNode({ node: { q: 300, r: 560, remaining_qty: 10 } }, 'u1', 300.5, 560, 2),
+    /INVALID_COORDINATES/,
+  );
+  assert.deepEqual(
+    computeWaterSupplyRate({ q: 296, r: 558, biomeId: 1, water: null }, [{ buildingId: 'bld_13_gieng_nuoc', buildingLevel: 0 }]),
+    { sourceKind: 'ambient', unitsPerHour: 25, steady: true },
+  );
+
+  // Critical #2 & Important #3: upgradeCitadel combines current_stage=1 + starts_at 6d ago -> Stage 2, locks FOR UPDATE, guards level < $1
+  const seasonStart = Date.UTC(2026, 11, 1, 0, 0, 0);
+  const upgradeSql = [];
+  const upgradePgTx = {
+    async query(rawSql, params) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      upgradeSql.push({ sql, params });
+      if (/FROM realm\.citadels WHERE/i.test(sql)) {
+        return {
+          rows: [{
+            citadel_id: 'cit_s1_u1',
+            season_id: 's1',
+            user_id: 'u1',
+            center_q: 296,
+            center_r: 558,
+            level: 1,
+            hp: 1000,
+            max_hp: 1000,
+          }],
+        };
+      }
+      if (/FROM realm\.seasons WHERE season_id = \$1/i.test(sql)) {
+        return {
+          rows: [{
+            season_id: 's1',
+            current_stage: 1,
+            starts_at: new Date(seasonStart).toISOString(),
+            grid_size: 900,
+            seed: 20261214,
+          }],
+        };
+      }
+      if (/UPDATE realm\.citadels SET level = \$1/i.test(sql)) {
+        return {
+          rows: [{
+            citadel_id: 'cit_s1_u1',
+            season_id: 's1',
+            user_id: 'u1',
+            center_q: 296,
+            center_r: 558,
+            level: params[0],
+            def_power: params[1],
+            max_hp: params[2],
+            hp: params[3],
+          }],
+        };
+      }
+      return { rows: [] };
+    },
+  };
+
+  // At day 6 (starts_at + 6d), even with current_stage=1 in DB, Lv.4 unlocks automatically
+  const autoUp = await upgradeCitadel(upgradePgTx, 'u1', { targetLevel: 4, nowMs: seasonStart + 6 * 86400_000 });
+  assert.equal(autoUp.level, 4);
+  assert.ok(upgradeSql.some((q) => /SELECT \* FROM realm\.citadels .* FOR UPDATE/i.test(q.sql)));
+  assert.ok(upgradeSql.some((q) => /UPDATE realm\.citadels SET level = \$1.*AND level < \$1/i.test(q.sql)));
+
+  // Explicit opts.currentStage = 1 override blocks Lv.4 even at day 6
+  await assert.rejects(
+    () => upgradeCitadel(upgradePgTx, 'u1', { targetLevel: 4, currentStage: 1, nowMs: seasonStart + 6 * 86400_000 }),
+    /STAGE_LOCKED/,
+  );
+
+  // Concurrent upgrade returning 0 rows rejects cleanly
+  const racePgTx = {
+    async query(rawSql) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      if (/FROM realm\.citadels/i.test(sql)) {
+        return { rows: [{ citadel_id: 'cit_race', season_id: 's1', user_id: 'u1', center_q: 296, center_r: 558, level: 1 }] };
+      }
+      if (/FROM realm\.seasons/i.test(sql)) return { rows: [{ season_id: 's1', current_stage: 2 }] };
+      if (/UPDATE realm\.citadels/i.test(sql)) return { rows: [] };
+      return { rows: [] };
+    },
+  };
+  await assert.rejects(
+    () => upgradeCitadel(racePgTx, 'u1', { targetLevel: 4 }),
+    /CITADEL_CONCURRENT_UPGRADE_CONFLICT/,
+  );
+
+  // Important #3: placeCitadel PG acquires FOR UPDATE on realm.seasons
+  const placeSql = [];
+  const placeLockTx = {
+    async query(rawSql, params) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      placeSql.push(sql);
+      if (/FROM realm\.seasons WHERE season_id = \$1 FOR UPDATE/i.test(sql)) {
+        return { rows: [{ season_id: 's1', grid_size: 900, seed: 20261214 }] };
+      }
+      if (/UPDATE realm\.players/i.test(sql)) {
+        return { rows: [{ player_id: params[2], newbie_shield_until: params[0], meta: {} }] };
+      }
+      if (/INSERT INTO realm\.citadels/i.test(sql)) {
+        return { rows: [{ citadel_id: params[0], season_id: params[1], player_id: params[2], user_id: params[3], center_q: params[5], center_r: params[6], level: 1 }] };
+      }
+      return { rows: [] };
+    },
+  };
+  await placeCitadel(placeLockTx, 'u_lock', 296, 558, { seasonId: 's1' });
+  assert.ok(placeSql.some((s) => /SELECT \* FROM realm\.seasons WHERE season_id = \$1 FOR UPDATE/i.test(s)));
+
+  // Critical #1 & Important #6: claimOrHarvestResourceNode PG uses FOR UPDATE, skips deduction on 0 qty, updates PG on { citadel }, distinguishes water vs food errors
+  const harvestSql = [];
+  let mockNodeQty = 20;
+  let mockCitStock = { citadel_id: 'cit_h1', food_stock: 100, water_stock: 1 };
+  const harvestPgTx = {
+    async query(rawSql, params) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      harvestSql.push({ sql, params });
+      if (/SELECT \* FROM realm\.resource_nodes WHERE season_id = \$1 AND q = \$2 AND r = \$3 LIMIT 1 FOR UPDATE/i.test(sql)) {
+        return {
+          rows: [{
+            node_id: 'n_h1',
+            season_id: 's1',
+            q: 300,
+            r: 560,
+            node_kind: 'ancient_mine',
+            raw_id: 'raw_16_khoang_tho_linh_thach',
+            remaining_qty: mockNodeQty,
+            is_permanent: false,
+          }],
+        };
+      }
+      if (/UPDATE realm\.citadels SET food_stock = food_stock - \$1, water_stock = water_stock - \$2/i.test(sql)) {
+        if (mockCitStock.food_stock < params[0] || mockCitStock.water_stock < params[1]) return { rows: [] };
+        mockCitStock.food_stock -= params[0];
+        mockCitStock.water_stock -= params[1];
+        return { rows: [{ ...mockCitStock }] };
+      }
+      if (/SELECT food_stock, water_stock FROM realm\.citadels WHERE citadel_id = \$1 FOR UPDATE/i.test(sql)) {
+        return { rows: [{ ...mockCitStock }] };
+      }
+      if (/UPDATE realm\.resource_nodes SET remaining_qty = GREATEST\(0, remaining_qty - \$1\)/i.test(sql)) {
+        mockNodeQty = Math.max(0, mockNodeQty - params[0]);
+        return { rows: [{ node_id: 'n_h1', remaining_qty: mockNodeQty, is_permanent: false }] };
+      }
+      return { rows: [] };
+    },
+  };
+
+  // Passing stale { citadel } with high water_stock locally, while DB has water_stock=1 -> detects INSUFFICIENT_WATER_FOR_WORKERS!
+  await assert.rejects(
+    () => claimOrHarvestResourceNode(harvestPgTx, 'u_h', 300, 560, 2, Date.now(), {
+      seasonId: 's1',
+      citadel: { citadel_id: 'cit_h1', food_stock: 100, water_stock: 100 },
+    }),
+    /INSUFFICIENT_WATER_FOR_WORKERS/,
+  );
+
+  // Now refill DB water_stock and pass { citadel } WITHOUT deductFromCitadel:true -> still runs PG UPDATE realm.citadels!
+  mockCitStock.water_stock = 100;
+  const citSnapshot = { citadel_id: 'cit_h1', food_stock: 100, water_stock: 100 };
+  const pgHarvestOk = await claimOrHarvestResourceNode(harvestPgTx, 'u_h', 300, 560, 2, Date.now(), {
+    seasonId: 's1',
+    citadel: citSnapshot,
+  });
+  assert.equal(pgHarvestOk.harvestedQty, 20);
+  assert.equal(pgHarvestOk.remaining_qty, 0);
+  assert.equal(citSnapshot.food_stock, 95);
+  assert.equal(citSnapshot.water_stock, 95);
+  assert.ok(harvestSql.some((q) => /SELECT \* FROM realm\.resource_nodes .* FOR UPDATE/i.test(q.sql)));
+  assert.ok(harvestSql.some((q) => /UPDATE realm\.citadels SET food_stock = food_stock - \$1/i.test(q.sql)));
+  assert.ok(harvestSql.some((q) => /GREATEST\(0, remaining_qty - \$1\)/i.test(q.sql)));
+
+  // Depleted node (remaining_qty=0) must NOT burn citadel food/water
+  const queriesBeforeDepleted = harvestSql.length;
+  const depletedRes = await claimOrHarvestResourceNode(harvestPgTx, 'u_h', 300, 560, 2, Date.now(), {
+    seasonId: 's1',
+    citadel: citSnapshot,
+  });
+  assert.equal(depletedRes.harvestedQty, 0);
+  assert.equal(depletedRes.consumedFood, 0);
+  assert.equal(depletedRes.consumedWater, 0);
+  assert.equal(citSnapshot.food_stock, 95);
+  assert.equal(citSnapshot.water_stock, 95);
+  assert.equal(
+    harvestSql.slice(queriesBeforeDepleted).some((q) => /UPDATE realm\.citadels/i.test(q.sql)),
+    false,
+  );
+
+  // Important #5: runMondayMineReset PG uses FOR UPDATE and returns NO_ACTIVE_SEASON when no active season
+  const noSeasonSql = [];
+  const noSeasonTx = {
+    async query(rawSql) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      noSeasonSql.push(sql);
+      return { rows: [] };
+    },
+  };
+  const noActive = await runMondayMineReset(noSeasonTx, Date.UTC(2026, 11, 14, 1, 0, 0));
+  assert.equal(noActive.skipped, true);
+  assert.equal(noActive.reason, 'NO_ACTIVE_SEASON');
+  assert.equal(noActive.resetCount, 0);
+  assert.ok(noSeasonSql.some((s) => /FROM realm\.seasons WHERE status = 'active'.*FOR UPDATE/i.test(s)));
+  assert.equal(noSeasonSql.some((s) => /UPDATE realm\.resource_nodes/i.test(s)), false);
+
+  // Important #4: respawnDepletedAncientMinesAndWildlife loads realm.seasons sequentially (never concurrent) & honors 1200x1200
+  let inFlightQueries = 0;
+  let maxConcurrentQueries = 0;
+  const respawnPgTx = {
+    async query(rawSql) {
+      inFlightQueries += 1;
+      maxConcurrentQueries = Math.max(maxConcurrentQueries, inFlightQueries);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      try {
+        const sql = rawSql.replace(/\s+/g, ' ').trim();
+        if (/FROM realm\.seasons WHERE season_id = \$1 FOR UPDATE/i.test(sql)) {
+          return {
+            rows: [{
+              season_id: 's_1200',
+              grid_size: 1200,
+              seed: 777,
+              capital_q: 600,
+              capital_r: 600,
+              capital_radius: 7,
+              no_base_half: 125,
+            }],
+          };
+        }
+        if (/SELECT \* FROM realm\.resource_nodes WHERE season_id = \$1;/i.test(sql)) {
+          return {
+            rows: [{
+              node_id: 'anc_1200_dead',
+              season_id: 's_1200',
+              q: 320,
+              r: 460,
+              biome_id: 16,
+              node_kind: 'ancient_mine',
+              raw_id: 'raw_16_khoang_tho_linh_thach',
+              remaining_qty: 0,
+              is_permanent: false,
+            }],
+          };
+        }
+        if (/SELECT citadel_id, center_q, center_r, level FROM realm\.citadels/i.test(sql)) {
+          return { rows: [] };
+        }
+        return { rows: [] };
+      } finally {
+        inFlightQueries -= 1;
+      }
+    },
+  };
+
+  const respawn1200 = await respawnDepletedAncientMinesAndWildlife(respawnPgTx, undefined, Date.UTC(2026, 11, 14, 2, 0, 0), {
+    seasonId: 's_1200',
+    minWildlifeCount: 1,
+  });
+  assert.equal(maxConcurrentQueries, 1, 'PG transaction queries must run sequentially, never via Promise.all');
+  assert.equal(respawn1200.seasonSeed, 777);
+  assert.equal(respawn1200.spawnedAncientMines.length, 1);
+  assert.equal(respawn1200.spawnedWildlife.length, 1);
 });
