@@ -748,6 +748,40 @@ test('Neon XHigh regressions: stack cap <=100 remainder, flat-row chaining, cloc
   assert.equal(stack800To799.march.units_json.stacks.reduce((s, st) => s + st.count, 0), 799);
   assert.ok(stack800To799.march.units_json.stacks.every((st) => st.count <= 100));
 
+  // Equal 8-stack 800 -> 719 uses +1 Hamilton remainder across stacks (never dumps +7 on stack 0)
+  const stack800To719 = await settleArrivedOrBlockedMarches({}, {
+    status: 'marching',
+    units_json: {
+      totalUnits: 800,
+      stacks: Array.from({ length: 8 }, () => ({ count: 100 })),
+    },
+    cargo_json: { foodDaysLeft: 0, waterDaysLeft: 2 },
+    elapsed_hours_starved: 10.125, // 800 * 0.10125 = 81 losses => 719 survivors
+  }, t0, { seasonOverride: 'spring' });
+  assert.equal(stack800To719.survivingUnits, 719);
+  assert.deepEqual(
+    stack800To719.march.units_json.stacks.map((s) => s.count),
+    [90, 90, 90, 90, 90, 90, 90, 89],
+  );
+
+  // Mixed [cavalry: 10, 7x infantry: 100] (710 -> 354) keeps cavalry at 5 (never 10) and infantry in [49, 50]
+  const mixed710To354 = await settleArrivedOrBlockedMarches({}, {
+    status: 'marching',
+    units_json: {
+      totalUnits: 710,
+      stacks: [
+        { unitType: 'cavalry', count: 10 },
+        ...Array.from({ length: 7 }, () => ({ unitType: 'infantry', count: 100 })),
+      ],
+    },
+    cargo_json: { foodDaysLeft: 0, waterDaysLeft: 2 },
+    elapsed_hours_starved: 50.141, // floor(710 * 0.50141) = floor(356.0011) = 356 losses => 354 survivors
+  }, t0, { seasonOverride: 'spring' });
+  assert.equal(mixed710To354.survivingUnits, 354);
+  const mixedCounts = mixed710To354.march.units_json.stacks.map((s) => s.count);
+  assert.equal(mixedCounts[0], 5);
+  assert.deepEqual(mixedCounts.slice(1), [50, 50, 50, 50, 50, 50, 49]);
+
   // 2. Chained flat-row settlement never resurrects starved soldiers or resets flat fields
   const wiped1 = await settleArrivedOrBlockedMarches({}, {
     unit_count: 100,
@@ -759,7 +793,7 @@ test('Neon XHigh regressions: stack cap <=100 remainder, flat-row chaining, cloc
   assert.equal(wiped1.survivingUnits, 0);
   assert.equal(wiped1.status, 'starved_wiped');
   assert.equal(wiped1.march.unit_count, 0);
-  assert.equal(wiped1.march.elapsed_hours_starved, 0);
+  assert.equal(wiped1.march.elapsed_hours_starved, undefined);
 
   const wiped2 = await settleArrivedOrBlockedMarches({}, wiped1.march, t0 + 3_600_000, { seasonOverride: 'summer' });
   assert.equal(wiped2.survivingUnits, 0);
@@ -869,4 +903,27 @@ test('Neon XHigh regressions: stack cap <=100 remainder, flat-row chaining, cloc
   }, t0 + twoHoursMs, { seasonOverride: 'spring' });
   assert.equal(retreatMid.status, 'retreating');
   assert.equal(retreatMid.arrived, false);
+
+  // 8. Consumed elapsed_hours_starved is removed so subsequent timestamp-based drain & starvation resume cleanly
+  const explicitThenTimed1 = await settleArrivedOrBlockedMarches({}, {
+    status: 'marching',
+    unit_count: 100,
+    food_days_left: 0,
+    water_days_left: 2,
+    started_at: new Date(t0).toISOString(),
+    eta_at: new Date(t0 + 48 * 3_600_000).toISOString(),
+    elapsed_hours_starved: 10,
+  }, t0, { seasonOverride: 'spring' });
+  assert.equal(explicitThenTimed1.survivingUnits, 90);
+  assert.equal(explicitThenTimed1.march.elapsed_hours_starved, undefined);
+
+  const explicitThenTimed2 = await settleArrivedOrBlockedMarches(
+    {},
+    explicitThenTimed1.march,
+    t0 + 24 * 3_600_000,
+    { seasonOverride: 'spring' },
+  );
+  assert.ok(explicitThenTimed2.waterDaysLeft < 2);
+  assert.equal(explicitThenTimed2.waterDaysLeft, 1);
+  assert.ok(explicitThenTimed2.survivingUnits < 90);
 });

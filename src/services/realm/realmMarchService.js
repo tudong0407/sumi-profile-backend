@@ -606,16 +606,25 @@ function scaleStacksProportionally(stacks, survivingUnits) {
   });
 
   let remaining = target - assigned;
-  if (remaining > 0) {
-    const order = [...items].sort((a, b) => (b.frac - a.frac) || (a.idx - b.idx));
+  const order = [...items].sort((a, b) => (b.frac - a.frac) || (a.idx - b.idx));
+  for (const entry of order) {
+    if (remaining <= 0) break;
+    if (entry.count < entry.cap) {
+      entry.count += 1;
+      remaining -= 1;
+    }
+  }
+  while (remaining > 0) {
+    let progressed = false;
     for (const entry of order) {
       if (remaining <= 0) break;
-      const room = entry.cap - entry.count;
-      if (room <= 0) continue;
-      const add = Math.min(room, remaining);
-      entry.count += add;
-      remaining -= add;
+      if (entry.count < entry.cap) {
+        entry.count += 1;
+        remaining -= 1;
+        progressed = true;
+      }
     }
+    if (!progressed) break;
   }
 
   return stacks.map((s, idx) => ({ ...s, count: items[idx].count }));
@@ -741,7 +750,7 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
   const effectiveNowMs = Math.max(now, drainFromMs);
   const durationMs = Math.max(0, etaMs - startedMs);
   const progress = durationMs === 0 ? 1 : Math.max(0, Math.min(1, (effectiveNowMs - startedMs) / durationMs));
-  const { cur_q, cur_r } = (isClockSkewedBackwards && row.cur_q !== undefined && row.cur_r !== undefined)
+  const { cur_q, cur_r } = (isClockSkewedBackwards && row.cur_q != null && row.cur_r != null)
     ? { cur_q: Math.trunc(Number(row.cur_q)), cur_r: Math.trunc(Number(row.cur_r)) }
     : resolveCurrentMarchCoordinates(row, cargoJson.resolvedPath, progress);
   const arrived = survivingUnits > 0 && effectiveNowMs >= etaMs;
@@ -783,13 +792,14 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
     units_json: nextUnitsJson,
     cargo_json: nextCargoJson,
     updated_at: effectiveUpdatedAtIso,
+    ...('arrive_at' in row ? { arrive_at: etaIso } : {}),
     ...('unit_count' in row ? { unit_count: survivingUnits } : {}),
     ...('food_days_left' in row ? { food_days_left: foodDaysLeft } : {}),
     ...('water_days_left' in row ? { water_days_left: waterDaysLeft } : {}),
     ...('goods_list' in row ? { goods_list: goodsList } : {}),
-    ...('elapsed_hours_starved' in row ? { elapsed_hours_starved: 0 } : {}),
-    ...('elapsed_hours_dehydrated' in row ? { elapsed_hours_dehydrated: 0 } : {}),
   };
+  delete updatedRow.elapsed_hours_starved;
+  delete updatedRow.elapsed_hours_dehydrated;
 
   if (isPgTx(tx) && row.march_id) {
     const updRes = await tx.query(
