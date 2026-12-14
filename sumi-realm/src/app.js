@@ -362,7 +362,11 @@ export async function bootRealmApp(opts = {}) {
           const okMsg = serverRes?.message || 'Đã đồng bộ máy chủ Thành Công!';
           showToast(okMsg, 'jade');
           syncEngineFromState();
-          refreshAllPanels();
+          if (actionType === 'citadel_place' && appState.selectedTile) {
+            renderInspector(appState.selectedTile);
+          } else {
+            refreshAllPanels();
+          }
           return { ok: true, message: okMsg, serverRes };
         } catch (err) {
           const errMsg = err?.message || 'Yêu cầu thất bại.';
@@ -499,7 +503,11 @@ export async function bootRealmApp(opts = {}) {
     }
 
     syncEngineFromState();
-    refreshAllPanels();
+    if (actionType === 'citadel_place' && appState.selectedTile) {
+      renderInspector(appState.selectedTile);
+    } else {
+      refreshAllPanels();
+    }
     showToast(message, 'jade');
     return { ok: true, message };
   }
@@ -582,6 +590,12 @@ export async function bootRealmApp(opts = {}) {
   // Quick Jumps & Zoom (Ruling 12: #jumpCapital -> flyToHex(CAPITAL_Q, CAPITAL_R, 22))
   document.getElementById('jumpCapital')?.addEventListener('click', () => engine.flyToHex(CAPITAL_Q, CAPITAL_R, 22));
   document.getElementById('jumpCitadel')?.addEventListener('click', () => {
+    if (!appState.citadel) {
+      const fallback = appState.selectedHex || { q: 296, r: 558 };
+      engine.flyToHex(fallback.q, fallback.r, 22);
+      showToast('Bạn chưa đặt Thành Chính — hãy chọn ô hợp lệ trong tab Thành', 'gold');
+      return;
+    }
     engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 22);
   });
   document.getElementById('jumpElf')?.addEventListener('click', () => engine.flyToHex(308, 459, 22));
@@ -746,6 +760,26 @@ export async function bootRealmApp(opts = {}) {
     syncStageBadge();
   }
 
+  function resetAppStateToDemo() {
+    const preservedHex = appState.selectedHex ? { ...appState.selectedHex } : null;
+    const preservedFog = appState.selectedTile?.fog;
+    const fresh = createInitialDemoState();
+    for (const k of Object.keys(appState)) {
+      delete appState[k];
+    }
+    Object.assign(appState, fresh);
+    if (preservedHex) {
+      const syncedTile = getTileData(preservedHex.q, preservedHex.r, appState.seasonSeed);
+      appState.selectedHex = preservedHex;
+      appState.selectedTile = {
+        ...syncedTile,
+        biome: BIOMES_DATA[syncedTile.biomeId],
+        fog: preservedFog ?? 2,
+        inNoBaseCore: isInsideNoBaseCore(preservedHex.q, preservedHex.r),
+      };
+    }
+  }
+
   logoutBtn?.addEventListener('click', async () => {
     try {
       await logoutRealmSession({ fetchImpl: opts.fetchImpl });
@@ -757,7 +791,11 @@ export async function bootRealmApp(opts = {}) {
       wsCtrl = null;
     }
     shellApi.ws = null;
+    resetAppStateToDemo();
     await bootSession();
+    syncEngineFromState();
+    renderInspector(appState.selectedTile);
+    refreshAllPanels();
   });
 
   await bootSession();

@@ -52,6 +52,8 @@ import {
   createInitialDemoState,
   bootRealmApp,
 } from '../../sumi-realm/src/app.js';
+import { el as panelEl } from '../../sumi-realm/src/panels/panelDom.js';
+import { getTileData } from '../../sumi-realm/src/mapEngine.js';
 
 import {
   REFINED_GOODS as BACKEND_REFINED_GOODS,
@@ -717,3 +719,288 @@ test('sumi-realm bundle stays 100% self-contained, index.html loads ./src/app.js
     globalThis.document = prevDoc;
   }
 });
+
+test('Fix Round 1: ARIA kebab-case serialization, live slider max/badges, Pet busy/injured & Stage 3 guards, strict numeric coercion, Civic parity, and app reset', async () => {
+  // 1. Strict numeric coercion (#4): null/empty/boolean coords & minDistanceToOther must NOT coerce to 0
+  const nullVerdict = formatBasePlacementVerdict({ q: null, r: null, minDistanceToOther: null });
+  assert.equal(nullVerdict.allowed, true);
+  assert.equal(nullVerdict.code, 'VALID');
+  assert.equal(formatBasePlacementVerdict({ q: 296, r: 558, minDistanceToOther: '' }).allowed, true);
+  assert.equal(formatBasePlacementVerdict({ q: 296, r: 558, minDistanceToOther: 0 }).code, 'TOO_CLOSE_TO_CITADEL');
+
+  const nullOriginMarch = computeMarchPreview({
+    origin: { q: 296, r: null },
+    target: { q: 310, r: 560 },
+    distanceHexes: '',
+    units: { infantry: 50 },
+  });
+  assert.equal(nullOriginMarch.distanceHexes, 0);
+
+  // 2. Stage 3 elite lock applies to petTrainLv too (#3)
+  const stage2PetTrain = computeMarchPreview({ petTrainLv: 6, currentStage: 2, units: { infantry: 50 } });
+  assert.equal(stage2PetTrain.hasStageLockWarning, true);
+  assert.equal(stage2PetTrain.warnings.some((w) => w.code === 'ELITE_TRAINING_STAGE_LOCKED'), true);
+
+  // DOM tests for ARIA serialization, live sliders/badges, busy/injured pets, modal pace, civic parity, jumpCitadel & logout reset
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const doc = createMiniDom();
+
+  const idsNeeded = [
+    'hexCanvas', 'minimapCanvas', 'teleCoords', 'teleFps', 'teleLod', 'wsStatusPill', 'wsStatusText',
+    'seasonStageBadge', 'realmToast', 'tacticalDock', 'toggleDockBtn', 'closeDockBtn',
+    'jumpCapital', 'jumpCitadel', 'jumpElf', 'zoomInBtn', 'zoomOutBtn', 'zoomOverviewBtn',
+    'fogStateBadge', 'minimapOverlayLabel', 'legendWaterText', 'toggleRadarBtn', 'radarBadge',
+    'toggleNoBaseBtn', 'noBaseBadge', 'authLoginBtn', 'authLogoutBtn', 'authUserPill', 'authUserLabel',
+    'railViewInspector', 'inspBiome', 'inspCoords', 'inspDifficulty', 'inspFogState', 'inspFaction',
+    'inspTradeCity', 'inspBaseRule', 'inspSoil', 'inspWater', 'inspBuff', 'inspDebuff',
+    'inspRawList', 'inspDemandList', 'inspDistance', 'etaCav', 'etaPet', 'etaScout', 'etaInf', 'etaOther',
+    'panelSlotCitadel', 'panelSlotMarch', 'panelSlotTrade', 'panelSlotLabyrinth', 'panelSlotBridge', 'modalSlotPermadeath',
+  ];
+  for (const id of idsNeeded) {
+    const tag = id.includes('Canvas') ? 'canvas' : (id === 'authLoginBtn' ? 'a' : (id.includes('Btn') ? 'button' : 'div'));
+    const node = doc.createElement(tag);
+    node.id = id;
+    doc.body.appendChild(node);
+  }
+  for (const [k, key] of [['fog', 'on'], ['overlay', 'terrain'], ['time', 'day'], ['season', 'spring']]) {
+    const b = doc.createElement('button');
+    b.setAttribute(`data-${k}`, key);
+    doc.body.appendChild(b);
+  }
+  for (const tabKey of ['inspector', 'citadel', 'march', 'trade', 'labyrinth', 'bridge']) {
+    const t = doc.createElement('button');
+    t.setAttribute('data-rail-tab', tabKey);
+    doc.body.appendChild(t);
+    const l = doc.createElement('button');
+    l.setAttribute('data-rail-target', tabKey);
+    doc.body.appendChild(l);
+  }
+
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 1440,
+    devicePixelRatio: 1,
+    location: { origin: 'https://realm.thodong.com', pathname: '/', search: '' },
+    addEventListener() {},
+    removeEventListener() {},
+    matchMedia: () => ({ matches: false }),
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+  };
+
+  try {
+    // 3. panelDom ARIA camelCase -> kebab-case (#1)
+    const ariaBtn = panelEl('button', { ariaLabel: 'Test Nút', ariaPressed: false, ariaExpanded: true });
+    assert.equal(ariaBtn.getAttribute('aria-label'), 'Test Nút');
+    assert.equal(ariaBtn.getAttribute('ariaLabel'), null);
+    assert.equal(ariaBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(ariaBtn.getAttribute('aria-expanded'), 'true');
+
+    // Boot authenticated then logout cleanly (#5)
+    let sessionAuthed = true;
+    const app = await bootRealmApp({
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.includes('/api/auth/discord/session')) {
+          return new Response(JSON.stringify({
+            ok: true,
+            configured: true,
+            authenticated: sessionAuthed,
+            user: sessionAuthed ? { id: 'u1', username: 'Fuyumi' } : null,
+          }), { status: 200 });
+        }
+        if (u.includes('/api/realm/state')) {
+          return new Response(JSON.stringify({
+            ok: true,
+            state: {
+              citadel: { citadel_id: 'live_c', name: 'Thành Thật', center_q: 280, center_r: 560, level: 6, foodGroups: 3, hasSpiritFruit: true },
+              economy: { tierId: 'endgame', pureTl: 555000, pvpLootTl: 1000, claimedWeekLt: 99000, weeklyGrossTl: 600000, weeklySpentTl: 450000, activitySealPassed: true, weeklyShopPurchases: {} },
+            },
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+
+    assert.equal(app.appState.authenticated, true);
+    assert.equal(app.appState.citadel.level, 6);
+    assert.equal(app.appState.economy.pureTl, 555000);
+
+    // Check CSS includes .status-tag--azure (#6)
+    const appCss = fs.readFileSync('sumi-realm/styles/app.css', 'utf8');
+    assert.match(appCss, /\.status-tag--azure\s*\{/);
+
+    // Check ARIA attributes on modal close button & march Linh Chu toggle
+    app.openPetPermadeathModal(app.appState.pets[0], () => {});
+    const closeBtn = doc.getElementById('modalSlotPermadeath').querySelector('.modal-close-btn');
+    assert.equal(closeBtn.getAttribute('aria-label'), 'Đóng hộp thoại sinh tử');
+    assert.equal(closeBtn.getAttribute('ariaLabel'), null);
+    closeBtn.click();
+
+    const marchSlot = doc.getElementById('panelSlotMarch');
+    const boatBtn = marchSlot.querySelector('.toggle-row-btn');
+    assert.equal(boatBtn.getAttribute('aria-pressed'), 'false');
+
+    // 4. Live tradeSlider max + logisticsCard header badge update on Xe Thồ drag (#2)
+    const wagonSlider = marchSlot.querySelector('[aria-label="Số lượng Xe Thồ 0 đến 3"]');
+    const tradeSlider = marchSlot.querySelector('[aria-label="Tải trọng Hàng Thương Mại"]');
+    assert.ok(wagonSlider && tradeSlider);
+    const maxWithOneWagon = Number(tradeSlider.getAttribute('max'));
+    wagonSlider.value = '0';
+    wagonSlider.dispatchEvent({ type: 'input' });
+    const maxWithZeroWagons = Number(tradeSlider.getAttribute('max'));
+    assert.equal(maxWithZeroWagons < maxWithOneWagon, true);
+    // With 110 totalUnits & 0 wagons (tradeCap=110) and default tradeTons=120 -> overload badge must turn cinnabar
+    const logisticsBadges = marchSlot.querySelectorAll('.status-tag');
+    assert.equal(logisticsBadges.some((b) => b.classList.contains('status-tag--cinnabar') && b.textContent.includes('Quá Tải')), true);
+
+    // 5. Pet speed training slider updates modal Auto-Retreat pace (2.05 -> 1.845p/ô) (#9)
+    const petTrainSlider = marchSlot.querySelector('[aria-label="Huấn luyện tốc độ Linh Thú Lv.0 đến 10"]');
+    petTrainSlider.value = '10';
+    petTrainSlider.dispatchEvent({ type: 'input' });
+    const deployBtns = marchSlot.querySelectorAll('[data-action="deploy-pet"]');
+    const freePetBtn = deployBtns.find((b) => b.getAttribute('data-pet-id') === '101');
+    assert.ok(freePetBtn);
+    freePetBtn.click();
+    assert.equal(doc.getElementById('modalSlotPermadeath').textContent.includes('1,845p/ô'), true);
+    doc.getElementById('modalSlotPermadeath').querySelector('.modal-close-btn').click();
+
+    // 6. Blocked /explorer-busy & injured Pets never open modal (#3)
+    const busyPetBtn = deployBtns.find((b) => b.getAttribute('data-pet-id') === '103');
+    assert.equal(busyPetBtn.disabled, true);
+    busyPetBtn.click();
+    assert.equal(doc.getElementById('modalSlotPermadeath').hidden, true);
+    assert.equal(marchSlot.textContent.includes('Bận /explorer'), true);
+
+    const injuredMarch = doc.createElement('div');
+    let modalOpenedForInjured = false;
+    const injuredState = {
+      ...createInitialDemoState(),
+      pets: [{ pet_id: 999, name: 'Hồ Bị Thương', tier: 'Chân Thần', status: 'idle', busyInExplorer: false, injured: true, wallet_lt: 0, equippedItems: [] }],
+    };
+    const injCtrl = mountMarchPanel(injuredMarch, {
+      state: injuredState,
+      onAction: () => {},
+      openPetPermadeathModal: () => { modalOpenedForInjured = true; },
+    });
+    const injBtn = injuredMarch.querySelector('[data-action="deploy-pet"]');
+    assert.equal(injBtn.disabled, true);
+    injBtn.click();
+    assert.equal(modalOpenedForInjured, false);
+    assert.equal(injuredMarch.textContent.includes('Đang Thương'), true);
+    injCtrl.destroy();
+
+    // 7. Bridge card header badge updates live on slider drag (#2)
+    const breachBridgeEl = doc.createElement('div');
+    const breachState = {
+      ...createInitialDemoState(),
+      economy: {
+        tierId: 'midgame',
+        pureTl: 300000,
+        pvpLootTl: 0,
+        claimedWeekLt: 0,
+        weeklyGrossTl: 400000,
+        weeklySpentTl: 40000,
+        activitySealPassed: true,
+        weeklyShopPurchases: {},
+      },
+    };
+    const bridgeCtrl = mountBridgeShopPanel(breachBridgeEl, { state: breachState, onAction: () => {} });
+    const bridgeSlider = breachBridgeEl.querySelector('[aria-label="Số Tri Linh sạch muốn quy đổi sang Linh Thạch"]');
+    bridgeSlider.value = '100000';
+    bridgeSlider.dispatchEvent({ type: 'input' });
+    assert.equal(
+      bridgeBreachHasBadge(breachBridgeEl),
+      true,
+      'Expected bridgeCard header badge to update live with cinnabar Phạt Sàn 70% tone',
+    );
+    bridgeCtrl.destroy();
+
+    // 8. Logout clears authenticated state completely (#5)
+    sessionAuthed = false;
+    doc.getElementById('authLogoutBtn').click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(app.appState.authenticated, false);
+    assert.equal(app.appState.citadel.level, 3);
+    assert.equal(app.appState.economy.pureTl, 92000);
+
+    // 9. Null-citadel #jumpCitadel safety (#5)
+    app.appState.citadel = null;
+    doc.getElementById('jumpCitadel').click();
+    assert.equal(doc.getElementById('realmToast').hidden, false);
+    assert.equal(doc.getElementById('realmToast').textContent.includes('chưa đặt Thành Chính'), true);
+
+    // 10. citadel_place refreshes #inspDistance immediately (#8)
+    let citPlaceTarget = null;
+    for (let dq = -8; dq <= 8 && !citPlaceTarget; dq++) {
+      for (let dr = -8; dr <= 8; dr++) {
+        if (Math.abs(dq) + Math.abs(dr) < 3) continue;
+        const cq = 296 + dq;
+        const cr = 558 + dr;
+        const verdict = formatBasePlacementVerdict({
+          q: cq,
+          r: cr,
+          level: 1,
+          existingCitadels: app.appState.otherCitadels,
+          enforceLv8Reserve: true,
+        });
+        if (verdict.allowed) {
+          citPlaceTarget = { q: cq, r: cr };
+          break;
+        }
+      }
+    }
+    assert.ok(citPlaceTarget, 'Expected a valid nearby coordinate to move citadel');
+    const placedTile = getTileData(citPlaceTarget.q, citPlaceTarget.r);
+    // Restore original citadel first so distance before moving is > 0 ô, then click hex on map via renderInspector
+    app.appState.citadel = createInitialDemoState().citadel;
+    globalThis.window.__SUMI_REALM_SHELL__.renderInspector({ ...placedTile, inNoBaseCore: false });
+    assert.notEqual(doc.getElementById('inspDistance').textContent, '0 ô');
+    const placeBtn = doc.getElementById('panelSlotCitadel').querySelector('[data-action="citadel-place"]');
+    assert.equal(placeBtn.disabled, false);
+    placeBtn.click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(doc.getElementById('inspDistance').textContent, '0 ô');
+    assert.equal(doc.getElementById('etaCav').textContent, 'Tại chỗ');
+
+    // 11. Civic parity: bld_18_lo_tinh_luyen adds 0 unrest vs bld_08_san_xuat +2, oasis => 80/giờ (#7)
+    let oasisCoord = null;
+    for (let q = 100; q < 800 && !oasisCoord; q += 3) {
+      for (let r = 100; r < 800; r += 3) {
+        if (getTileData(q, r).water === 'oasis') {
+          oasisCoord = { q, r };
+          break;
+        }
+      }
+    }
+    assert.ok(oasisCoord, 'Expected deterministic oasis hex on 900x900 map');
+    const citParityEl = doc.createElement('div');
+    const parityCtrl = mountCitadelPanel(citParityEl, {
+      state: {
+        ...createInitialDemoState(),
+        citadel: { center_q: oasisCoord.q, center_r: oasisCoord.r, level: 1, name: 'Ốc Đảo Thành', foodGroups: 1, hasSpiritFruit: false },
+        facilities: [
+          { q: 296, r: 558, slotIndex: 0, facilityId: 'lo_tinh_luyen', level: 5 },
+        ],
+        selectedHex: { q: 296, r: 558 }, // Different from oasis center -> must still read citadel center tile!
+      },
+      onAction: () => {},
+    });
+    // Level 1 base pressure = 10, lo_tinh_luyen adds 0 unrest => 10% / 90%
+    assert.equal(citParityEl.textContent.includes('10% / 90%'), true);
+    assert.equal(citParityEl.textContent.includes('80/giờ (Ốc Đảo)'), true);
+    parityCtrl.destroy();
+
+    app.destroy();
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  }
+});
+
+function bridgeBreachHasBadge(rootEl) {
+  return rootEl.querySelectorAll('.status-tag').some(
+    (b) => b.classList.contains('status-tag--cinnabar') && b.textContent.includes('Phạt Sàn 70%'),
+  );
+}

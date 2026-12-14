@@ -40,7 +40,7 @@ export function el(tagName, attrs = null, ...children) {
   const node = document.createElement(tagName);
   if (attrs && typeof attrs === 'object') {
     for (const [key, val] of Object.entries(attrs)) {
-      if (val === undefined || val === null || val === false) continue;
+      if (val === undefined || val === null || (val === false && !/^aria[A-Z]/.test(key))) continue;
       if (key === 'className') {
         node.className = String(val);
       } else if (key === 'text') {
@@ -64,6 +64,9 @@ export function el(tagName, attrs = null, ...children) {
         }
       } else if (key.startsWith('on') && typeof val === 'function') {
         node.addEventListener(key.slice(2).toLowerCase(), val);
+      } else if (/^aria[A-Z]/.test(key)) {
+        const ariaAttr = key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+        node.setAttribute(ariaAttr, String(val));
       } else {
         node.setAttribute(key, val === true ? '' : String(val));
       }
@@ -93,18 +96,27 @@ function appendChildren(parent, children) {
 }
 
 /**
+ * Updates a status pill badge node's label and semantic tone class in place.
+ */
+export function setStatusBadge(badgeEl, text, tone = 'neutral') {
+  if (!badgeEl) return;
+  badgeEl.textContent = String(text ?? '');
+  badgeEl.className = `status-tag${tone && tone !== 'neutral' ? ` status-tag--${tone}` : ''} tnum`;
+}
+
+/**
  * Builds a hairline panel section card with optional eyebrow and header pill.
  */
-export function makePanelCard({ eyebrow = '', title = '', badgeText = '', badgeTone = 'neutral', className = '' } = {}, ...bodyNodes) {
+export function makePanelCard({ eyebrow = '', title = '', badgeText = '', badgeTone = 'neutral', badgeNode = null, className = '' } = {}, ...bodyNodes) {
   const headLeft = el(
     'div',
     { className: 'panel-card-head-copy' },
     eyebrow ? el('span', { className: 'eyebrow', text: eyebrow }) : null,
     title ? el('h3', { className: 'panel-card-title', text: title }) : null,
   );
-  const badge = badgeText
+  const badge = badgeNode || (badgeText
     ? el('span', { className: `status-tag${badgeTone !== 'neutral' ? ` status-tag--${badgeTone}` : ''} tnum`, text: badgeText })
-    : null;
+    : null);
   const header = (eyebrow || title || badge)
     ? el('div', { className: 'panel-card-head' }, headLeft, badge)
     : null;

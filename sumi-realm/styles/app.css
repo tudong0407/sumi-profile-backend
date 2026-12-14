@@ -520,6 +520,12 @@
   border: 1px solid var(--cinnabar-border);
 }
 
+.status-tag--azure {
+  background-color: var(--azure-soft);
+  color: var(--azure);
+  box-shadow: inset 0 0 0 1px var(--azure-border);
+}
+
 .seg-group {
   display: grid;
   grid-template-columns: 1fr 1fr;

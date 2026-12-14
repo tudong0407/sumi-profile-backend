@@ -11,6 +11,7 @@ import {
   makeMetricTile,
   makeNoticeBanner,
   makePanelCard,
+  setStatusBadge,
 } from './panelDom.js';
 
 export const OPERATING_FLOOR_RATIO = 0.70;
@@ -244,6 +245,10 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
     );
 
     const tlReadout = el('strong', { text: `${formatViNumber(preview.tlRequested)} TL → ${formatViNumber(preview.ltOut)} LT` });
+    const bridgeBadge = el('span', {
+      className: `status-tag ${preview.operatingFloorBreach ? 'status-tag--cinnabar' : 'status-tag--gold'} tnum`,
+      text: `+${formatViNumber(preview.ltOut)} LT`,
+    });
     const bridgeLiveBox = el('div', { className: 'panel-stack-inner' });
 
     function refreshBridgeSummary() {
@@ -258,6 +263,11 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
         activitySealPassed,
       });
       tlReadout.textContent = `${formatViNumber(next.tlRequested)} TL → ${formatViNumber(next.ltOut)} LT`;
+      setStatusBadge(
+        bridgeBadge,
+        next.operatingFloorBreach ? `+${formatViNumber(next.ltOut)} LT • Phạt Sàn 70%` : `+${formatViNumber(next.ltOut)} LT`,
+        next.operatingFloorBreach ? 'cinnabar' : 'gold',
+      );
       const rows = (next.breakdown.length > 0 ? next.breakdown : BRIDGE_BRACKETS_DATA.map((b) => ({
         label: b.label,
         rate: b.rate,
@@ -316,8 +326,7 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
       {
         eyebrow: 'CẦU NỐI LŨY TIẾN • 4 BẬC CHỐNG LẠM PHÁT',
         title: 'Quy Đổi Tri Linh → Linh Thạch',
-        badgeText: `+${formatViNumber(preview.ltOut)} LT`,
-        badgeTone: preview.operatingFloorBreach ? 'cinnabar' : 'gold',
+        badgeNode: bridgeBadge,
       },
       el('div', { className: 'slider-block' },
         el('div', { className: 'slider-head tnum' },

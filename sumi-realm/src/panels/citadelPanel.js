@@ -43,8 +43,12 @@ export const CIVIC_FACILITIES = Object.freeze([
   { id: 'gieng_nuoc', buildingId: 'bld_13_gieng_nuoc', role: 'well', name: 'Giếng Mạch Ngầm', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 350, maxLevel: 10, effect: '+15 (+5/cấp) nước sạch/giờ ổn định' },
   { id: 'ben_song', buildingId: 'bld_14_ben_song', role: 'logistics', name: 'Bến Sông & Đóng Thuyền', sub: 'Hậu Cần', unlockStage: 2, baseCostTl: 750, maxLevel: 10, effect: 'Chế tạo Linh Chu (×2 tốc, ×5 tải)' },
   { id: 'trai_luyen_binh', buildingId: 'bld_17_trai_luyen_binh', role: 'military', name: 'Giáo Trường Tinh Nhuệ', sub: 'Quân Sự', unlockStage: 3, baseCostTl: 1400, maxLevel: 10, effect: 'Mở Huấn Luyện Tinh Nhuệ Lv.1–10 (±10%)' },
-  { id: 'lo_tinh_luyen', buildingId: 'bld_18_lo_tinh_luyen', role: 'production', name: 'Lò Tinh Luyện & Rèn Ngọc', sub: 'Sản Xuất', unlockStage: 1, baseCostTl: 700, maxLevel: 10, effect: 'Tinh chế 22 thô → 44 đặc sản thương mại' },
+  { id: 'lo_tinh_luyen', buildingId: 'bld_18_lo_tinh_luyen', role: 'refining', name: 'Lò Tinh Luyện & Rèn Ngọc', sub: 'Sản Xuất', unlockStage: 1, baseCostTl: 700, maxLevel: 10, effect: 'Tinh chế 22 thô → 44 đặc sản thương mại' },
 ].map((f) => Object.freeze(f)));
+
+function isFiniteNumericInput(v) {
+  return v !== null && v !== undefined && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v));
+}
 
 const FACILITY_LOOKUP = new Map();
 for (const fac of CIVIC_FACILITIES) {
@@ -131,7 +135,7 @@ export function formatBasePlacementVerdict({
     reasons.push('Không thể đặt Thành Chính trên ô sông, hồ hoặc biển.');
   }
 
-  const hasCoords = Number.isFinite(Number(q)) && Number.isFinite(Number(r));
+  const hasCoords = isFiniteNumericInput(q) && isFiniteNumericInput(r);
   if (hasCoords) {
     const iq = Math.trunc(Number(q));
     const ir = Math.trunc(Number(r));
@@ -154,9 +158,9 @@ export function formatBasePlacementVerdict({
     if (Array.isArray(existingCitadels)) {
       for (const other of existingCitadels) {
         if (!other || other.ignoreSelf) continue;
+        if (!isFiniteNumericInput(other.center_q ?? other.q) || !isFiniteNumericInput(other.center_r ?? other.r)) continue;
         const oq = Number(other.center_q ?? other.q);
         const or = Number(other.center_r ?? other.r);
-        if (!Number.isFinite(oq) || !Number.isFinite(or)) continue;
         const d = hexDistance(iq, ir, oq, or);
         if (d < MIN_CITADEL_SPACING) {
           if (code === 'VALID') code = 'TOO_CLOSE_TO_CITADEL';
@@ -167,7 +171,7 @@ export function formatBasePlacementVerdict({
     }
   }
 
-  if (Number(minDistanceToOther) < MIN_CITADEL_SPACING) {
+  if (isFiniteNumericInput(minDistanceToOther) && Number(minDistanceToOther) < MIN_CITADEL_SPACING) {
     if (code === 'VALID') code = 'TOO_CLOSE_TO_CITADEL';
     reasons.push(`Khoảng cách tới thành gần nhất < ${MIN_CITADEL_SPACING} ô.`);
   }
@@ -258,7 +262,7 @@ export function validateTileFacilityBuild({
   };
 }
 
-function computeCivicSummary(citadel, facilities, selectedTile) {
+function computeCivicSummary(citadel, facilities, centerTile) {
   const lv = Math.max(1, Math.min(8, Math.floor(Number(citadel?.level || 1))));
   const levelPressure = 10 + (lv - 1) * 5;
   let secLv = 0;
@@ -269,14 +273,15 @@ function computeCivicSummary(citadel, facilities, selectedTile) {
 
   for (const f of facilities || []) {
     if (!f) continue;
-    const facMeta = resolveFacility(f.facilityId || f.buildingId || f.building_id || f.slotRole || f.role);
+    const facId = String(f.facilityId || f.buildingId || f.building_id || '');
+    const facMeta = resolveFacility(facId || f.slotRole || f.role);
     const role = f.role || f.slotRole || facMeta?.role;
     const bLv = Math.max(1, Math.floor(Number(f.level ?? f.buildingLevel ?? 1) || 1));
     if (role === 'security') secLv += bLv;
     else if (role === 'entertainment') entLv += bLv;
-    else if (role === 'production') prodLv += bLv;
+    else if (facId === 'san_xuat' || facId === 'bld_08_san_xuat' || (!facId && role === 'production')) prodLv += bLv;
     else if (role === 'trade') tradeLv += bLv;
-    else if (role === 'well' || f.facilityId === 'gieng_nuoc') wellLv += bLv;
+    else if (role === 'well' || facId === 'gieng_nuoc' || facId === 'bld_13_gieng_nuoc') wellLv += bLv;
   }
 
   const hasSpiritFruit = Boolean(citadel?.hasSpiritFruit);
@@ -288,12 +293,15 @@ function computeCivicSummary(citadel, facilities, selectedTile) {
   const stability = 100 - unrest;
   const tradeBonusPct = Math.min(25, tradeLv * 2.5);
 
-  const biome = BIOMES_DATA[selectedTile?.biomeId ?? citadel?.biomeId ?? 1] || BIOMES_DATA[1];
+  const biome = BIOMES_DATA[centerTile?.biomeId ?? citadel?.biomeId ?? 1] || BIOMES_DATA[1];
   let waterRate = biome.soilScore >= 4 ? 25 : (biome.soilScore >= 2 ? 12 : 5);
   let waterSource = 'Mạch Đất';
-  if (selectedTile?.water === 'river' || selectedTile?.water === 'lake') {
+  if (centerTile?.water === 'river' || centerTile?.water === 'lake') {
     waterRate = 120;
-    waterSource = selectedTile.water === 'river' ? 'Sông' : 'Hồ';
+    waterSource = centerTile.water === 'river' ? 'Sông' : 'Hồ';
+  } else if (centerTile?.water === 'oasis') {
+    waterRate = 80;
+    waterSource = 'Ốc Đảo';
   } else if (wellLv > 0) {
     waterRate = 15 + 5 * wellLv;
     waterSource = 'Giếng Ngầm';
@@ -327,6 +335,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     if (destroyed) return;
     const stage = Math.max(1, Math.min(4, Math.floor(Number(state.currentStage || 1))));
     const stageMaxLv = CITADEL_STAGE_CAP[stage] || 3;
+    const hasOwnCitadel = Boolean(state.citadel);
     const citadel = state.citadel || { center_q: 296, center_r: 558, level: 3, name: 'Thành Chính' };
     const citLv = Math.max(1, Math.min(8, Math.floor(Number(citadel.level || 1))));
     const lvMeta = CITADEL_LEVELS[citLv] || CITADEL_LEVELS[1];
@@ -335,13 +344,13 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     const selectedHex = state.selectedHex || { q: citadel.center_q, r: citadel.center_r };
     const selectedTile = getTileData(selectedHex.q, selectedHex.r, state.seasonSeed);
 
-    const footprintHexes = computeCitadelHexes(citadel.center_q, citadel.center_r, citLv);
+    const footprintHexes = hasOwnCitadel ? computeCitadelHexes(citadel.center_q, citadel.center_r, citLv) : [];
     const inOwnFootprint = footprintHexes.some((h) => h.q === selectedHex.q && h.r === selectedHex.r);
     const allFacilities = Array.isArray(state.facilities) ? state.facilities : [];
     const tileKey = `${selectedHex.q},${selectedHex.r}`;
     const tileSlots = allFacilities.filter((f) => Number(f.q) === selectedHex.q && Number(f.r) === selectedHex.r);
 
-    const isCurrentCenter = selectedHex.q === citadel.center_q && selectedHex.r === citadel.center_r;
+    const isCurrentCenter = hasOwnCitadel && selectedHex.q === citadel.center_q && selectedHex.r === citadel.center_r;
     const placementVerdict = formatBasePlacementVerdict({
       q: selectedHex.q,
       r: selectedHex.r,
@@ -359,10 +368,13 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
       seasonSeed: state.seasonSeed,
     });
     const stageBlocksUpgrade = nextLv > stageMaxLv;
-    const canUpgrade = citLv < 8 && !stageBlocksUpgrade && upgradeVerdict.allowed;
+    const canUpgrade = hasOwnCitadel && citLv < 8 && !stageBlocksUpgrade && upgradeVerdict.allowed;
 
     const shieldRemainingMs = Math.max(0, Number(state.newbieShieldRemainingMs ?? 0));
-    const civic = computeCivicSummary(citadel, allFacilities, selectedTile);
+    const citadelCenterTile = hasOwnCitadel
+      ? getTileData(citadel.center_q, citadel.center_r, state.seasonSeed)
+      : selectedTile;
+    const civic = computeCivicSummary(citadel, allFacilities, citadelCenterTile);
 
     const stageCard = makePanelCard(
       {

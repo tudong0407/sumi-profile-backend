@@ -12,7 +12,12 @@ import {
   makeMetricTile,
   makeNoticeBanner,
   makePanelCard,
+  setStatusBadge,
 } from './panelDom.js';
+
+function isFiniteNumericInput(v) {
+  return v !== null && v !== undefined && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v));
+}
 
 export const MAX_UNITS_PER_HEX = 100;
 export const MAX_ELITE_TRAIN_LV = 10;
@@ -103,10 +108,17 @@ export function computeMarchPreview({
   const tradeOver = safeTradeTons > tradeCap;
   const anyOverCapacity = foodOver || waterOver || tradeOver;
 
-  let dist = Number.isFinite(Number(distanceHexes)) ? Math.max(0, Number(distanceHexes)) : null;
+  let dist = isFiniteNumericInput(distanceHexes) ? Math.max(0, Number(distanceHexes)) : null;
   if (dist === null) {
-    if (origin && target && Number.isFinite(Number(origin.q)) && Number.isFinite(Number(target.q))) {
-      dist = hexDistance(origin.q, origin.r, target.q, target.r);
+    if (
+      origin &&
+      target &&
+      isFiniteNumericInput(origin.q) &&
+      isFiniteNumericInput(origin.r) &&
+      isFiniteNumericInput(target.q) &&
+      isFiniteNumericInput(target.r)
+    ) {
+      dist = hexDistance(Number(origin.q), Number(origin.r), Number(target.q), Number(target.r));
     } else {
       dist = 0;
     }
@@ -147,12 +159,12 @@ export function computeMarchPreview({
       message: `Chưa mở khóa: ${lockedUnitsSelected.join(', ')}.`,
     });
   }
-  if (clampedEliteLv > 0 && stage < 3) {
+  if ((clampedEliteLv > 0 || clampedPetLv > 0) && stage < 3) {
     hasStageLockWarning = true;
     warnings.push({
       code: 'ELITE_TRAINING_STAGE_LOCKED',
       tone: 'danger',
-      message: 'Huấn Luyện Tinh Nhuệ Lv.1–10 mở khóa ở Stage 3 (Ngày 9+).',
+      message: 'Huấn Luyện Tinh Nhuệ Quân & Linh Thú Lv.1–10 mở khóa ở Stage 3 (Ngày 9+).',
     });
   }
 
@@ -317,6 +329,12 @@ export function mountMarchPanel(containerEl, ctx = {}) {
     const wagonReadout = el('strong', { text: `+${preview.wagonsCount * 100}t Hàng • -${preview.wagonSpeedPenaltyPct}% Tốc` });
 
     const liveLogisticsBox = el('div', { className: 'panel-stack-inner' });
+    const logisticsBadge = el('span', {
+      className: `status-tag ${preview.anyOverCapacity ? 'status-tag--cinnabar' : 'status-tag--azure'} tnum`,
+      text: preview.anyOverCapacity ? `${preview.distanceHexes} Ô • Quá Tải` : `${preview.distanceHexes} Ô`,
+    });
+    let latestPreview = preview;
+    let tradeSlider = null;
 
     function refreshLivePreview() {
       const next = computeMarchPreview({
@@ -335,6 +353,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         timeOfDay: state.timeOfDay || 'day',
         currentStage: stage,
       });
+      latestPreview = next;
 
       armyTrainLabel.textContent = `Huấn Luyện Tinh Nhuệ Quân: Lv.${next.eliteTrainLv}/10`;
       armyTrainReadout.textContent = `+${next.eliteTrainLv}% ATK/DEF • -${next.eliteTrainLv}% Thời Gian`;
@@ -349,6 +368,17 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       waterCargoReadout.className = next.waterOver ? 'meta-v--danger' : '';
       tradeCargoReadout.textContent = `${formatViNumber(tradeTons)} / ${formatViNumber(next.tradeCap, 1)} tấn`;
       tradeCargoReadout.className = next.tradeOver ? 'meta-v--danger' : '';
+
+      if (tradeSlider) {
+        const nextTradeMax = String(Math.max(10, Math.ceil(next.tradeCap * 1.25)));
+        tradeSlider.max = nextTradeMax;
+        tradeSlider.setAttribute('max', nextTradeMax);
+      }
+      setStatusBadge(
+        logisticsBadge,
+        next.anyOverCapacity ? `${next.distanceHexes} Ô • Quá Tải` : `${next.distanceHexes} Ô`,
+        next.anyOverCapacity ? 'cinnabar' : 'azure',
+      );
 
       const etaStr = formatEtaLabel(next.etaMinutes);
       liveLogisticsBox.replaceChildren(
@@ -479,11 +509,8 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       text: `${formatViNumber(tradeTons)} / ${formatViNumber(preview.tradeCap, 1)} tấn`,
     });
 
-    const makeCargoSlider = (label, curVal, capVal, readoutNode, aria, onChange) => el(
-      'div',
-      { className: 'slider-block' },
-      el('div', { className: 'slider-head tnum' }, el('span', { text: label }), readoutNode),
-      el('input', {
+    const makeCargoSlider = (label, curVal, capVal, readoutNode, aria, onChange) => {
+      const slider = el('input', {
         type: 'range',
         className: 'panel-range',
         min: '0',
@@ -495,8 +522,20 @@ export function mountMarchPanel(containerEl, ctx = {}) {
           onChange(Math.max(0, Number(ev.target.value) || 0));
           refreshLivePreview();
         },
-      }),
-    );
+      });
+      const wrap = el(
+        'div',
+        { className: 'slider-block' },
+        el('div', { className: 'slider-head tnum' }, el('span', { text: label }), readoutNode),
+        slider,
+      );
+      return { wrap, slider };
+    };
+
+    const foodCargoCtrl = makeCargoSlider('Khoang 1: Lương Thực', foodTons, preview.foodCap, foodCargoReadout, 'Tải trọng Lương Thực', (v) => { foodTons = v; });
+    const waterCargoCtrl = makeCargoSlider('Khoang 2: Nước Sạch', waterTons, preview.waterCap, waterCargoReadout, 'Tải trọng Nước Sạch', (v) => { waterTons = v; });
+    const tradeCargoCtrl = makeCargoSlider('Khoang 3: Hàng Thương Mại', tradeTons, preview.tradeCap, tradeCargoReadout, 'Tải trọng Hàng Thương Mại', (v) => { tradeTons = v; });
+    tradeSlider = tradeCargoCtrl.slider;
 
     refreshLivePreview();
 
@@ -504,8 +543,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       {
         eyebrow: `ĐÍCH: ${targetBiome.name.toUpperCase()}`,
         title: 'Hậu Cần 3 Khoang & ETA',
-        badgeText: `${preview.distanceHexes} Ô`,
-        badgeTone: preview.anyOverCapacity ? 'cinnabar' : 'azure',
+        badgeNode: logisticsBadge,
       },
       boatToggle,
       !isRiverBoat
@@ -516,35 +554,61 @@ export function mountMarchPanel(containerEl, ctx = {}) {
             wagonSlider,
           )
         : null,
-      makeCargoSlider('Khoang 1: Lương Thực', foodTons, preview.foodCap, foodCargoReadout, 'Tải trọng Lương Thực', (v) => { foodTons = v; }),
-      makeCargoSlider('Khoang 2: Nước Sạch', waterTons, preview.waterCap, waterCargoReadout, 'Tải trọng Nước Sạch', (v) => { waterTons = v; }),
-      makeCargoSlider('Khoang 3: Hàng Thương Mại', tradeTons, preview.tradeCap, tradeCargoReadout, 'Tải trọng Hàng Thương Mại', (v) => { tradeTons = v; }),
+      foodCargoCtrl.wrap,
+      waterCargoCtrl.wrap,
+      tradeCargoCtrl.wrap,
       liveLogisticsBox,
     );
 
     const pets = Array.isArray(state.pets) ? state.pets : [];
     const petRows = pets.map((pet) => {
       const isDeployed = pet.status === 'deployed';
+      const isExplorerBusy = Boolean(pet.busyInExplorer);
+      const isInjured = Boolean(pet.injured);
+      const isUnavailable = isDeployed || isExplorerBusy || isInjured;
+      const statusText = isDeployed
+        ? 'XUẤT TRẬN'
+        : isExplorerBusy
+          ? 'Bận /explorer'
+          : isInjured
+            ? 'Đang Thương'
+            : 'SINH TỬ';
+      const statusToneClass = isDeployed
+        ? 'status-tag--gold'
+        : (isExplorerBusy || isInjured)
+          ? 'status-tag--azure'
+          : 'status-tag--cinnabar';
+      const btnText = isDeployed
+        ? 'Đang Ngoài Bản Đồ'
+        : isExplorerBusy
+          ? 'Đang Bận /explorer'
+          : isInjured
+            ? 'Đang Hồi Phục Thương Tích'
+            : 'Điều Pet Ra Trận (Sinh Tử)';
+
       const deployBtn = el('button', {
         type: 'button',
-        className: `panel-btn ${isDeployed ? 'panel-btn--ghost' : 'panel-btn--danger'} panel-btn--sm`,
-        disabled: !preview.petSquadronUnlocked || isDeployed,
+        className: `panel-btn ${isUnavailable ? 'panel-btn--ghost' : 'panel-btn--danger'} panel-btn--sm`,
+        disabled: !preview.petSquadronUnlocked || isUnavailable,
         dataset: { petId: String(pet.pet_id), action: 'deploy-pet' },
-        text: isDeployed ? 'Đang Ngoài Bản Đồ' : 'Điều Pet Ra Trận (Sinh Tử)',
+        text: btnText,
         onClick: () => {
-          if (!preview.petSquadronUnlocked || isDeployed) return;
+          if (!preview.petSquadronUnlocked || isUnavailable) return;
           if (typeof ctx.openPetPermadeathModal === 'function') {
-            ctx.openPetPermadeathModal(pet, async (confirmedPayload) => {
-              if (typeof ctx.onAction === 'function') {
-                const res = await ctx.onAction('pet_deploy', {
-                  petId: pet.pet_id,
-                  target,
-                  confirmedPhrase: confirmedPayload?.phrase,
-                });
-                if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
-                render();
-              }
-            });
+            ctx.openPetPermadeathModal(
+              { ...pet, autoRetreatPaceMin: latestPreview.petAutoRetreatPaceMin },
+              async (confirmedPayload) => {
+                if (typeof ctx.onAction === 'function') {
+                  const res = await ctx.onAction('pet_deploy', {
+                    petId: pet.pet_id,
+                    target,
+                    confirmedPhrase: confirmedPayload?.phrase,
+                  });
+                  if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                  render();
+                }
+              },
+            );
           }
         },
       });
@@ -560,8 +624,8 @@ export function mountMarchPanel(containerEl, ctx = {}) {
             el('span', { className: 'pet-card-sub tnum', text: `${pet.tier} • Sức chứa ${pet.commanderCap || 600} Quân • Ví Bé ${formatViNumber(pet.wallet_lt || 0)} LT` }),
           ),
           el('span', {
-            className: `status-tag ${isDeployed ? 'status-tag--gold' : 'status-tag--cinnabar'}`,
-            text: isDeployed ? 'XUẤT TRẬN' : 'SINH TỬ',
+            className: `status-tag ${statusToneClass}`,
+            text: statusText,
           }),
         ),
         deployBtn,
