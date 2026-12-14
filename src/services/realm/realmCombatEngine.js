@@ -10,6 +10,7 @@
  * - Zero modifications to core battleEngine files; delegates directly to `simulateBattle`.
  */
 
+import { supabase as defaultSupabase } from '../../config/supabase.js';
 import { UNIT_BY_ID } from '../../data/v28RealmCatalog.js';
 import { applyEliteTrainingLv10, makeRealmError } from './realmLogisticsEngine.js';
 import { simulateBattle } from '../battleEngine/battleService.js';
@@ -280,8 +281,10 @@ export function resolvePetVsArmySkirmish(petUnit, armyGroup, context = {}) {
   }
   const profile = resolvePetSkirmishProfile(petUnit);
   const petTrainLv = applyEliteTrainingLv10('pet', petUnit.trainLv ?? petUnit.train_level ?? 0).level;
-  const petAtk = Math.max(1, Number(petUnit.atk ?? profile.atk));
-  const petDef = Math.max(1, Number(petUnit.def ?? profile.def));
+  const rawPetAtk = Number(petUnit.atk);
+  const rawPetDef = Number(petUnit.def);
+  const petAtk = Number.isFinite(rawPetAtk) && rawPetAtk > 0 ? rawPetAtk : profile.atk;
+  const petDef = Number.isFinite(rawPetDef) && rawPetDef > 0 ? rawPetDef : profile.def;
   const initialHpPct = Math.max(
     0,
     Math.min(100, Number(petUnit.current_hp_pct ?? petUnit.hp_pct ?? petUnit.hpPct ?? 100)),
@@ -321,7 +324,8 @@ export function resolvePetVsArmySkirmish(petUnit, armyGroup, context = {}) {
     Number((baseDmgPct * flankDamageMult).toFixed(2)),
   );
   const remainingHpPct = Math.max(0, Number((initialHpPct - hpDamagePct).toFixed(2)));
-  const shouldAutoRetreat = remainingHpPct <= autoRetreatPct;
+  const isLethal = remainingHpPct <= 0;
+  const shouldAutoRetreat = !isLethal && remainingHpPct <= autoRetreatPct;
 
   const armyLosses = armyStats.count > 0
     ? Math.min(armyStats.count, Math.max(0, Math.round(armyStats.count * armyLossRatio)))
@@ -338,7 +342,7 @@ export function resolvePetVsArmySkirmish(petUnit, armyGroup, context = {}) {
     remainingHpPct,
     hpDamagePct,
     shouldAutoRetreat,
-    isLethal: remainingHpPct <= 0,
+    isLethal,
     armyLosses,
     armySurvivors,
     encirclementApplied,
@@ -415,9 +419,35 @@ function scalePrecompiledCombatant(unit, factor) {
   return cloned;
 }
 
-async function prepareCombatantForRealmBattle(petRow, role, shouldApplyFatigue, factor, compileOpts) {
+async function prepareCombatantForRealmBattle(petRow, role, shouldApplyFatigue, factor, compileOpts, deps = {}) {
   if (typeof petRow === 'string') {
-    return petRow;
+    const uid = petRow.trim();
+    if (!uid) {
+      throw makeRealmError('INVALID_COMBATANT', `${role} userId must be a non-empty string`);
+    }
+    const customCompiler = typeof deps?.compileCombatant === 'function' ? deps.compileCombatant : null;
+    const activeSupabase = deps?.supabase !== undefined ? deps.supabase : defaultSupabase;
+    if (shouldApplyFatigue && !customCompiler && !activeSupabase) {
+      throw makeRealmError(
+        'UNCOMPILABLE_COMBATANT_FOR_FATIGUE',
+        `cannot apply fatiguePct to string ${role} userId '${uid}' without database or compileCombatant`,
+      );
+    }
+    if (!customCompiler && !activeSupabase) {
+      return uid;
+    }
+    const compiler = customCompiler || compileCombatant;
+    const compiled = await compiler(uid, role, compileOpts);
+    if (!compiled || typeof compiled !== 'object' || compiled.atk == null || compiled.maxHp == null) {
+      if (shouldApplyFatigue) {
+        throw makeRealmError(
+          'UNCOMPILABLE_COMBATANT_FOR_FATIGUE',
+          `compileCombatant did not return a scalable unit for ${role} userId '${uid}'`,
+        );
+      }
+      return compiled ?? uid;
+    }
+    return shouldApplyFatigue ? scalePrecompiledCombatant(compiled, factor) : compiled;
   }
   if (!petRow || typeof petRow !== 'object') {
     throw makeRealmError('INVALID_COMBATANT', `${role} pet payload must be an object or user ID`);
@@ -433,7 +463,8 @@ async function prepareCombatantForRealmBattle(petRow, role, shouldApplyFatigue, 
     };
   } else {
     const profileInput = normalizeToProfileInput(petRow, role);
-    unit = await compileCombatant(profileInput, role, compileOpts);
+    const compiler = typeof deps?.compileCombatant === 'function' ? deps.compileCombatant : compileCombatant;
+    unit = await compiler(profileInput, role, compileOpts);
     const rawHpPct = petRow?.current_hp_pct ?? petRow?.hp_pct;
     if (rawHpPct !== undefined && rawHpPct !== null && Number.isFinite(Number(rawHpPct))) {
       const clampedPct = Math.max(1, Math.min(100, Number(rawHpPct)));
@@ -462,8 +493,8 @@ export async function resolvePetVsPetRealBattle(attackerPetRow, defenderPetRow, 
 
   const compileOpts = { skipExplorerCheck: true, ignoreDiscontent: true };
   const [attackerUnit, defenderUnit] = await Promise.all([
-    prepareCombatantForRealmBattle(attackerPetRow, 'attacker', applyAtkFatigue, factor, compileOpts),
-    prepareCombatantForRealmBattle(defenderPetRow, 'defender', applyDefFatigue, factor, compileOpts),
+    prepareCombatantForRealmBattle(attackerPetRow, 'attacker', applyAtkFatigue, factor, compileOpts, deps),
+    prepareCombatantForRealmBattle(defenderPetRow, 'defender', applyDefFatigue, factor, compileOpts, deps),
   ]);
 
   const runBattle = deps?.simulateBattle || simulateBattle;

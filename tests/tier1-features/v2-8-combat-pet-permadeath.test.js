@@ -999,3 +999,253 @@ test('Review Fixes #3, #4, #5, #6, #7: DB-level idempotency, PG army_units auto-
   assert.equal([c1.alreadyProcessed, c2.alreadyProcessed].filter(Boolean).length, 1);
   assert.equal(c1.refundedWalletLt + c2.refundedWalletLt, 1500);
 });
+
+test('Neon XHigh Fixes #1-#7: 5-pet gear resolution, active duplicate bypass block, missing-pet/deployment safety, atomic cleanupPetRelations, 0-HP retreat, cache invalidation & string fatigue', async () => {
+  const sigId = V26_PUBLIC_SIGNATURE_RELICS[0].item_id;
+  const uid = '757091869183311888';
+
+  // 1a. Non-active deployed Pet (#2..#5) resolves items via loadout_snapshot + user_loadouts
+  const tablesMulti = {
+    users: [{ user_id: uid, linh_thach: 5000 }],
+    user_pets: [
+      { pet_id: 1001, user_id: uid, pet_type: 'hoa_thach_nham_nham', quantity: 1, wallet_lt: 1000, is_active: true },
+      { pet_id: 1002, user_id: uid, pet_type: 'bach_trach_unique', quantity: 1, wallet_lt: 7000, is_unique: true, is_active: false },
+    ],
+    user_pet_items: [
+      // Production: active pet #1001 item has equipped_to_pet = pet_type, non-active #1002 items have equipped_to_pet = null (stored in loadout_snapshot/user_loadouts)
+      { id: 101, user_id: uid, item_id: 'weapon_common_active', is_signature: false, is_unique: false, quantity: 1, equipped_to_pet: 'hoa_thach_nham_nham', slot: 'weapon' },
+      { id: 102, user_id: uid, item_id: 'weapon_chan_than_p2', is_signature: false, is_unique: false, quantity: 1, equipped_to_pet: null, slot: null },
+      { id: 103, user_id: uid, item_id: 'gem_unique_p2', is_signature: false, is_unique: true, quantity: 1, equipped_to_pet: null, slot: null },
+      { id: 104, user_id: uid, item_id: sigId, is_signature: true, is_unique: true, quantity: 1, equipped_to_pet: null, slot: null },
+      { id: 105, user_id: uid, item_id: 'soul_qty2_shared', is_signature: false, is_unique: false, quantity: 2, equipped_to_pet: null, slot: null },
+    ],
+    user_domains: [
+      { id: 201, user_id: uid, entity_kind: 'domain', entity_id: 'dom_qty2_shared', is_equipped: false, quantity: 2, is_unique: false },
+    ],
+    user_loadouts: [
+      { user_id: uid, slot_index: 1, pet_id: '1001', pet_type: 'hoa_thach_nham_nham', weapon_id: 'weapon_common_active', gem_id: null, soul_id: 'soul_qty2_shared', domain_id: 'dom_qty2_shared', sense_id: null, realm_id: null },
+      { user_id: uid, slot_index: 2, pet_id: '1002', pet_type: 'bach_trach_unique', weapon_id: 'weapon_chan_than_p2', gem_id: 'gem_unique_p2', soul_id: 'soul_qty2_shared', domain_id: 'dom_qty2_shared', sense_id: null, realm_id: null },
+    ],
+    user_pet_phap_tuong: [
+      { user_id: uid, pet_id: 1002, pet_type: 'bach_trach_unique', element: 'Thuy', tier_key: 'unique', branch_key: 'b1' },
+    ],
+  };
+
+  let invCacheClearedFor = null;
+  const mockSbMulti = createMockSupabaseForPermadeath(tablesMulti);
+  const resP2 = await executeRealPetPermadeath(
+    uid,
+    {
+      season_id: 's1',
+      pet_id: 1002,
+      pet_type: 'bach_trach_unique',
+      loadout_snapshot: { weapon_id: 'weapon_chan_than_p2', soul: { id: 105, item_id: 'soul_qty2_shared' }, items: [sigId], domain: 'dom_qty2_shared' },
+    },
+    { killerId: 'enemy_x' },
+    {
+      supabase: mockSbMulti,
+      realmTx: { markHeroShrine: async () => ({ ok: true }) },
+      invalidateInventoryCache: (u) => { invCacheClearedFor = u; },
+    },
+  );
+  assert.deepEqual([...resP2.destroyedItemIds].sort(), ['gem_unique_p2', 'soul_qty2_shared', 'weapon_chan_than_p2']);
+  assert.deepEqual(resP2.preservedSignatureIds, [sigId]);
+  assert.deepEqual(resP2.destroyedDomainIds, ['dom_qty2_shared']);
+  assert.equal(resP2.refundedWalletLt, 7000);
+  assert.equal(invCacheClearedFor, uid);
+  // Active Pet #1001's slot 1 MUST keep soul_qty2_shared & dom_qty2_shared because quantity was 2 -> 1 (not exhausted)!
+  assert.equal(tablesMulti.user_loadouts[0].soul_id, 'soul_qty2_shared');
+  assert.equal(tablesMulti.user_loadouts[0].domain_id, 'dom_qty2_shared');
+  // Dying Pet #1002's slot 2 MUST be cleared!
+  assert.equal(tablesMulti.user_loadouts[1].pet_id, null);
+  assert.equal(tablesMulti.user_loadouts[1].soul_id, null);
+  assert.equal(tablesMulti.user_loadouts[1].domain_id, null);
+
+  // 1b. Active Pet with equipped_to_pet = pet_type CANNOT evade permadeath by keeping a Lv.1 duplicate of same species!
+  const dupBypassTables = {
+    users: [{ user_id: uid, linh_thach: 0 }],
+    user_pets: [
+      { pet_id: 2001, user_id: uid, pet_type: 'cuu_thien_loi_phuong', quantity: 1, wallet_lt: 2000, is_active: true },
+      { pet_id: 2002, user_id: uid, pet_type: 'cuu_thien_loi_phuong', quantity: 1, wallet_lt: 0, is_active: false }, // Lv.1 duplicate!
+    ],
+    user_pet_items: [
+      { id: 301, user_id: uid, item_id: 'weapon_chan_than_active', is_signature: false, is_unique: false, quantity: 1, equipped_to_pet: 'cuu_thien_loi_phuong', slot: 'weapon' },
+      { id: 302, user_id: uid, item_id: 'gem_unique_active', is_signature: false, is_unique: true, quantity: 1, equipped_to_pet: 'cuu_thien_loi_phuong', slot: 'gem' },
+    ],
+    user_domains: [],
+    user_loadouts: [],
+    user_pet_phap_tuong: [],
+  };
+  const dupActiveRes = await executeRealPetPermadeath(
+    uid,
+    { season_id: 's1', pet_id: 2001, pet_type: 'cuu_thien_loi_phuong' },
+    {},
+    {
+      supabase: createMockSupabaseForPermadeath(dupBypassTables),
+      realmTx: { markHeroShrine: async () => ({ ok: true }) },
+    },
+  );
+  assert.deepEqual([...dupActiveRes.destroyedItemIds].sort(), ['gem_unique_active', 'weapon_chan_than_active']);
+  assert.equal(dupBypassTables.user_pet_items.length, 0);
+
+  // 2a. Missing livePetRow with hasPetLookup => walletLt=0 (no double-refund) and restorePetRow NOT called with petDeployRow!
+  let restorePetCalled = false;
+  let deletePetCalled = false;
+  const missingPetRes = await executeRealPetPermadeath(
+    uid,
+    { season_id: 's1', pet_id: 3001, pet_type: 'hoa_thach_nham_nham', pet_wallet_lt: 55000 },
+    {},
+    {
+      publicDb: {
+        fetchPetRow: async () => null,
+        fetchEquippedItems: async () => [],
+        deletePetRow: async () => { deletePetCalled = true; },
+        restorePetRow: async () => { restorePetCalled = true; },
+      },
+      realmTx: { markHeroShrine: async () => ({ ok: true }) },
+    },
+  );
+  assert.equal(missingPetRes.refundedWalletLt, 0);
+  assert.equal(deletePetCalled, false);
+  await assert.rejects(
+    () => executeRealPetPermadeath(
+      uid,
+      { season_id: 's1', pet_id: 3001, pet_type: 'hoa_thach_nham_nham', pet_wallet_lt: 55000 },
+      {},
+      {
+        publicDb: {
+          fetchPetRow: async () => null,
+          fetchEquippedItems: async () => [],
+          deletePetRow: async () => { deletePetCalled = true; },
+          restorePetRow: async () => { restorePetCalled = true; },
+        },
+        realmTx: { markHeroShrine: async () => { throw new Error('FAIL_AFTER_MISSING'); } },
+      },
+    ),
+    /FAIL_AFTER_MISSING/,
+  );
+  assert.equal(restorePetCalled, false);
+
+  // 2b. PG applyRealmPermadeathPg throws PET_DEPLOYMENT_NOT_FOUND when deployment row is missing
+  const missingDeployPg = {
+    async query(sql) {
+      if (/SELECT status FROM realm\.pet_deployments/i.test(sql)) return { rows: [] };
+      if (/UPDATE realm\.pet_deployments/i.test(sql)) return { rows: [], rowCount: 0 };
+      return { rows: [] };
+    },
+  };
+  let rolledBackMissingDep = false;
+  await assert.rejects(
+    () => executeRealPetPermadeath(
+      uid,
+      { season_id: 's1', pet_id: 3002, pet_type: 'hoa_thach_nham_nham', pet_wallet_lt: 1000 },
+      {},
+      {
+        publicDb: {
+          fetchEquippedItems: async () => [{ id: 1, item_id: 'w_tmp', is_signature: false }],
+          deleteOrReleaseItemRow: async () => {},
+          restoreItemRow: async () => { rolledBackMissingDep = true; },
+          deletePetRow: async () => {},
+          restorePetRow: async () => {},
+        },
+        realmTx: missingDeployPg,
+      },
+    ),
+    /PET_DEPLOYMENT_NOT_FOUND/,
+  );
+  assert.equal(rolledBackMissingDep, true);
+
+  // 3. Partial failure mid-cleanupPetRelations unwinds user_pet_phap_tuong AND earlier user_loadouts slots!
+  const relFailTables = {
+    users: [{ user_id: uid, linh_thach: 0 }],
+    user_pets: [
+      { pet_id: 4001, user_id: uid, pet_type: 'bach_trach_unique', quantity: 1, wallet_lt: 1000, is_active: false },
+    ],
+    user_pet_items: [],
+    user_domains: [],
+    user_loadouts: [
+      { user_id: uid, slot_index: 1, pet_id: '4001', pet_type: 'bach_trach_unique', weapon_id: null, gem_id: null, soul_id: null, domain_id: null, sense_id: null, realm_id: null },
+      { user_id: uid, slot_index: 2, pet_id: '4001', pet_type: 'bach_trach_unique', weapon_id: null, gem_id: null, soul_id: null, domain_id: null, sense_id: null, realm_id: null },
+    ],
+    user_pet_phap_tuong: [
+      { user_id: uid, pet_id: 4001, pet_type: 'bach_trach_unique', element: 'Thuy', tier_key: 'unique', branch_key: 'b1' },
+    ],
+  };
+  let loadoutUpdateAttempts = 0;
+  const relFailSb = createMockSupabaseForPermadeath(relFailTables, {
+    onOp: async (tbl, op) => {
+      if (tbl === 'user_loadouts' && op === 'update') {
+        loadoutUpdateAttempts += 1;
+        // Succeed slot 1 update, fail slot 2 update -> must roll back slot 1 AND phap_tuong!
+        if (loadoutUpdateAttempts === 2) {
+          return { data: null, error: { message: 'LOADOUT_SLOT2_BOOM' } };
+        }
+      }
+      return null;
+    },
+  });
+  await assert.rejects(
+    () => executeRealPetPermadeath(
+      uid,
+      { season_id: 's1', pet_id: 4001, pet_type: 'bach_trach_unique' },
+      {},
+      { supabase: relFailSb, realmTx: { markHeroShrine: async () => ({ ok: true }) } },
+    ),
+    /LOADOUT_SLOT2_BOOM/,
+  );
+  assert.equal(relFailTables.user_pet_phap_tuong.length, 1);
+  assert.equal(relFailTables.user_loadouts[0].pet_id, '4001');
+  assert.equal(relFailTables.user_loadouts[1].pet_id, '4001');
+
+  // 4. Lethal 0 HP Pet never triggers auto-retreat in skirmish or triggerPetAutoRetreat (even with manual: true)
+  const lethalSkirmish = resolvePetVsArmySkirmish(
+    { rarityKey: 'mythic', hp_pct: 50, auto_retreat_pct: 25 },
+    { type: 'infantry', count: 500, atk: 100, def: 100 },
+    { encirclementAngles: 4 },
+  );
+  assert.equal(lethalSkirmish.remainingHpPct, 0);
+  assert.equal(lethalSkirmish.isLethal, true);
+  assert.equal(lethalSkirmish.shouldAutoRetreat, false);
+
+  const zeroHpRetreat = triggerPetAutoRetreat(
+    { current_hp_pct: 0, current_q: 300, current_r: 500, home_q: 310, home_r: 500 },
+    Date.now(),
+    { manual: true },
+  );
+  assert.equal(zeroHpRetreat.retreating, false);
+  assert.equal(zeroHpRetreat.isDead, true);
+
+  // 6. resolvePetVsPetRealBattle string userId compiles & scales fatigue when compiler provided, and rejects if uncompilable with fatigue > 0
+  const strFatigueRes = await resolvePetVsPetRealBattle(
+    'user_str_a',
+    'user_str_b',
+    25,
+    {
+      compileCombatant: async (id, role) => ({
+        id,
+        name: id,
+        petName: `Pet_${role}`,
+        petType: 'hoa_thach_nham_nham',
+        atk: 1000,
+        def: 800,
+        spd: 400,
+        maxHp: 10000,
+        initialMaxHp: 10000,
+        currentHp: 10000,
+      }),
+      simulateBattle: async (a, d) => ({ a, d }),
+    },
+  );
+  assert.equal(strFatigueRes.appliedFatiguePct, 25);
+  assert.equal(strFatigueRes.attackerUnit.atk, 750);
+  assert.equal(strFatigueRes.attackerUnit.maxHp, 7500);
+  assert.equal(strFatigueRes.defenderUnit.atk, 1000);
+
+  await assert.rejects(
+    () => resolvePetVsPetRealBattle('user_str_a', 'user_str_b', 25, {
+      supabase: null,
+      simulateBattle: async () => ({ ok: true }),
+    }),
+    /UNCOMPILABLE_COMBATANT_FOR_FATIGUE/,
+  );
+});

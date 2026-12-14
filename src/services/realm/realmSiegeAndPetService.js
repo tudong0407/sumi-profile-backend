@@ -13,8 +13,16 @@
 
 import crypto from 'node:crypto';
 import { supabase as defaultSupabase } from '../../config/supabase.js';
-import { PET_BY_TYPE, isSignatureRelicItem } from '../../data/catalog.js';
+import {
+  DIVINE_REALM_BY_ID,
+  DIVINE_SENSE_BY_ID,
+  DOMAIN_BY_ID,
+  EQUIPMENT_BY_ID,
+  PET_BY_TYPE,
+  isSignatureRelicItem,
+} from '../../data/catalog.js';
 import { CITADEL_LEVELS } from '../../data/v28RealmCatalog.js';
+import { invalidateInventoryCache } from '../inventoryService.js';
 import { invalidateUniqueOwnersMapCache } from '../wikiService.js';
 import { adjustUserLinhThachAtomic } from '../../utils/atomicLedger.js';
 import { withGlobalUserLock } from '../../utils/userMutex.js';
@@ -565,6 +573,14 @@ export function triggerPetAutoRetreat(petDeployRow, nowMs = Date.now(), opts = {
     0,
     Math.min(95, Number(petDeployRow?.auto_retreat_pct ?? DEFAULT_AUTO_RETREAT_PCT)),
   );
+  if (hpPct <= 0 || petDeployRow?.status === 'dead') {
+    return {
+      retreating: false,
+      isDead: true,
+      hpPct,
+      autoRetreatPct,
+    };
+  }
   const shouldRetreat = opts?.manual === true || hpPct <= autoRetreatPct;
 
   if (!shouldRetreat) {
@@ -621,15 +637,24 @@ function isMissingOptionalTableError(err) {
   return /relation .* does not exist|could not find the table .* in the schema cache|no such table/i.test(msg);
 }
 
-function extractDomainIdsFromObject(obj, targetSet) {
-  if (!obj || typeof obj !== 'object') return;
-  for (const key of ['domain_id', 'sense_id', 'realm_id', 'domainId', 'senseId', 'realmId', 'entity_id']) {
+function extractDomainIdsFromObject(obj, targetSet, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 2) return;
+  for (const key of [
+    'domain_id', 'sense_id', 'realm_id',
+    'domainId', 'senseId', 'realmId',
+    'entity_id', 'domain', 'sense', 'realm',
+  ]) {
     const val = obj[key];
     if (typeof val === 'string' && val.trim()) {
       targetSet.add(val.trim());
     } else if (val && typeof val === 'object') {
       const nested = val.entity_id || val.domain_id || val.sense_id || val.realm_id || val.id;
       if (typeof nested === 'string' && nested.trim()) targetSet.add(nested.trim());
+    }
+  }
+  for (const nestedKey of ['domainLoadout', 'domain_loadout']) {
+    if (obj[nestedKey] && typeof obj[nestedKey] === 'object') {
+      extractDomainIdsFromObject(obj[nestedKey], targetSet, depth + 1);
     }
   }
   if (Array.isArray(obj.domains)) {
@@ -644,6 +669,100 @@ function extractDomainIdsFromObject(obj, targetSet) {
   }
 }
 
+function extractItemRefsFromObject(obj, targetItemIds, targetRowIds, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 2) return;
+  for (const key of ['weapon_id', 'gem_id', 'soul_id', 'weaponId', 'gemId', 'soulId', 'item_id', 'itemId']) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) targetItemIds.add(val.trim());
+  }
+  for (const key of ['weapon', 'gem', 'soul']) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) {
+      targetItemIds.add(val.trim());
+    } else if (val && typeof val === 'object') {
+      if (val.id != null) targetRowIds.add(String(val.id));
+      const nested = val.item_id || val.itemId;
+      if (typeof nested === 'string' && nested.trim()) targetItemIds.add(nested.trim());
+    }
+  }
+  if (obj.equipment && typeof obj.equipment === 'object') {
+    extractItemRefsFromObject(obj.equipment, targetItemIds, targetRowIds, depth + 1);
+  }
+  if (Array.isArray(obj.items)) {
+    for (const entry of obj.items) {
+      if (typeof entry === 'string' && entry.trim()) {
+        targetItemIds.add(entry.trim());
+      } else if (entry && typeof entry === 'object') {
+        if (entry.id != null) targetRowIds.add(String(entry.id));
+        const nested = entry.item_id || entry.itemId;
+        if (typeof nested === 'string' && nested.trim()) targetItemIds.add(nested.trim());
+      }
+    }
+  }
+}
+
+function resolveCatalogItemUnique(item) {
+  const itemId = String(item?.item_id || '').trim();
+  const meta = itemId ? EQUIPMENT_BY_ID[itemId] : null;
+  return Boolean(item?.is_unique || meta?.is_unique);
+}
+
+function resolveCatalogDomainUnique(dom) {
+  const domId = String(dom?.entity_id ?? dom?.domain_id ?? dom?.sense_id ?? dom?.realm_id ?? dom?.id ?? '').trim();
+  const meta = domId
+    ? (DOMAIN_BY_ID[domId] || DIVINE_SENSE_BY_ID[domId] || DIVINE_REALM_BY_ID[domId] || null)
+    : null;
+  return Boolean(dom?.is_unique || meta?.is_unique);
+}
+
+function collectMatchedItemsForPet(allItems, deployRow, petCtx) {
+  const petIdStr = String(deployRow?.pet_id ?? '');
+  const petTypeStr = String(petCtx?.livePetRow?.pet_type ?? deployRow?.pet_type ?? '');
+  const hasSurvivingSameSpecies = Boolean(petCtx?.hasSurvivingSameSpecies);
+  const livePetActive = petCtx?.livePetRow
+    ? Boolean(petCtx.livePetRow.is_active)
+    : Boolean(deployRow?.is_active);
+  const allowSpeciesMatch = livePetActive || !hasSurvivingSameSpecies;
+
+  const targetItemIds = new Set();
+  const targetRowIds = new Set();
+  extractItemRefsFromObject(deployRow?.loadout_snapshot, targetItemIds, targetRowIds);
+
+  for (const lo of petCtx?.userLoadouts || []) {
+    if (!lo || lo.is_initialized === false) continue;
+    const matchesPetId = lo.pet_id != null && String(lo.pet_id) === petIdStr;
+    const matchesPetType = allowSpeciesMatch && petTypeStr && lo.pet_type && String(lo.pet_type) === petTypeStr;
+    if (matchesPetId || matchesPetType) {
+      extractItemRefsFromObject(lo, targetItemIds, targetRowIds);
+    }
+  }
+
+  const seenKeys = new Set();
+  const matched = [];
+  for (const it of allItems || []) {
+    if (!it) continue;
+    const eq = it.equipped_to_pet != null ? String(it.equipped_to_pet) : '';
+    const matchesRowRef = it.id != null && targetRowIds.has(String(it.id));
+    const matchesEquippedPetId = Boolean(eq && eq === petIdStr);
+    const matchesEquippedSpecies = Boolean(allowSpeciesMatch && eq && petTypeStr && eq === petTypeStr);
+    const isPinnedToOtherNumericPetId = Boolean(eq && /^\d+$/.test(eq) && eq !== petIdStr);
+    const matchesItemRef = Boolean(
+      it.item_id
+      && targetItemIds.has(String(it.item_id))
+      && !isPinnedToOtherNumericPetId,
+    );
+
+    if (matchesRowRef || matchesEquippedPetId || matchesEquippedSpecies || matchesItemRef) {
+      const dedupeKey = it.id != null ? `id:${it.id}` : `item:${it.item_id || matched.length}`;
+      if (!seenKeys.has(dedupeKey)) {
+        seenKeys.add(dedupeKey);
+        matched.push(it);
+      }
+    }
+  }
+  return matched;
+}
+
 function collectMatchedDomainsForPet(allDomains, deployRow, petCtx) {
   const petIdStr = String(deployRow?.pet_id ?? '');
   const petTypeStr = String(petCtx?.livePetRow?.pet_type ?? deployRow?.pet_type ?? '');
@@ -651,6 +770,7 @@ function collectMatchedDomainsForPet(allDomains, deployRow, petCtx) {
   const livePetActive = petCtx?.livePetRow
     ? Boolean(petCtx.livePetRow.is_active)
     : Boolean(deployRow?.is_active);
+  const allowSpeciesMatch = livePetActive || !hasSurvivingSameSpecies;
 
   const targetedIds = new Set();
   extractDomainIdsFromObject(deployRow?.loadout_snapshot, targetedIds);
@@ -658,7 +778,7 @@ function collectMatchedDomainsForPet(allDomains, deployRow, petCtx) {
   for (const lo of petCtx?.userLoadouts || []) {
     if (!lo || lo.is_initialized === false) continue;
     const matchesPetId = lo.pet_id != null && String(lo.pet_id) === petIdStr;
-    const matchesPetType = !hasSurvivingSameSpecies && petTypeStr && lo.pet_type && String(lo.pet_type) === petTypeStr;
+    const matchesPetType = allowSpeciesMatch && petTypeStr && lo.pet_type && String(lo.pet_type) === petTypeStr;
     if (matchesPetId || matchesPetType) {
       extractDomainIdsFromObject(lo, targetedIds);
     }
@@ -673,7 +793,7 @@ function collectMatchedDomainsForPet(allDomains, deployRow, petCtx) {
     const matchesLegacyEquipped = Boolean(
       dm.is_equipped
       && legacyEq
-      && (legacyEq === petIdStr || (!hasSurvivingSameSpecies && petTypeStr && legacyEq === petTypeStr)),
+      && (legacyEq === petIdStr || (allowSpeciesMatch && petTypeStr && legacyEq === petTypeStr)),
     );
     const matchesTarget = Boolean(entityId && targetedIds.has(entityId));
     const matchesActiveEquipped = Boolean(livePetActive && dm.is_equipped === true);
@@ -733,13 +853,7 @@ function buildDefaultPublicDbAdapter(client, cleanUid) {
         .select('*')
         .eq('user_id', cleanUid);
       if (error) throw new Error(`fetchEquippedItems failed: ${error.message}`);
-      const petIdStr = String(deployRow?.pet_id ?? '');
-      const petTypeStr = String(petCtx?.livePetRow?.pet_type ?? deployRow?.pet_type ?? '');
-      const hasSurvivingSameSpecies = Boolean(petCtx?.hasSurvivingSameSpecies);
-      return (data || []).filter((it) => {
-        const eq = it?.equipped_to_pet != null ? String(it.equipped_to_pet) : '';
-        return Boolean(eq && (eq === petIdStr || (!hasSurvivingSameSpecies && petTypeStr && eq === petTypeStr)));
-      });
+      return collectMatchedItemsForPet(data || [], deployRow, petCtx);
     },
     async fetchEquippedDomains(deployRow, _uid, petCtx) {
       const { data, error } = await client
@@ -860,61 +974,110 @@ function buildDefaultPublicDbAdapter(client, cleanUid) {
       const { error } = await client.from('user_domains').insert(domRow);
       if (error) throw new Error(`restoreDomainRow insert failed: ${error.message}`);
     },
-    async cleanupPetRelations({ petId, destroyedItemIds, destroyedDomainIds, isLastCopy, petCtx }) {
+    async cleanupPetRelations({
+      petId,
+      destroyedItemIds,
+      destroyedDomainIds,
+      exhaustedItemIds,
+      exhaustedDomainIds,
+      isLastCopy,
+      petCtx,
+    }) {
+      const localRollbacks = [];
       const phapTuongSnapshot = [];
-      if (isLastCopy && Array.isArray(petCtx?.phapTuongRows) && petCtx.phapTuongRows.length > 0) {
-        const { error: ptErr } = await client
-          .from('user_pet_phap_tuong')
-          .delete()
-          .eq('user_id', cleanUid)
-          .eq('pet_id', Number(petId));
-        if (ptErr && !isMissingOptionalTableError(ptErr)) {
-          throw new Error(`cleanupPetRelations phap_tuong failed: ${ptErr.message}`);
-        }
-        for (const r of petCtx.phapTuongRows) phapTuongSnapshot.push({ ...r });
-      }
-
+      const loadoutRestores = [];
+      const petIdStr = String(petId);
+      const petTypeStr = String(petCtx?.livePetRow?.pet_type ?? '');
+      const allowSpeciesSlotMatch = Boolean(petCtx?.livePetRow?.is_active) || !petCtx?.hasSurvivingSameSpecies;
       const deadItemSet = new Set((destroyedItemIds || []).map(String));
       const deadDomSet = new Set((destroyedDomainIds || []).map(String));
-      const petIdStr = String(petId);
-      const loadoutRestores = [];
+      const exItemSet = new Set((exhaustedItemIds ?? destroyedItemIds ?? []).map(String));
+      const exDomSet = new Set((exhaustedDomainIds ?? destroyedDomainIds ?? []).map(String));
       const nowIso = new Date().toISOString();
 
-      for (const lo of petCtx?.userLoadouts || []) {
-        if (!lo) continue;
-        const patch = {};
-        const prior = {};
-        if (isLastCopy && lo.pet_id != null && String(lo.pet_id) === petIdStr) {
-          prior.pet_id = lo.pet_id;
-          prior.pet_type = lo.pet_type ?? null;
-          patch.pet_id = null;
-          patch.pet_type = null;
-        }
-        for (const col of ['weapon_id', 'gem_id', 'soul_id']) {
-          if (lo[col] && deadItemSet.has(String(lo[col]))) {
-            prior[col] = lo[col];
-            patch[col] = null;
-          }
-        }
-        for (const col of ['domain_id', 'sense_id', 'realm_id']) {
-          if (lo[col] && deadDomSet.has(String(lo[col]))) {
-            prior[col] = lo[col];
-            patch[col] = null;
-          }
-        }
-        if (Object.keys(patch).length > 0) {
-          prior.updated_at = lo.updated_at || nowIso;
-          patch.updated_at = nowIso;
-          const { error: loErr } = await client
-            .from('user_loadouts')
-            .update(patch)
+      try {
+        if (isLastCopy && Array.isArray(petCtx?.phapTuongRows) && petCtx.phapTuongRows.length > 0) {
+          const { error: ptErr } = await client
+            .from('user_pet_phap_tuong')
+            .delete()
             .eq('user_id', cleanUid)
-            .eq('slot_index', lo.slot_index);
-          if (loErr && !isMissingOptionalTableError(loErr)) {
-            throw new Error(`cleanupPetRelations user_loadouts failed: ${loErr.message}`);
+            .eq('pet_id', Number(petId));
+          if (ptErr && !isMissingOptionalTableError(ptErr)) {
+            throw new Error(`cleanupPetRelations phap_tuong failed: ${ptErr.message}`);
           }
-          loadoutRestores.push({ user_id: cleanUid, slot_index: lo.slot_index, fields: prior });
+          for (const r of petCtx.phapTuongRows) phapTuongSnapshot.push({ ...r });
+          localRollbacks.push({
+            label: `localRestorePhapTuong:${petId}`,
+            fn: () => client.from('user_pet_phap_tuong').insert(phapTuongSnapshot),
+          });
         }
+
+        for (const lo of petCtx?.userLoadouts || []) {
+          if (!lo) continue;
+          const isOwnSlot = Boolean(
+            isLastCopy
+            && ((lo.pet_id != null && String(lo.pet_id) === petIdStr)
+              || (lo.pet_id == null && allowSpeciesSlotMatch && petTypeStr && lo.pet_type && String(lo.pet_type) === petTypeStr)),
+          );
+          const itemCheckSet = isOwnSlot ? deadItemSet : exItemSet;
+          const domCheckSet = isOwnSlot ? deadDomSet : exDomSet;
+          const patch = {};
+          const prior = {};
+
+          if (isOwnSlot) {
+            if (lo.pet_id !== null && lo.pet_id !== undefined) {
+              prior.pet_id = lo.pet_id;
+              patch.pet_id = null;
+            }
+            if (lo.pet_type !== null && lo.pet_type !== undefined) {
+              prior.pet_type = lo.pet_type;
+              patch.pet_type = null;
+            }
+          }
+          for (const col of ['weapon_id', 'gem_id', 'soul_id']) {
+            if (lo[col] && itemCheckSet.has(String(lo[col]))) {
+              prior[col] = lo[col];
+              patch[col] = null;
+            }
+          }
+          for (const col of ['domain_id', 'sense_id', 'realm_id']) {
+            if (lo[col] && domCheckSet.has(String(lo[col]))) {
+              prior[col] = lo[col];
+              patch[col] = null;
+            }
+          }
+          if (Object.keys(patch).length > 0) {
+            prior.updated_at = lo.updated_at || nowIso;
+            patch.updated_at = nowIso;
+            const { error: loErr } = await client
+              .from('user_loadouts')
+              .update(patch)
+              .eq('user_id', cleanUid)
+              .eq('slot_index', lo.slot_index);
+            if (loErr && !isMissingOptionalTableError(loErr)) {
+              throw new Error(`cleanupPetRelations user_loadouts failed: ${loErr.message}`);
+            }
+            const lr = { user_id: cleanUid, slot_index: lo.slot_index, fields: prior };
+            loadoutRestores.push(lr);
+            localRollbacks.push({
+              label: `localRestoreLoadout:${lo.slot_index}`,
+              fn: () => client
+                .from('user_loadouts')
+                .update(lr.fields)
+                .eq('user_id', lr.user_id)
+                .eq('slot_index', lr.slot_index),
+            });
+          }
+        }
+      } catch (err) {
+        const rollbackErrors = [];
+        for (let i = localRollbacks.length - 1; i >= 0; i -= 1) {
+          await execCheckedRollback(localRollbacks[i].label, localRollbacks[i].fn, rollbackErrors);
+        }
+        if (rollbackErrors.length > 0 && err && typeof err === 'object') {
+          err.rollbackErrors = rollbackErrors;
+        }
+        throw err;
       }
 
       return { phapTuongSnapshot, loadoutRestores };
@@ -1019,6 +1182,7 @@ async function applyRealmPermadeathPg(tx, { userId, seasonId, petDeployRow, kill
     if (checkRes?.rows?.[0]?.status === 'dead') {
       throw makeRealmError('PERMADEATH_ALREADY_APPLIED', `pet ${petId} in season ${seasonId} already marked dead`);
     }
+    throw makeRealmError('PET_DEPLOYMENT_NOT_FOUND', `pet ${petId} deployment missing in season ${seasonId}`);
   }
 
   const shrineNodeId = `shrine_${seasonId}_${petId}`;
@@ -1155,6 +1319,7 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
     }
 
     const publicDb = deps?.publicDb || buildDefaultPublicDbAdapter(deps?.supabase || defaultSupabase, cleanUid);
+    const hasPetLookup = typeof publicDb.fetchPetContext === 'function' || typeof publicDb.fetchPetRow === 'function';
     let petCtx = { livePetRow: null, hasSurvivingSameSpecies: false, userLoadouts: [], phapTuongRows: [] };
     if (typeof publicDb.fetchPetContext === 'function') {
       petCtx = (await publicDb.fetchPetContext(petDeployRow, cleanUid)) || petCtx;
@@ -1164,36 +1329,40 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
     }
 
     const livePetRow = petCtx?.livePetRow || null;
-    const isLastPetCopy = Number(livePetRow?.quantity ?? 1) <= 1;
+    const missingLivePet = hasPetLookup && !livePetRow;
+    const shouldDeletePetRow = !missingLivePet;
+    const isLastPetCopy = !missingLivePet && Number(livePetRow?.quantity ?? 1) <= 1;
     const petSnapshotForRollback = livePetRow ? { ...livePetRow } : { ...petDeployRow };
     const petTypeStr = String(livePetRow?.pet_type ?? petDeployRow.pet_type ?? '');
+    const isActivePet = livePetRow ? Boolean(livePetRow.is_active) : Boolean(petDeployRow.is_active);
+    const allowSpeciesMatch = isActivePet || !petCtx?.hasSurvivingSameSpecies;
 
     const rawEquippedItems = typeof publicDb.fetchEquippedItems === 'function'
       ? (await publicDb.fetchEquippedItems(petDeployRow, cleanUid, petCtx)) || []
       : [];
-    const equippedItems = petCtx?.hasSurvivingSameSpecies
-      ? rawEquippedItems.filter((it) => {
+    const equippedItems = allowSpeciesMatch
+      ? rawEquippedItems
+      : rawEquippedItems.filter((it) => {
           const eq = it?.equipped_to_pet != null ? String(it.equipped_to_pet) : '';
           return eq === String(petId) || (eq !== petTypeStr);
-        })
-      : rawEquippedItems;
+        });
 
     const equippedDomains = typeof publicDb.fetchEquippedDomains === 'function'
       ? (await publicDb.fetchEquippedDomains(petDeployRow, cleanUid, petCtx)) || []
       : [];
 
-    const walletLt = isLastPetCopy
-      ? Math.max(0, Math.floor(Number(
-          livePetRow?.wallet_lt
-          ?? livePetRow?.pet_wallet_lt
-          ?? petDeployRow.pet_wallet_lt
-          ?? petDeployRow.wallet_lt
-          ?? 0,
-        ) || 0))
-      : 0;
+    const walletLt = missingLivePet || !isLastPetCopy
+      ? 0
+      : Math.max(0, Math.floor(Number(
+          hasPetLookup
+            ? (livePetRow?.wallet_lt ?? livePetRow?.pet_wallet_lt ?? 0)
+            : (petDeployRow.pet_wallet_lt ?? petDeployRow.wallet_lt ?? 0),
+        ) || 0));
 
     const destroyedItemIds = [];
+    const exhaustedItemIds = [];
     const destroyedDomainIds = [];
+    const exhaustedDomainIds = [];
     const preservedSignatureIds = [];
     let anyUniqueReleased = Boolean(
       isLastPetCopy
@@ -1210,6 +1379,7 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
         const itemSnapshot = { ...item };
         const itemQty = Math.max(1, Math.floor(Number(item.quantity || 1) || 1));
         const isSig = Boolean(item.is_signature || isSignatureRelicItem(item.item_id || item));
+        const isItemUnique = resolveCatalogItemUnique(item);
         if (isSig) {
           if (typeof publicDb.returnSignatureToInv === 'function') {
             await publicDb.returnSignatureToInv(item.id, itemSnapshot);
@@ -1223,8 +1393,8 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
           preservedSignatureIds.push(itemId);
         } else {
           const isLastItemCopy = itemQty <= 1;
-          const mode = item.is_unique && isLastItemCopy ? 'release_unique' : 'destroy';
-          if (item.is_unique && isLastItemCopy) anyUniqueReleased = true;
+          const mode = isItemUnique && isLastItemCopy ? 'release_unique' : 'destroy';
+          if (isItemUnique && isLastItemCopy) anyUniqueReleased = true;
           if (typeof publicDb.deleteOrReleaseItemRow === 'function') {
             await publicDb.deleteOrReleaseItemRow(item.id, mode, itemSnapshot);
             if (typeof publicDb.restoreItemRow === 'function') {
@@ -1235,6 +1405,7 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
             }
           }
           destroyedItemIds.push(itemId);
+          if (isLastItemCopy) exhaustedItemIds.push(itemId);
         }
       }
 
@@ -1244,8 +1415,9 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
         const domSnapshot = { ...dom };
         const domQty = Math.max(1, Math.floor(Number(dom.quantity || 1) || 1));
         const isLastDomCopy = domQty <= 1;
-        const mode = dom.is_unique && isLastDomCopy ? 'release_unique' : 'destroy';
-        if (dom.is_unique && isLastDomCopy) anyUniqueReleased = true;
+        const isDomUnique = resolveCatalogDomainUnique(dom);
+        const mode = isDomUnique && isLastDomCopy ? 'release_unique' : 'destroy';
+        if (isDomUnique && isLastDomCopy) anyUniqueReleased = true;
         if (typeof publicDb.deleteOrReleaseDomainRow === 'function') {
           await publicDb.deleteOrReleaseDomainRow(dom.id, mode, domSnapshot);
           if (typeof publicDb.restoreDomainRow === 'function') {
@@ -1264,6 +1436,7 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
           }
         }
         destroyedDomainIds.push(domId);
+        if (isLastDomCopy) exhaustedDomainIds.push(domId);
       }
 
       if (typeof publicDb.cleanupPetRelations === 'function') {
@@ -1271,7 +1444,9 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
           petId,
           destroyedItemIds,
           destroyedDomainIds,
-          isLastCopy: isLastPetCopy,
+          exhaustedItemIds,
+          exhaustedDomainIds,
+          isLastCopy: missingLivePet ? true : isLastPetCopy,
           petCtx,
         });
         if (relSnapshot && typeof publicDb.restorePetRelations === 'function') {
@@ -1282,7 +1457,7 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
         }
       }
 
-      if (typeof publicDb.deletePetRow === 'function') {
+      if (shouldDeletePetRow && typeof publicDb.deletePetRow === 'function') {
         await publicDb.deletePetRow(petId, petSnapshotForRollback);
         if (typeof publicDb.restorePetRow === 'function') {
           rollbacks.push({
@@ -1350,6 +1525,13 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
     }
 
     await commitIdempotencyKey(idempotencyStore, idempotencyKey);
+
+    try {
+      const invalidateInvFn = deps?.invalidateInventoryCache || invalidateInventoryCache;
+      await invalidateInvFn(cleanUid);
+    } catch {
+      // Safe no-op if inventory cache is uninitialized in isolated tests
+    }
 
     if (anyUniqueReleased) {
       try {
