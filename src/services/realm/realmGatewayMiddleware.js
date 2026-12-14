@@ -110,6 +110,46 @@ function isRenderRuntime(activeEnv) {
   return resolveNodeRole(activeEnv) === 'render';
 }
 
+function validateRealmNodeRuntime(activeEnv, { renderStatus = 400 } = {}) {
+  if (isRenderRuntime(activeEnv)) {
+    return {
+      ok: false,
+      status: renderStatus,
+      body: {
+        ok: false,
+        error: renderStatus === 503 ? 'REALM_UNAVAILABLE_ON_RENDER' : 'UNSUPPORTED_ON_RENDER',
+        message: 'Vạn Giới Chinh Đồ chỉ vận hành trên LEGACY/TUF.',
+      },
+    };
+  }
+  const explicitRole = String(activeEnv?.NODE_ROLE || '').trim().toLowerCase();
+  if (explicitRole) {
+    if (/supa/i.test(explicitRole)) {
+      return {
+        ok: false,
+        status: 403,
+        body: { ok: false, error: 'SUPA_FORBIDDEN_FOR_REALM', nodeRole: explicitRole },
+      };
+    }
+    if (explicitRole !== 'legacy' && explicitRole !== 'tuf') {
+      return {
+        ok: false,
+        status: 503,
+        body: { ok: false, error: 'INVALID_REALM_NODE_ROLE', nodeRole: explicitRole },
+      };
+    }
+  }
+  const nodeRole = resolveNodeRole(activeEnv);
+  if (nodeRole !== 'legacy' && nodeRole !== 'tuf') {
+    return {
+      ok: false,
+      status: 503,
+      body: { ok: false, error: 'INVALID_REALM_NODE_ROLE', nodeRole },
+    };
+  }
+  return { ok: true, nodeRole };
+}
+
 function validateLanTargetValue(val) {
   if (val === undefined || val === null) return;
   const raw = String(val).trim();
@@ -257,22 +297,11 @@ export function mountRealmRoutes(app, deps = {}) {
       });
     }
 
-    if (isRenderRuntime(activeEnv)) {
-      return res.status(503).json({
-        ok: false,
-        error: 'REALM_UNAVAILABLE_ON_RENDER',
-        message: 'Vạn Giới Chinh Đồ chỉ vận hành trên LEGACY/TUF.',
-      });
+    const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 503 });
+    if (!runtimeCheck.ok) {
+      return res.status(runtimeCheck.status).json(runtimeCheck.body);
     }
-
-    const nodeRole = resolveNodeRole(activeEnv);
-    if (nodeRole !== 'legacy' && nodeRole !== 'tuf') {
-      return res.status(503).json({
-        ok: false,
-        error: 'INVALID_REALM_NODE_ROLE',
-        nodeRole,
-      });
-    }
+    const nodeRole = runtimeCheck.nodeRole;
 
     try {
       if (typeof deps.getRealmState === 'function') {
@@ -388,8 +417,9 @@ export function mountRealmRoutes(app, deps = {}) {
     return requireSyncKeyMiddleware(verifySyncTokenFn, activeEnv)(req, res, next);
   }, async (req, res) => {
     const activeEnv = getActiveEnv();
-    if (isRenderRuntime(activeEnv)) {
-      return res.status(400).json({ ok: false, error: 'UNSUPPORTED_ON_RENDER' });
+    const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 400 });
+    if (!runtimeCheck.ok) {
+      return res.status(runtimeCheck.status).json(runtimeCheck.body);
     }
     try {
       validateLanSyncRequestTargets(req);
@@ -405,14 +435,20 @@ export function mountRealmRoutes(app, deps = {}) {
     const originNode = String(
       req.body?.originNode || req.headers['x-realm-origin-node'] || 'peer',
     ).trim().toLowerCase() || 'peer';
-    const nodeRole = resolveNodeRole(activeEnv);
-    const pool = deps.pool || getPoolFn(nodeRole, { env: activeEnv });
+    const nodeRole = runtimeCheck.nodeRole;
+
     const latestSeqRaw = req.body?.latestSeq;
-    const latestSeq = Number.isFinite(Number(latestSeqRaw)) && Number(latestSeqRaw) > 0
-      ? Math.floor(Number(latestSeqRaw))
-      : null;
+    let latestSeq = null;
+    if (latestSeqRaw !== undefined && latestSeqRaw !== null && latestSeqRaw !== '') {
+      const parsedSeq = Number(latestSeqRaw);
+      if (typeof latestSeqRaw === 'boolean' || !Number.isInteger(parsedSeq) || parsedSeq <= 0) {
+        return res.status(400).json({ ok: false, error: 'INVALID_LATEST_SEQ' });
+      }
+      latestSeq = parsedSeq;
+    }
 
     try {
+      const pool = deps.pool || getPoolFn(nodeRole, { env: activeEnv });
       await withRealmTransaction(async (tx) => {
         if (deltas.length > 0) {
           await tx.query(
@@ -449,8 +485,9 @@ export function mountRealmRoutes(app, deps = {}) {
     return requireSyncKeyMiddleware(verifySyncTokenFn, activeEnv)(req, res, next);
   }, async (req, res) => {
     const activeEnv = getActiveEnv();
-    if (isRenderRuntime(activeEnv)) {
-      return res.status(400).json({ ok: false, error: 'UNSUPPORTED_ON_RENDER' });
+    const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 400 });
+    if (!runtimeCheck.ok) {
+      return res.status(runtimeCheck.status).json(runtimeCheck.body);
     }
     try {
       validateLanSyncRequestTargets(req);
@@ -460,10 +497,10 @@ export function mountRealmRoutes(app, deps = {}) {
 
     const afterSeq = Math.max(0, Math.floor(Number(req.body?.afterSeq ?? req.body?.after_seq ?? 0) || 0));
     const limit = Math.max(1, Math.min(5000, Math.floor(Number(req.body?.limit ?? 500) || 500)));
-    const nodeRole = resolveNodeRole(activeEnv);
-    const pool = deps.pool || getPoolFn(nodeRole, { env: activeEnv });
+    const nodeRole = runtimeCheck.nodeRole;
 
     try {
+      const pool = deps.pool || getPoolFn(nodeRole, { env: activeEnv });
       const pullRes = await pool.query(
         'SELECT realm.rpc_realm_sync_pull($1::bigint, $2::integer) AS result;',
         [afterSeq, limit],
@@ -488,8 +525,9 @@ export function mountRealmRoutes(app, deps = {}) {
     return requireSyncKeyMiddleware(verifySyncTokenFn, activeEnv)(req, res, next);
   }, async (req, res) => {
     const activeEnv = getActiveEnv();
-    if (isRenderRuntime(activeEnv)) {
-      return res.status(400).json({ ok: false, error: 'UNSUPPORTED_ON_RENDER' });
+    const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 400 });
+    if (!runtimeCheck.ok) {
+      return res.status(runtimeCheck.status).json(runtimeCheck.body);
     }
     try {
       validateLanSyncRequestTargets(req);
@@ -497,13 +535,18 @@ export function mountRealmRoutes(app, deps = {}) {
       return sendSyncTargetError(res, err);
     }
 
-    const nodeRole = resolveNodeRole(activeEnv);
-    const pool = deps.pool || getPoolFn(nodeRole, { env: activeEnv });
+    const nodeRole = runtimeCheck.nodeRole;
 
     try {
+      const pool = deps.pool || getPoolFn(nodeRole, { env: activeEnv });
       const result = await withRealmTransaction(async (tx) => {
+        await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;');
         const seqRes = await tx.query(
-          'SELECT COALESCE(MAX(seq), 0)::bigint AS latest_seq FROM realm.realm_sync_log;',
+          `SELECT COALESCE(
+             (SELECT MAX(seq) FROM realm.realm_sync_log),
+             (SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM realm.realm_sync_log_seq_seq),
+             0
+           )::bigint AS latest_seq;`,
         );
         const latestSeq = Math.max(0, Number(seqRes?.rows?.[0]?.latest_seq || 0));
         const snapshot = {};

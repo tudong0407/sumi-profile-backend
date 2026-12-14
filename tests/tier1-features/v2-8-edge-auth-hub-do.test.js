@@ -86,13 +86,28 @@ async function issueSessionCookie(env, originParam = '') {
 
 function makeFakeSqlStorage() {
   const events = [];
+  const clientEvents = [];
   let nextId = 1;
+  let nextClientId = 1;
   return {
     events,
+    clientEvents,
     exec(sql, ...params) {
       const normalized = String(sql || '').trim();
       if (/^CREATE\s+(TABLE|INDEX)/i.test(normalized)) {
         return { toArray: () => [], one: () => null };
+      }
+      if (/^INSERT\s+INTO\s+realm_hub_client_events/i.test(normalized)) {
+        const [channel_key, event_type, payload_json, created_at] = params;
+        const row = {
+          id: nextClientId++,
+          channel_key,
+          event_type,
+          payload_json,
+          created_at,
+        };
+        clientEvents.push(row);
+        return { toArray: () => [{ id: row.id }], one: () => ({ id: row.id }) };
       }
       if (/^INSERT\s+INTO\s+realm_hub_events/i.test(normalized)) {
         const [channel_key, event_type, payload_json, created_at] = params;
@@ -105,6 +120,13 @@ function makeFakeSqlStorage() {
         };
         events.push(row);
         return { toArray: () => [{ id: row.id }], one: () => ({ id: row.id }) };
+      }
+      if (/^DELETE\s+FROM\s+realm_hub_client_events/i.test(normalized)) {
+        const keepCount = Number(params[0] ?? 100);
+        if (clientEvents.length > keepCount) {
+          clientEvents.splice(0, clientEvents.length - keepCount);
+        }
+        return { toArray: () => [], one: () => null };
       }
       if (/^DELETE\s+FROM\s+realm_hub_events/i.test(normalized)) {
         const keepCount = Number(params[0] ?? 500);
@@ -536,9 +558,11 @@ describe('Task 2 — Express realmGatewayMiddleware & server.js /api/realm/* + /
 
     const ranMigrations = [];
     const appliedDeltas = [];
+    const seenSql = [];
     const mockPool = {
       async query(sql, params) {
         const s = String(sql);
+        seenSql.push(s.trim());
         if (/FROM realm\.seasons/i.test(s)) {
           return { rows: [{ season_id: 's1', name: 'Mùa 1', status: 'active', grid_size: 900 }] };
         }
@@ -674,6 +698,19 @@ describe('Task 2 — Express realmGatewayMiddleware & server.js /api/realm/* + /
       const snapJson = await okSnap.json();
       assert.equal(snapJson.mode, 'snapshot');
       assert.equal(Object.keys(snapJson.snapshot).length, 13);
+      assert.ok(
+        seenSql.some((q) => /SET\s+TRANSACTION\s+ISOLATION\s+LEVEL\s+REPEATABLE\s+READ\s+READ\s+ONLY/i.test(q)),
+        'Snapshot transaction must run under REPEATABLE READ READ ONLY',
+      );
+
+      // Boolean latestSeq rejected 400
+      const boolSeq = await fetch(`${baseUrl}/api/realm/sync/deltas`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-sync-key': SYNC_KEY },
+        body: JSON.stringify({ originNode: 'tuf', latestSeq: true, deltas: [] }),
+      });
+      assert.equal(boolSeq.status, 400);
+      assert.equal((await boolSeq.json()).error, 'INVALID_LATEST_SEQ');
 
       // Valid /api/admin/migrate-realm-db executes migrate_v2_8_realm_schema.mjs --target legacy --apply
       const okMigrate = await fetch(`${baseUrl}/api/admin/migrate-realm-db`, {
@@ -718,6 +755,87 @@ describe('Task 2 — Express realmGatewayMiddleware & server.js /api/realm/* + /
         body: '{}',
       });
       assert.equal(realmStatePost.status, 405);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('5b. Express 4 /api/realm/sync/* catches synchronous getRealmPgPool throws and blocks NODE_ROLE render/supa', async () => {
+    const app = express();
+    app.use(express.json());
+    const testEnv = {
+      NODE_ROLE: 'legacy',
+      ADMIN_SYNC_SECRET: SYNC_KEY,
+    };
+    let poolCalls = 0;
+    mountRealmRoutes(app, {
+      env: testEnv,
+      getRealmPgPool: () => {
+        poolCalls += 1;
+        throw new Error('MISSING_REALM_PG_URL_FOR_LEGACY');
+      },
+    });
+
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    try {
+      // Synchronous throw inside getRealmPgPool must return clean 500 JSON (no Express 4 unhandled rejection)
+      const deltasErr = await fetch(`${baseUrl}/api/realm/sync/deltas`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-sync-key': SYNC_KEY },
+        body: JSON.stringify({ originNode: 'tuf', deltas: [] }),
+      });
+      assert.equal(deltasErr.status, 500);
+      assert.equal((await deltasErr.json()).error, 'REALM_SYNC_DELTAS_FAILED');
+
+      const pullErr = await fetch(`${baseUrl}/api/realm/sync/pull`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-sync-key': SYNC_KEY },
+        body: JSON.stringify({ afterSeq: 0 }),
+      });
+      assert.equal(pullErr.status, 500);
+      assert.equal((await pullErr.json()).error, 'REALM_SYNC_PULL_FAILED');
+
+      const snapErr = await fetch(`${baseUrl}/api/realm/sync/snapshot`, {
+        headers: { 'x-sync-key': SYNC_KEY },
+      });
+      assert.equal(snapErr.status, 500);
+      assert.equal((await snapErr.json()).error, 'REALM_SYNC_SNAPSHOT_FAILED');
+      assert.equal(poolCalls, 3);
+
+      // NODE_ROLE = 'render' and 'supa' rejected before touching getRealmPgPool
+      for (const [badRole, expectedStatus, expectedErr] of [
+        ['render', 400, 'UNSUPPORTED_ON_RENDER'],
+        ['supa', 403, 'SUPA_FORBIDDEN_FOR_REALM'],
+      ]) {
+        testEnv.NODE_ROLE = badRole;
+        const rDeltas = await fetch(`${baseUrl}/api/realm/sync/deltas`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-sync-key': SYNC_KEY },
+          body: JSON.stringify({ deltas: [] }),
+        });
+        assert.equal(rDeltas.status, expectedStatus);
+        assert.equal((await rDeltas.json()).error, expectedErr);
+
+        const rPull = await fetch(`${baseUrl}/api/realm/sync/pull`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-sync-key': SYNC_KEY },
+          body: '{}',
+        });
+        assert.equal(rPull.status, expectedStatus);
+
+        const rSnap = await fetch(`${baseUrl}/api/realm/sync/snapshot`, {
+          headers: { 'x-sync-key': SYNC_KEY },
+        });
+        assert.equal(rSnap.status, expectedStatus);
+      }
+      assert.equal(poolCalls, 3);
     } finally {
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(() => resolve()));
@@ -798,19 +916,31 @@ describe('Task 2 — Express realmGatewayMiddleware & server.js /api/realm/* + /
 });
 
 describe('Task 2 — SumiRealmHubDO WebSocket Hibernation, SQLite Persistence & Wrangler Binding', () => {
-  it('7. SumiRealmHubDO rejects rogue WebSocket Origin (403), persists events, fans out per channel & handles Hibernation cleanly', async () => {
+  it('7. SumiRealmHubDO enforces Origin/channel/payload security, isolates server events & survives Hibernation', async () => {
     const sql = makeFakeSqlStorage();
     const accepted = [];
+    const sock1Client = makeFakeSocket('c1');
+    const sock1Server = makeFakeSocket('s1');
+    const sock2Client = makeFakeSocket('c2');
+    const sock2Server = makeFakeSocket('s2');
+    let pairCount = 0;
+
     const ctx = {
       storage: { sql },
       blockConcurrencyWhile: async (fn) => fn(),
       acceptWebSocket: (ws) => accepted.push(ws),
       getWebSockets: () => accepted.filter((s) => s.readyState === 1),
     };
+    const env = {
+      __WEBSOCKET_PAIR: () => {
+        pairCount += 1;
+        return pairCount === 1 ? [sock1Client, sock1Server] : [sock2Client, sock2Server];
+      },
+    };
 
-    const hub = new SumiRealmHubDO(ctx, {});
+    const hub = new SumiRealmHubDO(ctx, env);
 
-    // Rogue WebSocket Origin rejected 403
+    // Rogue WebSocket Origin AND missing WebSocket Origin both rejected 403 on direct SumiRealmHubDO.fetch()
     const rogueRes = await hub.fetch(
       new Request('https://api.thodong.com/api/realm/ws', {
         headers: { Upgrade: 'websocket', Origin: 'https://evil.example.com' },
@@ -818,29 +948,43 @@ describe('Task 2 — SumiRealmHubDO WebSocket Hibernation, SQLite Persistence & 
     );
     assert.equal(rogueRes.status, 403);
 
-    // Connect 2 sockets via Hibernation
-    const sock1Client = makeFakeSocket('c1');
-    const sock1Server = makeFakeSocket('s1');
-    const sock2Client = makeFakeSocket('c2');
-    const sock2Server = makeFakeSocket('s2');
-    let pairCount = 0;
-    const customEngine = createRealmHubEngine(sql, {
-      acceptWebSocket: (ws) => accepted.push(ws),
-      getWebSockets: () => accepted.filter((s) => s.readyState === 1),
-      createWebSocketPair: () => {
-        pairCount += 1;
-        return pairCount === 1 ? [sock1Client, sock1Server] : [sock2Client, sock2Server];
-      },
-    });
-    const customHub = new SumiRealmHubDO({
-      storage: { sql },
-      blockConcurrencyWhile: async (fn) => fn(),
-      acceptWebSocket: (ws) => accepted.push(ws),
-      getWebSockets: () => accepted.filter((s) => s.readyState === 1),
-    }, {});
-    assert.ok(customEngine && customHub);
+    const missingOriginWs = await hub.fetch(
+      new Request('https://api.thodong.com/api/realm/ws', {
+        headers: { Upgrade: 'websocket' },
+      }),
+    );
+    assert.equal(missingOriginWs.status, 403);
+    assert.equal((await missingOriginWs.json()).error, 'FORBIDDEN_ORIGIN');
 
-    const wsRes1 = await customEngine.fetch(
+    // Internal POST /broadcast without Origin still succeeds (200)
+    const internalBroadcast = await hub.fetch(
+      new Request('https://do.internal/broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channelKey: 'season:s1', payload: { type: 'stage_advance', stage: 1 } }),
+      }),
+    );
+    assert.equal(internalBroadcast.status, 200);
+    assert.ok(sql.events.some((ev) => ev.channel_key === 'season:s1' && ev.event_type === 'stage_advance'));
+
+    // Wildcard '*' or unauthorized user:<otherId> on handshake rejected 403
+    const wildcardInit = await hub.fetch(
+      new Request('https://api.thodong.com/api/realm/ws?channel=*', {
+        headers: { Upgrade: 'websocket', Origin: 'https://realm.thodong.com', 'x-sumi-wiki-user-id': '757091869183311872' },
+      }),
+    );
+    assert.equal(wildcardInit.status, 403);
+    assert.equal((await wildcardInit.json()).error, 'FORBIDDEN_CHANNEL');
+
+    const crossUserInit = await hub.fetch(
+      new Request('https://api.thodong.com/api/realm/ws?channel=user:887916221239025695', {
+        headers: { Upgrade: 'websocket', Origin: 'https://realm.thodong.com', 'x-sumi-wiki-user-id': '757091869183311872' },
+      }),
+    );
+    assert.equal(crossUserInit.status, 403);
+
+    // Connect 2 authenticated sockets directly via SumiRealmHubDO.fetch()
+    const wsRes1 = await hub.fetch(
       new Request('https://api.thodong.com/api/realm/ws?channel=global', {
         headers: {
           Upgrade: 'websocket',
@@ -852,7 +996,7 @@ describe('Task 2 — SumiRealmHubDO WebSocket Hibernation, SQLite Persistence & 
     assert.equal(wsRes1.status, 101);
     assert.equal(wsRes1.webSocket, sock1Client);
 
-    const wsRes2 = await customEngine.fetch(
+    const wsRes2 = await hub.fetch(
       new Request('https://api.thodong.com/api/realm/ws?channel=season:s1', {
         headers: {
           Upgrade: 'websocket',
@@ -863,45 +1007,98 @@ describe('Task 2 — SumiRealmHubDO WebSocket Hibernation, SQLite Persistence & 
     );
     assert.equal(wsRes2.status, 101);
 
-    // Hibernation webSocketMessage: ping -> pong; subscribe; domain event persisted + fanned out
-    await customEngine.webSocketMessage(sock1Server, JSON.stringify({ type: 'ping' }));
+    // Rejects wildcard '*' & cross-user subscribe, allows own user:<selfId>
+    await hub.webSocketMessage(sock1Server, JSON.stringify({ type: 'subscribe', channel: '*' }));
+    assert.equal(JSON.parse(sock1Server.sent.at(-1)).code, 'FORBIDDEN_CHANNEL');
+
+    await hub.webSocketMessage(sock1Server, JSON.stringify({ type: 'subscribe', channel: 'user:887916221239025695' }));
+    assert.equal(JSON.parse(sock1Server.sent.at(-1)).code, 'FORBIDDEN_CHANNEL');
+
+    await hub.webSocketMessage(sock1Server, JSON.stringify({ type: 'subscribe', channel: 'user:757091869183311872' }));
+    assert.equal(JSON.parse(sock1Server.sent.at(-1)).type, 'subscribed');
+    assert.ok(JSON.parse(sock1Server.sent.at(-1)).channels.includes('user:757091869183311872'));
+
+    // Unauthenticated socket rejected from alliance:*
+    const unauthSock = makeFakeSocket('unauth');
+    unauthSock.serializeAttachment({ userId: null, channels: ['global'] });
+    await hub.webSocketMessage(unauthSock, JSON.stringify({ type: 'subscribe', channel: 'alliance:99' }));
+    assert.equal(JSON.parse(unauthSock.sent.at(-1)).code, 'FORBIDDEN_CHANNEL');
+
+    // Oversized frame (> 16384 bytes) rejected with PAYLOAD_TOO_LARGE
+    await hub.webSocketMessage(sock1Server, JSON.stringify({ type: 'client_chat', text: 'x'.repeat(17_000) }));
+    assert.equal(JSON.parse(sock1Server.sent.at(-1)).code, 'PAYLOAD_TOO_LARGE');
+
+    // Unsubscribed target channel rejected with FORBIDDEN_CHANNEL
+    await hub.webSocketMessage(sock1Server, JSON.stringify({ type: 'client_ping', channelKey: 'season:s1' }));
+    assert.equal(JSON.parse(sock1Server.sent.at(-1)).code, 'FORBIDDEN_CHANNEL');
+
+    // Subscribe to season:s1, test ping -> pong & valid client message
+    await hub.webSocketMessage(sock1Server, JSON.stringify({ type: 'ping' }));
     assert.equal(JSON.parse(sock1Server.sent.at(-1)).type, 'pong');
 
-    await customEngine.webSocketMessage(
-      sock1Server,
-      JSON.stringify({ type: 'subscribe', channel: 'season:s1' }),
-    );
+    await hub.webSocketMessage(sock1Server, JSON.stringify({ type: 'subscribe', channel: 'season:s1' }));
     assert.equal(JSON.parse(sock1Server.sent.at(-1)).type, 'subscribed');
 
-    await customEngine.webSocketMessage(
+    // Client attempting to spoof server-authoritative type 'stage_advance' gets wrapped as 'client_event', source:'client',
+    // stamped with authenticated senderUserId, and stored in isolated clientEvents (never touching/evicting sql.events)
+    const serverEventsCountBefore = sql.events.length;
+    await hub.webSocketMessage(
       sock1Server,
       JSON.stringify({
-        type: 'march_ping',
+        type: 'stage_advance',
         channelKey: 'season:s1',
-        payload: { q: 450, r: 450, senderUserId: '999999999999999999' },
+        payload: { stage: 4, senderUserId: '999999999999999999' },
       }),
     );
-    assert.ok(sql.events.some((ev) => ev.channel_key === 'season:s1' && ev.event_type === 'march_ping'));
+    assert.equal(sql.events.length, serverEventsCountBefore, 'Client frame must NOT pollute server realm_hub_events');
+    assert.equal(sql.clientEvents.length, 1);
+    const wrappedEvt = JSON.parse(sock2Server.sent.at(-1));
+    assert.equal(wrappedEvt.type, 'client_event');
+    assert.equal(wrappedEvt.source, 'client');
+    assert.equal(wrappedEvt.payload.requestedType, 'stage_advance');
+    assert.equal(wrappedEvt.payload.senderUserId, '757091869183311872');
+    assert.equal(wrappedEvt.payload.source, 'client');
+
+    // Safe allowlisted client type 'march_ping' works and preserves senderUserId
+    await hub.webSocketMessage(
+      sock1Server,
+      JSON.stringify({ type: 'march_ping', channelKey: 'season:s1', payload: { q: 450, r: 450 } }),
+    );
     const pingEvt = JSON.parse(sock2Server.sent.at(-1));
     assert.equal(pingEvt.type, 'march_ping');
+    assert.equal(pingEvt.source, 'client');
     assert.equal(pingEvt.payload.senderUserId, '757091869183311872');
-    assert.equal(pingEvt.payload.origin, 'client');
 
-    // broadcastRealmEvent persists & fans out ONLY to subscribed sockets
-    const beforeSock2Count = sock2Server.sent.length;
-    const bRes = await customEngine.broadcastRealmEvent('alliance:99', { type: 'rally_alert', power: 50000 });
-    assert.equal(bRes.ok, true);
-    assert.equal(bRes.deliveredCount, 0);
-    assert.equal(sock2Server.sent.length, beforeSock2Count);
-    assert.ok(sql.events.some((ev) => ev.channel_key === 'alliance:99' && ev.event_type === 'rally_alert'));
+    // Post-hibernation recovery: fresh SumiRealmHubDO instance with empty WeakMap restores subscriptions via deserializeAttachment()
+    const hubAfterWake = new SumiRealmHubDO(ctx, env);
+    const beforeWakeSock2 = sock2Server.sent.length;
+    const unsubBroadcast = await hubAfterWake.broadcastRealmEvent('alliance:99', { type: 'rally_alert', power: 50000 });
+    assert.equal(unsubBroadcast.ok, true);
+    assert.equal(unsubBroadcast.deliveredCount, 0);
+    assert.equal(sock2Server.sent.length, beforeWakeSock2);
 
-    await customEngine.broadcastRealmEvent('season:s1', { type: 'stage_advance', stage: 2 });
-    assert.equal(JSON.parse(sock1Server.sent.at(-1)).type, 'stage_advance');
-    assert.equal(JSON.parse(sock2Server.sent.at(-1)).type, 'stage_advance');
+    const wakeBroadcast = await hubAfterWake.broadcastRealmEvent('season:s1', { type: 'radar_warning', etaSec: 60 });
+    assert.equal(wakeBroadcast.ok, true);
+    assert.equal(wakeBroadcast.deliveredCount, 2);
+    assert.equal(JSON.parse(sock1Server.sent.at(-1)).type, 'radar_warning');
+    assert.equal(JSON.parse(sock2Server.sent.at(-1)).type, 'radar_warning');
+    assert.equal(JSON.parse(sock2Server.sent.at(-1)).source, 'server');
 
-    // Hibernation webSocketClose & webSocketError handle reserved codes (1005/1006) without throwing
-    await customEngine.webSocketClose(sock2Server, 1005, '', false);
-    await customEngine.webSocketError(sock1Server, new Error('simulated reset'));
+    // Hibernation webSocketClose closes readyState === 2 (CLOSING) AND normalizes reserved close codes (1005/1006)
+    const sockClosing = makeFakeSocket('closing');
+    sockClosing.readyState = 2;
+    await hubAfterWake.webSocketClose(sockClosing, 1005, '', false);
+    assert.equal(sockClosing.readyState, 3);
+    assert.equal(sockClosing.closed[0].code, 1000);
+
+    await hubAfterWake.webSocketClose(sock2Server, 1005, '', false);
+    await hubAfterWake.webSocketError(sock1Server, new Error('simulated reset'));
+    assert.equal(sock1Server.readyState, 3);
+
+    // Ensure direct createRealmHubEngine export stays functional
+    const engineDirect = createRealmHubEngine(sql, { getWebSockets: () => [] });
+    const directRes = await engineDirect.broadcastRealmEvent('global', { type: 'heartbeat' });
+    assert.equal(directRes.ok, true);
   });
 
   it('8. wrangler.toml & worker.js declare SUMI_REALM_HUB_DO with v2 SQLite migration', () => {

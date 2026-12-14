@@ -10,7 +10,15 @@
 import { isAllowedWikiCorsOrigin } from './routerCore.js';
 
 const MAX_RETAINED_EVENTS = 500;
+const MAX_RETAINED_CLIENT_EVENTS = 100;
 const MAX_CHANNELS_PER_SOCKET = 32;
+const MAX_CLIENT_WS_BYTES = 16_384;
+const SAFE_CLIENT_EVENT_TYPES = new Set([
+  'client_ping',
+  'client_chat',
+  'client_event',
+  'march_ping',
+]);
 
 function readHeaderCaseInsensitive(headers, name) {
   if (!headers) return '';
@@ -31,24 +39,65 @@ function sanitizeChannelKey(raw, fallback = 'global') {
   return s || fallback;
 }
 
-function parseInitialChannels(url) {
+function validateChannelSubscription(rawChannel, userId) {
+  const clean = sanitizeChannelKey(rawChannel, '');
+  if (!clean || clean === '*' || clean.includes('*')) {
+    return { ok: false, code: 'FORBIDDEN_CHANNEL', channel: clean || '*' };
+  }
+  const cleanUserId = String(userId || '').trim();
+  if (clean.startsWith('user:')) {
+    const targetUserId = clean.slice('user:'.length);
+    if (!cleanUserId || !targetUserId || targetUserId !== cleanUserId) {
+      return { ok: false, code: 'FORBIDDEN_CHANNEL', channel: clean };
+    }
+  }
+  if (clean.startsWith('alliance:') && !cleanUserId) {
+    return { ok: false, code: 'FORBIDDEN_CHANNEL', channel: clean };
+  }
+  return { ok: true, channel: clean };
+}
+
+function parseInitialChannels(url, userId = null) {
   const channels = new Set();
+  const rejected = [];
+  const addChannel = (raw) => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return;
+    const check = validateChannelSubscription(trimmed, userId);
+    if (!check.ok) {
+      rejected.push(check.channel);
+      return;
+    }
+    channels.add(check.channel);
+  };
   const addCsv = (raw) => {
     for (const part of String(raw || '').split(',')) {
-      const clean = part.trim().slice(0, 128);
-      if (clean) channels.add(clean);
+      addChannel(part);
     }
   };
   addCsv(url.searchParams.get('channel'));
   addCsv(url.searchParams.get('channels'));
   const seasonId = String(url.searchParams.get('season_id') || '').trim().slice(0, 64);
   if (seasonId) {
-    channels.add(`season:${seasonId}`);
+    addChannel(`season:${seasonId}`);
   }
-  if (channels.size === 0) {
+  if (channels.size === 0 && rejected.length === 0) {
     channels.add('global');
   }
-  return [...channels].slice(0, MAX_CHANNELS_PER_SOCKET);
+  return {
+    channels: [...channels].slice(0, MAX_CHANNELS_PER_SOCKET),
+    rejected,
+  };
+}
+
+function getRawMessageByteLength(message) {
+  if (typeof message === 'string') {
+    return new TextEncoder().encode(message).byteLength;
+  }
+  if (message instanceof ArrayBuffer || ArrayBuffer.isView(message)) {
+    return message.byteLength;
+  }
+  return new TextEncoder().encode(String(message ?? '')).byteLength;
 }
 
 function decodeWsMessage(message) {
@@ -61,13 +110,28 @@ function decodeWsMessage(message) {
 
 function createInMemoryHubSql() {
   const events = [];
+  const clientEvents = [];
   let nextId = 1;
+  let nextClientId = 1;
   return {
     events,
+    clientEvents,
     exec(sql, ...params) {
       const normalized = String(sql || '').trim();
       if (/^CREATE\s+(TABLE|INDEX)/i.test(normalized)) {
         return { toArray: () => [], one: () => null };
+      }
+      if (/^INSERT\s+INTO\s+realm_hub_client_events/i.test(normalized)) {
+        const [channel_key, event_type, payload_json, created_at] = params;
+        const row = {
+          id: nextClientId++,
+          channel_key,
+          event_type,
+          payload_json,
+          created_at,
+        };
+        clientEvents.push(row);
+        return { toArray: () => [{ id: row.id }], one: () => ({ id: row.id }) };
       }
       if (/^INSERT\s+INTO\s+realm_hub_events/i.test(normalized)) {
         const [channel_key, event_type, payload_json, created_at] = params;
@@ -85,6 +149,13 @@ function createInMemoryHubSql() {
         const lastId = events.length > 0 ? events[events.length - 1].id : 0;
         return { toArray: () => [{ id: lastId }], one: () => ({ id: lastId }) };
       }
+      if (/^DELETE\s+FROM\s+realm_hub_client_events/i.test(normalized)) {
+        const keep = Math.max(0, Number(params[0] ?? MAX_RETAINED_CLIENT_EVENTS));
+        if (clientEvents.length > keep) {
+          clientEvents.splice(0, clientEvents.length - keep);
+        }
+        return { toArray: () => [], one: () => null };
+      }
       if (/^DELETE\s+FROM\s+realm_hub_events/i.test(normalized)) {
         const keep = Math.max(0, Number(params[0] ?? MAX_RETAINED_EVENTS));
         if (events.length > keep) {
@@ -93,10 +164,12 @@ function createInMemoryHubSql() {
         return { toArray: () => [], one: () => null };
       }
       if (/^SELECT\s+COUNT\(\*\)/i.test(normalized)) {
-        return { toArray: () => [{ count: events.length }], one: () => ({ count: events.length }) };
+        const list = /FROM\s+realm_hub_client_events/i.test(normalized) ? clientEvents : events;
+        return { toArray: () => [{ count: list.length }], one: () => ({ count: list.length }) };
       }
-      if (/^SELECT\s+/i.test(normalized) && /FROM\s+realm_hub_events/i.test(normalized)) {
-        let rows = [...events];
+      if (/^SELECT\s+/i.test(normalized) && /FROM\s+realm_hub_(?:client_)?events/i.test(normalized)) {
+        const source = /FROM\s+realm_hub_client_events/i.test(normalized) ? clientEvents : events;
+        let rows = [...source];
         let paramIdx = 0;
         if (/channel_key\s*=\s*\?/i.test(normalized)) {
           const ch = params[paramIdx++];
@@ -214,6 +287,8 @@ function normalizeCloseCode(code) {
 export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
   const nowFn = typeof ctxCallbacks.now === 'function' ? ctxCallbacks.now : () => Date.now();
   const maxRetainedEvents = Math.max(10, Number(ctxCallbacks.maxRetainedEvents || MAX_RETAINED_EVENTS));
+  const maxRetainedClientEvents = Math.max(10, Number(ctxCallbacks.maxRetainedClientEvents || MAX_RETAINED_CLIENT_EVENTS));
+  const maxClientWsBytes = Math.max(256, Number(ctxCallbacks.maxClientWsBytes || MAX_CLIENT_WS_BYTES));
   const requireOrigin = Boolean(ctxCallbacks.requireOrigin);
 
   const hasHighLevelAdapter = Boolean(
@@ -226,7 +301,6 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
   let schemaInitialized = false;
   function ensureSchema() {
     if (schemaInitialized || hasHighLevelAdapter) return;
-    schemaInitialized = true;
     rawSql.exec(`
       CREATE TABLE IF NOT EXISTS realm_hub_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -240,17 +314,28 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
       CREATE INDEX IF NOT EXISTS idx_realm_hub_events_channel_id
         ON realm_hub_events (channel_key, id)
     `);
+    rawSql.exec(`
+      CREATE TABLE IF NOT EXISTS realm_hub_client_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel_key TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `);
+    rawSql.exec(`
+      CREATE INDEX IF NOT EXISTS idx_realm_hub_client_events_channel_id
+        ON realm_hub_client_events (channel_key, id)
+    `);
+    schemaInitialized = true;
   }
 
-  function appendEvent(channelKey, eventType, payloadJson, createdAt) {
-    if (hasHighLevelAdapter) {
-      return storageSql.appendEvent(channelKey, eventType, payloadJson, createdAt);
-    }
+  function insertBoundedEvent(tableName, maxRows, channelKey, eventType, payloadJson, createdAt) {
     ensureSchema();
     let insertedId = null;
     try {
       const cursor = rawSql.exec(
-        `INSERT INTO realm_hub_events (channel_key, event_type, payload_json, created_at)
+        `INSERT INTO ${tableName} (channel_key, event_type, payload_json, created_at)
          VALUES (?, ?, ?, ?)
          RETURNING id`,
         channelKey,
@@ -264,7 +349,7 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
       }
     } catch {
       rawSql.exec(
-        `INSERT INTO realm_hub_events (channel_key, event_type, payload_json, created_at)
+        `INSERT INTO ${tableName} (channel_key, event_type, payload_json, created_at)
          VALUES (?, ?, ?, ?)`,
         channelKey,
         eventType,
@@ -277,11 +362,43 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
       insertedId = Number(row?.id || 1);
     }
     rawSql.exec(
-      `DELETE FROM realm_hub_events
-       WHERE id NOT IN (SELECT id FROM realm_hub_events ORDER BY id DESC LIMIT ?)`,
-      maxRetainedEvents,
+      `DELETE FROM ${tableName}
+       WHERE id NOT IN (SELECT id FROM ${tableName} ORDER BY id DESC LIMIT ?)`,
+      maxRows,
     );
     return insertedId;
+  }
+
+  function appendEvent(channelKey, eventType, payloadJson, createdAt) {
+    if (hasHighLevelAdapter) {
+      return storageSql.appendEvent(channelKey, eventType, payloadJson, createdAt);
+    }
+    return insertBoundedEvent(
+      'realm_hub_events',
+      maxRetainedEvents,
+      channelKey,
+      eventType,
+      payloadJson,
+      createdAt,
+    );
+  }
+
+  function appendClientEvent(channelKey, eventType, payloadJson, createdAt) {
+    if (hasHighLevelAdapter) {
+      if (typeof storageSql.appendClientEvent === 'function') {
+        return storageSql.appendClientEvent(channelKey, eventType, payloadJson, createdAt);
+      }
+      return nowFn();
+    }
+    // Client frames go ONLY to isolated `realm_hub_client_events` so they never evict server `realm_hub_events`
+    return insertBoundedEvent(
+      'realm_hub_client_events',
+      maxRetainedClientEvents,
+      channelKey,
+      eventType,
+      payloadJson,
+      createdAt,
+    );
   }
 
   function listEvents(channelKey = null, afterId = 0, limit = 50) {
@@ -389,9 +506,29 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
     }
   }
 
+  function fanOutToSubscribers(cleanChannel, serializedEnvelope) {
+    let deliveredCount = 0;
+    for (const ws of getSockets()) {
+      const att = getAttachment(ws);
+      const channels = Array.isArray(att?.channels) && att.channels.length > 0
+        ? att.channels
+        : ['global'];
+      if (!channels.includes(cleanChannel)) {
+        continue;
+      }
+      if (safeSend(ws, serializedEnvelope)) {
+        deliveredCount += 1;
+      }
+    }
+    return deliveredCount;
+  }
+
   async function broadcastRealmEvent(channelKey, payload = {}) {
     const cleanChannel = sanitizeChannelKey(channelKey, 'global');
-    const cleanPayload = payload && typeof payload === 'object' ? payload : { value: payload };
+    if (!cleanChannel || cleanChannel === '*' || cleanChannel.includes('*')) {
+      return { ok: false, error: 'FORBIDDEN_CHANNEL', channel: cleanChannel || '*' };
+    }
+    const cleanPayload = payload && typeof payload === 'object' ? { ...payload } : { value: payload };
     const eventType = String(cleanPayload.type || cleanPayload.event || 'realm_event').trim().slice(0, 64) || 'realm_event';
     const ts = nowFn();
     const id = appendEvent(cleanChannel, eventType, JSON.stringify(cleanPayload), ts);
@@ -400,35 +537,30 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
       id,
       channelKey: cleanChannel,
       type: eventType,
+      source: 'server',
       payload: cleanPayload,
       ts,
     });
 
-    let deliveredCount = 0;
-    for (const ws of getSockets()) {
-      const att = getAttachment(ws);
-      const channels = Array.isArray(att?.channels) && att.channels.length > 0
-        ? att.channels
-        : ['global'];
-      if (!channels.includes(cleanChannel) && !channels.includes('*')) {
-        continue;
-      }
-      if (safeSend(ws, envelope)) {
-        deliveredCount += 1;
-      }
-    }
+    const deliveredCount = fanOutToSubscribers(cleanChannel, envelope);
 
     return {
       ok: true,
       id,
       channelKey: cleanChannel,
       type: eventType,
+      source: 'server',
       deliveredCount,
       ts,
     };
   }
 
   async function webSocketMessage(ws, message) {
+    if (getRawMessageByteLength(message) > maxClientWsBytes) {
+      safeSend(ws, { type: 'error', code: 'PAYLOAD_TOO_LARGE', maxBytes: maxClientWsBytes });
+      return { ok: false, error: 'PAYLOAD_TOO_LARGE' };
+    }
+
     const raw = decodeWsMessage(message).trim();
     if (!raw) return { ok: false, error: 'EMPTY_MESSAGE' };
 
@@ -436,19 +568,20 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      safeSend(ws, { type: 'error', error: 'INVALID_JSON' });
+      safeSend(ws, { type: 'error', code: 'INVALID_JSON', error: 'INVALID_JSON' });
       return { ok: false, error: 'INVALID_JSON' };
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      safeSend(ws, { type: 'error', error: 'INVALID_MESSAGE_OBJECT' });
+      safeSend(ws, { type: 'error', code: 'INVALID_MESSAGE_OBJECT', error: 'INVALID_MESSAGE_OBJECT' });
       return { ok: false, error: 'INVALID_MESSAGE_OBJECT' };
     }
 
     const msgType = String(parsed.type || '').trim();
     const currentAtt = getAttachment(ws) || { channels: ['global'] };
     const existingChannels = Array.isArray(currentAtt.channels) && currentAtt.channels.length > 0
-      ? [...currentAtt.channels]
+      ? currentAtt.channels.filter((c) => validateChannelSubscription(c, currentAtt.userId).ok)
       : ['global'];
+    const safeExisting = existingChannels.length > 0 ? [...existingChannels] : ['global'];
 
     if (msgType === 'ping') {
       const ts = nowFn();
@@ -457,14 +590,23 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
     }
 
     if (msgType === 'subscribe') {
-      const requested = [
+      const rawRequested = [
         ...(Array.isArray(parsed.channels) ? parsed.channels : []),
-        ...(parsed.channel ? [parsed.channel] : []),
-        ...(parsed.channelKey ? [parsed.channelKey] : []),
-      ]
-        .map((c) => sanitizeChannelKey(c, ''))
-        .filter(Boolean);
-      const merged = [...new Set([...existingChannels, ...requested])].slice(0, MAX_CHANNELS_PER_SOCKET);
+        ...(parsed.channel !== undefined && parsed.channel !== null ? [parsed.channel] : []),
+        ...(parsed.channelKey !== undefined && parsed.channelKey !== null ? [parsed.channelKey] : []),
+      ];
+      const validRequested = [];
+      for (const cand of rawRequested) {
+        const trimmed = String(cand || '').trim();
+        if (!trimmed) continue;
+        const check = validateChannelSubscription(trimmed, currentAtt.userId);
+        if (!check.ok) {
+          safeSend(ws, { type: 'error', code: 'FORBIDDEN_CHANNEL', channel: check.channel });
+          return { ok: false, error: 'FORBIDDEN_CHANNEL', channel: check.channel };
+        }
+        validRequested.push(check.channel);
+      }
+      const merged = [...new Set([...safeExisting, ...validRequested])].slice(0, MAX_CHANNELS_PER_SOCKET);
       setAttachment(ws, { ...currentAtt, channels: merged });
       safeSend(ws, { type: 'subscribed', channels: merged });
       return { ok: true, type: 'subscribed', channels: merged };
@@ -480,7 +622,7 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
           .map((c) => sanitizeChannelKey(c, ''))
           .filter(Boolean),
       );
-      const remaining = existingChannels.filter((c) => !removeSet.has(c));
+      const remaining = safeExisting.filter((c) => !removeSet.has(c));
       const nextChannels = remaining.length > 0 ? remaining : ['global'];
       setAttachment(ws, { ...currentAtt, channels: nextChannels });
       safeSend(ws, { type: 'unsubscribed', channels: nextChannels });
@@ -488,26 +630,62 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
     }
 
     const targetChannel = sanitizeChannelKey(
-      parsed.channelKey || parsed.channel || existingChannels[0] || 'global',
+      parsed.channelKey || parsed.channel || safeExisting[0] || 'global',
     );
+    const channelCheck = validateChannelSubscription(targetChannel, currentAtt.userId);
+    if (!channelCheck.ok || !safeExisting.includes(channelCheck.channel)) {
+      const errChannel = channelCheck.ok ? channelCheck.channel : channelCheck.channel;
+      safeSend(ws, { type: 'error', code: 'FORBIDDEN_CHANNEL', channel: errChannel });
+      return { ok: false, error: 'FORBIDDEN_CHANNEL', channel: errChannel };
+    }
+
+    const safeClientType = SAFE_CLIENT_EVENT_TYPES.has(msgType) ? msgType : 'client_event';
     const basePayload = parsed.payload && typeof parsed.payload === 'object' && !Array.isArray(parsed.payload)
       ? { ...parsed.payload }
       : { ...parsed };
-    if (msgType && !basePayload.type) {
-      basePayload.type = msgType;
+    if (msgType && safeClientType === 'client_event' && msgType !== 'client_event') {
+      basePayload.requestedType = msgType.slice(0, 64);
     }
+    basePayload.type = safeClientType;
     basePayload.origin = 'client';
+    basePayload.source = 'client';
     if (currentAtt.userId) {
       basePayload.senderUserId = currentAtt.userId;
     } else {
       delete basePayload.senderUserId;
     }
-    return broadcastRealmEvent(targetChannel, basePayload);
+
+    const ts = nowFn();
+    const id = appendClientEvent(
+      channelCheck.channel,
+      safeClientType,
+      JSON.stringify(basePayload),
+      ts,
+    );
+    const envelope = JSON.stringify({
+      id,
+      channelKey: channelCheck.channel,
+      type: safeClientType,
+      source: 'client',
+      payload: basePayload,
+      ts,
+    });
+    const deliveredCount = fanOutToSubscribers(channelCheck.channel, envelope);
+
+    return {
+      ok: true,
+      id,
+      channelKey: channelCheck.channel,
+      type: safeClientType,
+      source: 'client',
+      deliveredCount,
+      ts,
+    };
   }
 
   async function webSocketClose(ws, code = 1000, reason = '', _wasClean = true) {
     fallbackSockets.delete(ws);
-    if (ws && ws.readyState === 1 && typeof ws.close === 'function') {
+    if (ws && ws.readyState !== 3 && typeof ws.close === 'function') {
       try {
         ws.close(normalizeCloseCode(code), String(reason || '').slice(0, 120));
       } catch {
@@ -518,7 +696,7 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
 
   async function webSocketError(ws, _error) {
     fallbackSockets.delete(ws);
-    if (ws && typeof ws.close === 'function') {
+    if (ws && ws.readyState !== 3 && typeof ws.close === 'function') {
       try {
         ws.close(1011, 'WebSocket error');
       } catch {
@@ -544,8 +722,23 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
       && upgradeHeader === 'websocket'
       && (url.pathname === '/' || url.pathname === '/ws' || url.pathname.toLowerCase() === '/api/realm/ws')
     ) {
+      if (!isAllowedWikiCorsOrigin(origin)) {
+        return new Response(JSON.stringify({ ok: false, error: 'FORBIDDEN_ORIGIN' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        });
+      }
       const userId = readHeaderCaseInsensitive(request.headers, 'x-sumi-wiki-user-id') || null;
-      const channels = parseInitialChannels(url);
+      const { channels, rejected } = parseInitialChannels(url, userId);
+      if (rejected.length > 0) {
+        return new Response(
+          JSON.stringify({ ok: false, error: 'FORBIDDEN_CHANNEL', channels: rejected }),
+          {
+            status: 403,
+            headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+          },
+        );
+      }
       const tags = [];
       if (userId) tags.push(`user:${userId}`.slice(0, 256));
       for (const ch of channels.slice(0, 4)) {
@@ -582,7 +775,7 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
       const payload = body.payload !== undefined ? body.payload : body;
       const res = await broadcastRealmEvent(channelKey, payload);
       return new Response(JSON.stringify(res), {
-        status: 200,
+        status: res.ok ? 200 : 403,
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
       });
     }
@@ -614,6 +807,7 @@ export function createRealmHubEngine(storageSql, ctxCallbacks = {}) {
   return {
     ensureSchema,
     appendEvent,
+    appendClientEvent,
     listEvents,
     countEvents,
     fetch,
