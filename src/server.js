@@ -419,6 +419,10 @@ import {
   startAutoSyncPoller,
   verifySyncToken,
 } from './services/autoSyncService.js';
+import {
+  applyExpressRealmCors,
+  mountRealmRoutes,
+} from './services/realm/realmGatewayMiddleware.js';
 
 dotenv.config();
 
@@ -494,6 +498,19 @@ app.use((req, res, next) => {
   const isWikiMe = normLower === '/api/wiki/me' || normLower.startsWith('/api/wiki/me/');
   const isLiveMeta = normLower === '/api/quanli/live-meta';
   const isUniqueOwners = normLower === '/api/wiki/unique-owners';
+  const isRealm = normLower === '/api/realm' || normLower.startsWith('/api/realm/');
+  if (isRealm) {
+    const allowed = applyExpressRealmCors(req, res, {
+      allowMethods: 'GET, POST, OPTIONS',
+      isPreflight: req.method === 'OPTIONS',
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'OPTIONS') {
+      if (allowed) res.setHeader('Access-Control-Max-Age', '600');
+      return res.status(204).end();
+    }
+    return next();
+  }
   if (isWikiMe || isLiveMeta || isUniqueOwners) {
     const allowed = applyExpressWikiCors(req, res);
     if (isWikiMe) {
@@ -658,6 +675,7 @@ export function isBotGhostExpressApiPath(rawPath = '/') {
     normLower === '/api/wiki' || normLower.startsWith('/api/wiki/')
     || normLower === '/api/auth' || normLower.startsWith('/api/auth/')
     || normLower === '/api/admin' || normLower.startsWith('/api/admin/')
+    || normLower === '/api/realm' || normLower.startsWith('/api/realm/')
     || normLower === '/api/quanli/live-meta'
     || normLower === '/_router' || normLower.startsWith('/_router/')
     || normLower === '/health'
@@ -6136,6 +6154,8 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
     });
   }
 });
+
+mountRealmRoutes(app);
 
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám

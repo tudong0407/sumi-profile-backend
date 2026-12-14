@@ -30,6 +30,12 @@ export const MODE_CHAINS = {
   RENDER_ONLY: ['render'],
 };
 
+export function buildRealmChain(mode = 'HYBRID') {
+  const normalized = String(mode || 'HYBRID').toUpperCase();
+  const baseChain = MODE_CHAINS[normalized] || MODE_CHAINS.HYBRID;
+  return baseChain.filter((node) => node !== 'render');
+}
+
 export const DB_SOURCE_CHAINS = {
   LEGACY: ['legacy', 'tuf', 'supa'],
   TUF: ['tuf', 'supa'],
@@ -67,6 +73,7 @@ const HEAVY_HOME_PREFIXES = [
   '/api/team-tower/',
   '/api/tienhoa/',
   '/api/ai/',
+  '/api/realm/',
   '/assets/',
 ];
 
@@ -267,6 +274,9 @@ export function isHeavyHomeRoute(pathname = '') {
 }
 
 export function resolveRouteChain(mode, pathname = '') {
+  if (isRealmPath(pathname)) {
+    return buildRealmChain(mode);
+  }
   const normalized = String(mode || 'HYBRID').toUpperCase();
   if (normalized === 'TUF' || normalized === 'LEGACY' || normalized === 'RENDER') {
     return [...MODE_CHAINS[normalized]];
@@ -917,10 +927,16 @@ function jsonResponse(data, status = 200, extraHeaders = {}) {
 
 const DISCORD_OAUTH_CALLBACK_URI = 'https://api.thodong.com/api/auth/discord/callback';
 const WIKI_ORIGIN = 'https://wiki.thodong.com';
+export const REALM_ORIGIN = 'https://realm.thodong.com';
 const OAUTH_STATE_TTL_MS = 600_000;
 const SESSION_TTL_MS = 7 * 86400_000;
 const OAUTH_FETCH_TIMEOUT_MS = 8000;
 const MAX_EDGE_TOKEN_LENGTH = 4096;
+
+export function isRealmPath(pathname = '') {
+  const lower = String(pathname || '').toLowerCase();
+  return lower === '/api/realm' || lower.startsWith('/api/realm/');
+}
 
 export function normalizeRouterPathname(rawPathname = '/') {
   let decoded;
@@ -949,7 +965,7 @@ export function normalizeRouterPathname(rawPathname = '/') {
 export function isAllowedWikiCorsOrigin(origin) {
   const raw = String(origin || '').trim();
   if (!raw) return false;
-  if (raw === WIKI_ORIGIN) return true;
+  if (raw === WIKI_ORIGIN || raw === REALM_ORIGIN) return true;
   let parsed;
   try {
     parsed = new URL(raw);
@@ -1031,16 +1047,19 @@ export function isWikiCorsPath(pathname = '') {
     isDiscordAuthPath(pathname)
     || isWikiMePath(pathname)
     || isLiveMetaPath(pathname)
+    || isRealmPath(pathname)
   );
 }
 
-function stripIncomingWikiHeaders(headers, { stripAuthCredentials = false } = {}) {
+function stripIncomingWikiHeaders(headers, { stripAuthCredentials = false, stripSyncKey = false } = {}) {
   const clean = new Headers(headers);
   for (const key of [...clean.keys()]) {
     const lower = key.toLowerCase();
     if (lower.startsWith('x-sumi-wiki-')) {
       clean.delete(key);
     } else if (stripAuthCredentials && (lower === 'cookie' || lower === 'x-api-key')) {
+      clean.delete(key);
+    } else if (stripSyncKey && lower === 'x-sync-key') {
       clean.delete(key);
     }
   }
@@ -1093,6 +1112,7 @@ export function isBotGhostRouterApiPath(pathname = '') {
     lower === '/api/wiki' || lower.startsWith('/api/wiki/')
     || lower === '/api/auth' || lower.startsWith('/api/auth/')
     || lower === '/api/admin' || lower.startsWith('/api/admin/')
+    || lower === '/api/realm' || lower.startsWith('/api/realm/')
     || lower === '/api/quanli/live-meta'
     || lower.startsWith('/_router/')
     || lower === '/health'
@@ -1190,7 +1210,9 @@ export function buildInternalRouterErrorResponse(request, _err = null) {
   const norm = normalizeRouterPathname(rawPath);
   const headers = new Headers({ 'Content-Type': 'application/json' });
   if (norm.ok && isWikiCorsPath(norm.lower)) {
-    const allowMethods = isDiscordAuthPath(norm.lower) ? 'GET, POST, OPTIONS' : 'GET, OPTIONS';
+    const allowMethods = (isDiscordAuthPath(norm.lower) || isRealmPath(norm.lower))
+      ? 'GET, POST, OPTIONS'
+      : 'GET, OPTIONS';
     applyWikiCorsHeaders(headers, request, { allowMethods });
     headers.set('Cache-Control', 'no-store');
   }
@@ -1310,32 +1332,46 @@ function parseCookies(request) {
   return out;
 }
 
-export function sanitizeRelativeReturnTo(raw) {
+function resolveReturnOrigin(rawOrigin) {
+  const candidate = String(rawOrigin || '').trim();
+  if (candidate && isAllowedWikiCorsOrigin(candidate)) {
+    try {
+      return new URL(candidate).origin;
+    } catch {
+      return WIKI_ORIGIN;
+    }
+  }
+  return WIKI_ORIGIN;
+}
+
+export function sanitizeRelativeReturnTo(raw, baseOrigin = WIKI_ORIGIN) {
+  const safeBaseOrigin = resolveReturnOrigin(baseOrigin);
+  const defaultPath = safeBaseOrigin === WIKI_ORIGIN ? '/me/' : '/';
   const s = String(raw || '').trim();
-  if (!s || s.length > 512) return '/me/';
-  if (/[\u0000-\u001F\u007F\\]/.test(s)) return '/me/';
+  if (!s || s.length > 512) return defaultPath;
+  if (/[\u0000-\u001F\u007F\\]/.test(s)) return defaultPath;
   try {
     const decoded = decodeURIComponent(s);
-    if (/[\u0000-\u001F\u007F\\]/.test(decoded)) return '/me/';
+    if (/[\u0000-\u001F\u007F\\]/.test(decoded)) return defaultPath;
   } catch {
-    return '/me/';
+    return defaultPath;
   }
-  if (s.startsWith('//')) return '/me/';
-  if (!s.startsWith('/') && !/^https:\/\/wiki\.thodong\.com(?::443)?(?:$|[/?#])/i.test(s)) {
-    return '/me/';
-  }
+  if (s.startsWith('//')) return defaultPath;
   let parsed;
   try {
-    parsed = new URL(s, WIKI_ORIGIN);
+    parsed = new URL(s, safeBaseOrigin);
   } catch {
-    return '/me/';
+    return defaultPath;
   }
-  if (parsed.origin !== WIKI_ORIGIN || parsed.username || parsed.password || /^\/\//.test(parsed.pathname)) {
-    return '/me/';
+  if (!s.startsWith('/') && parsed.origin !== safeBaseOrigin) {
+    return defaultPath;
+  }
+  if (parsed.origin !== safeBaseOrigin || parsed.username || parsed.password || /^\/\//.test(parsed.pathname)) {
+    return defaultPath;
   }
   const out = `${parsed.pathname}${parsed.search}${parsed.hash}`;
   if (!out.startsWith('/') || out.startsWith('//') || out.length > 512) {
-    return '/me/';
+    return defaultPath;
   }
   return out;
 }
@@ -1424,13 +1460,19 @@ async function handleDiscordAuthRoute(request, url, env, normPath) {
         authCorsHeaders({ Allow: 'GET, OPTIONS', 'Cache-Control': 'no-store' }),
       );
     }
+    const rawOriginParam = url.searchParams.has('return_origin')
+      ? url.searchParams.get('return_origin')
+      : url.searchParams.get('origin');
+    const returnOrigin = resolveReturnOrigin(rawOriginParam);
+    const defaultErrPath = returnOrigin === WIKI_ORIGIN ? '/me/' : '/';
+
     if (!isOAuthConfigured) {
       const accept = String(request.headers.get('Accept') || '');
       if (accept.includes('text/html')) {
         return new Response(null, {
           status: 302,
           headers: authCorsHeaders({
-            Location: `${WIKI_ORIGIN}/me/?auth_error=not_configured`,
+            Location: `${returnOrigin}${defaultErrPath}?auth_error=not_configured`,
             'Cache-Control': 'no-store',
           }),
         });
@@ -1446,9 +1488,15 @@ async function handleDiscordAuthRoute(request, url, env, normPath) {
       );
     }
 
-    const returnTo = sanitizeRelativeReturnTo(url.searchParams.get('return_to'));
+    const returnTo = sanitizeRelativeReturnTo(url.searchParams.get('return_to'), returnOrigin);
     const stateToken = await signEdgeToken(
-      { typ: 'oauth_state', nonce: crypto.randomUUID(), ts: Date.now(), return_to: returnTo },
+      {
+        typ: 'oauth_state',
+        nonce: crypto.randomUUID(),
+        ts: Date.now(),
+        return_to: returnTo,
+        return_origin: returnOrigin,
+      },
       oauthCfg.adminSecret,
     );
     if (!stateToken) {
@@ -1489,9 +1537,11 @@ async function handleDiscordAuthRoute(request, url, env, normPath) {
         authCorsHeaders({ Allow: 'GET, OPTIONS', 'Cache-Control': 'no-store' }),
       );
     }
+    let resolvedStateOrigin = WIKI_ORIGIN;
     const redirectError = (code) => {
+      const errPath = resolvedStateOrigin === WIKI_ORIGIN ? '/me/' : '/';
       const headers = authCorsHeaders({
-        Location: `${WIKI_ORIGIN}/me/?auth_error=${encodeURIComponent(code)}`,
+        Location: `${resolvedStateOrigin}${errPath}?auth_error=${encodeURIComponent(code)}`,
         'Cache-Control': 'no-store',
       });
       headers.append('Set-Cookie', clearOAuthStateCookieHeader());
@@ -1526,6 +1576,7 @@ async function handleDiscordAuthRoute(request, url, env, normPath) {
     if (!statePayload || !Number.isFinite(ts) || Date.now() - ts > OAUTH_STATE_TTL_MS || Date.now() < ts - 30_000) {
       return redirectError('invalid_state');
     }
+    resolvedStateOrigin = resolveReturnOrigin(statePayload.return_origin);
 
     const oauthFetch = env?.__OAUTH_FETCH || fetch;
     let tokenData;
@@ -1603,9 +1654,9 @@ async function handleDiscordAuthRoute(request, url, env, normPath) {
       return redirectError('not_configured');
     }
 
-    const safeReturnTo = sanitizeRelativeReturnTo(statePayload.return_to);
+    const safeReturnTo = sanitizeRelativeReturnTo(statePayload.return_to, resolvedStateOrigin);
     const headers = authCorsHeaders({
-      Location: `${WIKI_ORIGIN}${safeReturnTo}`,
+      Location: `${resolvedStateOrigin}${safeReturnTo}`,
       'Cache-Control': 'no-store',
     });
     headers.append(
@@ -1632,8 +1683,13 @@ async function handleDiscordAuthRoute(request, url, env, normPath) {
       headers.append('Set-Cookie', clearSessionCookieHeader());
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
     }
+    const rawOriginParam = url.searchParams.has('return_origin')
+      ? url.searchParams.get('return_origin')
+      : url.searchParams.get('origin');
+    const logoutOrigin = resolveReturnOrigin(rawOriginParam);
+    const logoutPath = logoutOrigin === WIKI_ORIGIN ? '/me/' : '/';
     const headers = authCorsHeaders({
-      Location: `${WIKI_ORIGIN}/me/`,
+      Location: `${logoutOrigin}${logoutPath}`,
       'Cache-Control': 'no-store',
     });
     headers.append('Set-Cookie', clearSessionCookieHeader());
@@ -1675,6 +1731,40 @@ export async function resolveCurrentRoutingMode(env, control, { bypassCache = fa
   return resolved;
 }
 
+async function buildSignedEdgeAuthHeaders(request, session, signingSecret, { stripSyncKey = false } = {}) {
+  const cleanHeaders = stripIncomingWikiHeaders(request.headers, {
+    stripAuthCredentials: true,
+    stripSyncKey,
+  });
+  const ts = String(Date.now());
+  const sig = await signEdgeHmacHex(`${session.sub}:${ts}`, signingSecret);
+  if (!sig) return null;
+
+  const safeUsername = sanitizeHeaderDisplayText(session.username || '');
+  const safeGlobalName = sanitizeHeaderDisplayText(session.global_name || session.username || '');
+  const safeAvatar = sanitizeDiscordAvatarHash(session.avatar);
+
+  cleanHeaders.set('x-sumi-wiki-user-id', String(session.sub));
+  cleanHeaders.set('x-sumi-wiki-username', encodeURIComponent(safeUsername));
+  cleanHeaders.set('x-sumi-wiki-global-name', encodeURIComponent(safeGlobalName));
+  cleanHeaders.set('x-sumi-wiki-avatar', safeAvatar);
+  cleanHeaders.set('x-sumi-wiki-auth-ts', ts);
+  cleanHeaders.set('x-sumi-wiki-auth-sig', sig);
+  return cleanHeaders;
+}
+
+function getRealmHubStub(env, hubKey = 'global') {
+  const cleanHub = String(hubKey || 'global').trim().slice(0, 64) || 'global';
+  if (env?.SUMI_REALM_HUB_DO && typeof env.SUMI_REALM_HUB_DO.idFromName === 'function') {
+    const id = env.SUMI_REALM_HUB_DO.idFromName(cleanHub);
+    return env.SUMI_REALM_HUB_DO.get(id);
+  }
+  if (env?.REALM_HUB && typeof env.REALM_HUB.fetch === 'function') {
+    return env.REALM_HUB;
+  }
+  return null;
+}
+
 export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   const url = new URL(request.url);
   const normPath = normalizeRouterPathname(url.pathname);
@@ -1685,8 +1775,10 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   const isAuthRoute = isDiscordAuthPath(normPath.lower);
   const isWikiMeRoute = isWikiMePath(normPath.lower);
   const isLiveMetaRoute = isLiveMetaPath(normPath.lower);
-  const isWikiCors = isAuthRoute || isWikiMeRoute || isLiveMetaRoute;
-  const corsAllowMethods = isAuthRoute ? 'GET, POST, OPTIONS' : 'GET, OPTIONS';
+  const isRealmRoute = isRealmPath(normPath.lower);
+  const isRealmWsRoute = normPath.lower === '/api/realm/ws';
+  const isWikiCors = isAuthRoute || isWikiMeRoute || isLiveMetaRoute || isRealmRoute;
+  const corsAllowMethods = (isAuthRoute || isRealmRoute) ? 'GET, POST, OPTIONS' : 'GET, OPTIONS';
 
   if (request.method === 'OPTIONS' && isWikiCors) {
     return new Response(null, {
@@ -1735,10 +1827,8 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
       );
     }
 
-    const cleanHeaders = stripIncomingWikiHeaders(request.headers, { stripAuthCredentials: true });
-    const ts = String(Date.now());
-    const sig = await signEdgeHmacHex(`${session.sub}:${ts}`, oauthCfg.adminSecret);
-    if (!sig) {
+    const cleanHeaders = await buildSignedEdgeAuthHeaders(request, session, oauthCfg.adminSecret);
+    if (!cleanHeaders) {
       return jsonResponse(
         {
           ok: false,
@@ -1750,17 +1840,90 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         corsHeaders,
       );
     }
+    forwardedHeaders = cleanHeaders;
+  }
 
-    const safeUsername = sanitizeHeaderDisplayText(session.username || '');
-    const safeGlobalName = sanitizeHeaderDisplayText(session.global_name || session.username || '');
-    const safeAvatar = sanitizeDiscordAvatarHash(session.avatar);
+  if (isRealmRoute) {
+    const realmCorsHeaders = applyWikiCorsHeaders(new Headers(), request, {
+      allowMethods: isRealmWsRoute ? 'GET, OPTIONS' : 'GET, POST, OPTIONS',
+    });
+    realmCorsHeaders.set('Cache-Control', 'no-store');
 
-    cleanHeaders.set('x-sumi-wiki-user-id', String(session.sub));
-    cleanHeaders.set('x-sumi-wiki-username', encodeURIComponent(safeUsername));
-    cleanHeaders.set('x-sumi-wiki-global-name', encodeURIComponent(safeGlobalName));
-    cleanHeaders.set('x-sumi-wiki-avatar', safeAvatar);
-    cleanHeaders.set('x-sumi-wiki-auth-ts', ts);
-    cleanHeaders.set('x-sumi-wiki-auth-sig', sig);
+    const incomingOrigin = String(request.headers.get('Origin') || '').trim();
+    if (isRealmWsRoute && request.headers.has('Origin') && !isAllowedWikiCorsOrigin(incomingOrigin)) {
+      return jsonResponse(
+        { ok: false, error: 'FORBIDDEN_ORIGIN' },
+        403,
+        { Vary: 'Origin', 'Cache-Control': 'no-store' },
+      );
+    }
+
+    if (isRealmWsRoute && request.method !== 'GET') {
+      return jsonResponse(
+        { ok: false, error: 'METHOD_NOT_ALLOWED' },
+        405,
+        new Headers([...realmCorsHeaders.entries(), ['Allow', 'GET, OPTIONS']]),
+      );
+    }
+    if (!isRealmWsRoute && request.method !== 'GET' && request.method !== 'POST') {
+      return jsonResponse(
+        { ok: false, error: 'METHOD_NOT_ALLOWED' },
+        405,
+        new Headers([...realmCorsHeaders.entries(), ['Allow', 'GET, POST, OPTIONS']]),
+      );
+    }
+
+    const oauthCfg = getTrimmedOAuthConfig(env);
+    const session = oauthCfg.configured ? await readValidWikiSession(request, env) : null;
+    if (!session) {
+      return jsonResponse(
+        {
+          ok: false,
+          authenticated: false,
+          configured: oauthCfg.configured,
+          error: 'UNAUTHENTICATED',
+        },
+        401,
+        realmCorsHeaders,
+      );
+    }
+
+    const edgeSigningSecret = String(env?.EDGE_AUTH_SECRET || '').trim() || oauthCfg.adminSecret;
+    const cleanHeaders = await buildSignedEdgeAuthHeaders(request, session, edgeSigningSecret, {
+      stripSyncKey: true,
+    });
+    if (!cleanHeaders) {
+      return jsonResponse(
+        {
+          ok: false,
+          authenticated: false,
+          configured: false,
+          error: 'AUTH_SECRET_MISSING',
+        },
+        503,
+        realmCorsHeaders,
+      );
+    }
+
+    if (isRealmWsRoute) {
+      if (!isAllowedWikiCorsOrigin(incomingOrigin)) {
+        return jsonResponse(
+          { ok: false, error: 'FORBIDDEN_ORIGIN' },
+          403,
+          { Vary: 'Origin', 'Cache-Control': 'no-store' },
+        );
+      }
+      if (String(request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
+        return jsonResponse({ ok: false, error: 'UPGRADE_REQUIRED' }, 426, realmCorsHeaders);
+      }
+      const hubKey = url.searchParams.get('season_id') || url.searchParams.get('hub') || 'global';
+      const stub = getRealmHubStub(env, hubKey);
+      if (!stub) {
+        return jsonResponse({ ok: false, error: 'REALM_HUB_UNAVAILABLE' }, 503, realmCorsHeaders);
+      }
+      return stub.fetch(new Request(request.url, { method: 'GET', headers: cleanHeaders }));
+    }
+
     forwardedHeaders = cleanHeaders;
   }
 
@@ -1898,6 +2061,38 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     });
   }
 
+  if (normPath.lower === '/_router/realm-broadcast') {
+    if (request.method !== 'POST') {
+      return jsonResponse({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405, { Allow: 'POST' });
+    }
+    if (!(await verifyBearerSecret(request, env?.ROUTER_ADMIN_SECRET))) {
+      return jsonResponse({ ok: false, error: 'UNAUTHORIZED' }, 401);
+    }
+    const parsedBody = await parseJsonObjectBody(request);
+    if (!parsedBody.ok) {
+      return jsonResponse({ ok: false, error: parsedBody.error }, 400);
+    }
+    const body = parsedBody.body;
+    const hubKey = body.hub || body.season_id || 'global';
+    const stub = getRealmHubStub(env, hubKey);
+    if (!stub) {
+      return jsonResponse({ ok: false, error: 'REALM_HUB_UNAVAILABLE' }, 503);
+    }
+    const channelKey = body.channelKey || body.channel || 'global';
+    const payload = body.payload !== undefined ? body.payload : body;
+    if (typeof stub.broadcastRealmEvent === 'function') {
+      const result = await stub.broadcastRealmEvent(channelKey, payload);
+      return jsonResponse(result, 200);
+    }
+    const hubRes = await stub.fetch('https://do.internal/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channelKey, payload }),
+    });
+    const hubJson = await hubRes.json().catch(() => ({ ok: hubRes.ok }));
+    return jsonResponse(hubJson, hubRes.status || 200);
+  }
+
   // Cache invalidation fan-out across all 3 nodes (with Bearer/API-key pre-fanout gate + fail-closed 401/502 + edge purgeUrls)
   if (normPath.lower === '/api/admin/invalidate-cache' && request.method === 'POST') {
     const authHeader = String(request.headers.get('Authorization') || '').trim();
@@ -2018,6 +2213,16 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
 
   const isBotGhostApi = isBotGhostRouterApiPath(normPath.lower);
 
+  if (isRealmRoute && chain.length === 0) {
+    const unavailableHeaders = applyWikiCorsHeaders(new Headers(), request, { allowMethods: corsAllowMethods });
+    unavailableHeaders.set('Cache-Control', 'no-store');
+    return jsonResponse(
+      { ok: false, error: 'REALM_HOME_NODES_REQUIRED', mode },
+      503,
+      unavailableHeaders,
+    );
+  }
+
   for (let i = 0; i < chain.length; i += 1) {
     const nodeKey = chain[i];
     const targetUrl = `${NODES[nodeKey]}${safeNormPath}${url.search}`;
@@ -2067,9 +2272,9 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         outHeaders.set('CDN-Cache-Control', 'no-store');
         outHeaders.set('Pragma', 'no-cache');
       }
-      if (isWikiMeRoute || isLiveMetaRoute) {
-        applyWikiCorsHeaders(outHeaders, request, { allowMethods: 'GET, OPTIONS' });
-        if (isWikiMeRoute) {
+      if (isWikiMeRoute || isLiveMetaRoute || isRealmRoute) {
+        applyWikiCorsHeaders(outHeaders, request, { allowMethods: corsAllowMethods });
+        if (isWikiMeRoute || isRealmRoute) {
           outHeaders.set('Cache-Control', 'no-store');
         }
       }
@@ -2174,9 +2379,9 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     } catch {
       if (isLast || !isIdempotent) {
         const errHeaders = new Headers();
-        if (isWikiMeRoute || isLiveMetaRoute) {
-          applyWikiCorsHeaders(errHeaders, request, { allowMethods: 'GET, OPTIONS' });
-          if (isWikiMeRoute) errHeaders.set('Cache-Control', 'no-store');
+        if (isWikiMeRoute || isLiveMetaRoute || isRealmRoute) {
+          applyWikiCorsHeaders(errHeaders, request, { allowMethods: corsAllowMethods });
+          if (isWikiMeRoute || isRealmRoute) errHeaders.set('Cache-Control', 'no-store');
         }
         if (isBotGhostApi) {
           errHeaders.set('Cache-Control', 'no-store');
@@ -2195,9 +2400,9 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     }
   }
   const gwHeaders = new Headers();
-  if (isWikiMeRoute || isLiveMetaRoute) {
-    applyWikiCorsHeaders(gwHeaders, request, { allowMethods: 'GET, OPTIONS' });
-    if (isWikiMeRoute) gwHeaders.set('Cache-Control', 'no-store');
+  if (isWikiMeRoute || isLiveMetaRoute || isRealmRoute) {
+    applyWikiCorsHeaders(gwHeaders, request, { allowMethods: corsAllowMethods });
+    if (isWikiMeRoute || isRealmRoute) gwHeaders.set('Cache-Control', 'no-store');
   }
   if (isBotGhostApi) {
     gwHeaders.set('Cache-Control', 'no-store');
