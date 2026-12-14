@@ -621,3 +621,381 @@ test('PG tx paths work cleanly for Radar DM dedupe, Auto-Defense, Vassalage, and
   assert.ok(queries.some((q) => /INSERT INTO realm\.resource_nodes/i.test(q.sql)));
   assert.ok(queries.some((q) => /INSERT INTO realm\.dm_outbox/i.test(q.sql)));
 });
+
+function createMockSupabaseForPermadeath(tables, hooks = {}) {
+  function applyFilters(rows, filters) {
+    return rows.filter((row) => filters.every((f) => row[f.col] === f.val));
+  }
+  return {
+    from(tableName) {
+      const state = { filters: [], op: 'select', payload: null, single: false };
+      const exec = async () => {
+        if (hooks.onOp) {
+          const override = await hooks.onOp(tableName, state.op, state.payload, state.filters);
+          if (override) return override;
+        }
+        const rows = tables[tableName];
+        if (!rows) {
+          return { data: null, error: { code: 'PGRST205', message: `missing table ${tableName}` } };
+        }
+        if (state.op === 'select') {
+          const matched = applyFilters(rows, state.filters).map((r) => ({ ...r }));
+          return { data: state.single ? (matched[0] || null) : matched, error: null };
+        }
+        if (state.op === 'insert') {
+          const items = Array.isArray(state.payload) ? state.payload : [state.payload];
+          for (const item of items) rows.push({ ...item });
+          return { data: items, error: null };
+        }
+        if (state.op === 'update') {
+          const matched = applyFilters(rows, state.filters);
+          for (const r of matched) Object.assign(r, state.payload);
+          return { data: matched, error: null };
+        }
+        if (state.op === 'delete') {
+          const remaining = [];
+          const deleted = [];
+          for (const r of rows) {
+            if (state.filters.every((f) => r[f.col] === f.val)) deleted.push(r);
+            else remaining.push(r);
+          }
+          tables[tableName] = remaining;
+          return { data: deleted, error: null };
+        }
+        return { data: [], error: null };
+      };
+
+      const chain = {
+        select() { return chain; },
+        insert(payload) { state.op = 'insert'; state.payload = payload; return chain; },
+        update(payload) { state.op = 'update'; state.payload = payload; return chain; },
+        delete() { state.op = 'delete'; return chain; },
+        eq(col, val) { state.filters.push({ col, val }); return chain; },
+        is(col, val) { state.filters.push({ col, val }); return chain; },
+        maybeSingle() { state.single = true; return chain; },
+        then(onFulfilled, onRejected) { return exec().then(onFulfilled, onRejected); },
+      };
+      return chain;
+    },
+  };
+}
+
+test('Review Fixes #1 & #2: prod adapter handles user_domains without equipped_to_pet, livePetRow.wallet_lt, quantity>1, phap_tuong/loadouts, same-species, and checked rollbacks', async () => {
+  const sigId = V26_PUBLIC_SIGNATURE_RELICS[0].item_id;
+  const uid = '757091869183311872';
+  const tables = {
+    users: [{ user_id: uid, linh_thach: 10000 }],
+    user_pets: [
+      { pet_id: 701, user_id: uid, pet_type: 'bach_trach_unique', pet_name: 'Bach Trach', quantity: 1, wallet_lt: 32000, is_unique: true, is_active: true },
+      { pet_id: 702, user_id: uid, pet_type: 'hoa_thach_nham_nham', pet_name: 'Nham 1', quantity: 1, wallet_lt: 5000, is_unique: false, is_active: false },
+      { pet_id: 703, user_id: uid, pet_type: 'hoa_thach_nham_nham', pet_name: 'Nham 2', quantity: 1, wallet_lt: 8000, is_unique: false, is_active: false },
+    ],
+    user_pet_items: [
+      { id: 1, user_id: uid, item_id: sigId, is_signature: true, is_unique: true, quantity: 1, equipped_to_pet: '701', slot: 'weapon' },
+      { id: 2, user_id: uid, item_id: 'gem_chan_than_x', is_signature: false, is_unique: false, quantity: 2, equipped_to_pet: '701', slot: 'gem' },
+      { id: 3, user_id: uid, item_id: 'soul_unique_9', is_signature: false, is_unique: true, quantity: 1, equipped_to_pet: '701', slot: 'soul' },
+      { id: 4, user_id: uid, item_id: 'weapon_common_1', is_signature: false, is_unique: false, quantity: 1, equipped_to_pet: 'hoa_thach_nham_nham', slot: 'weapon' },
+      { id: 5, user_id: uid, item_id: 'gem_common_2', is_signature: false, is_unique: false, quantity: 1, equipped_to_pet: '702', slot: 'gem' },
+    ],
+    // Production schema: NO equipped_to_pet column on user_domains!
+    user_domains: [
+      { id: 91, user_id: uid, entity_kind: 'domain', entity_id: 'dom_unique_prod', is_equipped: true, quantity: 1, is_unique: true },
+      { id: 92, user_id: uid, entity_kind: 'sense', entity_id: 'sense_multi_prod', is_equipped: true, quantity: 2, is_unique: false },
+    ],
+    user_loadouts: [
+      { user_id: uid, slot_index: 1, pet_id: '701', pet_type: 'bach_trach_unique', weapon_id: sigId, gem_id: 'gem_chan_than_x', soul_id: 'soul_unique_9', domain_id: 'dom_unique_prod', sense_id: 'sense_multi_prod', realm_id: null, is_initialized: true },
+    ],
+    user_pet_phap_tuong: [
+      { user_id: uid, pet_id: 701, pet_type: 'bach_trach_unique', element: 'Thuy', tier_key: 'unique', branch_key: 'b1' },
+    ],
+  };
+
+  const mockSupabase = createMockSupabaseForPermadeath(tables);
+  // 1) Rollback when realmTx fails: livePetRow (NOT deployment row), quantity>1, domains, loadouts, phap_tuong, and wallet all restore!
+  const deployRow701 = {
+    deployment_id: 'dep_701',
+    season_id: 's1',
+    pet_id: 701,
+    pet_type: 'bach_trach_unique',
+    cur_q: 333,
+    cur_r: 444,
+    loadout_snapshot: { domain_id: 'dom_unique_prod', sense_id: 'sense_multi_prod' },
+  };
+  await assert.rejects(
+    () => executeRealPetPermadeath(uid, deployRow701, { killerId: 'enemy_1' }, {
+      supabase: mockSupabase,
+      realmTx: { markHeroShrine: async () => { throw new Error('SHRINE_FAIL'); } },
+    }),
+    /SHRINE_FAIL/,
+  );
+
+  // Verify exact restoration without deployment_id/cur_q pollution
+  assert.equal(tables.users[0].linh_thach, 10000);
+  const restored701 = tables.user_pets.find((p) => p.pet_id === 701);
+  assert.ok(restored701);
+  assert.equal(restored701.wallet_lt, 32000);
+  assert.equal(restored701.deployment_id, undefined);
+  assert.equal(restored701.cur_q, undefined);
+  assert.equal(tables.user_pet_items.find((i) => i.id === 1).equipped_to_pet, '701');
+  assert.equal(tables.user_pet_items.find((i) => i.id === 2).quantity, 2);
+  assert.equal(tables.user_pet_items.find((i) => i.id === 2).equipped_to_pet, '701');
+  assert.equal(tables.user_pet_items.find((i) => i.id === 3).item_id, 'soul_unique_9');
+  assert.equal(tables.user_domains.find((d) => d.id === 91).entity_id, 'dom_unique_prod');
+  assert.equal(tables.user_domains.find((d) => d.id === 92).quantity, 2);
+  assert.equal(tables.user_domains.find((d) => d.id === 92).is_equipped, true);
+  assert.equal(tables.user_loadouts[0].pet_id, '701');
+  assert.equal(tables.user_loadouts[0].domain_id, 'dom_unique_prod');
+  assert.equal(tables.user_pet_phap_tuong.length, 1);
+
+  // 2) Success execution via buildDefaultPublicDbAdapter (no pet_wallet_lt on deployRow, reads livePetRow.wallet_lt = 32000!)
+  let uniqueCacheCleared = 0;
+  const ok701 = await executeRealPetPermadeath(uid, deployRow701, { killerId: 'enemy_1' }, {
+    supabase: mockSupabase,
+    realmTx: { markHeroShrine: async (p) => ({ ok: true, ...p }) },
+    invalidateUniqueOwnersMapCache: () => { uniqueCacheCleared += 1; },
+  });
+  assert.equal(ok701.refundedWalletLt, 32000);
+  assert.equal(tables.users[0].linh_thach, 42000);
+  assert.deepEqual(ok701.preservedSignatureIds, [sigId]);
+  assert.deepEqual(ok701.destroyedItemIds, ['gem_chan_than_x', 'soul_unique_9']);
+  assert.deepEqual([...ok701.destroyedDomainIds].sort(), ['dom_unique_prod', 'sense_multi_prod']);
+  assert.equal(uniqueCacheCleared, 1);
+  assert.equal(tables.user_pets.some((p) => p.pet_id === 701), false);
+  assert.equal(tables.user_pet_items.find((i) => i.id === 2).quantity, 1); // decremented 2 -> 1
+  assert.equal(tables.user_pet_items.find((i) => i.id === 2).equipped_to_pet, null);
+  assert.equal(tables.user_pet_items.some((i) => i.id === 3), false);
+  assert.equal(tables.user_domains.some((d) => d.id === 91), false);
+  assert.equal(tables.user_domains.find((d) => d.id === 92).quantity, 1);
+  assert.equal(tables.user_domains.find((d) => d.id === 92).is_equipped, false);
+  assert.equal(tables.user_loadouts[0].pet_id, null);
+  assert.equal(tables.user_loadouts[0].domain_id, null);
+  assert.equal(tables.user_pet_phap_tuong.length, 0);
+
+  // 3) Same-species collision: pet 702 dies while pet 703 (same pet_type) survives -> item 5 (pet_id 702) destroyed, item 4 (pet_type) stays!
+  const ok702 = await executeRealPetPermadeath(uid, { season_id: 's1', pet_id: 702, pet_type: 'hoa_thach_nham_nham' }, { killerId: 'enemy_1' }, {
+    supabase: mockSupabase,
+    realmTx: { markHeroShrine: async () => ({ ok: true }) },
+  });
+  assert.deepEqual(ok702.destroyedItemIds, ['gem_common_2']);
+  assert.equal(tables.user_pet_items.some((i) => i.id === 4), true); // surviving copy keeps species-tagged item
+
+  // 4) Stacked pet quantity > 1 decrements 2 -> 1 without wiping wallet_lt, and checked rollback captures Supabase errors
+  tables.user_pets.push({ pet_id: 704, user_id: uid, pet_type: 'tieu_ho_common', quantity: 2, wallet_lt: 9999, is_unique: false, is_active: true });
+  const failingRbSupabase = createMockSupabaseForPermadeath(tables, {
+    onOp: async (tbl, op) => {
+      if (tbl === 'user_pets' && op === 'update' && tables.user_pets.find((p) => p.pet_id === 704)?.quantity === 1) {
+        return { data: null, error: { message: 'RESTORE_PET_DB_ERROR' } };
+      }
+      return null;
+    },
+  });
+  let caughtErr = null;
+  try {
+    await executeRealPetPermadeath(uid, { season_id: 's1', pet_id: 704, pet_type: 'tieu_ho_common' }, {}, {
+      supabase: failingRbSupabase,
+      realmTx: { markHeroShrine: async () => { throw new Error('FORCE_RB_CHECK'); } },
+    });
+  } catch (err) {
+    caughtErr = err;
+  }
+  assert.ok(caughtErr);
+  assert.match(caughtErr.message, /FORCE_RB_CHECK/);
+  assert.ok(Array.isArray(caughtErr.rollbackErrors));
+  assert.match(caughtErr.rollbackErrors[0].message, /RESTORE_PET_DB_ERROR/);
+  // Also verify stacked pet succeeds cleanly without refunding wallet_lt while row still exists
+  tables.user_pets.find((p) => p.pet_id === 704).quantity = 2;
+  const stackedRes = await executeRealPetPermadeath(uid, { season_id: 's1', pet_id: 704, pet_type: 'tieu_ho_common' }, {}, {
+    supabase: mockSupabase,
+    realmTx: { markHeroShrine: async () => ({ ok: true }) },
+  });
+  assert.equal(stackedRes.refundedWalletLt, 0);
+  assert.equal(tables.user_pets.find((p) => p.pet_id === 704).quantity, 1);
+});
+
+test('Review Fixes #3, #4, #5, #6, #7: DB-level idempotency, PG army_units auto-defense, combat equipment+initialMaxHp, radar edge cases, and real userMutex concurrency', async () => {
+  // Fix 3a: Upfront PG SELECT status === 'dead' stops BEFORE touching publicDb
+  let publicFetchCalled = 0;
+  const deadPgTx = {
+    async query(sql) {
+      if (/SELECT status FROM realm\.pet_deployments/i.test(sql)) {
+        return { rows: [{ status: 'dead' }] };
+      }
+      return { rows: [] };
+    },
+  };
+  const dbIdemRes = await executeRealPetPermadeath('u_db_idem', { season_id: 's1', pet_id: 901 }, {}, {
+    publicDb: {
+      fetchEquippedItems: async () => { publicFetchCalled += 1; return []; },
+      deletePetRow: async () => { publicFetchCalled += 1; },
+    },
+    realmTx: deadPgTx,
+  });
+  assert.equal(dbIdemRes.alreadyProcessed, true);
+  assert.equal(publicFetchCalled, 0);
+
+  // Fix 3b: Race conflict on UPDATE ... WHERE status <> 'dead' triggers full publicDb rollback
+  let rolledBackItem = false;
+  let rolledBackPet = false;
+  let updateAttempted = false;
+  const racePgTx = {
+    async query(sql) {
+      if (/SELECT status FROM realm\.pet_deployments/i.test(sql)) {
+        return { rows: [{ status: updateAttempted ? 'dead' : 'active' }] };
+      }
+      if (/UPDATE realm\.pet_deployments/i.test(sql)) {
+        updateAttempted = true;
+        return { rows: [], rowCount: 0 };
+      }
+      return { rows: [] };
+    },
+  };
+  await assert.rejects(
+    () => executeRealPetPermadeath('u_race', { season_id: 's1', pet_id: 902 }, {}, {
+      publicDb: {
+        fetchEquippedItems: async () => [{ id: 1, item_id: 'weapon_test', is_signature: false }],
+        deleteOrReleaseItemRow: async () => {},
+        restoreItemRow: async () => { rolledBackItem = true; },
+        deletePetRow: async () => {},
+        restorePetRow: async () => { rolledBackPet = true; },
+      },
+      realmTx: racePgTx,
+    }),
+    /PERMADEATH_ALREADY_APPLIED/,
+  );
+  assert.equal(rolledBackItem, true);
+  assert.equal(rolledBackPet, true);
+
+  // Fix 4: PG executeAutoDefensePolicy queries realm.army_units (shield > archer > infantry, excludes worker) & respects buildings_json.auto_evacuate_pets
+  let petEvacUpdateCount = 0;
+  const pgAutoDefTx = {
+    async query(sql) {
+      if (/FROM realm\.army_units/i.test(sql)) {
+        return {
+          rows: [
+            { unit_stack_id: 'u_wrk', unit_type: 'worker', count: 50, train_level: 0 },
+            { unit_stack_id: 'u_inf', unit_type: 'infantry', count: 120, train_level: 2 },
+            { unit_stack_id: 'u_arc', unit_type: 'archer', count: 80, train_level: 1 },
+            { unit_stack_id: 'u_shd', unit_type: 'shield', count: 90, train_level: 3 },
+          ],
+        };
+      }
+      if (/UPDATE realm\.pet_deployments/i.test(sql)) {
+        petEvacUpdateCount += 1;
+      }
+      return { rows: [] };
+    },
+  };
+  const pgDef = await executeAutoDefensePolicy(
+    pgAutoDefTx,
+    {
+      citadel_id: 'cit_army',
+      season_id: 's1',
+      user_id: 'u_def',
+      level: 1, // cap 200
+      center_q: 300,
+      center_r: 500,
+      buildings_json: { auto_evacuate_pets: false },
+    },
+    {},
+  );
+  assert.equal(pgDef.recalledCount, 200);
+  assert.deepEqual(
+    pgDef.recalledStacks.map((s) => [s.unitType, s.count]),
+    [['shield', 90], ['archer', 80], ['infantry', 30]],
+  );
+  assert.equal(petEvacUpdateCount, 0);
+
+  // Fix 5: resolvePetVsPetRealBattle forwards `equipment` (not just `equip`) and scales `initialMaxHp`
+  const noGear = await resolvePetVsPetRealBattle(
+    { user_id: 'g1', username: 'G1', pet_type: 'hoa_thach_nham_nham', level: 10, atk: 500, def: 400, spd: 300 },
+    { user_id: 'g2', username: 'G2', pet_type: 'hoa_thach_nham_nham', level: 10, atk: 500, def: 400, spd: 300 },
+    0,
+    { simulateBattle: async (a, d) => ({ a, d }) },
+  );
+  const withGear = await resolvePetVsPetRealBattle(
+    {
+      user_id: 'g1',
+      username: 'G1',
+      pet_type: 'hoa_thach_nham_nham',
+      level: 10,
+      atk: 500,
+      def: 400,
+      spd: 300,
+      equipment: { weapon: { item_id: 'weapon_common_1', bonus_atk: 250, bonus_hp: 1000 } },
+    },
+    { user_id: 'g2', username: 'G2', pet_type: 'hoa_thach_nham_nham', level: 10, atk: 500, def: 400, spd: 300 },
+    0,
+    { simulateBattle: async (a, d) => ({ a, d }) },
+  );
+  assert.ok(withGear.attackerUnit.atk > noGear.attackerUnit.atk);
+
+  const precompiledInit = await resolvePetVsPetRealBattle(
+    { petName: 'Pre', atk: 1000, def: 800, spd: 500, maxHp: 10000, initialMaxHp: 10000, currentHp: 10000 },
+    { petName: 'Opp', atk: 1000, def: 800, spd: 500, maxHp: 10000, initialMaxHp: 10000, currentHp: 10000 },
+    20,
+    { simulateBattle: async (a) => ({ a }) },
+  );
+  assert.equal(precompiledInit.attackerUnit.maxHp, 8000);
+  assert.equal(precompiledInit.attackerUnit.initialMaxHp, 8000);
+
+  // Fix 6: scanRadarAndEnqueueDm rejects negative distance & supports force: true timestamped outbox in PG
+  const negDist = await scanRadarAndEnqueueDm({}, { distHexes: -5 }, { user_id: 'u1', radar_radius: 120 });
+  assert.equal(negDist.alertQueued, false);
+  assert.equal(negDist.outOfRange, true);
+  assert.equal(negDist.invalidDistance, true);
+
+  const forcedInserts = [];
+  const forcedPg = {
+    async query(sql, params) {
+      if (/UPDATE realm\.marches/i.test(sql)) return { rows: [{ march_id: 'm_force' }] };
+      if (/INSERT INTO realm\.dm_outbox/i.test(sql)) forcedInserts.push({ sql, params });
+      return { rows: [] };
+    },
+  };
+  const forceNow = Date.UTC(2026, 11, 14, 16, 0, 0);
+  const forcedAlert = await scanRadarAndEnqueueDm(
+    forcedPg,
+    { march_id: 'm_force', season_id: 's1', distHexes: 120, early_warned_at: '2026-12-14T15:00:00Z' },
+    { user_id: 'u1', radar_radius: 120 },
+    forceNow,
+    { force: true },
+  );
+  assert.equal(forcedAlert.alertQueued, true);
+  assert.equal(forcedAlert.outboxId, `dm_radar_s1_m_force_${forceNow}`);
+  assert.match(forcedInserts[0].sql, /ON CONFLICT \(outbox_id\) DO UPDATE/i);
+
+  // Fix 7: Real withGlobalUserLock serialization under concurrent calls (NO mock lock!)
+  const sharedIdem = new Set();
+  let lockExecutions = 0;
+  let concurrentOverlap = false;
+  let activeInCritical = 0;
+  const realMutexPublicDb = {
+    async fetchEquippedItems() {
+      activeInCritical += 1;
+      if (activeInCritical > 1) concurrentOverlap = true;
+      await new Promise((r) => setTimeout(r, 20));
+      activeInCritical -= 1;
+      return [];
+    },
+    async deletePetRow() {
+      lockExecutions += 1;
+    },
+  };
+  const deployConcurrent = { season_id: 's1', pet_id: 950, pet_type: 'hoa_thach_nham_nham', pet_wallet_lt: 1500 };
+  const [c1, c2] = await Promise.all([
+    executeRealPetPermadeath('757091869183311899', deployConcurrent, {}, {
+      idempotencyStore: sharedIdem,
+      publicDb: realMutexPublicDb,
+      realmTx: { markHeroShrine: async () => ({ ok: true }) },
+    }),
+    executeRealPetPermadeath('757091869183311899', deployConcurrent, {}, {
+      idempotencyStore: sharedIdem,
+      publicDb: realMutexPublicDb,
+      realmTx: { markHeroShrine: async () => ({ ok: true }) },
+    }),
+  ]);
+  assert.equal(concurrentOverlap, false);
+  assert.equal(lockExecutions, 1);
+  assert.equal([c1.alreadyProcessed, c2.alreadyProcessed].filter(Boolean).length, 1);
+  assert.equal(c1.refundedWalletLt + c2.refundedWalletLt, 1500);
+});

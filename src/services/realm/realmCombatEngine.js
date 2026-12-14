@@ -359,20 +359,33 @@ function isPrecompiledCombatant(unit) {
 
 function normalizeToProfileInput(petRow, role) {
   if (petRow?.pet && (petRow.username || petRow.name || petRow.userId || petRow.user_id)) {
-    return petRow;
+    const eq = petRow.equipment || petRow.equip || petRow.pet.equipment || petRow.pet.equip;
+    const dom = petRow.domainLoadout || petRow.domain_loadout || petRow.domains;
+    return {
+      ...petRow,
+      ...(eq ? { equipment: eq } : {}),
+      ...(dom && !petRow.domainLoadout && !petRow.domain_loadout ? { domainLoadout: dom } : {}),
+      pet: {
+        ...petRow.pet,
+        ...(eq && !petRow.pet.equipment ? { equipment: eq } : {}),
+      },
+    };
   }
   const uid = String(petRow?.user_id || petRow?.userId || `realm_${role}`);
   const uname = String(petRow?.username || petRow?.name || petRow?.pet_name || petRow?.petName || `Linh Thu ${role}`);
+  const equipment = petRow?.equipment || petRow?.equip || {};
+  const domainLoadout = petRow?.domainLoadout || petRow?.domain_loadout || petRow?.domains || undefined;
   return {
     user_id: uid,
     username: uname,
+    equipment,
+    ...(domainLoadout ? { domainLoadout } : {}),
     pet: {
       ...petRow,
       pet_type: petRow?.pet_type || petRow?.petType || 'hoa_thach_nham_nham',
       pet_name: petRow?.pet_name || petRow?.petName,
+      equipment,
     },
-    equip: petRow?.equip || petRow?.equipment,
-    domains: petRow?.domains,
   };
 }
 
@@ -390,6 +403,9 @@ function scalePrecompiledCombatant(unit, factor) {
   cloned.baseDef = cloned.def;
   cloned.baseSpd = cloned.spd;
   cloned.maxHp = Math.max(1, Math.round(Number(cloned.maxHp || 1) * factor));
+  if (cloned.initialMaxHp != null) {
+    cloned.initialMaxHp = Math.max(1, Math.round(Number(cloned.initialMaxHp) * factor));
+  }
   cloned.currentHp = Math.max(1, Math.round(Number(cloned.currentHp ?? cloned.maxHp) * factor));
   if (cloned.pet) {
     if (cloned.pet.atk !== undefined) cloned.pet.atk = Math.max(1, Math.round(Number(cloned.pet.atk) * factor));
