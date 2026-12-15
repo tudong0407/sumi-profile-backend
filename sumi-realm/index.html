@@ -42,16 +42,25 @@
         <span class="tele-div" aria-hidden="true">|</span>
         <span id="teleLod">LOD 0</span>
         <span class="tele-div" aria-hidden="true">|</span>
+        <span class="clock-pill" id="worldClockBadge">MÔ PHỎNG</span>
+        <span class="tele-div" aria-hidden="true">|</span>
         <span class="ws-status-pill" id="wsStatusPill" data-ws-state="offline">
           <i class="ws-dot" aria-hidden="true"></i>
           <span id="wsStatusText">Khách</span>
         </span>
       </div>
 
-      <div class="quick-jumps" role="group" aria-label="Di chuyển nhanh trên bản đồ">
+      <div class="quick-jumps" role="group" aria-label="Di chuyển nhanh và âm thanh">
         <button type="button" class="jump-btn" id="jumpCapital">Đế Đô</button>
         <button type="button" class="jump-btn jump-btn--gold" id="jumpCitadel">Thành Chính</button>
         <button type="button" class="jump-btn" id="jumpElf">Rừng Elf</button>
+        <button type="button" class="sfx-btn is-active" id="sfxToggleBtn" aria-pressed="true" aria-label="Bật hoặc tắt âm thanh hiệu ứng" title="Âm thanh hiệu ứng (SFX)">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+            <path d="M4 8v4h3l4 3.5V4.5L7 8H4z"/>
+            <path class="sfx-wave" d="M14 7a4.2 4.2 0 0 1 0 6M16.2 4.8a7.2 7.2 0 0 1 0 10.4"/>
+          </svg>
+          <span id="sfxToggleLabel">SFX</span>
+        </button>
       </div>
     </div>
 
@@ -72,119 +81,66 @@
       <section class="map-stage" id="mapStage" aria-label="Sa bàn lục giác Vạn Giới Chinh Đồ">
         <canvas id="hexCanvas" aria-label="Bản đồ lục giác Vạn Giới Chinh Đồ 900 nhân 900 ô"></canvas>
 
-        <!-- Dock Toggle FAB -->
-        <button type="button" class="dock-toggle-fab hairline-ring" id="toggleDockBtn" aria-expanded="true" aria-controls="tacticalDock" aria-label="Mở hoặc thu gọn bảng điều khiển chiến thuật">
-          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-            <path d="M3 5h14M3 10h10M3 15h14"/>
-          </svg>
-          <span>Điều Khiển</span>
-        </button>
-
-        <!-- FLOATING LEFT TACTICAL DOCK -->
-        <aside class="tactical-dock hairline-ring elevation-ambient" id="tacticalDock" aria-label="Bảng điều khiển chiến thuật">
-          <div class="dock-head">
-            <div>
-              <span class="eyebrow">SA BÀN CHIẾN LƯỢC</span>
-              <h2 class="dock-title">900×900 • 810.000 Ô</h2>
+        <!-- TOP COMPACT EDITABLE MAP TOOLS STRIP, QUICK DRAWER & FOUNDING BANNER -->
+        <div class="map-top-chrome">
+          <div class="map-top-row">
+            <div class="map-tools-bar hairline-ring elevation-ambient" id="mapToolsBar" role="toolbar" aria-label="Công cụ hiển thị bản đồ">
+              <div class="tools-seg" role="group" aria-label="Lớp bản đồ chiến lược">
+                <button type="button" class="map-tool-btn is-active" data-overlay="terrain">Địa Hình</button>
+                <button type="button" class="map-tool-btn" data-overlay="political">Chính Trị</button>
+                <button type="button" class="map-tool-btn" data-overlay="logistics">Hậu Cần</button>
+                <button type="button" class="map-tool-btn" data-overlay="trade">Thương Mại</button>
+              </div>
+              <span class="tools-sep" aria-hidden="true"></span>
+              <button type="button" class="map-tool-btn" id="cycleHexGridBtn" aria-label="Đổi kiểu viền ô lục giác">
+                <span>Lưới:</span>
+                <span class="tool-badge" id="hexGridBadge">NỔI</span>
+              </button>
+              <button type="button" class="map-tool-btn" id="toggleRadarBtn" aria-pressed="false" aria-label="Bật tắt vành đai trinh sát 120 đến 144 ô">
+                <span>Trinh Sát</span>
+                <span class="tool-badge" id="radarBadge">TẮT</span>
+              </button>
+              <button type="button" class="map-tool-btn is-active" id="toggleNoBaseBtn" aria-pressed="true" aria-label="Bật tắt ranh giới vùng cấm 250x250">
+                <span>Cấm Base</span>
+                <span class="tool-badge" id="noBaseBadge">HIỆN</span>
+              </button>
             </div>
-            <button type="button" class="icon-btn" id="closeDockBtn" aria-label="Thu gọn bảng điều khiển" title="Thu gọn">
-              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                <path d="M12.5 5L7.5 10l5 5"/>
+
+            <div class="quick-drawer-bar hairline-ring elevation-ambient" id="quickDrawerBar" role="group" aria-label="Mở nhanh bảng quản lý">
+              <button type="button" class="map-tool-btn" data-drawer-open="citadel">Thành</button>
+              <button type="button" class="map-tool-btn" data-drawer-open="trade">Thương</button>
+              <button type="button" class="map-tool-btn" data-drawer-open="labyrinth">Slime</button>
+              <button type="button" class="map-tool-btn" data-drawer-open="bridge">Cầu LT</button>
+            </div>
+          </div>
+
+          <div class="founding-banner hairline-ring elevation-ambient" id="foundingBanner" role="status" hidden>
+            <span class="founding-dot" aria-hidden="true"></span>
+            <span>Chọn 1 ô hợp lệ ngoài vùng cấm 250×250 rồi bấm <strong>Đặt Thành Chính</strong> ngay trên bản đồ (+10.000 Tri Linh &amp; 40 Quân).</span>
+          </div>
+        </div>
+
+        <!-- ANCHORED MINI HEX CONTEXT POPOVER (RIGHT-CLICK ANY HEX / CLICK CITADEL OR TRADE CITY) -->
+        <section class="entity-popover hairline-ring elevation-ambient" id="mapEntityPopover" aria-live="polite" hidden>
+          <div class="entity-popover-head">
+            <span class="sprite-thumb-slot" id="entityPopoverThumb"></span>
+            <div class="entity-popover-title-wrap">
+              <span class="eyebrow" id="entityPopoverEyebrow">THỰC THỂ BẢN ĐỒ</span>
+              <div class="entity-popover-title-row">
+                <h2 class="entity-popover-title" id="entityPopoverTitle">Thành Chính</h2>
+                <span class="status-tag status-tag--gold" id="entityPopoverBadge">Lv.1</span>
+              </div>
+            </div>
+            <button type="button" class="icon-btn" id="closeEntityPopoverBtn" aria-label="Đóng thẻ thông tin bản đồ" title="Đóng">
+              <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M5 5l10 10M15 5L5 15"/>
               </svg>
             </button>
           </div>
-
-          <div class="dock-scroll">
-            <!-- Fog of War Toggle -->
-            <div class="ctrl-block">
-              <div class="ctrl-label-row">
-                <span class="ctrl-label">Sương Mù 3 Lớp</span>
-                <span class="status-tag status-tag--gold" id="fogStateBadge">3 LỚP</span>
-              </div>
-              <div class="seg-group" role="group" aria-label="Chế độ sương mù">
-                <button type="button" class="seg-btn is-active" data-fog="on">3 Lớp</button>
-                <button type="button" class="seg-btn" data-fog="off">Sáng</button>
-              </div>
-              <p class="ctrl-hint">Ô chưa mở lộ bóng địa hình mờ; Đế Đô, 20 Thành Thương và Quan Đạo luôn sáng.</p>
-            </div>
-
-            <!-- 4 Tactical Overlays -->
-            <div class="ctrl-block">
-              <div class="ctrl-label-row">
-                <span class="ctrl-label">4 Lớp Chiến Lược</span>
-              </div>
-              <div class="overlay-grid" role="group" aria-label="Chế độ lớp bản đồ">
-                <button type="button" class="chip-btn is-active" data-overlay="terrain">Địa Hình</button>
-                <button type="button" class="chip-btn" data-overlay="political">Chính Trị</button>
-                <button type="button" class="chip-btn" data-overlay="logistics">Hậu Cần</button>
-                <button type="button" class="chip-btn" data-overlay="trade">Thương Mại</button>
-              </div>
-            </div>
-
-            <!-- Sculpted Hex Border Style -->
-            <div class="ctrl-block">
-              <div class="ctrl-label-row">
-                <span class="ctrl-label">Lưới Ô Lục Giác</span>
-                <span class="status-tag status-tag--gold" id="hexGridBadge">NỔI</span>
-              </div>
-              <div class="seg-group seg-group--3" role="group" aria-label="Kiểu viền ô lục giác">
-                <button type="button" class="seg-btn is-active" data-hex-grid="raised">Nổi</button>
-                <button type="button" class="seg-btn" data-hex-grid="subtle">Mảnh</button>
-                <button type="button" class="seg-btn" data-hex-grid="off">Tắt</button>
-              </div>
-            </div>
-
-            <!-- Tactical Rings & Boundaries -->
-            <div class="ctrl-block">
-              <div class="ctrl-label-row">
-                <span class="ctrl-label">Vành Đai &amp; Ranh Giới</span>
-              </div>
-              <div class="toggle-stack">
-                <button type="button" class="toggle-row-btn" id="toggleRadarBtn" aria-pressed="false">
-                  <span>Vành Đai Trinh Sát (120–144 ô)</span>
-                  <span class="status-tag" id="radarBadge">TẮT</span>
-                </button>
-                <button type="button" class="toggle-row-btn is-active" id="toggleNoBaseBtn" aria-pressed="true">
-                  <span>Ranh Giới Cấm Base 250×250</span>
-                  <span class="status-tag status-tag--cinnabar" id="noBaseBadge">HIỆN</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Season & Time Preview / Live Server Clock -->
-            <div class="ctrl-block">
-              <div class="ctrl-label-row">
-                <span class="ctrl-label">Ngày / Đêm &amp; 4 Mùa</span>
-                <span class="status-tag status-tag--gold" id="worldClockBadge">MÔ PHỎNG</span>
-              </div>
-              <div class="seg-group" role="group" aria-label="Thời gian trong ngày">
-                <button type="button" class="seg-btn is-active" data-time="day">Ban Ngày</button>
-                <button type="button" class="seg-btn" data-time="night">Ban Đêm</button>
-              </div>
-              <div class="season-row" role="group" aria-label="Mùa trong năm">
-                <button type="button" class="chip-btn is-active" data-season="spring">Xuân</button>
-                <button type="button" class="chip-btn" data-season="summer">Hạ</button>
-                <button type="button" class="chip-btn" data-season="autumn">Thu</button>
-                <button type="button" class="chip-btn" data-season="winter">Đông</button>
-              </div>
-              <p class="ctrl-hint" id="worldClockHint">Chế độ Quan Sát: có thể bấm thử Ngày/Đêm và 4 Mùa.</p>
-            </div>
-
-            <!-- Task 8 Gameplay Quick Launchers -->
-            <div class="ctrl-block">
-              <div class="ctrl-label-row">
-                <span class="ctrl-label">Phân Hệ Tác Chiến</span>
-              </div>
-              <div class="module-launch-grid" role="group" aria-label="Mở phân hệ tác chiến">
-                <button type="button" class="module-launch-btn" data-rail-target="citadel">Thành Trì</button>
-                <button type="button" class="module-launch-btn" data-rail-target="march">Hành Quân</button>
-                <button type="button" class="module-launch-btn" data-rail-target="trade">Thương Hội</button>
-                <button type="button" class="module-launch-btn" data-rail-target="labyrinth">Mê Cung</button>
-                <button type="button" class="module-launch-btn" data-rail-target="bridge">Cầu LT &amp; Shop</button>
-              </div>
-            </div>
-          </div>
-        </aside>
+          <p class="entity-popover-sub" id="entityPopoverSub"></p>
+          <div class="entity-popover-stats tnum" id="entityPopoverStats"></div>
+          <div class="entity-popover-actions" id="entityPopoverActions"></div>
+        </section>
 
         <!-- ZOOM & MINIMAP CORNER -->
         <div class="map-corner-tools">
@@ -223,18 +179,26 @@
           <span class="legend-chip"><i class="swatch swatch--river" aria-hidden="true"></i><span id="legendWaterText">Sông / Hồ</span></span>
           <span class="legend-chip"><i class="swatch swatch--fog" aria-hidden="true"></i>Sương Mờ Lộ Bóng</span>
           <span class="legend-chip"><i class="swatch swatch--nobase" aria-hidden="true"></i>Cấm Base 250×250</span>
+          <span class="legend-chip legend-chip--hint">Chuột phải ô: Menu nhanh</span>
         </div>
       </section>
 
-      <!-- RIGHT HEX INSPECTOR & TASK 8 GAMEPLAY DRAWER -->
+      <!-- RIGHT SLIDE-OVER HEX INSPECTOR & GAMEPLAY DRAWER (OPENS ON DEMAND) -->
       <aside class="inspector-panel hairline-ring" id="hexInspector" aria-label="Thanh tra ô lục giác và bảng tác vụ">
-        <div class="rail-tabs" role="tablist" aria-label="Chọn bảng thông tin bên phải">
-          <button type="button" class="rail-tab-btn is-active" role="tab" aria-selected="true" data-rail-tab="inspector" id="railTabInspector">Soi Ô</button>
-          <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="citadel" id="railTabCitadel">Thành</button>
-          <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="march" id="railTabMarch">Quân</button>
-          <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="trade" id="railTabTrade">Thương</button>
-          <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="labyrinth" id="railTabLabyrinth">Slime</button>
-          <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="bridge" id="railTabBridge">Cầu LT</button>
+        <div class="drawer-top-bar">
+          <div class="rail-tabs" role="tablist" aria-label="Chọn bảng thông tin bên phải">
+            <button type="button" class="rail-tab-btn is-active" role="tab" aria-selected="true" data-rail-tab="inspector" id="railTabInspector">Soi Ô</button>
+            <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="citadel" id="railTabCitadel">Thành</button>
+            <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="march" id="railTabMarch">Quân</button>
+            <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="trade" id="railTabTrade">Thương</button>
+            <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="labyrinth" id="railTabLabyrinth">Slime</button>
+            <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="bridge" id="railTabBridge">Cầu LT</button>
+          </div>
+          <button type="button" class="icon-btn drawer-close-btn" id="closeDrawerBtn" aria-label="Đóng bảng chi tiết" title="Đóng (Esc)">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M5 5l10 10M15 5L5 15"/>
+            </svg>
+          </button>
         </div>
 
         <!-- HEX INSPECTOR VIEW -->
@@ -254,6 +218,8 @@
           </div>
 
           <div class="inspector-scroll">
+            <div class="insp-entity-slot" id="inspEntitySlot" hidden></div>
+
             <div class="insp-meta-card">
               <div class="meta-line">
                 <span class="meta-k">Tầm nhìn</span>

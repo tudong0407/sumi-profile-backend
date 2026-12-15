@@ -761,6 +761,72 @@ describe('Task 2 — Express realmGatewayMiddleware & server.js /api/realm/* + /
     }
   });
 
+  it('5a-owner. GET /api/realm/state enriches ownerName on citadel and otherCitadels, and POST /citadel/place forwards ownerName', async () => {
+    const app = express();
+    app.use(express.json());
+    let capturedPlaceOpts = null;
+    const fakePool = {
+      async query(sql) {
+        const s = String(sql);
+        if (s.includes('FROM realm.seasons')) {
+          return { rows: [{ season_id: 'season_1', seed: 202628, current_stage: 1, status: 'active', starts_at: new Date().toISOString() }] };
+        }
+        if (s.includes('FROM realm.players')) {
+          return { rows: [{ player_id: 'season_1:757091869183311872', user_id: '757091869183311872', tri_linh: 10000, meta: { owner_name: 'Fuyumi' } }] };
+        }
+        if (s.includes('c.user_id <> $2')) {
+          return {
+            rows: [
+              { citadel_id: 'cit_other', user_id: '111111111111111111', name: 'Thành Láng Giềng', center_q: 265, center_r: 545, level: 2, def_power: 375, hp: 1225, max_hp: 1225, stability: 100, biome_id: 1, newbie_shield_until: null, meta_owner_name: 'Hắc Long' },
+            ],
+          };
+        }
+        if (s.includes('FROM realm.citadels')) {
+          return { rows: [{ citadel_id: 'cit_me', user_id: '757091869183311872', name: 'Thành Chính', center_q: 203, center_r: 552, level: 3, def_power: 465, hp: 1450, max_hp: 1450 }] };
+        }
+        return { rows: [] };
+      },
+    };
+    mountRealmRoutes(app, {
+      env: { NODE_ROLE: 'tuf', EDGE_AUTH_SECRET: SECRET },
+      pool: fakePool,
+      services: {
+        placeCitadel: async (_tx, _uid, q, r, opts) => {
+          capturedPlaceOpts = opts;
+          return { ok: true, center_q: q, center_r: r, ownerName: opts?.ownerName };
+        },
+      },
+    });
+
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const headers = makeEdgeHmacHeaders({ secret: SECRET, userId: '757091869183311872', username: 'fuyumi', globalName: 'Fuyumi' });
+      const stRes = await fetch(`${baseUrl}/api/realm/state`, { headers });
+      assert.equal(stRes.status, 200);
+      const stBody = await stRes.json();
+      assert.equal(stBody.citadel.ownerName, 'Fuyumi');
+      assert.equal(stBody.otherCitadels.length, 1);
+      assert.equal(stBody.otherCitadels[0].ownerName, 'Hắc Long');
+      assert.equal(stBody.otherCitadels[0].def_power, 375);
+
+      const plRes = await fetch(`${baseUrl}/api/realm/citadel/place`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ q: 203, r: 552 }),
+      });
+      assert.equal(plRes.status, 200);
+      assert.equal(capturedPlaceOpts?.ownerName, 'Fuyumi');
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it('5b. Express 4 /api/realm/sync/* catches synchronous getRealmPgPool throws and blocks NODE_ROLE render/supa', async () => {
     const app = express();
     app.use(express.json());

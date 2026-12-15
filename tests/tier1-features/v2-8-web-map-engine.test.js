@@ -1048,13 +1048,14 @@ test('Task 9 Part B: real Codex sprites (Capital, Citadel, Trade City, Mine, Wat
   assert.equal(headless.getState().hexGridStyle, 'raised');
   headless.destroy();
 
-  // index.html exposes 3-mode hex grid toggle + #inspBiomeThumb slot
+  // index.html exposes compact #cycleHexGridBtn + #hexGridBadge + #inspBiomeThumb + #quickDrawerBar + zero left dock
   const html = fs.readFileSync('sumi-realm/index.html', 'utf8');
-  assert.equal(html.includes('data-hex-grid="raised"'), true);
-  assert.equal(html.includes('data-hex-grid="subtle"'), true);
-  assert.equal(html.includes('data-hex-grid="off"'), true);
+  assert.equal(html.includes('id="cycleHexGridBtn"'), true);
   assert.equal(html.includes('id="hexGridBadge"'), true);
   assert.equal(html.includes('id="inspBiomeThumb"'), true);
+  assert.equal(html.includes('id="quickDrawerBar"'), true);
+  assert.equal(html.includes('id="closeDrawerBtn"'), true);
+  assert.equal(html.includes('id="tacticalDock"'), false);
 
   // Canvas2D check: raised/subtle/off borders + Codex sprites rendered with contact shadows
   const prevWin = globalThis.window;
@@ -1408,6 +1409,195 @@ test('Fix Round 1 (Task 9): Capital 30° flat-top ring, offline diamond fallback
     );
 
     engine.destroy();
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.Image = prevImg;
+  }
+});
+
+test('UX Overhaul: OVERVIEW_RES >= 400, ethereal mist over real tile art, crisp LOD 2 roads, owner labels at sz >= 6, triggerHexPulse, and right-click contextmenu', () => {
+  const mapSrc = fs.readFileSync('sumi-realm/src/mapEngine.js', 'utf8');
+  const resMatch = mapSrc.match(/const\s+OVERVIEW_RES\s*=\s*(\d+)/);
+  assert.ok(resMatch, 'OVERVIEW_RES constant must be declared');
+  assert.equal(Number(resMatch[1]) >= 400, true, `Expected OVERVIEW_RES >= 400, got ${resMatch[1]}`);
+
+  const headless = createHexMapEngine(null, null);
+  assert.equal(typeof headless.triggerHexPulse, 'function');
+  headless.triggerHexPulse(203, 552);
+  headless.destroy();
+
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevImg = globalThis.Image;
+  const labelDraws = [];
+  const selectedEvents = [];
+  const strokeEvents = [];
+  const fillEvents = [];
+  const canvasListeners = new Map();
+  let rafCb = null;
+
+  class SyncTileImage {
+    constructor() {
+      this.listeners = new Map();
+      this._src = '';
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    set src(val) {
+      this._src = val;
+      for (const fn of this.listeners.get('load') || []) fn({});
+    }
+    get src() { return this._src; }
+  }
+
+  function makeCtx() {
+    return {
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      lineDashOffset: 0,
+      globalAlpha: 1,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: 'high',
+      setTransform() {},
+      save() {},
+      restore() {},
+      translate() {},
+      scale() {},
+      clip() {},
+      clearRect() {},
+      fillRect() {},
+      strokeRect() {},
+      createRadialGradient() { return { addColorStop() {} }; },
+      createImageData(w, h) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; },
+      putImageData() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      quadraticCurveTo() {},
+      closePath() {},
+      arc() {},
+      fill() { fillEvents.push(String(this.fillStyle)); },
+      stroke() { strokeEvents.push({ strokeStyle: String(this.strokeStyle) }); },
+      setLineDash() {},
+      measureText(txt) { return { width: String(txt || '').length * 6 }; },
+      fillText(txt, x, y) { labelDraws.push({ txt: String(txt), x, y }); },
+      drawImage() {},
+    };
+  }
+  function makeCanvas(w, h, trackListeners = false) {
+    const c2d = makeCtx();
+    return {
+      width: w,
+      height: h,
+      clientWidth: w,
+      clientHeight: h,
+      classList: { add() {}, remove() {} },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: w, height: h }),
+      getContext: () => c2d,
+      addEventListener(type, fn) {
+        if (!trackListeners) return;
+        if (!canvasListeners.has(type)) canvasListeners.set(type, new Set());
+        canvasListeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        if (!trackListeners) return;
+        canvasListeners.get(type)?.delete(fn);
+      },
+    };
+  }
+
+  globalThis.window = {
+    devicePixelRatio: 1,
+    matchMedia: () => ({ matches: false }),
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame(fn) { rafCb = fn; return 1; },
+    cancelAnimationFrame() { rafCb = null; },
+  };
+  globalThis.document = { createElement: () => makeCanvas(450, 450, false) };
+  globalThis.Image = SyncTileImage;
+
+  try {
+    const mainCanvas = makeCanvas(1092, 836, true);
+    const engine = createHexMapEngine(mainCanvas, makeCanvas(160, 160, false), {
+      initialCenter: { q: 203, r: 552 },
+      initialHexSize: 7,
+      fogEnabled: true,
+      reducedMotion: true,
+      showDemoCitadel: false,
+      onSelectHex: (info) => selectedEvents.push(info),
+    });
+
+    engine.setWorldState({
+      myCitadel: {
+        citadel_id: 'cit_fuyumi',
+        center_q: 203,
+        center_r: 552,
+        level: 3,
+        ownerName: 'Fuyumi',
+        name: 'Thành Fuyumi',
+        def_power: 465,
+      },
+      citadels: [
+        { citadel_id: 'cit_rival', center_q: 220, center_r: 552, level: 2, ownerName: 'Hắc Long', name: 'Thành Hắc Long', def_power: 375 },
+      ],
+    });
+    engine.start();
+    if (rafCb) { const cb = rafCb; rafCb = null; cb(performance.now() + 16); }
+
+    assert.equal(labelDraws.some((l) => l.txt.includes('Fuyumi') && l.txt.includes('Lv.3 (7 Ô)')), true);
+    assert.equal(strokeEvents.some((s) => s.strokeStyle.includes('217, 168, 78')), true);
+
+    fillEvents.length = 0;
+    engine.flyToHex(120, 760, 22);
+    if (rafCb) { const cbFog = rafCb; rafCb = null; cbFog(performance.now() + 32); }
+    assert.equal(fillEvents.includes('rgba(13, 18, 30, 0.56)'), true, 'Expected translucent ethereal mist veil on fog === 0');
+
+    engine.flyToHex(203, 552, 22);
+    const ownHit = selectedEvents[selectedEvents.length - 1];
+    assert.equal(ownHit.citadelCell?.isMine, true);
+    assert.equal(ownHit.citadelCell?.ownerName, 'Fuyumi');
+    assert.equal(ownHit.citadelCell?.defPower, 465);
+
+    engine.flyToHex(220, 552, 22);
+    const rivalHit = selectedEvents[selectedEvents.length - 1];
+    assert.equal(rivalHit.citadelCell?.isMine, false);
+    assert.equal(rivalHit.citadelCell?.ownerName, 'Hắc Long');
+
+    engine.flyToHex(318, 552, 22);
+    const cityHit = selectedEvents[selectedEvents.length - 1];
+    assert.equal(cityHit.regionalCity?.biomeId, 1);
+    assert.equal(cityHit.regionalCity?.name, 'Lang Trại Thành');
+
+    engine.flyToHex(450, 450, 22);
+    const capHit = selectedEvents[selectedEvents.length - 1];
+    assert.equal(capHit.regionalCity?.isCapital, true);
+    assert.equal(capHit.regionalCity?.biomeId, 0);
+
+    const ctxHandlers = [...(canvasListeners.get('contextmenu') || [])];
+    assert.equal(ctxHandlers.length, 1);
+    let prevented = false;
+    ctxHandlers[0]({ clientX: 546, clientY: 418, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    const ctxHit = selectedEvents[selectedEvents.length - 1];
+    assert.equal(ctxHit.trigger, 'contextmenu');
+    assert.equal(ctxHit.screenX, 546);
+    assert.equal(ctxHit.screenY, 418);
+
+    engine.triggerHexPulse(203, 552);
+    if (rafCb) { const cb2 = rafCb; rafCb = null; cb2(performance.now() + 48); }
+
+    engine.destroy();
+    assert.equal((canvasListeners.get('contextmenu') || new Set()).size, 0);
   } finally {
     globalThis.window = prevWin;
     globalThis.document = prevDoc;

@@ -448,7 +448,11 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
 
   let playerId = String(opts.playerId || `${seasonId}:${uid}`);
   const citadelId = String(opts.citadelId || `cit_${seasonId}_${uid}`);
-  const citadelName = String(opts.name || 'Thành Chính');
+  const cleanOwnerName = typeof opts.ownerName === 'string'
+    ? opts.ownerName.trim().slice(0, 48)
+    : '';
+  const explicitName = typeof opts.name === 'string' ? opts.name.trim().slice(0, 48) : '';
+  const citadelName = explicitName || (cleanOwnerName ? `Thành ${cleanOwnerName}`.slice(0, 48) : 'Thành Chính');
 
   let playerRow;
   let citadelRow;
@@ -473,20 +477,30 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
       );
     }
 
-    const updPlayerRes = await tx.query(
-      `UPDATE realm.players
-       SET newbie_shield_until = COALESCE(newbie_shield_until, $1::timestamptz),
-           updated_at = $2::timestamptz
-       WHERE player_id = $3
-       RETURNING *;`,
-      [shieldUntilIso, nowIso, playerId],
-    );
+    const updPlayerRes = cleanOwnerName
+      ? await tx.query(
+          `UPDATE realm.players
+           SET newbie_shield_until = COALESCE(newbie_shield_until, $1::timestamptz),
+               meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('owner_name', $4::text),
+               updated_at = $2::timestamptz
+           WHERE player_id = $3
+           RETURNING *;`,
+          [shieldUntilIso, nowIso, playerId, cleanOwnerName],
+        )
+      : await tx.query(
+          `UPDATE realm.players
+           SET newbie_shield_until = COALESCE(newbie_shield_until, $1::timestamptz),
+               updated_at = $2::timestamptz
+           WHERE player_id = $3
+           RETURNING *;`,
+          [shieldUntilIso, nowIso, playerId],
+        );
     playerRow = updPlayerRes?.rows?.[0] || existingPlayer || {
       player_id: playerId,
       season_id: seasonId,
       user_id: uid,
       newbie_shield_until: shieldUntilIso,
-      meta: {},
+      meta: cleanOwnerName ? { owner_name: cleanOwnerName } : {},
     };
 
     const insertCitRes = await tx.query(
@@ -564,6 +578,9 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
       playerRow.newbie_shield_until = shieldUntilIso;
       playerRow.updated_at = nowIso;
     }
+    if (cleanOwnerName) {
+      playerRow.meta = { ...(playerRow.meta || {}), owner_name: cleanOwnerName };
+    }
 
     citadelRow = {
       citadel_id: citadelId,
@@ -640,6 +657,7 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
     citadel_id: citadelRow?.citadel_id || citadelId,
     player_id: citadelRow?.player_id || playerId,
     user_id: uid,
+    ...(cleanOwnerName ? { ownerName: cleanOwnerName } : {}),
     center_q: cq,
     center_r: cr,
     level: 1,

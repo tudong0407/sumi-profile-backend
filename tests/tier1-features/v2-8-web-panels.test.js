@@ -956,8 +956,8 @@ test('Fix Round 1: ARIA kebab-case serialization, live slider max/badges, Pet bu
     }
     assert.ok(citPlaceTarget, 'Expected a valid nearby coordinate to move citadel');
     const placedTile = getTileData(citPlaceTarget.q, citPlaceTarget.r);
-    // Restore original citadel first so distance before moving is > 0 ô, then click hex on map via renderInspector
-    app.appState.citadel = createInitialDemoState().citadel;
+    // Clear citadel so founding card appears cleanly & distance from default (296, 558) > 0 ô
+    app.appState.citadel = null;
     globalThis.window.__SUMI_REALM_SHELL__.renderInspector({ ...placedTile, inNoBaseCore: false });
     assert.notEqual(doc.getElementById('inspDistance').textContent, '0 ô');
     const placeBtn = doc.getElementById('panelSlotCitadel').querySelector('[data-action="citadel-place"]');
@@ -966,6 +966,8 @@ test('Fix Round 1: ARIA kebab-case serialization, live slider max/badges, Pet bu
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(doc.getElementById('inspDistance').textContent, '0 ô');
     assert.equal(doc.getElementById('etaCav').textContent, 'Tại chỗ');
+    // Once placed, placement card is hidden on Thành tab
+    assert.equal(doc.getElementById('panelSlotCitadel').querySelector('[data-action="citadel-place"]'), null);
 
     // 11. Civic parity: bld_18_lo_tinh_luyen adds 0 unrest vs bld_08_san_xuat +2, oasis => 80/giờ (#7)
     let oasisCoord = null;
@@ -1010,13 +1012,14 @@ test('Fix Round 2 (Stage 8 Polish): zero "null" nodes via setChildren, localized
   assert.equal(formatBasePlacementVerdict({ q: '  ', r: 450, minDistanceToOther: '   ' }).code, 'VALID');
   assert.equal(computeMarchPreview({ origin: { q: ' ', r: 450 }, target: { q: 300, r: 450 }, distanceHexes: '  ', units: { infantry: 50 } }).distanceHexes, 0);
 
-  // 2. CSS polish & layout checks (#2, #3, #4, #6)
+  // 2. CSS polish & full-screen slide-over drawer checks
   const appCss = fs.readFileSync('sumi-realm/styles/app.css', 'utf8');
   assert.match(appCss, /\.status-tag--azure\s*\{[^}]*border:\s*1px solid var\(--azure-border\)/);
-  assert.match(appCss, /\.tactical-dock\s*\{[^}]*max-height:\s*calc\(100% - 76px\);[^}]*z-index:\s*var\(--z-dock\);/);
+  assert.match(appCss, /\.map-tools-bar\s*\{/);
+  assert.match(appCss, /\.quick-drawer-bar\s*\{/);
+  assert.match(appCss, /\.inspector-panel\.is-open\s*\{/);
+  assert.match(appCss, /\.entity-popover\.is-anchored\s*\{/);
   assert.match(appCss, /\.map-legend\s*\{[^}]*gap:\s*4px 12px;/);
-  assert.match(appCss, /@media\s*\(max-width:\s*1160px\)[\s\S]*\.tactical-dock\s*\{\s*bottom:\s*84px;\s*max-height:\s*calc\(100% - 98px\);/);
-  assert.match(appCss, /\.module-launch-grid\s*>\s*\.module-launch-btn:last-child:nth-child\(odd\)\s*\{\s*grid-column:\s*1\s*\/\s*-1;/);
   assert.match(appCss, /@media\s*\(max-width:\s*640px\)[\s\S]*\.brand-sub\s*\{\s*flex-wrap:\s*wrap;\s*row-gap:\s*2px;/);
   assert.match(appCss, /@media\s*\(max-width:\s*480px\)[\s\S]*\.brand-domain\s*\{\s*display:\s*none;/);
 
@@ -1108,16 +1111,7 @@ test('Fix Round 2 (Stage 8 Polish): zero "null" nodes via setChildren, localized
     assert.equal(/Loại:\s*(weapon|domain)\b/.test(modalText), false);
     doc.getElementById('modalSlotPermadeath').querySelector('.modal-close-btn').click();
 
-    // 6. Breakpoint resize auto-collapses dock when crossing >=1024 -> <1024 (#3)
-    const dockEl = doc.getElementById('tacticalDock');
-    assert.equal(dockEl.classList.contains('is-collapsed'), false);
-    globalThis.window.innerWidth = 768;
-    for (const fn of winListeners.get('resize') || []) fn();
-    assert.equal(dockEl.classList.contains('is-collapsed'), true);
-    assert.equal(dockEl.inert, true);
-
     app.destroy();
-    assert.equal((winListeners.get('resize') || new Set()).size, 0);
   } finally {
     globalThis.window = prevWin;
     globalThis.document = prevDoc;
@@ -1137,9 +1131,9 @@ test('Task 9 Part B: onerror-safe Codex WebP thumbnails across Inspector & all 6
 
   const idsNeeded = [
     'hexCanvas', 'minimapCanvas', 'teleCoords', 'teleFps', 'teleLod', 'wsStatusPill', 'wsStatusText',
-    'seasonStageBadge', 'realmToast', 'tacticalDock', 'toggleDockBtn', 'closeDockBtn',
+    'seasonStageBadge', 'realmToast', 'cycleHexGridBtn', 'closeDrawerBtn', 'hexInspector',
     'jumpCapital', 'jumpCitadel', 'jumpElf', 'zoomInBtn', 'zoomOutBtn', 'zoomOverviewBtn',
-    'fogStateBadge', 'minimapOverlayLabel', 'legendWaterText', 'hexGridBadge', 'toggleRadarBtn', 'radarBadge',
+    'minimapOverlayLabel', 'legendWaterText', 'hexGridBadge', 'toggleRadarBtn', 'radarBadge',
     'toggleNoBaseBtn', 'noBaseBadge', 'authLoginBtn', 'authLogoutBtn', 'authUserPill', 'authUserLabel',
     'railViewInspector', 'inspBiomeThumb', 'inspBiome', 'inspCoords', 'inspDifficulty', 'inspFogState', 'inspFaction',
     'inspTradeCity', 'inspBaseRule', 'inspSoil', 'inspWater', 'inspBuff', 'inspDebuff',
@@ -1152,10 +1146,9 @@ test('Task 9 Part B: onerror-safe Codex WebP thumbnails across Inspector & all 6
     node.id = id;
     doc.body.appendChild(node);
   }
-  for (const [k, key] of [['fog', 'on'], ['overlay', 'terrain'], ['time', 'day'], ['season', 'spring'], ['hex-grid', 'raised'], ['hex-grid', 'subtle'], ['hex-grid', 'off']]) {
+  for (const [k, key] of [['overlay', 'terrain']]) {
     const b = doc.createElement('button');
     b.setAttribute(`data-${k}`, key);
-    if (k === 'hex-grid' && key === 'raised') b.classList.add('is-active');
     doc.body.appendChild(b);
   }
   for (const tabKey of ['inspector', 'citadel', 'march', 'trade', 'labyrinth', 'bridge']) {
@@ -1203,16 +1196,17 @@ test('Task 9 Part B: onerror-safe Codex WebP thumbnails across Inspector & all 6
 
     const app = await bootRealmApp({ skipAutoNetwork: true });
 
-    // 3. Dock hex grid toggle updates engine state & badge
-    const gridBtns = doc.querySelectorAll('[data-hex-grid]');
-    const subtleBtn = gridBtns.find((b) => b.getAttribute('data-hex-grid') === 'subtle');
-    const offBtn = gridBtns.find((b) => b.getAttribute('data-hex-grid') === 'off');
-    subtleBtn.click();
+    // 3. Compact #cycleHexGridBtn cycles raised -> subtle -> off -> raised
+    const cycleBtn = doc.getElementById('cycleHexGridBtn');
+    cycleBtn.click();
     assert.equal(app.engine.getState().hexGridStyle, 'subtle');
     assert.equal(doc.getElementById('hexGridBadge').textContent, 'MẢNH');
-    offBtn.click();
+    cycleBtn.click();
     assert.equal(app.engine.getState().hexGridStyle, 'off');
     assert.equal(doc.getElementById('hexGridBadge').textContent, 'TẮT');
+    cycleBtn.click();
+    assert.equal(app.engine.getState().hexGridStyle, 'raised');
+    assert.equal(doc.getElementById('hexGridBadge').textContent, 'NỔI');
 
     // 4. Inspector Biome + Raw Resource thumbnails
     const inspBiomeImgs = doc.getElementById('inspBiomeThumb').querySelectorAll('img');
@@ -1529,21 +1523,155 @@ test('Live Hotfix: authenticated mode locks Fog/Day-Night/4-Seasons to real serv
     assert.equal(doc.getElementById('panelSlotCitadel').textContent.includes('Chưa Đặt Thành Chính'), true);
     assert.equal(doc.getElementById('panelSlotCitadel').textContent.includes('Thành Chính Lv.3'), false);
 
-    // Sandbox controls locked in Live mode
-    assert.equal(fogOff.disabled, true);
-    assert.equal(timeDay.disabled, true);
-    assert.equal(timeNight.disabled, true);
-    assert.equal(sSpring.disabled, true);
-    assert.equal(sWinter.disabled, true);
-    assert.equal(doc.getElementById('fogStateBadge').textContent, '3 LỚP • LIVE');
+    // Uneditable sandbox controls are removed from index.html; Live clock pill displays GMT+7 time & season
+    const html = fs.readFileSync('sumi-realm/index.html', 'utf8');
+    assert.equal(html.includes('data-fog='), false);
+    assert.equal(html.includes('data-time='), false);
+    assert.equal(html.includes('data-season='), false);
+    assert.equal(html.includes('id="tacticalDock"'), false);
+    assert.match(doc.getElementById('worldClockBadge').textContent, /(Ngày|Đêm)\s+\d{2}:\d{2}\s+•\s+(Xuân|Hạ|Thu|Đông)\s+•\s+N\d+/);
+  } finally {
+    try { app?.destroy?.(); } catch {}
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  }
+});
 
-    const prevTime = app.appState.timeOfDay;
-    const prevSeason = app.appState.season;
-    timeNight.click();
-    sWinter.click();
-    fogOff.click();
-    assert.equal(app.appState.timeOfDay, prevTime);
-    assert.equal(app.appState.season, prevSeason);
+test('UX Overhaul: sfxEngine headless safety, full-screen drawer toggle, right-click mini context menu, 1-click founding, and trade city auto-select', async () => {
+  const { createSfxEngine } = await import('../../sumi-realm/src/sfxEngine.js');
+  const sfx = createSfxEngine();
+  assert.equal(sfx.isMuted(), false);
+  assert.equal(sfx.toggleMute(), true);
+  assert.equal(sfx.isMuted(), true);
+  assert.equal(sfx.setMuted(false), false);
+  assert.equal(sfx.play('citadel_place'), false); // Headless no-op without AudioContext
+  sfx.destroy();
+
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const doc = createMiniDom();
+  const ids = [
+    'hexCanvas', 'minimapCanvas', 'mapStage', 'hexInspector', 'closeDrawerBtn',
+    'teleCoords', 'teleFps', 'teleLod', 'wsStatusPill', 'wsStatusText', 'worldClockBadge',
+    'seasonStageBadge', 'realmToast', 'foundingBanner', 'sfxToggleBtn', 'sfxToggleLabel',
+    'mapEntityPopover', 'entityPopoverThumb', 'entityPopoverEyebrow', 'entityPopoverTitle',
+    'entityPopoverBadge', 'entityPopoverSub', 'entityPopoverStats', 'entityPopoverActions',
+    'closeEntityPopoverBtn', 'inspEntitySlot', 'cycleHexGridBtn', 'hexGridBadge',
+    'jumpCapital', 'jumpCitadel', 'jumpElf', 'zoomInBtn', 'zoomOutBtn', 'zoomOverviewBtn',
+    'minimapOverlayLabel', 'legendWaterText', 'toggleRadarBtn', 'radarBadge', 'toggleNoBaseBtn', 'noBaseBadge',
+    'authLoginBtn', 'authLogoutBtn', 'authUserPill', 'authUserLabel',
+    'railViewInspector', 'inspBiome', 'inspCoords', 'inspDifficulty', 'inspFogState', 'inspFaction',
+    'inspTradeCity', 'inspBaseRule', 'inspSoil', 'inspWater', 'inspBuff', 'inspDebuff',
+    'inspRawList', 'inspDemandList', 'inspDistance', 'etaCav', 'etaPet', 'etaScout', 'etaInf', 'etaOther',
+    'panelSlotCitadel', 'panelSlotMarch', 'panelSlotTrade', 'panelSlotLabyrinth', 'panelSlotBridge', 'modalSlotPermadeath',
+  ];
+  for (const id of ids) {
+    const tag = id.includes('Canvas') ? 'canvas' : (id === 'authLoginBtn' ? 'a' : (id.includes('Btn') ? 'button' : 'div'));
+    const n = doc.createElement(tag);
+    n.id = id;
+    if (id === 'mapStage') n.getBoundingClientRect = () => ({ width: 1200, height: 800, left: 0, top: 0 });
+    doc.body.appendChild(n);
+  }
+  for (const tabKey of ['inspector', 'citadel', 'march', 'trade', 'labyrinth', 'bridge']) {
+    const t = doc.createElement('button');
+    t.setAttribute('data-rail-tab', tabKey);
+    doc.body.appendChild(t);
+  }
+  for (const quickKey of ['citadel', 'trade', 'labyrinth', 'bridge']) {
+    const q = doc.createElement('button');
+    q.setAttribute('data-drawer-open', quickKey);
+    doc.body.appendChild(q);
+  }
+
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 1440,
+    devicePixelRatio: 1,
+    location: { origin: 'https://realm.thodong.com', pathname: '/', search: '' },
+    addEventListener() {},
+    removeEventListener() {},
+    matchMedia: () => ({ matches: false }),
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+  };
+
+  let app = null;
+  let placedOnServer = false;
+  try {
+    app = await bootRealmApp({
+      fetchImpl: async (url, init) => {
+        const u = String(url);
+        if (u.includes('/api/auth/discord/session')) {
+          return new Response(JSON.stringify({
+            ok: true, configured: true, authenticated: true,
+            user: { id: '757091869183311872', username: 'fuyumi', global_name: 'Fuyumi' },
+          }), { status: 200 });
+        }
+        if (u.includes('/api/realm/citadel/place') && init?.method === 'POST') {
+          placedOnServer = true;
+          return new Response(JSON.stringify({ ok: true, citadel_id: 'cit_fuyumi', center_q: 203, center_r: 552, level: 1 }), { status: 200 });
+        }
+        if (u.includes('/api/realm/state')) {
+          return new Response(JSON.stringify({
+            ok: true,
+            authenticated: true,
+            discord: { id: '757091869183311872', username: 'fuyumi', global_name: 'Fuyumi' },
+            season: { season_id: 'season_1', seed: 202628, current_stage: 1, starts_at: new Date().toISOString() },
+            currentStage: 1,
+            worldClock: { timeOfDay: 'night', isNight: true, season: 'spring', hourUtc7: 21, dayInSeason: 1 },
+            player: placedOnServer ? { player_id: 'season_1:757091869183311872' } : null,
+            citadel: placedOnServer
+              ? { citadel_id: 'cit_fuyumi', name: 'Thành Fuyumi', ownerName: 'Fuyumi', center_q: 203, center_r: 552, level: 1, def_power: 300, hp: 1000, max_hp: 1000 }
+              : null,
+            otherCitadels: [],
+            facilities: [],
+            marches: [],
+            newbieShieldRemainingMs: placedOnServer ? 432_000_000 : 0,
+            economy: { tierId: 'casual', pureTl: placedOnServer ? 10000 : 0, nonBridgeableTl: placedOnServer ? 10000 : 0, bridgeablePureTl: 0, pvpLootTl: 0, claimedWeekLt: 0, weeklyGrossTl: 0, weeklySpentTl: 0, activitySealPassed: false, weeklyShopPurchases: {} },
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+
+    // 1. Drawer defaults closed (100% full-screen map) and Founding Banner is visible when !citadel
+    assert.equal(doc.getElementById('hexInspector').classList.contains('is-open'), false);
+    assert.equal(doc.getElementById('foundingBanner').hidden, false);
+
+    // 2. Clicking a valid hex pops up 1-click Đặt Thành Chính directly in #mapEntityPopover (zero tab switching!)
+    const validTile = getTileData(203, 552);
+    globalThis.window.__SUMI_REALM_SHELL__.renderInspector({ ...validTile, trigger: 'click', screenX: 400, screenY: 300 });
+    assert.equal(doc.getElementById('mapEntityPopover').hidden, false);
+    const quickPlaceBtn = doc.getElementById('entityPopoverActions').querySelector('[data-action="citadel-place-quick"]');
+    assert.ok(quickPlaceBtn, 'Expected 1-click Đặt Thành button in map popover');
+    quickPlaceBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(placedOnServer, true);
+    assert.equal(doc.getElementById('foundingBanner').hidden, true);
+    assert.equal(doc.getElementById('hexInspector').classList.contains('is-open'), true);
+    assert.equal(doc.getElementById('panelSlotCitadel').querySelector('[data-action="citadel-place"]'), null);
+
+    // 3. Close drawer cleanly with #closeDrawerBtn
+    doc.getElementById('closeDrawerBtn').click();
+    assert.equal(doc.getElementById('hexInspector').classList.contains('is-open'), false);
+
+    // 4. Right-clicking ANY empty hex opens anchored mini context menu with [Hành Quân] & [Soi Ô]
+    const emptyTile = getTileData(180, 560);
+    globalThis.window.__SUMI_REALM_SHELL__.renderInspector({ ...emptyTile, trigger: 'contextmenu', screenX: 520, screenY: 360 });
+    assert.equal(doc.getElementById('mapEntityPopover').hidden, false);
+    assert.equal(doc.getElementById('mapEntityPopover').classList.contains('is-anchored'), true);
+    assert.ok(doc.getElementById('entityPopoverActions').querySelector('[data-action="context-march-here"]'));
+    assert.ok(doc.getElementById('entityPopoverActions').querySelector('[data-action="context-inspect-here"]'));
+
+    // 5. Clicking Regional Trade City (Lang Trại Thành, Biome 1) -> [Giao Thương] opens Trade drawer on Biome 1
+    const cityTile = getTileData(318, 552);
+    globalThis.window.__SUMI_REALM_SHELL__.renderInspector({ ...cityTile, trigger: 'click', screenX: 480, screenY: 320 });
+    const tradeBtn = doc.getElementById('entityPopoverActions').querySelector('[data-action="popover-open-trade"]');
+    assert.ok(tradeBtn);
+    tradeBtn.click();
+    assert.equal(doc.getElementById('hexInspector').classList.contains('is-open'), true);
+    assert.equal(doc.getElementById('panelSlotTrade').hidden, false);
+    assert.equal(doc.getElementById('tradeCitySelect').value, '1');
   } finally {
     try { app?.destroy?.(); } catch {}
     globalThis.window = prevWin;

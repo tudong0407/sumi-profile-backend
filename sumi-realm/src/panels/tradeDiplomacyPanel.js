@@ -523,6 +523,11 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
   render();
 
   return {
+    selectBiome(biomeId) {
+      const nextId = Math.max(0, Math.min(20, Math.floor(Number(biomeId) || 0)));
+      selectedBiomeId = nextId;
+      render();
+    },
     update(nextState) {
       if (nextState) state = nextState;
       render();

@@ -705,6 +705,12 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
     serverNowMs: nowMs,
   };
 
+  const shieldUntilMs = player?.newbie_shield_until ? Date.parse(player.newbie_shield_until) : 0;
+  const newbieShieldRemainingMs = Number.isFinite(shieldUntilMs) && shieldUntilMs > nowMs
+    ? shieldUntilMs - nowMs
+    : 0;
+  const myOwnerName = auth.globalName || auth.username || player?.meta?.owner_name || null;
+
   let otherCitadels = [];
   let facilities = [];
   let marches = [];
@@ -714,10 +720,13 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
       .catch(() => ({ rows: [] }));
     const [othersRes, facRes, marchRes] = await Promise.all([
       safeQuery(
-        `SELECT citadel_id, user_id, name, center_q, center_r, level
-         FROM realm.citadels
-         WHERE season_id = $1 AND user_id <> $2
-         ORDER BY placed_at ASC
+        `SELECT c.citadel_id, c.user_id, c.name, c.center_q, c.center_r, c.level,
+                c.def_power, c.hp, c.max_hp, c.stability, c.biome_id,
+                p.newbie_shield_until, p.meta->>'owner_name' AS meta_owner_name
+         FROM realm.citadels c
+         LEFT JOIN realm.players p ON p.player_id = c.player_id
+         WHERE c.season_id = $1 AND c.user_id <> $2
+         ORDER BY c.placed_at ASC
          LIMIT 200;`,
         [season.season_id, auth.userId],
       ),
@@ -741,13 +750,52 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
           )
         : Promise.resolve({ rows: [] }),
     ]);
-    otherCitadels = (othersRes?.rows || []).map((c) => ({
-      citadel_id: c.citadel_id,
-      center_q: Number(c.center_q),
-      center_r: Number(c.center_r),
-      level: Number(c.level || 1),
-      ownerLabel: c.name || 'Thành Láng Giềng',
-    }));
+
+    const otherRows = othersRes?.rows || [];
+    const missingNameUserIds = [...new Set(
+      otherRows
+        .filter((c) => c?.user_id && !c.meta_owner_name)
+        .map((c) => String(c.user_id)),
+    )];
+    const profileUsernameByUid = new Map();
+    if (missingNameUserIds.length > 0) {
+      const profRes = await safeQuery(
+        `SELECT user_id, username FROM public.profiles WHERE user_id = ANY($1::text[]);`,
+        [missingNameUserIds],
+      );
+      for (const pr of (profRes?.rows || [])) {
+        if (pr?.user_id && pr?.username) {
+          profileUsernameByUid.set(String(pr.user_id), String(pr.username));
+        }
+      }
+    }
+
+    otherCitadels = otherRows.map((c) => {
+      const resolvedOwner = c.meta_owner_name
+        || (c.user_id ? profileUsernameByUid.get(String(c.user_id)) : null)
+        || c.name
+        || 'Lãnh Chúa';
+      const resolvedLabel = c.meta_owner_name
+        || (c.user_id ? profileUsernameByUid.get(String(c.user_id)) : null)
+        || c.name
+        || 'Thành Láng Giềng';
+      return {
+        citadel_id: c.citadel_id,
+        user_id: c.user_id,
+        center_q: Number(c.center_q),
+        center_r: Number(c.center_r),
+        level: Number(c.level || 1),
+        biome_id: c.biome_id != null ? Number(c.biome_id) : null,
+        def_power: Number(c.def_power ?? 0),
+        hp: Number(c.hp ?? 1000),
+        max_hp: Number(c.max_hp ?? 1000),
+        stability: Number(c.stability ?? 100),
+        newbie_shield_until: c.newbie_shield_until || null,
+        name: c.name || 'Thành Chính',
+        ownerName: resolvedOwner,
+        ownerLabel: resolvedLabel,
+      };
+    });
     facilities = (facRes?.rows || []).map((f) => ({
       q: Number(f.q),
       r: Number(f.r),
@@ -768,10 +816,12 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
     }));
   }
 
-  const shieldUntilMs = player?.newbie_shield_until ? Date.parse(player.newbie_shield_until) : 0;
-  const newbieShieldRemainingMs = Number.isFinite(shieldUntilMs) && shieldUntilMs > nowMs
-    ? shieldUntilMs - nowMs
-    : 0;
+  const enrichedCitadel = citadel
+    ? {
+        ...citadel,
+        ownerName: myOwnerName || citadel.name || 'Thành Chính',
+      }
+    : null;
 
   return {
     ok: true,
@@ -787,7 +837,7 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
     currentStage,
     worldClock,
     player,
-    citadel,
+    citadel: enrichedCitadel,
     otherCitadels,
     facilities,
     marches,
@@ -902,6 +952,7 @@ export function mountRealmRoutes(app, deps = {}) {
     const body = req.body || {};
     const seasonId = safeOptionalString(body.seasonId, 64);
     const name = safeOptionalString(body.name, 48);
+    const ownerName = safeOptionalString(gate.auth.globalName || gate.auth.username, 48);
     const useMock = Boolean(deps.services?.placeCitadel);
     return runRealmTx(
       gate.nodeRole,
@@ -909,6 +960,7 @@ export function mountRealmRoutes(app, deps = {}) {
       (tx) => services.placeCitadel(tx, gate.auth.userId, body.q, body.r, {
         ...(seasonId ? { seasonId } : {}),
         ...(name ? { name } : {}),
+        ...(ownerName ? { ownerName } : {}),
       }),
       useMock,
     );

@@ -393,10 +393,15 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     const civic = computeCivicSummary(citadel, allFacilities, citadelCenterTile);
 
     const citCodexId = citLv >= 6 ? 'vg_bld_thanh_lv8' : citLv >= 3 ? 'vg_bld_thanh_lv4' : 'vg_bld_thanh_lv1';
-    const stageCardTitle = hasOwnCitadel ? `${citadel.name || 'Thành Chính'} Lv.${citLv}` : 'Chưa Đặt Thành Chính';
+    const citBaseName = citadel.name || 'Thành Chính';
+    const ownerTag = hasOwnCitadel && citadel.ownerName ? String(citadel.ownerName).trim() : '';
+    const ownerAlreadyInName = ownerTag && citBaseName.toLowerCase().includes(ownerTag.toLowerCase());
+    const stageCardTitle = hasOwnCitadel
+      ? `${ownerTag && !ownerAlreadyInName ? `${ownerTag} • ` : ''}${citBaseName} Lv.${citLv}`
+      : 'Chưa Đặt Thành Chính';
     const stageCard = makePanelCard(
       {
-        eyebrow: `STAGE ${stage}/4 • TRẦN LV.${stageMaxLv}`,
+        eyebrow: `STAGE ${stage}/4 • TRẦN LV.${stageMaxLv}${ownerTag ? ` • CHỦ: ${ownerTag.toUpperCase()}` : ''}`,
         title: stageCardTitle,
         iconNode: makeSpriteThumb(citCodexId, stageCardTitle, { size: 44 }),
         badgeText: !hasOwnCitadel
@@ -444,41 +449,41 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
       ),
     );
 
-    const placementCard = makePanelCard(
-      {
-        eyebrow: `Ô ĐANG CHỌN (${selectedHex.q}, ${selectedHex.r})`,
-        title: 'Đặt & Di Dời Thành Chính',
-        badgeText: placementVerdict.allowed ? 'Hợp Lệ' : 'Bị Chặn',
-        badgeTone: placementVerdict.allowed ? 'jade' : 'cinnabar',
-      },
-      makeNoticeBanner(placementVerdict.label, placementVerdict.allowed ? 'jade' : 'danger'),
-      el(
-        'p',
-        { className: 'ctrl-hint' },
-        'Quy tắc nghiêm ngặt: Ngoài lõi 250×250, cách thành khác ≥ 12 ô và toàn bộ 19 ô Lv.8 không tràn vào vùng cấm hoặc mặt nước.',
-      ),
-      el(
-        'div',
-        { className: 'panel-btn-row' },
-        el('button', {
-          type: 'button',
-          className: 'panel-btn panel-btn--jade',
-          disabled: !canPlaceAtSelected,
-          dataset: { action: 'citadel-place' },
-          text: isCurrentCenter
-            ? `Đang Là Thành Chính (${selectedHex.q}, ${selectedHex.r})`
-            : `Đặt Thành Chính Tại (${selectedHex.q}, ${selectedHex.r})`,
-          onClick: async () => {
-            if (!canPlaceAtSelected) return;
-            if (typeof ctx.onAction === 'function') {
-              const res = await ctx.onAction('citadel_place', { q: selectedHex.q, r: selectedHex.r });
-              if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
-              render();
-            }
+    const placementCard = !hasOwnCitadel
+      ? makePanelCard(
+          {
+            eyebrow: `Ô ĐANG CHỌN (${selectedHex.q}, ${selectedHex.r})`,
+            title: 'Đặt Thành Chính Lập Quốc',
+            badgeText: placementVerdict.allowed ? 'Hợp Lệ' : 'Bị Chặn',
+            badgeTone: placementVerdict.allowed ? 'jade' : 'cinnabar',
           },
-        }),
-      ),
-    );
+          makeNoticeBanner(placementVerdict.label, placementVerdict.allowed ? 'jade' : 'danger'),
+          el(
+            'p',
+            { className: 'ctrl-hint' },
+            'Quy tắc nghiêm ngặt: Ngoài lõi 250×250, cách thành khác ≥ 12 ô và toàn bộ 19 ô Lv.8 không tràn vào vùng cấm hoặc mặt nước.',
+          ),
+          el(
+            'div',
+            { className: 'panel-btn-row' },
+            el('button', {
+              type: 'button',
+              className: 'panel-btn panel-btn--jade',
+              disabled: !canPlaceAtSelected,
+              dataset: { action: 'citadel-place' },
+              text: `Đặt Thành Chính Tại (${selectedHex.q}, ${selectedHex.r})`,
+              onClick: async () => {
+                if (!canPlaceAtSelected) return;
+                if (typeof ctx.onAction === 'function') {
+                  const res = await ctx.onAction('citadel_place', { q: selectedHex.q, r: selectedHex.r });
+                  if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                  render();
+                }
+              },
+            }),
+          ),
+        )
+      : null;
 
     const slotButtons = [0, 1, 2, 3].map((idx) => {
       const occ = tileSlots.find((s) => Number(s.slotIndex ?? s.slot_index) === idx);
@@ -608,7 +613,9 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
 
     const nodes = [];
     if (notice) nodes.push(makeNoticeBanner(notice.message, notice.tone));
-    nodes.push(stageCard, placementCard, facilityCard, civicCard);
+    nodes.push(stageCard);
+    if (placementCard) nodes.push(placementCard);
+    nodes.push(facilityCard, civicCard);
 
     containerEl.replaceChildren(el('div', { className: 'panel-stack' }, ...nodes));
   }
