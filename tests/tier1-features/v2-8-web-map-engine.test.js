@@ -1183,8 +1183,8 @@ test('Task 9 Part B: real Codex sprites (Capital, Citadel, Trade City, Mine, Wat
     engine.setHexGridStyle('raised');
     if (rafCb) { const cb2 = rafCb; rafCb = null; cb2(performance.now() + 32); }
 
-    assert.equal(strokesSeen.includes('rgba(8, 10, 14, 0.48)'), true, 'Raised mode outer crevice stroke');
-    assert.equal(strokesSeen.includes('rgba(255, 248, 226, 0.17)'), true, 'Raised mode inner highlight bevel');
+    assert.equal(strokesSeen.includes('rgba(8, 10, 14, 0.24)'), true, 'Raised mode outer crevice stroke');
+    assert.equal(strokesSeen.includes('rgba(255, 248, 226, 0.10)'), true, 'Raised mode inner highlight bevel');
     assert.equal(drawnUrls.some((u) => u.endsWith('/vg_bld_thanh_lv4.webp')), true, 'Citadel Lv.4 sprite');
     assert.equal(drawnUrls.some((u) => u.endsWith('/vg_bld_thanh_thuong.webp')), true, 'Regional city Lang Trại (318, 552) sprite');
     assert.equal(drawnUrls.some((u) => u.endsWith('/vg_bld_thap_trinh_sat.webp')), true, 'Watchtower sprite');
@@ -1196,15 +1196,15 @@ test('Task 9 Part B: real Codex sprites (Capital, Citadel, Trade City, Mine, Wat
     strokesSeen.length = 0;
     engine.setHexGridStyle('subtle');
     if (rafCb) { const cb3 = rafCb; rafCb = null; cb3(performance.now() + 48); }
-    assert.equal(strokesSeen.includes('rgba(10, 12, 16, 0.28)'), true, 'Subtle mode border stroke');
-    assert.equal(strokesSeen.includes('rgba(255, 248, 226, 0.17)'), false, 'Subtle mode omits bevel');
+    assert.equal(strokesSeen.includes('rgba(10, 12, 16, 0.14)'), true, 'Subtle mode border stroke');
+    assert.equal(strokesSeen.includes('rgba(255, 248, 226, 0.10)'), false, 'Subtle mode omits bevel');
 
     // Off mode omits tile borders while keeping selected hex highlight #F5D77A
     strokesSeen.length = 0;
     engine.setHexGridStyle('off');
     if (rafCb) { const cb4 = rafCb; rafCb = null; cb4(performance.now() + 64); }
-    assert.equal(strokesSeen.includes('rgba(8, 10, 14, 0.48)'), false, 'Off mode omits outer border');
-    assert.equal(strokesSeen.includes('rgba(10, 12, 16, 0.28)'), false, 'Off mode omits subtle border');
+    assert.equal(strokesSeen.includes('rgba(8, 10, 14, 0.24)'), false, 'Off mode omits outer border');
+    assert.equal(strokesSeen.includes('rgba(10, 12, 16, 0.14)'), false, 'Off mode omits subtle border');
     assert.equal(strokesSeen.includes('#F5D77A'), true, 'Off mode keeps selected hex outline');
 
     // Imperial Capital (450, 450) renders vg_capital_thien_do sprite
@@ -1392,7 +1392,7 @@ test('Fix Round 1 (Task 9): Capital 30° flat-top ring, offline diamond fallback
     let lastHexBorderIdx = -1;
     let firstMineSpriteIdx = Infinity;
     events.forEach((ev, idx) => {
-      if (ev.kind === 'stroke' && ev.strokeStyle === 'rgba(8, 10, 14, 0.48)') {
+      if (ev.kind === 'stroke' && ev.strokeStyle === 'rgba(8, 10, 14, 0.24)') {
         lastHexBorderIdx = idx;
       }
       if (ev.kind === 'image' && /\/vg_raw_[a-z0-9_]+\.webp$/.test(ev.src) && idx < firstMineSpriteIdx) {

@@ -2075,18 +2075,18 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         }
 
         if (engineState.hexGridStyle === 'raised') {
-          ctx.strokeStyle = fog === 2 ? 'rgba(8, 10, 14, 0.48)' : 'rgba(8, 10, 14, 0.28)';
-          ctx.lineWidth = sz >= 16 ? 1.45 : 1.0;
+          ctx.strokeStyle = fog === 2 ? 'rgba(8, 10, 14, 0.24)' : 'rgba(8, 10, 14, 0.14)';
+          ctx.lineWidth = sz >= 16 ? 1.0 : 0.75;
           ctx.stroke();
           if (sz >= 16 && step === 1 && fog === 2) {
-            traceHex(ctx, sp.x, sp.y, Math.max(2, drawRad - 1.35));
-            ctx.strokeStyle = 'rgba(255, 248, 226, 0.17)';
-            ctx.lineWidth = 0.85;
+            traceHex(ctx, sp.x, sp.y, Math.max(2, drawRad - 1.05));
+            ctx.strokeStyle = 'rgba(255, 248, 226, 0.10)';
+            ctx.lineWidth = 0.65;
             ctx.stroke();
           }
         } else if (engineState.hexGridStyle === 'subtle') {
-          ctx.strokeStyle = fog === 2 ? 'rgba(10, 12, 16, 0.28)' : 'rgba(10, 12, 16, 0.16)';
-          ctx.lineWidth = 0.9;
+          ctx.strokeStyle = fog === 2 ? 'rgba(10, 12, 16, 0.14)' : 'rgba(10, 12, 16, 0.09)';
+          ctx.lineWidth = 0.75;
           ctx.stroke();
         }
 
