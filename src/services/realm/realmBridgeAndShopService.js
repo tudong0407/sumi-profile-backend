@@ -226,6 +226,18 @@ async function fetchPgPlayerAndBridgeLock(tx, cleanUid, deps, weekKey) {
   );
   const ledgerGrossTl = Math.max(0, Math.floor(Number(grossRes?.rows?.[0]?.weekly_gross_tl || 0)));
 
+  const spentRes = await tx.query(
+    `SELECT COALESCE(SUM(ABS(tl_delta)), 0) AS weekly_spent_tl
+     FROM realm.economy_ledger
+     WHERE player_id = $1
+       AND tl_delta < 0
+       AND tx_type NOT IN ('bridge_lt', 'bridge_lt_floor_penalty')
+       AND is_pvp_spoils = FALSE
+       AND created_at >= $2::timestamptz;`,
+    [player.player_id, weekStartIso],
+  );
+  const ledgerSpentTl = Math.max(0, Math.floor(Number(spentRes?.rows?.[0]?.weekly_spent_tl || 0)));
+
   const meta = player.meta || {};
   const metaGrossValid = !meta.weekly_gross_week || meta.weekly_gross_week === weekKey;
   const metaGrossTl = metaGrossValid && meta.weekly_gross_tl != null
@@ -234,6 +246,12 @@ async function fetchPgPlayerAndBridgeLock(tx, cleanUid, deps, weekKey) {
   const weeklyGrossTl = (ledgerGrossTl > 0 || (metaGrossValid && meta.weekly_gross_tl != null))
     ? Math.max(ledgerGrossTl, metaGrossTl)
     : null;
+
+  const metaSpentValid = !meta.weekly_spent_week || meta.weekly_spent_week === weekKey;
+  const metaSpentTl = metaSpentValid && meta.weekly_spent_tl != null
+    ? Math.max(0, Math.floor(Number(meta.weekly_spent_tl)))
+    : 0;
+  const weeklySpentTl = Math.max(ledgerSpentTl, metaSpentTl);
 
   return {
     player,
@@ -244,6 +262,7 @@ async function fetchPgPlayerAndBridgeLock(tx, cleanUid, deps, weekKey) {
       pureTl: Number(player.tri_linh || 0),
       pvpLootTl: Number(player.pvp_spoils_tl || 0),
       weeklyGrossTl,
+      weeklySpentTl,
       floorReserveRequiredTl: meta.floor_reserve_required_tl ?? null,
       claimedWeekLt: Number(player.weekly_lt_bridged || 0),
       weeklyLtWeek: player.weekly_lt_week || null,
@@ -411,9 +430,12 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
         throw makeRealmError('WEEKLY_BRIDGE_CAP_REACHED', `weekly bridge cap ${effectiveCapLt} LT reached`);
       }
 
+      const weeklySpentTl = Math.max(0, Math.floor(Number(state.weeklySpentTl ?? state.weekly_spent_tl ?? 0) || 0));
       const floorReserveRequiredTl = state.floorReserveRequiredTl != null
         ? Math.max(0, Math.floor(Number(state.floorReserveRequiredTl)))
-        : (state.weeklyGrossTl != null ? Math.floor(Number(state.weeklyGrossTl) * OPERATING_FLOOR_RATIO) : 0);
+        : (state.weeklyGrossTl != null
+          ? Math.max(0, Math.floor(Number(state.weeklyGrossTl) * OPERATING_FLOOR_RATIO) - weeklySpentTl)
+          : 0);
 
       const breachedOperatingFloor = floorReserveRequiredTl > 0 && (pureTl - tlAmount) < floorReserveRequiredTl;
 
@@ -577,6 +599,7 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
         tlConsumed,
         reserveBurnedTl,
         totalTlDeducted,
+        floorReserveRequiredTl,
         breachedOperatingFloor,
         citadelLevelDelta,
         bridgeLockedUntil,

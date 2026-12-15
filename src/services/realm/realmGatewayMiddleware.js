@@ -43,6 +43,7 @@ import {
   purchaseWebShopItem,
 } from './realmBridgeAndShopService.js';
 import {
+  REALM_PORTAL_URL,
   getRealmDiscordHubEmbed,
   drainRealmDmOutboxBatch,
 } from './realmDiscordHubService.js';
@@ -215,8 +216,9 @@ function sendSyncTargetError(res, err) {
 
 function requireSyncKeyMiddleware(verifySyncTokenFn, activeEnv) {
   return (req, res, next) => {
-    const token = req.headers['x-sync-key'] || req.headers['x-api-key'] || '';
-    if (!verifySyncTokenFn(token, activeEnv)) {
+    const xSyncKey = req.headers['x-sync-key'] || '';
+    const xApiKey = req.headers['x-api-key'] || '';
+    if (!verifySyncTokenFn(xSyncKey, activeEnv) && !verifySyncTokenFn(xApiKey, activeEnv)) {
       return res.status(403).json({
         ok: false,
         success: false,
@@ -394,34 +396,105 @@ function resolveFacilityType(body = {}) {
   return Object.hasOwn(FACILITY_TYPE_ALIASES, key) ? FACILITY_TYPE_ALIASES[key] : raw;
 }
 
-function normalizeMarchDispatchPayload(body = {}) {
-  const pathSteps = Array.isArray(body.path) && body.path.length > 0
-    ? body.path
-    : (body.origin && body.target ? [body.origin, body.target] : (body.target ? [body.target] : undefined));
+function safeOptionalString(raw, maxLen = 128) {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed.slice(0, maxLen) : undefined;
+}
 
-  let units = body.units;
-  if (units && !Array.isArray(units) && typeof units === 'object') {
-    units = Object.entries(units)
+function sanitizeCoordPair(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  return { q: raw.q, r: raw.r };
+}
+
+function normalizeMarchDispatchPayload(body = {}) {
+  let pathSteps;
+  if (Array.isArray(body.path) && body.path.length > 0) {
+    pathSteps = body.path.map(sanitizeCoordPair);
+  } else if (body.origin && body.target) {
+    pathSteps = [sanitizeCoordPair(body.origin), sanitizeCoordPair(body.target)];
+  } else if (body.target) {
+    pathSteps = [sanitizeCoordPair(body.target)];
+  } else if (body.targetQ != null && body.targetR != null) {
+    pathSteps = [{ q: body.targetQ, r: body.targetR }];
+  }
+
+  let units;
+  if (Array.isArray(body.units)) {
+    units = body.units
+      .filter((u) => u && typeof u === 'object')
+      .map((u) => ({
+        unitType: String(u.unitType ?? u.unit_type ?? u.type ?? '').trim(),
+        count: Math.floor(Number(u.count ?? u.qty ?? 0) || 0),
+      }))
+      .filter((u) => u.unitType && u.count > 0);
+  } else if (body.units && typeof body.units === 'object') {
+    units = Object.entries(body.units)
       .map(([unitType, count]) => ({ unitType, count: Math.floor(Number(count) || 0) }))
       .filter((u) => u.count > 0);
   }
 
-  return {
-    ...body,
+  const out = {
     ...(pathSteps !== undefined ? { path: pathSteps } : {}),
     ...(units !== undefined ? { units } : {}),
     useLinhChu: Boolean(body.useLinhChu ?? body.isRiverBoat),
+    isRiverBoat: Boolean(body.isRiverBoat ?? body.useLinhChu),
     wagonsCount: body.wagonsCount ?? body.cartsCount ?? 0,
   };
+
+  const marchType = safeOptionalString(body.marchType, 64);
+  if (marchType) out.marchType = marchType;
+  if (body.targetQ !== undefined) out.targetQ = body.targetQ;
+  if (body.targetR !== undefined) out.targetR = body.targetR;
+  if (Array.isArray(body.petIds)) out.petIds = body.petIds.slice(0, 10);
+  if (body.foodTons !== undefined) out.foodTons = body.foodTons;
+  if (body.waterTons !== undefined) out.waterTons = body.waterTons;
+  if (body.tradeTons !== undefined) out.tradeTons = body.tradeTons;
+
+  const targetUserId = safeOptionalString(body.targetUserId, 32);
+  if (targetUserId) out.targetUserId = targetUserId;
+  const targetCitadelId = safeOptionalString(body.targetCitadelId, 128);
+  if (targetCitadelId) out.targetCitadelId = targetCitadelId;
+  const seasonId = safeOptionalString(body.seasonId, 64);
+  if (seasonId) out.seasonId = seasonId;
+  const notes = safeOptionalString(body.notes, 256);
+  if (notes) out.notes = notes;
+
+  return out;
 }
 
-function computeFloorReserveRequiredTl(body = {}) {
-  if (body.floorReserveRequiredTl != null && Number.isFinite(Number(body.floorReserveRequiredTl))) {
-    return Math.max(0, Math.floor(Number(body.floorReserveRequiredTl)));
-  }
-  const weeklyGrossTl = Math.max(0, Number(body.weeklyGrossTl ?? 0) || 0);
-  const weeklySpentTl = Math.max(0, Number(body.weeklySpentTl ?? 0) || 0);
-  return Math.max(0, Math.floor(weeklyGrossTl * 0.70) - weeklySpentTl);
+function buildAllowlistedAllianceOpts(body = {}) {
+  const opts = {};
+  const goodsId = body.goodsId ?? body.refinedItemId;
+  if (goodsId !== undefined) opts.goodsId = String(goodsId).trim();
+  if (body.qtyPerRun !== undefined) opts.qtyPerRun = body.qtyPerRun;
+  if (body.count !== undefined) opts.count = body.count;
+  if (body.autoEnabled !== undefined) opts.autoEnabled = Boolean(body.autoEnabled);
+  const citadelId = safeOptionalString(body.citadelId, 128);
+  if (citadelId) opts.citadelId = citadelId;
+  const seasonId = safeOptionalString(body.seasonId, 64);
+  if (seasonId) opts.seasonId = seasonId;
+  return opts;
+}
+
+function isBotGhostQuery(req) {
+  const bg = String(req?.query?.bg || '').trim().toLowerCase();
+  return bg === '1' || bg === 'true';
+}
+
+function withBotGhostEnvelope(req, payload, { fallbackTitle = 'Vạn Giới Chinh Đồ', fallbackDesc = 'Không thể kết nối Cổng Chiến Lược lúc này.', color = '#ef4444' } = {}) {
+  if (!isBotGhostQuery(req)) return payload;
+  const title = String(payload?.title || fallbackTitle);
+  const description = String(payload?.description || payload?.message || fallbackDesc);
+  return {
+    ...payload,
+    needs_update_ack: payload?.needs_update_ack ?? 'false',
+    portalUrl: payload?.portalUrl || REALM_PORTAL_URL,
+    title,
+    description,
+    color: payload?.color || color,
+    footer: payload?.footer || 'Vạn Giới Chinh Đồ • realm.thodong.com',
+  };
 }
 
 function resolveIdempotencyKey(req) {
@@ -575,17 +648,18 @@ export function mountRealmRoutes(app, deps = {}) {
     }
   });
 
-  // 11 Web Gameplay Routes (Ruling 11 — strict Edge HMAC + LEGACY<->TUF isolation)
+  // 11 Web Gameplay Routes (Ruling 11 — strict Edge HMAC + explicit allowlists + LEGACY<->TUF isolation)
   registerAuthenticatedPost('/api/realm/citadel/place', async (req, gate, activeEnv) => {
     const body = req.body || {};
+    const seasonId = safeOptionalString(body.seasonId, 64);
+    const name = safeOptionalString(body.name, 48);
     const useMock = Boolean(deps.services?.placeCitadel);
     return runRealmTx(
       gate.nodeRole,
       activeEnv,
       (tx) => services.placeCitadel(tx, gate.auth.userId, body.q, body.r, {
-        seasonId: body.seasonId,
-        nowMs: body.nowMs,
-        seasonSeed: body.seasonSeed,
+        ...(seasonId ? { seasonId } : {}),
+        ...(name ? { name } : {}),
       }),
       useMock,
     );
@@ -593,14 +667,14 @@ export function mountRealmRoutes(app, deps = {}) {
 
   registerAuthenticatedPost('/api/realm/citadel/upgrade', async (req, gate, activeEnv) => {
     const body = req.body || {};
+    const seasonId = safeOptionalString(body.seasonId, 64);
     const useMock = Boolean(deps.services?.upgradeCitadel);
     return runRealmTx(
       gate.nodeRole,
       activeEnv,
       (tx) => services.upgradeCitadel(tx, gate.auth.userId, {
         targetLevel: body.targetLevel,
-        seasonId: body.seasonId,
-        seasonStage: body.seasonStage,
+        ...(seasonId ? { seasonId } : {}),
       }),
       useMock,
     );
@@ -609,6 +683,7 @@ export function mountRealmRoutes(app, deps = {}) {
   registerAuthenticatedPost('/api/realm/citadel/facility', async (req, gate, activeEnv) => {
     const body = req.body || {};
     const facilityType = resolveFacilityType(body);
+    const seasonId = safeOptionalString(body.seasonId, 64);
     const useMock = Boolean(deps.services?.buildCitadelTileFacility);
     return runRealmTx(
       gate.nodeRole,
@@ -621,8 +696,7 @@ export function mountRealmRoutes(app, deps = {}) {
         facilityType,
         body.slotIndex,
         {
-          seasonId: body.seasonId,
-          seasonStage: body.seasonStage,
+          ...(seasonId ? { seasonId } : {}),
         },
       ),
       useMock,
@@ -644,6 +718,7 @@ export function mountRealmRoutes(app, deps = {}) {
   registerAuthenticatedPost('/api/realm/trade/sell', async (req, gate, activeEnv) => {
     const body = req.body || {};
     const idempotencyKey = resolveIdempotencyKey(req);
+    const seasonId = safeOptionalString(body.seasonId, 64);
     const useMock = Boolean(deps.services?.executeTradeAtRegionalCity);
     return runRealmTx(
       gate.nodeRole,
@@ -656,9 +731,9 @@ export function mountRealmRoutes(app, deps = {}) {
         body.qty,
         {
           idempotencyKey: idempotencyKey || undefined,
-          seasonId: body.seasonId,
-          deductInventory: body.deductInventory,
-          requireInventory: body.requireInventory,
+          ...(seasonId ? { seasonId } : {}),
+          deductInventory: true,
+          requireInventory: true,
         },
       ),
       useMock,
@@ -675,7 +750,7 @@ export function mountRealmRoutes(app, deps = {}) {
     };
     const probeMult = body.offerPriceMult ?? body.offer_price_mult ?? listing.minMult ?? listing.maxMult ?? 1.4;
     const evaluation = services.evaluateAutoTradeRule(listing, probeMult);
-    const useMock = Boolean(deps.services && !deps.pool);
+    const useMock = Boolean(deps.services?.evaluateAutoTradeRule && !deps.pool);
     await runRealmTx(
       gate.nodeRole,
       activeEnv,
@@ -701,7 +776,7 @@ export function mountRealmRoutes(app, deps = {}) {
           [JSON.stringify(nextMeta), pRow.player_id],
         );
       },
-      useMock || true,
+      useMock,
     );
     return {
       ok: true,
@@ -717,6 +792,7 @@ export function mountRealmRoutes(app, deps = {}) {
 
   registerAuthenticatedPost('/api/realm/trade/alliance', async (req, gate, activeEnv) => {
     const body = req.body || {};
+    const allowlistedOpts = buildAllowlistedAllianceOpts(body);
     const useMock = Boolean(deps.services?.signTradeCityAllianceOrContract);
     return runRealmTx(
       gate.nodeRole,
@@ -726,7 +802,7 @@ export function mountRealmRoutes(app, deps = {}) {
         gate.auth.userId,
         body.biomeId,
         body.contractType,
-        body,
+        allowlistedOpts,
       ),
       useMock,
     );
@@ -734,14 +810,22 @@ export function mountRealmRoutes(app, deps = {}) {
 
   registerAuthenticatedPost('/api/realm/labyrinth/raid', async (req, gate, activeEnv) => {
     const body = req.body || {};
+    const seasonId = safeOptionalString(body.seasonId, 64);
+    const presetId = safeOptionalString(body.presetId, 64);
+    const safeLoadout = {
+      ...(presetId ? { presetId } : {}),
+      ...(Array.isArray(body.petIds) ? { petIds: body.petIds.slice(0, 10) } : {}),
+      ...(Array.isArray(body.heroIds) ? { heroIds: body.heroIds.slice(0, 10) } : {}),
+    };
+    const safeOpts = {
+      ...(seasonId ? { seasonId } : {}),
+      ...(presetId ? { presetId } : {}),
+    };
     const useMock = Boolean(deps.services?.raidTempestLabyrinth);
     return runRealmTx(
       gate.nodeRole,
       activeEnv,
-      (tx) => services.raidTempestLabyrinth(tx, gate.auth.userId, body, body.nowMs ?? Date.now(), {
-        seasonId: body.seasonId,
-        presetId: body.presetId,
-      }),
+      (tx) => services.raidTempestLabyrinth(tx, gate.auth.userId, safeLoadout, Date.now(), safeOpts),
       useMock,
     );
   });
@@ -750,6 +834,9 @@ export function mountRealmRoutes(app, deps = {}) {
     const body = req.body || {};
     const op = String(body.action || body.mode || 'configure').trim().toLowerCase();
     const isSettle = op === 'settle';
+    const seasonId = safeOptionalString(body.seasonId, 64);
+    const presetId = safeOptionalString(body.presetId, 64);
+    const serverNowMs = Date.now();
     const useMock = isSettle
       ? Boolean(deps.services?.settleGateTownRevenue)
       : Boolean(deps.services?.configureGateTownBoss);
@@ -757,8 +844,13 @@ export function mountRealmRoutes(app, deps = {}) {
       gate.nodeRole,
       activeEnv,
       (tx) => (isSettle
-        ? services.settleGateTownRevenue(tx, gate.auth.userId, body.nowMs ?? Date.now(), body)
-        : services.configureGateTownBoss(tx, gate.auth.userId, body.petId, body.entranceFeeTl, body)),
+        ? services.settleGateTownRevenue(tx, gate.auth.userId, serverNowMs, {
+            ...(seasonId ? { seasonId } : {}),
+          })
+        : services.configureGateTownBoss(tx, gate.auth.userId, body.petId, body.entranceFeeTl, {
+            ...(seasonId ? { seasonId } : {}),
+            ...(presetId ? { presetId } : {}),
+          })),
       useMock,
     );
   });
@@ -767,65 +859,81 @@ export function mountRealmRoutes(app, deps = {}) {
     const body = req.body || {};
     const idempotencyKey = resolveIdempotencyKey(req);
     const tlAmount = body.tlAmount ?? body.rawTlAmount;
-    const floorReserveRequiredTl = computeFloorReserveRequiredTl(body);
+    const seasonId = safeOptionalString(body.seasonId, 64);
     const hasCustomService = Boolean(deps.services?.bridgeTriLinhToLinhThach);
     const pool = deps.pool || (!hasCustomService ? getPoolFn(gate.nodeRole, { env: activeEnv }) : null);
     return services.bridgeTriLinhToLinhThach(gate.auth.userId, tlAmount, idempotencyKey, {
       ...(pool ? { pool } : {}),
       ...(body.usePvpLoot !== undefined ? { usePvpLoot: body.usePvpLoot } : {}),
       ...(body.source !== undefined ? { source: body.source } : {}),
-      weeklyGrossTl: body.weeklyGrossTl ?? 0,
-      weeklySpentTl: body.weeklySpentTl ?? 0,
-      floorReserveRequiredTl,
-      seasonId: body.seasonId,
+      ...(seasonId ? { seasonId } : {}),
     });
   });
 
   registerAuthenticatedPost('/api/realm/shop/buy', async (req, gate, activeEnv) => {
     const body = req.body || {};
     const idempotencyKey = resolveIdempotencyKey(req);
+    const seasonId = safeOptionalString(body.seasonId, 64);
     const hasCustomService = Boolean(deps.services?.purchaseWebShopItem);
     const pool = deps.pool || (!hasCustomService ? getPoolFn(gate.nodeRole, { env: activeEnv }) : null);
     return services.purchaseWebShopItem(gate.auth.userId, body.itemId, idempotencyKey, {
       ...(pool ? { pool } : {}),
       qty: body.qty ?? 1,
-      seasonId: body.seasonId,
-      preferPureTlFirst: body.preferPureTlFirst,
+      ...(seasonId ? { seasonId } : {}),
+      ...(body.preferPureTlFirst !== undefined ? { preferPureTlFirst: Boolean(body.preferPureTlFirst) } : {}),
     });
   });
 
   // Discord `/chinhdo` Hub Endpoint (supports GET /:userId + POST body + `?bg=1` BotGhost envelope)
   async function handleDiscordHubRequest(req, res) {
-    const activeEnv = getActiveEnv();
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-
-    const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 503 });
-    if (!runtimeCheck.ok) {
-      return res.status(runtimeCheck.status).json(runtimeCheck.body);
-    }
-
-    if (!verifyOptionalBackendApiKey(req, activeEnv)) {
-      return res.status(401).json({
-        ok: false,
-        success: false,
-        error: 'UNAUTHORIZED',
-        message: 'Thiếu hoặc sai khóa xác thực x-api-key.',
-      });
-    }
-
-    const userId = String(req.params?.userId || req.body?.userId || req.body?.user_id || req.query?.userId || '').trim();
-    if (!/^\d{17,20}$/.test(userId)) {
-      return res.status(400).json({
-        ok: false,
-        success: false,
-        error: 'INVALID_USER_ID',
-        message: 'Discord User ID phải là chuỗi số 17–20 chữ số.',
-      });
-    }
-
-    const isBotGhost = String(req.query?.bg || '') === '1';
     try {
+      const activeEnv = getActiveEnv();
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+
+      const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 503 });
+      if (!runtimeCheck.ok) {
+        return res.status(runtimeCheck.status).json(
+          withBotGhostEnvelope(req, runtimeCheck.body, {
+            fallbackTitle: 'Vạn Giới Chinh Đồ Đang Bảo Trì',
+            fallbackDesc: runtimeCheck.body?.message || 'Cổng Vạn Giới Chinh Đồ chỉ vận hành trên cụm LEGACY <-> TUF.',
+            color: '#f59e0b',
+          }),
+        );
+      }
+
+      if (!verifyOptionalBackendApiKey(req, activeEnv)) {
+        return res.status(401).json(
+          withBotGhostEnvelope(req, {
+            ok: false,
+            success: false,
+            error: 'UNAUTHORIZED',
+            message: 'Thiếu hoặc sai khóa xác thực x-api-key.',
+          }, {
+            fallbackTitle: 'Lỗi Xác Thực Cổng Vạn Giới',
+            fallbackDesc: 'Thiếu hoặc sai khóa xác thực nội bộ khi kết nối /chinhdo.',
+            color: '#ef4444',
+          }),
+        );
+      }
+
+      const userId = String(req.params?.userId || req.body?.userId || req.body?.user_id || req.query?.userId || '').trim();
+      if (!/^\d{17,20}$/.test(userId)) {
+        return res.status(400).json(
+          withBotGhostEnvelope(req, {
+            ok: false,
+            success: false,
+            error: 'INVALID_USER_ID',
+            message: 'Discord User ID phải là chuỗi số 17–20 chữ số.',
+          }, {
+            fallbackTitle: 'Không Xác Định Được Tài Khoản Discord',
+            fallbackDesc: 'Discord User ID không hợp lệ để mở Cổng Vạn Giới Chinh Đồ.',
+            color: '#ef4444',
+          }),
+        );
+      }
+
+      const isBotGhost = isBotGhostQuery(req);
       const checkGateFn = typeof deps.checkUpdateGate === 'function'
         ? deps.checkUpdateGate
         : (!deps.getRealmDiscordHubEmbed && deps.skipUpdateGate !== true ? checkUpdateGate : null);
@@ -864,7 +972,22 @@ export function mountRealmRoutes(app, deps = {}) {
         embed,
       });
     } catch (err) {
-      return sendMappedRealmError(res, err);
+      const mapped = mapRealmErrorToHttp(err);
+      if (mapped.status >= 500) {
+        console.error('[RealmGateway] /api/realm/discord/hub error:', err);
+      }
+      return res.status(mapped.status).json(
+        withBotGhostEnvelope(req, {
+          ok: false,
+          success: false,
+          error: mapped.error,
+          message: mapped.message,
+        }, {
+          fallbackTitle: 'Vạn Giới Chinh Đồ Tạm Bận',
+          fallbackDesc: mapped.message || 'Không thể tải dữ liệu Cổng Vạn Giới lúc này.',
+          color: '#ef4444',
+        }),
+      );
     }
   }
 
@@ -876,21 +999,38 @@ export function mountRealmRoutes(app, deps = {}) {
     const activeEnv = getActiveEnv();
     return requireSyncKeyMiddleware(verifySyncTokenFn, activeEnv)(req, res, next);
   }, async (req, res) => {
-    const activeEnv = getActiveEnv();
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-
-    const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 503 });
-    if (!runtimeCheck.ok) {
-      return res.status(runtimeCheck.status).json(runtimeCheck.body);
-    }
-
-    const limit = req.body?.limit ?? req.query?.limit ?? 10;
     try {
+      const activeEnv = getActiveEnv();
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+
+      const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 503 });
+      if (!runtimeCheck.ok) {
+        return res.status(runtimeCheck.status).json(
+          withBotGhostEnvelope(req, runtimeCheck.body, {
+            fallbackTitle: 'Vạn Giới Radar DM Tạm Bảo Trì',
+            color: '#f59e0b',
+          }),
+        );
+      }
+
+      const limit = req.body?.limit ?? req.query?.limit ?? 10;
       const pool = deps.pool || (!deps.drainRealmDmOutboxBatch ? getPoolFn(runtimeCheck.nodeRole, { env: activeEnv }) : null);
       const drainFn = deps.drainRealmDmOutboxBatch || drainRealmDmOutboxBatch;
       const batch = await drainFn({ limit, pool, nodeRole: runtimeCheck.nodeRole, env: activeEnv });
       const deliveries = Array.isArray(batch?.deliveries) ? batch.deliveries : [];
+      const rawFirst = batch?.first_delivery || deliveries[0] || null;
+      const first_delivery = rawFirst
+        ? {
+            id: String(rawFirst.id || rawFirst.outboxId || ''),
+            user_id: String(rawFirst.user_id || rawFirst.userId || ''),
+            kind: String(rawFirst.kind || 'RADAR_SIEGE_WARNING'),
+            title: String(rawFirst.title || rawFirst.embed?.title || ''),
+            description: String(rawFirst.description || rawFirst.embed?.description || ''),
+            footer: String(rawFirst.footer || rawFirst.embed?.footer || ''),
+            color: String(rawFirst.color || rawFirst.embed?.color || '#ef4444'),
+          }
+        : null;
       return res.status(200).json({
         ok: true,
         success: true,
@@ -898,9 +1038,24 @@ export function mountRealmRoutes(app, deps = {}) {
         deliveries,
         count: deliveries.length,
         deliveries_count: deliveries.length,
+        first_delivery,
       });
     } catch (err) {
-      return sendMappedRealmError(res, err);
+      const mapped = mapRealmErrorToHttp(err);
+      if (mapped.status >= 500) {
+        console.error('[RealmGateway] /api/realm/discord/dm-poll error:', err);
+      }
+      return res.status(mapped.status).json(
+        withBotGhostEnvelope(req, {
+          ok: false,
+          success: false,
+          error: mapped.error,
+          message: mapped.message,
+        }, {
+          fallbackTitle: 'Lỗi Quét Cảnh Báo DM Vạn Giới',
+          color: '#ef4444',
+        }),
+      );
     }
   });
 

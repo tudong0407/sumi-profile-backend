@@ -28,6 +28,8 @@ import {
   drainRealmDmOutboxBatch,
 } from '../../src/services/realm/realmDiscordHubService.js';
 import { mountRealmRoutes } from '../../src/services/realm/realmGatewayMiddleware.js';
+import { bridgeTriLinhToLinhThach } from '../../src/services/realm/realmBridgeAndShopService.js';
+import { isBotGhostExpressApiPath } from '../../src/server.js';
 import {
   isRealmPath,
   isBotGhostRouterApiPath,
@@ -234,17 +236,44 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
       },
     };
 
+    const fakePoolEndsNull = {
+      async query(sql) {
+        if (/FROM realm\.seasons/i.test(sql)) {
+          return {
+            rows: [{
+              season_id: 'season_1',
+              name: 'Khởi Nguyên Vạn Giới',
+              current_stage: 3,
+              status: 'active',
+              starts_at: new Date(Date.now() - 9 * 86_400_000).toISOString(),
+              ends_at: null,
+            }],
+          };
+        }
+        return { rows: [] };
+      },
+    };
+    const pgHubNoEnd = await getRealmDiscordHubEmbed('757091869183311872', { pool: fakePoolEndsNull });
+    assert.equal(pgHubNoEnd.summary.dayIndex, 10, 'Must read dayOfSeason=10 from getSeasonStageState');
+    assert.equal(pgHubNoEnd.summary.seasonDays, 60);
+    assert.equal(pgHubNoEnd.summary.daysRemaining, 50, 'Must compute seasonDays (60) - dayIndex (10) = 50, not 16 - dayIndex');
+
     const pgHub = await getRealmDiscordHubEmbed('757091869183311872', { pool: fakePool });
     assert.equal(pgHub.ok, true);
     assert.equal(pgHub.summary.stage, 3);
+    assert.equal(pgHub.summary.dayIndex, 10);
     assert.equal(pgHub.summary.citadel.level, 5);
     assert.ok(pgHub.embed.description.includes('260, 580'));
     assertDiscordEmbedFormattingGuardrail(pgHub.embed.description, 'pg.hub.description');
 
     const pgDrain = await drainRealmDmOutboxBatch({ pool: fakePool, limit: 99 });
     assert.equal(pgDrain.count, 1);
+    assert.equal(pgDrain.deliveries_count, 1);
     assert.equal(pgDrain.deliveries[0].id, 'dm_pg_1');
     assert.equal(pgDrain.deliveries[0].kind, 'radar_hostile_march');
+    assert.equal(pgDrain.first_delivery?.id, 'dm_pg_1');
+    assert.equal(pgDrain.first_delivery?.user_id, '757091869183311872');
+    assert.ok(pgDrain.first_delivery?.title && pgDrain.first_delivery?.description);
     const claimQuery = queries.find((q) => /FOR UPDATE SKIP LOCKED/i.test(q.sql));
     assert.ok(claimQuery, 'Must execute atomic FOR UPDATE SKIP LOCKED SQL');
     assert.equal(claimQuery.params[0], 25, 'Limit must clamp to <= 25 for Discord DM pacing');
@@ -261,8 +290,8 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
 
     const calls = [];
     const customServices = {
-      placeCitadel: async (_tx, userId, q, r) => {
-        calls.push({ route: 'citadel/place', userId, q, r });
+      placeCitadel: async (_tx, userId, q, r, opts) => {
+        calls.push({ route: 'citadel/place', userId, q, r, opts });
         if (q === 450 && r === 450) {
           const err = new Error('NO_BASE_CORE_FORBIDDEN: inside 250x250 core');
           err.code = 'NO_BASE_CORE_FORBIDDEN';
@@ -284,8 +313,8 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
         }
         return { ok: true, level: opts?.targetLevel || 2 };
       },
-      buildCitadelTileFacility: async (_tx, userId, q, r, facilityType, slotIndex) => {
-        calls.push({ route: 'citadel/facility', userId, q, r, facilityType, slotIndex });
+      buildCitadelTileFacility: async (_tx, userId, q, r, facilityType, slotIndex, opts) => {
+        calls.push({ route: 'citadel/facility', userId, q, r, facilityType, slotIndex, opts });
         return { ok: true, facilityType, slotIndex };
       },
       createMarch: async (_tx, userId, params) => {
@@ -309,17 +338,17 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
         calls.push({ route: 'trade/alliance', userId, biomeId, contractType, opts });
         return { ok: true, biomeId, contractType };
       },
-      raidTempestLabyrinth: async (_tx, userId, loadout) => {
-        calls.push({ route: 'labyrinth/raid', userId, loadout });
-        if (loadout?.forceCooldown) {
+      raidTempestLabyrinth: async (_tx, userId, loadout, nowMs, opts) => {
+        calls.push({ route: 'labyrinth/raid', userId, loadout, nowMs, opts });
+        if (loadout?.presetId === 'slime_king_cooldown') {
           const err = new Error('CHEST_ON_COOLDOWN');
           err.code = 'CHEST_ON_COOLDOWN';
           throw err;
         }
         return { ok: true, pureTlReward: 4200 };
       },
-      configureGateTownBoss: async (_tx, userId, petId, feeTl) => {
-        calls.push({ route: 'labyrinth/gate-configure', userId, petId, feeTl });
+      configureGateTownBoss: async (_tx, userId, petId, feeTl, opts) => {
+        calls.push({ route: 'labyrinth/gate-configure', userId, petId, feeTl, opts });
         if (Number(petId) === 999) {
           const err = new Error('EXPLORER_PET_BUSY');
           err.code = 'EXPLORER_PET_BUSY';
@@ -327,18 +356,18 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
         }
         return { ok: true, isOpen: true, petId, entranceFeeTl: feeTl };
       },
-      settleGateTownRevenue: async (_tx, userId) => {
-        calls.push({ route: 'labyrinth/gate-settle', userId });
+      settleGateTownRevenue: async (_tx, userId, nowMs, opts) => {
+        calls.push({ route: 'labyrinth/gate-settle', userId, nowMs, opts });
         return { ok: true, settled: true, pureTlEarned: 1850 };
       },
-      bridgeTriLinhToLinhThach: async (userId, tlAmount, idempotencyKey, deps) => {
-        calls.push({ route: 'bridge/convert', userId, tlAmount, idempotencyKey, deps });
-        if (deps?.usePvpLoot) {
+      bridgeTriLinhToLinhThach: async (userId, tlAmount, idempotencyKey, bridgeDeps) => {
+        calls.push({ route: 'bridge/convert', userId, tlAmount, idempotencyKey, deps: bridgeDeps });
+        if (bridgeDeps?.usePvpLoot) {
           const err = new Error('PVP_LOOT_CANNOT_BRIDGE_LT');
           err.code = 'PVP_LOOT_CANNOT_BRIDGE_LT';
           throw err;
         }
-        return { ok: true, tlConsumed: tlAmount, ltOut: Math.floor(tlAmount / 1.25), floorReserveRequiredTl: deps.floorReserveRequiredTl };
+        return { ok: true, tlConsumed: tlAmount, ltOut: Math.floor(tlAmount / 1.25) };
       },
       purchaseWebShopItem: async (userId, itemId, idempotencyKey, deps) => {
         calls.push({ route: 'shop/buy', userId, itemId, idempotencyKey, deps });
@@ -409,16 +438,24 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
       const placeOk = await srv.fetch('/api/realm/citadel/place', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ q: 120, r: 140 }),
+        body: JSON.stringify({ q: 120, r: 140, nowMs: 111, seasonSeed: 999, seasonStage: 4 }),
       });
       assert.equal(placeOk.status, 200);
+      const lastPlaceCall = calls.filter((c) => c.route === 'citadel/place').pop();
+      assert.equal(lastPlaceCall.opts.nowMs, undefined);
+      assert.equal(lastPlaceCall.opts.seasonSeed, undefined);
+      assert.equal(lastPlaceCall.opts.seasonStage, undefined);
 
       const upgLock = await srv.fetch('/api/realm/citadel/upgrade', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ targetLevel: 8 }),
+        body: JSON.stringify({ targetLevel: 8, nowMs: 111, seasonStage: 4, seasonSeed: 999 }),
       });
       assert.equal(upgLock.status, 403);
+      const lastUpgCall = calls.filter((c) => c.route === 'citadel/upgrade').pop();
+      assert.equal(lastUpgCall.opts.nowMs, undefined);
+      assert.equal(lastUpgCall.opts.seasonStage, undefined);
+      assert.equal(lastUpgCall.opts.seasonSeed, undefined);
 
       const upgOk = await srv.fetch('/api/realm/citadel/upgrade', {
         method: 'POST',
@@ -430,10 +467,14 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
       const facOk = await srv.fetch('/api/realm/citadel/facility', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ q: 120, r: 140, slotIndex: 2, facilityId: 'an_ninh' }),
+        body: JSON.stringify({ q: 120, r: 140, slotIndex: 2, facilityId: 'an_ninh', nowMs: 111, seasonStage: 4, seasonSeed: 999 }),
       });
       assert.equal(facOk.status, 200);
       assert.equal((await facOk.json()).facilityType, 'security');
+      const lastFacCall = calls.filter((c) => c.route === 'citadel/facility').pop();
+      assert.equal(lastFacCall.opts.nowMs, undefined);
+      assert.equal(lastFacCall.opts.seasonStage, undefined);
+      assert.equal(lastFacCall.opts.seasonSeed, undefined);
 
       const marchOk = await srv.fetch('/api/realm/marches/dispatch', {
         method: 'POST',
@@ -443,19 +484,49 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
           target: { q: 124, r: 142 },
           units: { infantry: 40, cavalry: 20 },
           isRiverBoat: false,
+          commanderCap: 99999,
+          playerId: 'spoofed_player',
+          citadelId: 'spoofed_cit',
+          hasBridge: true,
+          trainLevel: 10,
+          hasScout: true,
+          hasMage: true,
+          seasonStartedAt: 1,
+          riversFrozenPassable: true,
+          nowMs: 123,
         }),
       });
       assert.equal(marchOk.status, 200);
       const marchJson = await marchOk.json();
       assert.equal(marchJson.march.path.length, 2);
       assert.equal(marchJson.march.units.length, 2);
+      const lastMarchCall = calls.filter((c) => c.route === 'marches/dispatch').pop();
+      for (const forbiddenKey of ['commanderCap', 'playerId', 'citadelId', 'hasBridge', 'trainLevel', 'hasScout', 'hasMage', 'seasonStartedAt', 'riversFrozenPassable', 'nowMs']) {
+        assert.equal(lastMarchCall.params[forbiddenKey], undefined, `Must strip spoofed ${forbiddenKey} from march dispatch`);
+      }
 
       const tradeOk = await srv.fetch('/api/realm/trade/sell', {
         method: 'POST',
         headers: { ...headers, 'x-idempotency-key': 'idem_trade_1' },
-        body: JSON.stringify({ biomeId: 1, refinedItemId: 'silk_refined', qty: 4 }),
+        body: JSON.stringify({
+          biomeId: 1,
+          refinedItemId: 'silk_refined',
+          qty: 4,
+          deductInventory: false,
+          requireInventory: false,
+          seasonStage: 4,
+          nowMs: 123,
+          priceMult: 99,
+          isAllied: true,
+        }),
       });
       assert.equal(tradeOk.status, 200);
+      const lastTradeCall = calls.filter((c) => c.route === 'trade/sell').pop();
+      assert.equal(lastTradeCall.opts.deductInventory, true, 'Must force deductInventory=true server-side');
+      assert.equal(lastTradeCall.opts.requireInventory, true, 'Must force requireInventory=true server-side');
+      for (const k of ['seasonStage', 'nowMs', 'priceMult', 'isAllied']) {
+        assert.equal(lastTradeCall.opts[k], undefined, `Must strip spoofed ${k} on trade/sell`);
+      }
 
       const autoRuleOk = await srv.fetch('/api/realm/trade/auto-rule', {
         method: 'POST',
@@ -467,31 +538,74 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
       const allianceOk = await srv.fetch('/api/realm/trade/alliance', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ biomeId: 1, contractType: 'alliance' }),
+        body: JSON.stringify({
+          biomeId: 1,
+          contractType: 'hire_mercenaries',
+          count: 5,
+          deductCost: false,
+          seasonStage: 4,
+          favorability: 999,
+          isAllied: true,
+          allianceFeeTl: 0,
+          priceMult: 99,
+          nowMs: 123,
+        }),
       });
       assert.equal(allianceOk.status, 200);
+      const lastAllCall = calls.filter((c) => c.route === 'trade/alliance').pop();
+      assert.equal(lastAllCall.opts.count, 5);
+      for (const k of ['deductCost', 'seasonStage', 'favorability', 'isAllied', 'allianceFeeTl', 'priceMult', 'nowMs']) {
+        assert.equal(lastAllCall.opts[k], undefined, `Must strip spoofed ${k} on trade/alliance`);
+      }
 
       const raidCool = await srv.fetch('/api/realm/labyrinth/raid', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ presetId: 'slime_king', forceCooldown: true }),
+        body: JSON.stringify({
+          presetId: 'slime_king_cooldown',
+          simulatedLoss: false,
+          partyPower: 999999,
+          labyrinthUnlocked: true,
+          nowMs: 123,
+        }),
       });
       assert.equal(raidCool.status, 403);
+      const lastRaidCall = calls.filter((c) => c.route === 'labyrinth/raid').pop();
+      assert.equal(lastRaidCall.loadout.simulatedLoss, undefined);
+      assert.equal(lastRaidCall.loadout.partyPower, undefined);
+      assert.equal(lastRaidCall.loadout.labyrinthUnlocked, undefined);
+      assert.ok(lastRaidCall.nowMs > 1_700_000_000_000, 'Must use server Date.now() instead of client body.nowMs=123');
 
       const gateBusy = await srv.fetch('/api/realm/labyrinth/gate-town', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ mode: 'configure', petId: 999, entranceFeeTl: 500 }),
+        body: JSON.stringify({
+          mode: 'configure',
+          petId: 999,
+          entranceFeeTl: 500,
+          freePet: true,
+          labyrinthUnlocked: true,
+          playerVisitors: 999,
+          nowMs: 123,
+        }),
       });
       assert.equal(gateBusy.status, 409);
+      const lastGateCfg = calls.filter((c) => c.route === 'labyrinth/gate-configure').pop();
+      for (const k of ['freePet', 'labyrinthUnlocked', 'playerVisitors', 'nowMs']) {
+        assert.equal(lastGateCfg.opts[k], undefined, `Must strip spoofed ${k} on labyrinth/gate-town configure`);
+      }
 
       const gateSettle = await srv.fetch('/api/realm/labyrinth/gate-town', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ action: 'settle' }),
+        body: JSON.stringify({ action: 'settle', nowMs: 123, playerVisitors: 999, labyrinthUnlocked: true }),
       });
       assert.equal(gateSettle.status, 200);
       assert.equal((await gateSettle.json()).settled, true);
+      const lastGateSettle = calls.filter((c) => c.route === 'labyrinth/gate-settle').pop();
+      assert.ok(lastGateSettle.nowMs > 1_700_000_000_000, 'Must use server Date.now() on gate-town settle');
+      assert.equal(lastGateSettle.opts.playerVisitors, undefined);
+      assert.equal(lastGateSettle.opts.labyrinthUnlocked, undefined);
 
       const bridgeOk = await srv.fetch('/api/realm/bridge/convert', {
         method: 'POST',
@@ -500,12 +614,16 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
           tlAmount: 12500,
           weeklyGrossTl: 100000,
           weeklySpentTl: 25000,
+          floorReserveRequiredTl: 0,
+          nowMs: 123,
           idempotencyKey: 'idem_bridge_1',
         }),
       });
       assert.equal(bridgeOk.status, 200);
-      const bridgeJson = await bridgeOk.json();
-      assert.equal(bridgeJson.floorReserveRequiredTl, 45000, '70% of 100k minus 25k spent = 45,000');
+      const lastBridgeCall = calls.filter((c) => c.route === 'bridge/convert').pop();
+      for (const k of ['weeklyGrossTl', 'weeklySpentTl', 'floorReserveRequiredTl', 'nowMs']) {
+        assert.equal(lastBridgeCall.deps[k], undefined, `Must ignore client-supplied ${k} on bridge/convert`);
+      }
 
       const shopBan = await srv.fetch('/api/realm/shop/buy', {
         method: 'POST',
@@ -521,9 +639,14 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
       });
       assert.equal(shopOk.status, 200);
 
-      // Discord Hub GET + POST & snowflake validation
-      const badHub = await srv.fetch('/api/realm/discord/hub/not-a-snowflake');
+      // Discord Hub GET + POST & snowflake validation + BotGhost ?bg=1 error envelope
+      const badHub = await srv.fetch('/api/realm/discord/hub/not-a-snowflake?bg=1');
       assert.equal(badHub.status, 400);
+      const badHubBg = await badHub.json();
+      assert.equal(badHubBg.needs_update_ack, 'false');
+      assert.ok(typeof badHubBg.title === 'string' && badHubBg.title.length > 0);
+      assert.ok(typeof badHubBg.description === 'string' && badHubBg.description.length > 0);
+      assert.equal(badHubBg.portalUrl, REALM_PORTAL_URL);
 
       const okHub = await srv.fetch('/api/realm/discord/hub/757091869183311872?bg=1');
       assert.equal(okHub.status, 200);
@@ -539,7 +662,7 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
       });
       assert.equal(okHubPost.status, 200);
 
-      // DM Poll: 403 without x-sync-key, 200 with valid x-sync-key
+      // DM Poll: 403 without key, 200 when x-api-key succeeds even alongside stale x-sync-key
       const pollNoKey = await srv.fetch('/api/realm/discord/dm-poll', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -547,16 +670,25 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
       });
       assert.equal(pollNoKey.status, 403);
 
-      const pollOk = await srv.fetch('/api/realm/discord/dm-poll', {
+      const pollShadowTest = await srv.fetch('/api/realm/discord/dm-poll', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-sync-key': SYNC_KEY },
-        body: JSON.stringify({ limit: 5 }),
+        headers: { 'Content-Type': 'application/json', 'x-sync-key': 'wrong-stale-key', 'x-api-key': SYNC_KEY },
+        body: JSON.stringify({ limit: 1 }),
       });
-      assert.equal(pollOk.status, 200);
-      assert.equal((await pollOk.json()).deliveries.length, 1);
+      assert.equal(pollShadowTest.status, 200);
+      const pollJson = await pollShadowTest.json();
+      assert.equal(pollJson.deliveries.length, 1);
+      assert.equal(pollJson.deliveries_count, 1);
+      assert.equal(pollJson.first_delivery?.user_id, '757091869183311872');
 
-      // Render 503 & SUPA 403 guards across web + discord routes
+      // Render 503 with ?bg=1 fallback envelope & SUPA 403 guards across web + discord routes
       currentEnv = { NODE_ROLE: 'render', RENDER: 'true', EDGE_AUTH_SECRET: EDGE_SECRET, ADMIN_SYNC_SECRET: SYNC_KEY };
+      const renderHubBg = await srv.fetch('/api/realm/discord/hub/757091869183311872?bg=1');
+      assert.equal(renderHubBg.status, 503);
+      const renderHubJson = await renderHubBg.json();
+      assert.equal(renderHubJson.needs_update_ack, 'false');
+      assert.ok(renderHubJson.title && renderHubJson.description);
+
       const renderRes = await srv.fetch('/api/realm/citadel/place', {
         method: 'POST',
         headers,
@@ -687,6 +819,12 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
     assert.equal(timer.event_type, 'timedEvent');
     const timerJson = JSON.stringify(timer.elements);
     assert.ok(timerJson.includes('/api/realm/discord/dm-poll'));
+    assert.ok(timerJson.includes('{SECRET_BACKEND_KEY}'));
+    assert.equal(timerJson.includes('SECRET_SYNC_KEY'), false, 'Must NOT reference nonexistent SECRET_SYNC_KEY');
+    assert.ok(timerJson.includes('{rldm_poll_res.response.first_delivery.user_id}'));
+    assert.ok(timerJson.includes('{rldm_poll_res.response.first_delivery.title}'));
+    assert.equal(timer.elements.some((el) => el.data?.data?.type === 'loop' && el.data?.data?.loop_over === 'count'), true);
+    assert.equal(timer.elements.some((el) => el.data?.data?.type === 'break_loop'), true);
     assert.equal(timer.elements.some((el) => el.data?.data?.type === 'wait_action'), true);
     assert.equal(timer.elements.some((el) => el.data?.data?.loop_over === 'while'), false);
 
@@ -741,8 +879,8 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
 
     const logP1 = getChangelogPayload('2.8', 1);
     assert.equal(logP1.success, true);
-    assert.equal(logP1.total_pages, 3);
-    for (let p = 1; p <= 3; p += 1) {
+    assert.equal(logP1.total_pages, 4);
+    for (let p = 1; p <= 4; p += 1) {
       const pl = getChangelogPayload('2.8', p);
       assertDiscordEmbedFormattingGuardrail(pl.title, `V28_CHANGELOG.page${p}.title`);
       assertDiscordEmbedFormattingGuardrail(pl.description, `V28_CHANGELOG.page${p}.description`);
@@ -790,7 +928,128 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
     const builtGuides = JSON.parse(fs.readFileSync(path.join(ROOT, 'sumi-wiki', 'data', 'guides.json'), 'utf8'));
     const builtChangelogs = JSON.parse(fs.readFileSync(path.join(ROOT, 'sumi-wiki', 'data', 'changelogs.json'), 'utf8'));
     assert.ok(builtCommands.commands.some((c) => c.id === 'chinhdo'));
+    const builtNhiem = builtCommands.commands.find((c) => c.id === 'nhiem-nhiem');
+    assert.ok(builtNhiem?.description.includes('Ver 2.8'), '@Nhiễm Nhiễm wiki blurb must reflect Ver 2.8');
     assert.ok(builtGuides.categories.some((g) => g.id === 'van-gioi-chinh-do'));
     assert.equal(builtChangelogs.latest_version, '2.8');
+  });
+
+  it('7. Fix Round 1 regressions: /trade/auto-rule persists via PG tx, server-side 70% floor queries weekly_spent_tl & isBotGhostExpressApiPath allows /api/realm/discord/*', async () => {
+    assert.equal(isBotGhostExpressApiPath('/api/realm/discord/hub/757091869183311872'), true);
+    assert.equal(isBotGhostExpressApiPath('/api/realm/discord/dm-poll'), true);
+    assert.equal(isBotGhostExpressApiPath('/api/realm/citadel/place'), false);
+    assert.equal(isBotGhostExpressApiPath('/api/realm/bridge/convert'), false);
+
+    // A) /trade/auto-rule executes real PG transaction when pool is present (never bypassed by `useMock || true`)
+    const EDGE_SECRET = 'task10-fr1-edge-secret';
+    const pgQueries = [];
+    const pgPlayer = { player_id: 'season_1:757091869183311872', meta: {} };
+    const pgPool = {
+      async connect() {
+        return {
+          async query(sql, params) {
+            pgQueries.push({ sql: String(sql), params });
+            if (/SELECT player_id, meta FROM realm\.players/i.test(sql)) {
+              return { rows: [{ ...pgPlayer }] };
+            }
+            if (/UPDATE realm\.players SET meta/i.test(sql)) {
+              pgPlayer.meta = JSON.parse(params[0]);
+              return { rows: [{ player_id: pgPlayer.player_id }] };
+            }
+            return { rows: [] };
+          },
+          release() {},
+        };
+      },
+    };
+    const app = express();
+    app.use(express.json());
+    mountRealmRoutes(app, {
+      env: { NODE_ROLE: 'legacy', EDGE_AUTH_SECRET: EDGE_SECRET },
+      pool: pgPool,
+    });
+    const srv = await createCustomAppServer(app);
+    try {
+      const headers = makeEdgeHmacHeaders({ secret: EDGE_SECRET });
+      const res = await srv.fetch('/api/realm/trade/auto-rule', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ biomeId: 3, minMult: 1.45, maxMult: 1.65 }),
+      });
+      assert.equal(res.status, 200);
+      assert.ok(pgQueries.some((q) => /UPDATE realm\.players SET meta/i.test(q.sql)), 'Auto-rule must persist to PG realm.players.meta');
+      assert.equal(pgPlayer.meta?.auto_trade_rules?.['3']?.minMult, 1.45);
+    } finally {
+      await srv.close();
+    }
+
+    // B) bridgeTriLinhToLinhThach computes server-side 70% Operating Floor from ledger weekly_gross_tl & weekly_spent_tl
+    const now = Date.UTC(2026, 11, 14, 12, 0, 0);
+    const dbState = {
+      tri_linh: 80_000,
+      weekly_lt_bridged: 0,
+      weekly_lt_week: '2026-12-14',
+      ledger: new Map(),
+    };
+    const floorPool = {
+      async connect() {
+        return {
+          async query(sql, params = []) {
+            if (/SELECT ledger_id/i.test(sql)) {
+              const hit = dbState.ledger.get(params[0]);
+              return { rows: hit ? [hit] : [] };
+            }
+            if (/FROM realm\.players/i.test(sql) && /FOR UPDATE/i.test(sql)) {
+              return {
+                rows: [{
+                  player_id: 'p_floor_1',
+                  season_id: 's1',
+                  user_id: '757091869183311872',
+                  tri_linh: dbState.tri_linh,
+                  pvp_spoils_tl: 0,
+                  weekly_lt_bridged: dbState.weekly_lt_bridged,
+                  weekly_lt_week: dbState.weekly_lt_week,
+                  econ_tier: 'casual',
+                  meta: { discord_age_days: 90, bot_age_days: 60, active_days_this_week: 7 },
+                }],
+              };
+            }
+            if (/FROM realm\.citadels/i.test(sql)) return { rows: [{ citadel_id: 'cit_1', level: 4 }] };
+            if (/AS weekly_gross_tl/i.test(sql)) return { rows: [{ weekly_gross_tl: 100_000 }] };
+            if (/AS weekly_spent_tl/i.test(sql)) return { rows: [{ weekly_spent_tl: 25_000 }] };
+            if (/INSERT INTO realm\.economy_ledger/i.test(sql)) {
+              dbState.ledger.set(params[0], { ledger_id: params[0], player_id: params[2], tx_type: params[3] });
+              return { rows: [{ ledger_id: params[0] }] };
+            }
+            if (/UPDATE realm\.players/i.test(sql) && /tri_linh = tri_linh - \$1/i.test(sql)) {
+              dbState.tri_linh -= Number(params[0]);
+              return { rows: [{ tri_linh: dbState.tri_linh, weekly_lt_bridged: 0 }] };
+            }
+            return { rows: [] };
+          },
+          release() {},
+        };
+      },
+    };
+
+    // 70% of 100k = 70k minus 25k server-side weekly_spent_tl = 45,000 reserve required.
+    // Player has 80k TL -> bridging 35k TL leaves 45k >= 45k (clean pass, NO Operating Floor penalty!)
+    const okFloor = await bridgeTriLinhToLinhThach('757091869183311872', 35_000, 'idem-floor-ok', {
+      pool: floorPool,
+      nowMs: now,
+      creditPublicLt: async () => ({ ok: true }),
+    });
+    assert.equal(okFloor.breachedOperatingFloor, false);
+    assert.equal(okFloor.floorReserveRequiredTl, 45_000);
+    assert.equal(dbState.tri_linh, 45_000);
+
+    // Bridging 10,000 more breaches the 45k floor -> server-side Operating Floor penalty triggers automatically!
+    const hitFloor = await bridgeTriLinhToLinhThach('757091869183311872', 10_000, 'idem-floor-breach', {
+      pool: floorPool,
+      nowMs: now,
+      creditPublicLt: async () => ({ ok: true }),
+    });
+    assert.equal(hitFloor.breachedOperatingFloor, true);
+    assert.equal(hitFloor.citadelLevelDelta, -2);
   });
 });

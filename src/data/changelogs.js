@@ -39,7 +39,7 @@ export const V28_CHANGELOG = {
   pages: [
     {
       page: 1,
-      subtitle: 'Trang 1/3 — Cổng Chiến Lược Web realm.thodong.com, /chinhdo & Bản Đồ Lục Giác 900×900',
+      subtitle: 'Trang 1/4 — Cổng Chiến Lược Web realm.thodong.com, /chinhdo & Bản Đồ 900×900',
       sections: [
         {
           heading: `${em('explorer_world_map_v14', em('su_realm_star'))} 1. Cổng Chiến Lược Web realm.thodong.com & Lệnh /chinhdo`,
@@ -52,26 +52,39 @@ export const V28_CHANGELOG = {
     },
     {
       page: 2,
-      subtitle: 'Trang 2/3 — Hậu Cần 3 Khoang, Radar DM 2 Phút, 5 Pet Sinh Tử & Mê Cung Slime',
+      subtitle: 'Trang 2/4 — Hậu Cần 3 Khoang, Linh Chu & Radar Trinh Sát DM 2 Phút',
       sections: [
         {
-          heading: `${em('su_crossed_swords', em('su_sparkle'))} 2. Hậu Cần 3 Khoang, Trinh Sát 120–144 Ô & 5 Pet Sinh Tử`,
+          heading: `${em('su_crossed_swords', em('su_sparkle'))} 2. Hậu Cần 3 Khoang, Quan Đạo, Linh Chu & Radar DM 2 Phút`,
           bullets: [
-            '**Hậu Cần `3` Khoang & Hành Quân Chiến Thuật:** Tách riêng khoang **Lương Thực / Nước Sạch / Hàng Thương Mại**, hỗ trợ **Quan Đạo** (`-35%` thời gian đi), **Linh Chu** vượt Sông/Biển (`×2` tốc, `×5` tải), **Huấn Luyện Tinh Nhuệ Lv.1–10** (`±10%`) và bảo hộ lạc rừng khi có Trinh Sát / Pháp Sư.\n\u00A0\u00A0↳ **Radar Trinh Sát `120–144` Ô & DM `2` Phút:** Tháp Canh quét hành quân địch từ xa và đẩy cảnh báo trực tiếp về Discord DM mỗi `2` phút (`sumirealmalert2m`).',
-            '**`5` Pet Sinh Tử Thật & Mê Cung Slime (Vòng Tay Hồi Sinh):** Chặng 3 mở điều `5` Pet (`200–800` quân); tử trận ngoài bản đồ xóa bản thể thật khỏi Discord nhưng **bảo toàn `100%` Trấn Cứu Cực + hoàn `100%` Ví Bé LT**.\n\u00A0\u00A0↳ **Mê Cung Slime (Chặng 2+):** Kích hoạt **Vòng Tay Hồi Sinh** (`0%` chết thật), Rương Lớn hồi chiêu `7` ngày & Thị Trấn Cổng Mê Cung.',
+            '**Hậu Cần `3` Khoang & Hành Quân Chiến Thuật:** Tách riêng khoang **Lương Thực / Nước Sạch / Hàng Thương Mại**, hỗ trợ **Quan Đạo** (`-35%` thời gian đi), **Linh Chu** vượt Sông/Biển (`×2` tốc, `×5` tải), **Huấn Luyện Tinh Nhuệ Lv.1–10** (`±10%`) và bảo hộ lạc rừng khi có Trinh Sát / Pháp Sư.',
+            '**Radar Trinh Sát `120–144` Ô & DM Cảnh Báo `2` Phút:**\n\u00A0\u00A0↳ **Cảnh Báo Tự Động:** Tháp Canh quét hành quân địch từ xa và đẩy cảnh báo chi tiết ETA + tọa độ trực tiếp về Discord DM mỗi `2` phút (`sumirealmalert2m`).',
           ],
         },
       ],
     },
     {
       page: 3,
-      subtitle: 'Trang 3/3 — Kinh Tế 22→44 Đặc Sản, Cầu Đổi Tri Linh → LT Lũy Tiến & Shop Web',
+      subtitle: 'Trang 3/4 — 5 Pet Sinh Tử Thật & Mê Cung Slime (Vòng Tay Hồi Sinh)',
       sections: [
         {
-          heading: `${em('su_linhthach')} 3. Kinh Tế Thương Mại 44 Đặc Sản, Cầu Đổi Tri Linh → LT & Quà v2.8`,
+          heading: `${em('su_shield_def', em('su_realm_star'))} 3. 5 Pet Sinh Tử Thật & Mê Cung Slime Chặng 2+`,
+          bullets: [
+            '**`5` Pet Sinh Tử Thật (`200–800` Quân & Rút Lui Tự Động):** Mở khóa từ Chặng 3; tử trận ngoài bản đồ xóa bản thể thật khỏi Discord *(để lại Đài Anh Linh)*.\n\u00A0\u00A0↳ **Bảo Toàn Tuyệt Đối:** Giữ nguyên **`100%` Trấn Cứu Cực** (`Signature`) và hoàn **`100%` Ví Bé Linh Thạch** về túi chủ nhân (`0%` thuế rút).',
+            '**Mê Cung Slime (Chặng 2+):** Kích hoạt **Vòng Tay Hồi Sinh** (`0%` chết thật), Rương Lớn hồi chiêu `7` ngày và **Thị Trấn Cổng Mê Cung** cho phép đặt Pet rảnh làm Boss thu phí.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 4,
+      subtitle: 'Trang 4/4 — Kinh Tế 22→44 Đặc Sản, Cầu Đổi Tri Linh → LT & Quà v2.8',
+      sections: [
+        {
+          heading: `${em('su_linhthach')} 4. Kinh Tế Thương Mại 44 Đặc Sản, Cầu Đổi Tri Linh → LT & Quà v2.8`,
           bullets: [
             '**`22` Nguyên Liệu Thô → `44` Đặc Sản (`1.4×–1.7×` Nhu Cầu Vùng):** Tinh luyện tại Thành Chính, đặt Auto-Trade theo biên độ giá hoặc ký Minh Ước Thành Thị nhận Tri Linh Sạch (`tri_linh`).',
-            '**Cầu Đổi Lũy Tiến `Tri Linh → LT` & Shop Web:** Áp dụng trần tuần theo bậc (`60k / 120k / 180k / 225k LT`, tỉ lệ lũy tiến `1.25 → 2.50`), **Ngưỡng Vận Hành `70%`** và **Ấn Tín Hoạt Động**.\n\u00A0\u00A0↳ **Chiến Lợi Phẩm PvP:** Đốt `60%`, không đổi được sang Linh Thạch và chỉ dùng tại **Shop Web** *(tuyệt đối không bán Đạo Tinh / Hồng Mông / Thần Thạch / Cứu Cực)*.',
+            '**Cầu Đổi Lũy Tiến `Tri Linh → LT` & Shop Web:** Áp dụng trần tuần theo bậc (`60k / 120k / 180k / 225k LT`, tỉ lệ lũy tiến `1.25 → 2.50`), **Ngưỡng Vận Hành `70%`** và **Ấn Tín Hoạt Động** (`-65%`).\n\u00A0\u00A0↳ **Chiến Lợi Phẩm PvP:** Đốt `60%`, không đổi được sang Linh Thạch và chỉ dùng tại **Shop Web** *(tuyệt đối không bán Đạo Tinh / Hồng Mông / Thần Thạch / Cứu Cực)*.',
             '**Quà Xác Nhận `/updates` v2.8:** Tặng **`+2× Dải Lụa Cầu Phúc Miễn Phí`** dùng tại `/uocnguyen` *(áp dụng điều kiện chống clone `Lv >= 15 + Discord >= 30d + active <= 14d`)*.',
           ],
         },

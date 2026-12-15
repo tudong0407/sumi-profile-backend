@@ -671,6 +671,9 @@ function clearAllImageAndRenderCaches() {
 export function isBotGhostExpressApiPath(rawPath = '/') {
   const normLower = normalizeExpressPathnameLower(rawPath) || String(rawPath || '').toLowerCase();
   if (!normLower.startsWith('/api/')) return false;
+  if (normLower === '/api/realm/discord' || normLower.startsWith('/api/realm/discord/')) {
+    return true;
+  }
   if (
     normLower === '/api/wiki' || normLower.startsWith('/api/wiki/')
     || normLower === '/api/auth' || normLower.startsWith('/api/auth/')

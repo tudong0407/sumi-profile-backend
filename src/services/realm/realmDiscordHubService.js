@@ -215,12 +215,14 @@ export async function getRealmDiscordHubEmbed(userId, deps = {}) {
     const seasonId = season?.season_id ? String(season.season_id) : 'season_1';
     const stageState = season?.starts_at
       ? getSeasonStageState(season.starts_at, nowMs)
-      : { stage: Number(season?.current_stage || 1), dayIndex: 1 };
+      : { stage: Number(season?.current_stage || 1), dayOfSeason: 1, seasonDays: 60 };
     const effectiveStage = Math.max(Number(season?.current_stage || 1), Number(stageState.stage || 1));
+    const dayIndex = Number(stageState.dayOfSeason ?? stageState.dayIndex ?? 1);
+    const seasonDays = Number(stageState.seasonDays || 60);
     const endsMs = season?.ends_at ? Date.parse(season.ends_at) : NaN;
     const daysRemaining = Number.isFinite(endsMs)
       ? Math.max(0, Math.ceil((endsMs - nowMs) / 86_400_000))
-      : Math.max(0, 16 - Number(stageState.dayIndex || 1));
+      : Math.max(0, seasonDays - dayIndex);
 
     const [playerRes, citadelRes, warnRes] = await Promise.all([
       pool.query(
@@ -257,7 +259,8 @@ export async function getRealmDiscordHubEmbed(userId, deps = {}) {
     summary = {
       seasonName: season?.name || 'Mùa 1: Vạn Giới Tranh Hùng',
       stage: effectiveStage,
-      dayIndex: stageState.dayIndex || 1,
+      dayIndex,
+      seasonDays,
       daysRemaining,
       citadel: citadelRow
         ? {
@@ -348,10 +351,23 @@ export async function drainRealmDmOutboxBatch(deps = {}) {
     };
   });
 
+  const first = deliveries[0]
+    ? {
+        id: deliveries[0].id,
+        user_id: deliveries[0].user_id,
+        kind: deliveries[0].kind,
+        title: deliveries[0].title,
+        description: deliveries[0].description,
+        footer: deliveries[0].footer,
+        color: deliveries[0].color,
+      }
+    : null;
+
   return {
     ok: true,
     deliveries,
     count: deliveries.length,
     deliveries_count: deliveries.length,
+    first_delivery: first,
   };
 }

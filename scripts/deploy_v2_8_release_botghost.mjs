@@ -453,24 +453,27 @@ export function buildRealmAlert2mTimerEvent() {
   });
   gb.errorHandlerWait('err_wait', { attachFallback: false });
 
+  const loop = gb.loopCount('rldm_loop', '10', { x: 0, y: 200, timeout: '1000' });
+  gb.link('root', loop.loopId);
+
+  const paceWait = waitSec(gb, 'rldm_wait_2s', '2', { x: 0, y: 380 });
   const pollApi = apiAction(
     gb,
     'rldm_poll_api',
     'rldm_poll_res',
     'POST',
     `${BACKEND_BASE}/api/realm/discord/dm-poll`,
-    JSON.stringify({ limit: 10 }),
-    { x: 0, y: 200 },
+    JSON.stringify({ limit: 1 }),
+    { x: 0, y: 560 },
     {
       headers: [
         { key: 'Content-Type', value: 'application/json' },
-        { key: 'x-sync-key', value: '{SECRET_SYNC_KEY}' },
         { key: 'x-api-key', value: '{SECRET_BACKEND_KEY}' },
       ],
       failOnError: false,
     },
   );
-  gb.link('root', pollApi);
+  gb.chain([loop.actsId, paceWait, pollApi]);
 
   const hasAlerts = gb.cmp(
     'rldm_has_alerts',
@@ -478,31 +481,26 @@ export function buildRealmAlert2mTimerEvent() {
     '0',
     'greater_than',
     {},
-    { x: 0, y: 380 },
+    { x: 0, y: 740 },
   );
   gb.link(pollApi, hasAlerts.condId);
 
-  const loop = gb.loopList('rldm_loop', '{rldm_poll_res.response.deliveries}', {
-    x: -180,
-    y: 560,
-    timeout: '1000',
-  });
-  gb.link(hasAlerts.yes, loop.loopId);
+  const brk = gb.act('rldm_break', 'break_loop', { success_handles: false }, { x: 260, y: 940 });
+  gb.link(hasAlerts.no, brk);
 
-  const paceWait = waitSec(gb, 'rldm_wait_2s', '2', { x: 40, y: 760 });
   const dmMsg = embedMsg(
     gb,
     'rldm_dm_msg',
     {
-      title: '{rldm_loop_item.title}',
-      description: '{rldm_loop_item.description}',
+      title: '{rldm_poll_res.response.first_delivery.title}',
+      description: '{rldm_poll_res.response.first_delivery.description}',
       color: '#ef4444',
-      footer: '{rldm_loop_item.footer}',
-      dmUserId: '{rldm_loop_item.user_id}',
+      footer: '{rldm_poll_res.response.first_delivery.footer}',
+      dmUserId: '{rldm_poll_res.response.first_delivery.user_id}',
     },
-    { x: 40, y: 940 },
+    { x: -180, y: 940 },
   );
-  gb.chain([loop.actsId, paceWait, dmMsg]);
+  gb.link(hasAlerts.yes, dmMsg);
 
   return {
     name: REALM_ALERT_TIMER_ID,
