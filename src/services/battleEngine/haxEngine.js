@@ -3480,6 +3480,7 @@ export function triggerPostDamage(target, attacker, opts = {}) {
  */
 export function triggerLethalInterception(target, attacker, rng, turnNumber = 1, opts = {}) {
   if (target?.state) target.state._pendingLethalCheck = false;
+  if ((target?.maxHp || 0) <= 0) return { survived: false, skill: null, desc: null };
   if (target?.state?.dungeonNoRevive) return { survived: false, skill: null };
   if (isLaw2ImmortalitySuppressed(target, attacker, turnNumber, opts)) {
     return { survived: false, skill: null, desc: null };

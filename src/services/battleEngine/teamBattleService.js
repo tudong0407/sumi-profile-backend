@@ -61,6 +61,7 @@ import {
   getGenesisAntiPierceCut,
   hasGenesisActiveUnit,
 } from './genesisEngine.js';
+import { applySuddenDeathTurnEnd } from './suddenDeathEngine.js';
 import {
   createUltimateState,
   tickUltimateTurn,
@@ -294,7 +295,7 @@ export function cloneDomainRuntime(rt) {
  */
 export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
-  const maxTurns = Number(opts.maxTurns || 30);
+  const maxTurns = Math.max(1, Math.min(100, Number(opts.maxTurns) || 60));
 
   const prepareTeamUnit = (raw, side, idx) => {
     const u = normalizeUnitPetAndPower(raw);
@@ -448,6 +449,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   const gCtxOpts = {
     mode: opts.mode || (teamB.length === 1 && teamB[0]?.isBoss ? '3vBoss' : '3v3'),
     dungeonRules: Boolean(opts.dungeonRules),
+    suddenDeathEnabled: opts.suddenDeathEnabled,
+    suddenDeathStartTurn: opts.suddenDeathStartTurn,
   };
 
   initGenesisBattleState(teamA, teamB, gCtxOpts);
@@ -663,8 +666,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       teamAHp: teamA.map((u) => u.currentHp),
       teamBHp: teamB.map((u) => u.currentHp),
       hpBars: [
-        ...teamA.map((u) => ({ side: 'A', label: `${u.name} (${u.pet.pet_name})`, hp: u.currentHp, prevHp: u.initialMaxHp, maxHp: u.initialMaxHp, shield: u.shield || 0 })),
-        ...teamB.map((u) => ({ side: 'B', label: `${u.name} (${u.pet.pet_name})`, hp: u.currentHp, prevHp: u.initialMaxHp, maxHp: u.initialMaxHp, shield: u.shield || 0 })),
+        ...teamA.map((u) => ({ side: 'A', label: `${u.name} (${u.pet.pet_name})`, hp: u.currentHp, prevHp: u.initialMaxHp, maxHp: u.initialMaxHp, effectiveMaxHp: u.maxHp, shield: u.shield || 0 })),
+        ...teamB.map((u) => ({ side: 'B', label: `${u.name} (${u.pet.pet_name})`, hp: u.currentHp, prevHp: u.initialMaxHp, maxHp: u.initialMaxHp, effectiveMaxHp: u.maxHp, shield: u.shield || 0 })),
       ],
       events: [
         `• **Khai Trận:** ${teamA.map((u) => u.name).join(', ')} ${em('su_crossed_swords')} ${teamB.map((u) => u.name).join(', ')}`,
@@ -673,6 +676,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     },
   ];
   let turnCount = 0;
+  let lastSuddenDeathResult = null;
+  let suddenDeathHighlightAdded = false;
 
   const isTeamAlive = (team) => team.some((u) => u.currentHp > 0);
   const resolveTeamKiller = (u) => u?.state?._lethalKiller || pickFrontlineTarget(u?.side === 'A' ? teamB : teamA) || (u?.side === 'A' ? teamB[0] : teamA[0]) || null;
@@ -1582,6 +1587,35 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       }
     }
 
+    const sdRes = applySuddenDeathTurnEnd(teamA, teamB, turn, {
+      ...gCtxOpts,
+      defenderWinsOnTimeout: Boolean(opts.defenderWinsOnTimeout),
+    });
+    if (sdRes?.triggered) {
+      lastSuddenDeathResult = sdRes;
+      if (!suddenDeathHighlightAdded) {
+        suddenDeathHighlightAdded = true;
+        highlights.push(`**Hiệp ${turn}:** Thiên Kiếp Suy Kiệt giáng thế (-10% HP & Trần HP mỗi hiệp; Boss giảm 5%)!`);
+      }
+      for (const sev of sdRes.events) {
+        const shTag = sev.shieldAbsorbed > 0 ? ` *(khiên chặn ${sev.shieldAbsorbed.toLocaleString('vi-VN')})*` : '';
+        const cleanSubSh = sev.shieldAbsorbed > 0 ? `khiên chặn ${sev.shieldAbsorbed.toLocaleString('vi-VN')}` : '';
+        const msg = `**[Thiên Kiếp • ${sev.actorName}]** -${sev.hpLoss.toLocaleString('vi-VN')} HP${shTag} [Trần HP: ${sev.newMaxHp.toLocaleString('vi-VN')}]`;
+        thisTurnLines.push(`  • ${em('su_thunder_hax')} ${msg}`);
+        turnEvents.push({ actor: sev.actor, action: 'sudden_death', skill: cleanInlineMarkdown(msg), damage: sev.hpLoss, ko: sev.ko });
+        turnCollector.push({
+          phase: 'turn_end',
+          actor: sev.actorName,
+          headline: `**[Thiên Kiếp Suy Kiệt • ${sev.actorName}]** -${sev.hpLoss.toLocaleString('vi-VN')} HP [Trần HP: ${sev.newMaxHp.toLocaleString('vi-VN')}]`,
+          subSteps: cleanSubSh ? [{ kind: 'shield', label: SUBSTEP_LABELS.shield, text: cleanSubSh }] : [],
+          hpText: sev.ko
+            ? `HẠ GỤC! (0/${sev.newMaxHp.toLocaleString('vi-VN')})`
+            : `HP ${sev.actorName}: ${sev.newHp.toLocaleString('vi-VN')}/${sev.newMaxHp.toLocaleString('vi-VN')}`,
+          ko: sev.ko,
+        });
+      }
+    }
+
     for (const u of [...teamA, ...teamB]) {
       tickEndOfTurnImmortality(u, turn);
       tickEndOfTurnAntiEffects(u);
@@ -1604,8 +1638,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       teamAHp: teamA.map((u) => u.currentHp),
       teamBHp: teamB.map((u) => u.currentHp),
       hpBars: [
-        ...teamA.map((u, idx) => ({ side: 'A', label: `${u.name} (${u.pet.pet_name})`, hp: u.currentHp, prevHp: prevAHp[idx], maxHp: u.maxHp, shield: u.shield || 0 })),
-        ...teamB.map((u, idx) => ({ side: 'B', label: `${u.name} (${u.pet.pet_name})`, hp: u.currentHp, prevHp: prevBHp[idx], maxHp: u.maxHp, shield: u.shield || 0 })),
+        ...teamA.map((u, idx) => ({ side: 'A', label: `${u.name} (${u.pet.pet_name})`, hp: u.currentHp, prevHp: prevAHp[idx], maxHp: u.initialMaxHp, effectiveMaxHp: u.maxHp, shield: u.shield || 0 })),
+        ...teamB.map((u, idx) => ({ side: 'B', label: `${u.name} (${u.pet.pet_name})`, hp: u.currentHp, prevHp: prevBHp[idx], maxHp: u.initialMaxHp, effectiveMaxHp: u.maxHp, shield: u.shield || 0 })),
       ],
       events: thisTurnLines.length ? thisTurnLines.map((l) => l.trim()) : ['• Đôi bên thăm dò thế trận.'],
     });
@@ -1621,8 +1655,9 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     turnSnapshots[turnSnapshots.length - 1].isFinal = true;
   }
 
-  const hpPctA = teamA.reduce((s, u) => s + u.currentHp, 0) / Math.max(1, teamA.reduce((s, u) => s + u.maxHp, 0));
-  const hpPctB = teamB.reduce((s, u) => s + u.currentHp, 0) / Math.max(1, teamB.reduce((s, u) => s + u.maxHp, 0));
+  const useInitHpDenom = Boolean(lastSuddenDeathResult?.triggered);
+  const hpPctA = teamA.reduce((s, u) => s + u.currentHp, 0) / Math.max(1, teamA.reduce((s, u) => s + (useInitHpDenom ? (u.initialMaxHp || u.maxHp) : u.maxHp), 0));
+  const hpPctB = teamB.reduce((s, u) => s + u.currentHp, 0) / Math.max(1, teamB.reduce((s, u) => s + (useInitHpDenom ? (u.initialMaxHp || u.maxHp) : u.maxHp), 0));
   const rankAliveA = hasGenesisActiveUnit(teamA, gCtxOpts)
     ? Math.max(...teamA.filter((u) => u && u.currentHp > 0).map((u) => getTierRank(u)))
     : 0;
@@ -1636,11 +1671,13 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     ? 'A'
     : !isTeamAlive(teamA) && isTeamAlive(teamB)
       ? 'B'
-      : bothDead || (opts.defenderWinsOnTimeout === true && timedOutBothAlive)
-        ? 'B'
-        : rankAliveA !== rankAliveB
-          ? (rankAliveA > rankAliveB ? 'A' : 'B')
-          : (hpPctA >= hpPctB ? 'A' : 'B');
+      : bothDead
+        ? (lastSuddenDeathResult?.mutualWipe ? lastSuddenDeathResult.winnerSide : 'B')
+        : (opts.defenderWinsOnTimeout === true && timedOutBothAlive)
+          ? 'B'
+          : rankAliveA !== rankAliveB
+            ? (rankAliveA > rankAliveB ? 'A' : 'B')
+            : (hpPctA >= hpPctB ? 'A' : 'B');
 
   const battleId = crypto.randomBytes(6).toString('hex');
   const webLogUrl = `${PUBLIC_BASE_URL}/api/vein/battle/${battleId}/view`;

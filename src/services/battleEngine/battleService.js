@@ -112,17 +112,32 @@ import {
   getGenesisAntiPierceCut,
   hasGenesisActiveUnit,
 } from './genesisEngine.js';
+import {
+  applySuddenDeathTurnEnd,
+  resolveSuddenDeathMutualWipeWinner,
+} from './suddenDeathEngine.js';
 
 function resolveBattleWinnerIsAttacker(attacker, defender, opts = {}) {
   if (attacker.currentHp > 0 && defender.currentHp <= 0) return true;
   if (defender.currentHp > 0 && attacker.currentHp <= 0) return false;
-  if (attacker.currentHp <= 0 && defender.currentHp <= 0) return false;
+  if (attacker.currentHp <= 0 && defender.currentHp <= 0) {
+    if (opts?.suddenDeathResult?.mutualWipe) {
+      return opts.suddenDeathResult.winnerSide === 'A';
+    }
+    if (opts?.suddenDeathResult?.preSnapshot) {
+      return resolveSuddenDeathMutualWipeWinner([attacker], [defender], opts.suddenDeathResult.preSnapshot, opts) === 'A';
+    }
+    return false;
+  }
   if (opts?.defenderWinsOnTimeout === true) return false;
   const atkGenRank = hasGenesisActiveUnit([attacker], opts) ? getTierRank(attacker) : 0;
   const defGenRank = hasGenesisActiveUnit([defender], opts) ? getTierRank(defender) : 0;
   if (atkGenRank !== defGenRank) return atkGenRank > defGenRank;
-  const atkPct = attacker.currentHp / Math.max(1, attacker.maxHp || 1);
-  const defPct = defender.currentHp / Math.max(1, defender.maxHp || 1);
+  const useInitDenominator = Boolean(opts?.suddenDeathResult?.triggered);
+  const atkMax = Math.max(1, (useInitDenominator ? attacker.initialMaxHp : attacker.maxHp) || attacker.maxHp || 1);
+  const defMax = Math.max(1, (useInitDenominator ? defender.initialMaxHp : defender.maxHp) || defender.maxHp || 1);
+  const atkPct = attacker.currentHp / atkMax;
+  const defPct = defender.currentHp / defMax;
   return atkPct >= defPct;
 }
 
@@ -762,8 +777,9 @@ export function buildAdaptiveFrames(turns, turnCount, initialHp, finalHp, headli
     ];
   }
 
-  // Discord render: H1 -> H5 -> H10 -> H15 -> H20 -> Final (thắng sớm dừng sớm)
-  const milestones = [1, 5, 10, 15, 20].filter((m) => m < turnCount);
+  // Discord render: <=30 hiệp (H1,5,10,15,20); >30 hiệp (H1,10,25,40,50) + Final
+  const schedule = turnCount > 30 ? [1, 10, 25, 40, 50] : [1, 5, 10, 15, 20];
+  const milestones = schedule.filter((m) => m < turnCount);
   if (milestones.length === 0) milestones.push(1);
   const frames = [];
   let idx = 1;
@@ -843,6 +859,9 @@ function formatBattleTurnDiscordLine(t, attacker, defender, { compactMode = fals
   }
   if (t.action === 'genesis_phase') {
     return `• ${turnPrefix}**[Cuối hiệp]** ${cleanHax} ${hpPair}`;
+  }
+  if (t.action === 'sudden_death') {
+    return `• ${turnPrefix}${em('su_thunder_hax')} **[Thiên Kiếp • ${actorObj.petName}]** ${cleanHax} ${hpPair}`;
   }
   if (t.action === 'ultimate') {
     return `• ${turnPrefix}${tierEmoji('evolved_supreme')} **${actorObj.petName}** ${cleanHax} ${hpPair}`;
@@ -1978,7 +1997,7 @@ export async function buildPreBattleSnapshotResult(attackerInput, defenderInput,
 
 export async function simulateBattle(attackerUserOrId, defenderUserOrId, options = {}) {
   const safeOptions = options || {};
-  const maxTurns = Math.max(1, Math.min(100, Number(safeOptions.maxTurns) || 30));
+  const maxTurns = Math.max(1, Math.min(100, Number(safeOptions.maxTurns) || 60));
   const channelId = safeOptions.channelId ? String(safeOptions.channelId).trim() : null;
 
   const isFreePve = safeOptions.mode === 'pve_free' || defenderUserOrId === 'pve_free' || !defenderUserOrId;
@@ -2169,11 +2188,18 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     }
   }
 
+  attacker.initialMaxHp = Math.max(1, Number(attacker.maxHp || 1));
+  defender.initialMaxHp = Math.max(1, Number(defender.maxHp || 1));
   const initialHp = {
     attacker: attacker.maxHp,
     defender: defender.maxHp,
   };
-  const gCtxOpts = { mode, dungeonRules: Boolean(safeOptions.dungeonRules) };
+  const gCtxOpts = {
+    mode,
+    dungeonRules: Boolean(safeOptions.dungeonRules),
+    suddenDeathEnabled: safeOptions.suddenDeathEnabled,
+    suddenDeathStartTurn: safeOptions.suddenDeathStartTurn,
+  };
   if (attacker.state) attacker.state._totalDmgDealt = 0;
   if (defender.state) defender.state._totalDmgDealt = 0;
 
@@ -2264,6 +2290,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   ];
 
   let turnNumber = 0;
+  let lastSuddenDeathResult = null;
 
   while (attacker.currentHp > 0 && defender.currentHp > 0 && turnNumber < maxTurns) {
     turnNumber += 1;
@@ -2762,6 +2789,42 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       }
     }
 
+    const sdRes = applySuddenDeathTurnEnd([attacker], [defender], turnNumber, {
+      ...gCtxOpts,
+      defenderWinsOnTimeout: Boolean(safeOptions.defenderWinsOnTimeout),
+    });
+    if (sdRes?.triggered) {
+      lastSuddenDeathResult = sdRes;
+      for (const sev of sdRes.events) {
+        const sdRole = sev.side === 'A' ? 'attacker' : 'defender';
+        const shTag = sev.shieldAbsorbed > 0 ? ` (khiên chặn ${sev.shieldAbsorbed.toLocaleString('vi-VN')})` : '';
+        const sdDesc = `Thiên Kiếp Suy Kiệt: -${sev.hpLoss.toLocaleString('vi-VN')} HP${shTag} [Trần HP: ${sev.newMaxHp.toLocaleString('vi-VN')}]`;
+        turns.push({
+          turn: turnNumber,
+          actor: sdRole,
+          action: 'sudden_death',
+          damage: sev.hpLoss,
+          absorbedByShield: sev.shieldAbsorbed,
+          isCrit: false,
+          elementAdvantage: null,
+          haxTriggered: sdDesc,
+          attackerHp: attacker.currentHp,
+          defenderHp: defender.currentHp,
+          newMaxHp: sev.newMaxHp,
+        });
+        turnCollector.push({
+          phase: 'turn_end',
+          actor: sev.petName,
+          headline: `**[Thiên Kiếp Suy Kiệt • ${sev.petName}]** -${sev.hpLoss.toLocaleString('vi-VN')} HP [Trần HP: ${sev.newMaxHp.toLocaleString('vi-VN')}]`,
+          subSteps: sev.shieldAbsorbed > 0
+            ? [{ kind: 'shield', label: SUBSTEP_LABELS.shield, text: `khiên chặn ${sev.shieldAbsorbed.toLocaleString('vi-VN')}` }]
+            : [],
+          hpText: fmtHpText(),
+          ko: sev.ko,
+        });
+      }
+    }
+
     // Cuối hiệp: giảm thời hạn Bất Tử theo hiệp & khóa Bất Tử / Khiên (đảm bảo đủ trọn 3 hiệp!)
     tickEndOfTurnImmortality(attacker, turnNumber);
     tickEndOfTurnImmortality(defender, turnNumber);
@@ -2782,8 +2845,8 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       turnOrder,
       structuredEvents: turnCollector.getEntries(),
       hpBars: [
-        { side: 'A', label: `${attacker.name} (${attacker.petName})`, hp: attacker.currentHp, prevHp: prevAtkHp, maxHp: initialHp.attacker, shield: attacker.shield || 0 },
-        { side: 'B', label: `${defender.name} (${defender.petName})`, hp: defender.currentHp, prevHp: prevDefHp, maxHp: initialHp.defender, shield: defender.shield || 0 },
+        { side: 'A', label: `${attacker.name} (${attacker.petName})`, hp: attacker.currentHp, prevHp: prevAtkHp, maxHp: initialHp.attacker, effectiveMaxHp: attacker.maxHp, shield: attacker.shield || 0 },
+        { side: 'B', label: `${defender.name} (${defender.petName})`, hp: defender.currentHp, prevHp: prevDefHp, maxHp: initialHp.defender, effectiveMaxHp: defender.maxHp, shield: defender.shield || 0 },
       ],
       events: [...turnDomLogLines, ...thisTurnActions],
     });
@@ -2799,6 +2862,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   const attackerWon = resolveBattleWinnerIsAttacker(attacker, defender, {
     ...gCtxOpts,
     defenderWinsOnTimeout: Boolean(safeOptions.defenderWinsOnTimeout),
+    suddenDeathResult: lastSuddenDeathResult,
   });
   const winnerCombatant = attackerWon ? attacker : defender;
   const loserCombatant = attackerWon ? defender : attacker;
@@ -2853,6 +2917,8 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       highlights.push(`H${t.turn} • Đầu lượt ${aName}: ${String(t.haxTriggered || '').slice(0, 48)}`);
     } else if (t.action === 'hax_turn_end' || t.action === 'genesis_phase') {
       highlights.push(`H${t.turn} • Cuối hiệp ${aName}: ${String(t.haxTriggered || '').slice(0, 48)}`);
+    } else if (t.action === 'sudden_death') {
+      highlights.push(`H${t.turn} • Thiên Kiếp (${aName}): -${t.damage.toLocaleString('vi-VN')} HP`);
     } else if (t.action === 'ultimate') {
       highlights.push(`H${t.turn} • ${aName}: ${String(t.haxTriggered || 'Tuyệt Kỹ').slice(0, 48)}`);
     } else if (t.action === 'miss') {
@@ -3135,12 +3201,20 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
  * HAX, Domain, Ultimate & RNG như `simulateBattle` — dùng cho kiểm định & benchmark 30M–100M ván.
  */
 export function simulateBattleFast(attacker, defender, options = {}) {
-  const maxTurns = options.maxTurns || 30;
+  const maxTurns = Math.max(1, Math.min(100, Number(options.maxTurns) || 60));
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
   const mode = options.mode || null;
   const dungeonRules = Boolean(options.dungeonRules);
-  const gFastOpts = { fastMode: true, mode, dungeonRules };
+  const gFastOpts = {
+    fastMode: true,
+    mode,
+    dungeonRules,
+    suddenDeathEnabled: options.suddenDeathEnabled,
+    suddenDeathStartTurn: options.suddenDeathStartTurn,
+  };
 
+  attacker.initialMaxHp = Math.max(1, Number(attacker.maxHp || 1));
+  defender.initialMaxHp = Math.max(1, Number(defender.maxHp || 1));
   if (attacker.state) attacker.state._totalDmgDealt = 0;
   if (defender.state) defender.state._totalDmgDealt = 0;
 
@@ -3159,6 +3233,7 @@ export function simulateBattleFast(attacker, defender, options = {}) {
   const elemSelfD = getElementalAdvantage(defender.element, defender.element);
 
   let turnNumber = 0;
+  let lastSuddenDeathResult = null;
   while (attacker.currentHp > 0 && defender.currentHp > 0 && turnNumber < maxTurns) {
     turnNumber += 1;
     resetTurnGenesisBudgets([attacker, defender], turnNumber);
@@ -3385,6 +3460,11 @@ export function simulateBattleFast(attacker, defender, options = {}) {
     resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, turnNumber, gFastOpts);
     triggerGenesisTurnEnd([attacker], [defender], rng, turnNumber, gFastOpts);
     resolveLethalForUnits([attacker, defender], (u) => (u === attacker ? defender : attacker), rng, turnNumber, gFastOpts);
+    const sdRes = applySuddenDeathTurnEnd([attacker], [defender], turnNumber, {
+      ...gFastOpts,
+      defenderWinsOnTimeout: Boolean(options.defenderWinsOnTimeout),
+    });
+    if (sdRes?.triggered) lastSuddenDeathResult = sdRes;
     tickEndOfTurnImmortality(attacker, turnNumber);
     tickEndOfTurnImmortality(defender, turnNumber);
     tickEndOfTurnAntiEffects(attacker);
@@ -3403,6 +3483,7 @@ export function simulateBattleFast(attacker, defender, options = {}) {
     attackerWon: resolveBattleWinnerIsAttacker(attacker, defender, {
       ...gFastOpts,
       defenderWinsOnTimeout: Boolean(options.defenderWinsOnTimeout),
+      suddenDeathResult: lastSuddenDeathResult,
     }),
     turnCount: turnNumber,
     attackerHp: attacker.currentHp,

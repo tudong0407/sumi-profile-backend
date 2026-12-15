@@ -347,7 +347,7 @@ export async function runBuildTest(userId, opts = {}) {
     const aFirst = i < 5;
     const atk = await compileCombatant(aFirst ? profileA : profileB, 'attacker');
     const def = await compileCombatant(aFirst ? profileB : profileA, 'defender');
-    const fastRes = simulateBattleFast(atk, def, { maxTurns: 30, mode: 'build_test' });
+    const fastRes = simulateBattleFast(atk, def, { maxTurns: 60, mode: 'build_test' });
     totalTurns += Number(fastRes.turnCount || 0);
     const dmgToDef = Number(
       fastRes.attackerDmgDealt

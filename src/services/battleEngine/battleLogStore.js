@@ -10,7 +10,7 @@ import { supabase } from '../../config/supabase.js';
 
 export const BATTLE_LOG_TTL_MS = 6 * 60 * 60 * 1000; // 6 giờ (trong 6h mở lại tự render on-demand)
 const MAX_RAM_RECORDS = 40;
-const MAX_FRAME_BUFFERS = 60;
+export const MAX_FRAME_BUFFERS = 120;
 
 const recordCache = new Map(); // battleId -> { battleKind, channelId, participantIds, payload, createdAtMs, expiresAtMs }
 const latestByChannel = new Map(); // channelId -> battleId

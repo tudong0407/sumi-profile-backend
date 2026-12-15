@@ -218,12 +218,13 @@ export async function getDomainInventory(userId, options = {}) {
     setBonus,
   });
   let totalLinhMach = energyInfo.label;
-  if (energyInfo.hasDomain && !energyInfo.isInfinite && (energyInfo.extraFromEquip > 0 || energyInfo.extraFromSet > 0)) {
+  if (energyInfo.hasDomain && !energyInfo.isInfinite && (energyInfo.extraFromEquip > 0 || energyInfo.extraFromSet > 0 || energyInfo.capped)) {
     const parts = [`Gốc ${energyInfo.baseEnergy}`];
     if (energyInfo.senseBonus > 0) parts.push(`Thức +${energyInfo.senseBonus}`);
     if (energyInfo.extraFromEquip > 0) parts.push(`Pháp Bảo +${energyInfo.extraFromEquip}`);
     if (energyInfo.extraFromSet > 0) parts.push(`Bộ +${energyInfo.extraFromSet}`);
-    totalLinhMach = `${energyInfo.totalEnergy} Linh Mạch (${parts.join(' + ')})`;
+    const capSuffix = energyInfo.capped ? ' • Trần 20' : '';
+    totalLinhMach = `${energyInfo.totalEnergy} Linh Mạch (${parts.join(' + ')}${capSuffix})`;
   }
 
   const domains = list.filter((x) => x.entity_kind === 'domain');

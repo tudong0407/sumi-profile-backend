@@ -190,7 +190,7 @@ test('2. GENESIS_SKILL_REGISTRY has 31/31 zero-duplicate unique skills, zero Win
       preRender: false,
     });
     assert.equal(res1v1.success, true, `1v1 failed for ${petType}`);
-    assert.ok(res1v1.turnCount >= 1 && res1v1.turnCount <= 30, `1v1 invalid turnCount for ${petType}`);
+    assert.ok(res1v1.turnCount >= 1 && res1v1.turnCount <= 60, `1v1 invalid turnCount for ${petType}`);
     assert.ok(Number.isFinite(res1v1.combatants.attacker.finalHp) && res1v1.combatants.attacker.finalHp >= 0, `1v1 attacker NaN/neg HP for ${petType}`);
     assert.ok(Number.isFinite(res1v1.combatants.defender.finalHp) && res1v1.combatants.defender.finalHp >= 0, `1v1 defender NaN/neg HP for ${petType}`);
     assert.ok(Number.isFinite(res1v1.finalHp.attacker) && Number.isFinite(res1v1.finalHp.defender));
@@ -219,7 +219,7 @@ test('2. GENESIS_SKILL_REGISTRY has 31/31 zero-duplicate unique skills, zero Win
     }))));
     const res3v3 = simulateTeamBattle(teamA, teamB, { rng: createSeededRng(5000 + batch) });
     assert.ok(['A', 'B'].includes(res3v3.winnerSide), `3v3 invalid winner for batch ${batch}`);
-    assert.ok(res3v3.turnCount >= 1 && res3v3.turnCount <= 30, `3v3 invalid turnCount for batch ${batch}`);
+    assert.ok(res3v3.turnCount >= 1 && res3v3.turnCount <= 60, `3v3 invalid turnCount for batch ${batch}`);
     assert.ok(!res3v3.fullBattleLog.includes('[0]'), `3v3 log truncated with [0] for batch ${batch}`);
     assert.ok(!res3v3.fullBattleLog.includes('NaN'), `3v3 log contains NaN for batch ${batch}`);
     assert.ok(!WINDOWS_UNICODE_EMOJI_RE.test(res3v3.fullBattleLog), `3v3 log contains Windows Unicode emoji for batch ${batch}`);

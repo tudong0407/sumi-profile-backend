@@ -34,6 +34,7 @@ import {
   isLaw2Superior,
 } from './genesisEngine.js';
 import { getCombatantV13HaxList } from './v13HaxRegistry.js';
+import { addDomainEnergy } from './domainEngine.js';
 import {
   V26_SIGNATURE_BY_ID,
   normalizeSignatureStage,
@@ -266,17 +267,8 @@ export function tickUltimateTurn(combatant, turnNumber = 1, target = null, opts 
         if (h > 0 && !fastMode) parts.push(`Hồi +${h.toLocaleString('vi-VN')} HP`);
       }
       if (cfg.linhMachPerTurn > 0) {
-        const domSide = combatant.domainRuntime?.side;
-        if (domSide && domSide.hasDomain && !domSide.indestructible && domSide.energy > 0) {
-          const addAmt = Number(cfg.linhMachPerTurn);
-          domSide.energy += addAmt;
-          domSide.maxEnergy = Math.max(domSide.maxEnergy || 0, domSide.energy);
-          if (combatant.domainRuntime?.own) {
-            combatant.domainRuntime.own.energy = domSide.energy;
-            combatant.domainRuntime.own.maxEnergy = domSide.maxEnergy;
-          }
-          if (!fastMode) parts.push(`+${addAmt} Linh Mạch`);
-        }
+        const lmRes = addDomainEnergy(combatant, cfg.linhMachPerTurn);
+        if (!fastMode && lmRes.added > 0) parts.push(`+${lmRes.added} Linh Mạch`);
       }
 
       if (!fastMode && parts.length > 0) {
@@ -759,21 +751,14 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     if (!fastMode) pushLog('Xóa Sạch Buff Địch');
   }
 
-  // 9. Tích tầng Linh Mạch (cộng trực tiếp vào domainSide.energy nếu không Bất Hoại)
+  // 9. Tích tầng Linh Mạch (qua addDomainEnergy chuẩn hóa trần 20)
   if (ef.addLinhMach > 0) {
-    const domSide = actor.domainRuntime?.side;
-    if (domSide && domSide.hasDomain) {
-      if (domSide.indestructible) {
-        if (!fastMode) pushLog('Linh Mạch ∞ Bất Hoại');
-      } else if (domSide.energy > 0) {
-        const addAmt = Number(ef.addLinhMach);
-        domSide.energy += addAmt;
-        domSide.maxEnergy = Math.max(domSide.maxEnergy || 0, domSide.energy);
-        if (actor.domainRuntime?.own) {
-          actor.domainRuntime.own.energy = domSide.energy;
-          actor.domainRuntime.own.maxEnergy = domSide.maxEnergy;
-        }
-        if (!fastMode) pushLog(`+${addAmt} Linh Mạch`);
+    const lmRes = addDomainEnergy(actor, ef.addLinhMach);
+    if (!fastMode) {
+      if (lmRes.indestructible) {
+        pushLog('Linh Mạch ∞ Bất Hoại');
+      } else if (lmRes.added > 0) {
+        pushLog(`+${lmRes.added} Linh Mạch`);
       }
     }
   }
