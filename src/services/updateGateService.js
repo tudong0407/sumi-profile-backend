@@ -16,6 +16,7 @@ import { sanitizeUserId, ensureUserInitialized } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { grantLockedPetWalletLt, __getQuanliTestState } from './quanliService.js';
 import { isFuyumiExempt, getDiscordSnowflakeAgeDays } from './antiCloneService.js';
+import { grantStarterTriLinhForV28 } from './realm/realmBridgeAndShopService.js';
 
 export const UPDATE_GIFT_MIN_LEVEL = 15;
 export const UPDATE_GIFT_MIN_SNOWFLAKE_AGE_DAYS = 30;
@@ -323,6 +324,29 @@ async function grantInventoryItemIgnoreCap(userId, itemId, itemCategory, deltaQt
   return invRes.newQty;
 }
 
+async function maybeGrantV28RealmStarterTl(cleanId, targetVersion, now, options = {}) {
+  if (options?.grantStarterTl === false) return 0;
+  if (compareVersionTuple(targetVersion, '2.8') < 0) return 0;
+  try {
+    const fn = typeof options?.grantRealmStarterFn === 'function'
+      ? options.grantRealmStarterFn
+      : grantStarterTriLinhForV28;
+    const res = await fn(cleanId, {
+      pool: options?.realmPool,
+      realmTx: options?.realmTx,
+      tx: options?.realmTx,
+      nowMs: now.getTime(),
+      env: options?.env,
+      seasonId: options?.seasonId,
+      source: 'update_ack_v28',
+    });
+    return res?.granted ? Math.max(0, Math.floor(Number(res.grantedTl || 0))) : 0;
+  } catch (err) {
+    console.warn('[UpdateGate] V2.8 realm starter grant skipped safely:', err?.message || err);
+    return 0;
+  }
+}
+
 export async function acknowledgeUpdate(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
   const targetVersion = String(options.version || LATEST_VERSION).trim().replace(/^v/i, '') || LATEST_VERSION;
@@ -409,10 +433,14 @@ export async function acknowledgeUpdate(userId, options = {}) {
         }
         memUpdateInventory.set(cleanId, mInv);
         setAckCache(cleanId, targetVersion);
+        const grantedRealmStarterTl = await maybeGrantV28RealmStarterTl(cleanId, targetVersion, now, options);
+        const starterSuffix = grantedRealmStarterTl > 0
+          ? `\n• **+${grantedRealmStarterTl.toLocaleString('vi-VN')}** ${em('su_realm_star', em('su_sparkle'))} **Tri Linh Khai Quốc** *(Vạn Giới Chinh Đồ • khóa nội bộ)*`
+          : '';
 
         const memMessage = eligibility.eligible
-          ? `${em('su_sparkle')} Đã xác nhận cập nhật **v${targetVersion}** & nhận thưởng **${bundle.summary}**!`
-          : `${em('su_sparkle')} Đã xác nhận cập nhật **v${targetVersion}** — toàn bộ lệnh tu luyện đã mở khóa!\n• *Lưu ý quà cập nhật:* Tài khoản chưa đủ điều kiện nhận quà mở bản (${eligibility.reasons.join(' • ')}) — chúc đạo hữu tu luyện vui vẻ!`;
+          ? `${em('su_sparkle')} Đã xác nhận cập nhật **v${targetVersion}** & nhận thưởng **${bundle.summary}**!${starterSuffix}`
+          : `${em('su_sparkle')} Đã xác nhận cập nhật **v${targetVersion}** — toàn bộ lệnh tu luyện đã mở khóa!${starterSuffix}\n• *Lưu ý quà cập nhật:* Tài khoản chưa đủ điều kiện nhận quà mở bản (${eligibility.reasons.join(' • ')}) — chúc đạo hữu tu luyện vui vẻ!`;
 
         return {
           success: true,
@@ -423,6 +451,7 @@ export async function acknowledgeUpdate(userId, options = {}) {
           gift_ineligible_reasons: eligibility.reasons,
           granted_lt: rewardLt,
           granted_locked_pet_wallet_lt: rewardLockedWalletLt,
+          granted_realm_starter_tl: grantedRealmStarterTl,
           granted_tt: rewardTt,
           granted_farm_essence: rewardEssence,
           granted_items: grantedItems,
@@ -436,6 +465,7 @@ export async function acknowledgeUpdate(userId, options = {}) {
       if (rawRewardLockedWalletLt > 0) {
         await grantLockedPetWalletLt(cleanId, rawRewardLockedWalletLt).catch(() => {});
       }
+      const grantedRealmStarterTl = await maybeGrantV28RealmStarterTl(cleanId, targetVersion, now, options);
       setAckCache(cleanId, targetVersion);
       return {
         success: true,
@@ -446,6 +476,7 @@ export async function acknowledgeUpdate(userId, options = {}) {
         gift_ineligible_reasons: [],
         granted_lt: rawRewardLt,
         granted_locked_pet_wallet_lt: rawRewardLockedWalletLt,
+        granted_realm_starter_tl: grantedRealmStarterTl,
         granted_tt: rawRewardTt,
         granted_farm_essence: rawRewardEssence,
         granted_items: rawRewardItems.map((i) => ({ item_id: i.item_id, quantity: i.quantity, ignore_cap: Boolean(i.ignore_cap) })),
@@ -596,9 +627,13 @@ export async function acknowledgeUpdate(userId, options = {}) {
     if (grantedItems.length > 0) {
       invalidateInventoryCache(cleanId);
     }
+    const grantedRealmStarterTl = await maybeGrantV28RealmStarterTl(cleanId, targetVersion, now, options);
 
     const finalTt = Number(updatedRow.red_gold_crystals ?? nextTt);
     const finalEss = Number(updatedRow.farm_essence ?? nextEssence);
+    const starterLine = grantedRealmStarterTl > 0
+      ? `• **+${grantedRealmStarterTl.toLocaleString('vi-VN')}** ${em('su_realm_star', em('su_sparkle'))} **Tri Linh Khai Quốc** *(Vạn Giới Chinh Đồ • khóa nội bộ)*`
+      : null;
 
     if (!eligibility.eligible) {
       return {
@@ -610,6 +645,7 @@ export async function acknowledgeUpdate(userId, options = {}) {
         gift_ineligible_reasons: eligibility.reasons,
         granted_lt: 0,
         granted_locked_pet_wallet_lt: 0,
+        granted_realm_starter_tl: grantedRealmStarterTl,
         granted_tt: 0,
         granted_farm_essence: 0,
         granted_items: [],
@@ -617,13 +653,18 @@ export async function acknowledgeUpdate(userId, options = {}) {
         linh_thach: finalBal,
         red_gold_crystals: finalTt,
         farm_essence: finalEss,
-        message: `${em('su_sparkle')} **Xác nhận cập nhật v${targetVersion} thành công!** Toàn bộ lệnh tu luyện đã sẵn sàng.\n• **Lưu ý quà mở bản:** Tài khoản chưa đủ điều kiện nhận quà cập nhật (${eligibility.reasons.join(' • ')}) — chúc đạo hữu tu luyện vui vẻ!`,
+        message: [
+          `${em('su_sparkle')} **Xác nhận cập nhật v${targetVersion} thành công!** Toàn bộ lệnh tu luyện đã sẵn sàng.`,
+          ...(starterLine ? [starterLine] : []),
+          `• **Lưu ý quà mở bản:** Tài khoản chưa đủ điều kiện nhận quà cập nhật (${eligibility.reasons.join(' • ')}) — chúc đạo hữu tu luyện vui vẻ!`,
+        ].join('\n'),
       };
     }
 
     const rewardLines = [
       ...(rewardLt > 0 ? [`• **+${rewardLt.toLocaleString('vi-VN')}** ${lt} Linh Thạch *(Ví: **${finalBal.toLocaleString('vi-VN')} LT**)*`] : []),
       ...(rewardLockedWalletLt > 0 ? [`• **+${rewardLockedWalletLt.toLocaleString('vi-VN')}** ${em('pet_wallet_pouch', lt)} **Quỹ Ví Tiêu Vặt Pet (Khóa V2.0)**`] : []),
+      ...(starterLine ? [starterLine] : []),
       ...(rewardTt > 0 ? [`• **+${rewardTt}** ${em('red_gold_crystal', em('su_sparkle'))} Xích Kim Tinh Thạch (TT) *(Hiện có: **${finalTt} TT**)*`] : []),
       ...(rewardEssence > 0 ? [`• **+${rewardEssence.toLocaleString('vi-VN')}** ${farmEmoji('farm_essence') || em('su_sprout')} Linh Quả *(Hiện có: **${finalEss.toLocaleString('vi-VN')}**)*`] : []),
       ...grantedItems.map((gi) => `• **+${gi.quantity}** ${em(gi.item_id, em('su_sparkle'))} **${gi.label || gi.item_id}** *(Hiện có trong túi: **${gi.total_now}** — quà không giới hạn trần)*`),
@@ -638,6 +679,7 @@ export async function acknowledgeUpdate(userId, options = {}) {
       gift_ineligible_reasons: [],
       granted_lt: rewardLt,
       granted_locked_pet_wallet_lt: rewardLockedWalletLt,
+      granted_realm_starter_tl: grantedRealmStarterTl,
       granted_tt: rewardTt,
       granted_farm_essence: rewardEssence,
       granted_items: grantedItems,

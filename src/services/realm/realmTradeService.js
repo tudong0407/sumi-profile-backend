@@ -13,6 +13,7 @@ import {
   REFINED_GOOD_BY_ID,
 } from '../../data/v28RealmCatalog.js';
 import { getSeasonStageState } from './realmCitadelService.js';
+import { consumeNonBridgeableTlFromMeta } from './realmBridgeAndShopService.js';
 import {
   makeRealmError,
   toEpochMs,
@@ -807,12 +808,18 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
 
     if (isPgTx(tx)) {
       if (feeTl > 0) {
+        const remainingAfterFee = Math.max(0, Number(player.tri_linh || 0) - feeTl);
+        const { nextMeta: nextAllianceMeta } = consumeNonBridgeableTlFromMeta(
+          nextMeta,
+          feeTl,
+          remainingAfterFee,
+        );
         const upd = await tx.query(
           `UPDATE realm.players
            SET tri_linh = tri_linh - $1, meta = $2::jsonb, updated_at = $3::timestamptz
            WHERE player_id = $4 AND tri_linh >= $1
            RETURNING tri_linh;`,
-          [feeTl, JSON.stringify(nextMeta), nowIso, player.player_id],
+          [feeTl, JSON.stringify(nextAllianceMeta), nowIso, player.player_id],
         );
         if (!upd?.rows?.length) {
           throw makeRealmError('INSUFFICIENT_TRI_LINH', `need ${feeTl} Tri Linh for alliance fee`);
@@ -830,8 +837,10 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
           throw makeRealmError('INSUFFICIENT_TRI_LINH', `need ${feeTl} Tri Linh for alliance fee`);
         }
         player.tri_linh = curTl - feeTl;
+        player.meta = consumeNonBridgeableTlFromMeta(nextMeta, feeTl, player.tri_linh).nextMeta;
+      } else {
+        player.meta = nextMeta;
       }
-      player.meta = nextMeta;
       player.updated_at = nowIso;
     }
 
@@ -982,12 +991,18 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
     }
 
     if (opts.deductCost !== false) {
+      const remainingAfterMerc = Math.max(0, Number(player.tri_linh || 0) - costTl);
+      const { nextMeta: nextMercMeta } = consumeNonBridgeableTlFromMeta(
+        player.meta,
+        costTl,
+        remainingAfterMerc,
+      );
       const upd = await tx.query(
         `UPDATE realm.players
-         SET tri_linh = tri_linh - $1, updated_at = $2::timestamptz
-         WHERE player_id = $3 AND tri_linh >= $1
+         SET tri_linh = tri_linh - $1, meta = $2::jsonb, updated_at = $3::timestamptz
+         WHERE player_id = $4 AND tri_linh >= $1
          RETURNING tri_linh;`,
-        [costTl, nowIso, player.player_id],
+        [costTl, JSON.stringify(nextMercMeta), nowIso, player.player_id],
       );
       if (!upd?.rows?.length) {
         throw makeRealmError('INSUFFICIENT_TRI_LINH', `need ${costTl} Tri Linh to hire ${count} mercenaries`);
@@ -1038,6 +1053,7 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
         throw makeRealmError('INSUFFICIENT_TRI_LINH', `need ${costTl} Tri Linh to hire ${count} mercenaries`);
       }
       player.tri_linh = curTl - costTl;
+      player.meta = consumeNonBridgeableTlFromMeta(player.meta, costTl, player.tri_linh).nextMeta;
       player.updated_at = nowIso;
     }
     const armyList = Array.isArray(tx?.armyUnits) ? tx.armyUnits : (Array.isArray(tx?.army_units) ? tx.army_units : null);

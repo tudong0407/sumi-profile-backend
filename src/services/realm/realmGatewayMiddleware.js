@@ -40,8 +40,14 @@ import {
 } from './realmLabyrinthService.js';
 import {
   bridgeTriLinhToLinhThach,
+  depositLinhThachToTriLinh,
   purchaseWebShopItem,
+  getPlayerNonBridgeableTl,
+  getVnDateKeyFromMs,
+  DEPOSIT_DAILY_CAP_TL,
+  DEPOSIT_WEEKLY_CAP_TL,
 } from './realmBridgeAndShopService.js';
+import { getVnMondayWeekKey } from './realmMineService.js';
 import {
   REALM_PORTAL_URL,
   getRealmDiscordHubEmbed,
@@ -286,6 +292,9 @@ const REALM_STATUS_403_CODES = new Set([
   'STAGE_LOCKED_FOR_DIPLOMACY',
   'LABYRINTH_STAGE_LOCKED',
   'PVP_LOOT_CANNOT_BRIDGE_LT',
+  'STARTER_OR_DEPOSIT_TL_CANNOT_BRIDGE_LT',
+  'DEPOSIT_DAILY_CAP_EXCEEDED',
+  'DEPOSIT_WEEKLY_CAP_EXCEEDED',
   'SUPA_FORBIDDEN_FOR_REALM',
   'RENDER_FORBIDDEN_FOR_REALM',
   'BRIDGE_LOCKED_OPERATING_FLOOR_PENALTY',
@@ -538,6 +547,28 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
     player = playerRes?.rows?.[0] || null;
     citadel = citadelRes?.rows?.[0] || null;
   }
+  const nowMs = Date.now();
+  const dateKey = getVnDateKeyFromMs(nowMs);
+  const weekKey = getVnMondayWeekKey(nowMs);
+  const pMeta = (player?.meta && typeof player.meta === 'object') ? player.meta : {};
+  const pureTl = Math.max(0, Math.floor(Number(player?.tri_linh || 0)));
+  const nonBridgeableTl = Math.min(pureTl, getPlayerNonBridgeableTl(pMeta));
+  const economy = player ? {
+    tierId: String(player.econ_tier || 'casual').toLowerCase(),
+    pureTl,
+    nonBridgeableTl,
+    bridgeablePureTl: Math.max(0, pureTl - nonBridgeableTl),
+    pvpLootTl: Math.max(0, Math.floor(Number(player.pvp_spoils_tl || 0))),
+    claimedWeekLt: player.weekly_lt_week && player.weekly_lt_week !== weekKey
+      ? 0
+      : Math.max(0, Math.floor(Number(player.weekly_lt_bridged || 0))),
+    depositDailyUsedTl: pMeta.deposit_day_key === dateKey ? Math.max(0, Math.floor(Number(pMeta.deposit_day_tl || 0))) : 0,
+    depositDailyCapTl: DEPOSIT_DAILY_CAP_TL,
+    depositWeeklyUsedTl: pMeta.deposit_week_key === weekKey ? Math.max(0, Math.floor(Number(pMeta.deposit_week_tl || 0))) : 0,
+    depositWeeklyCapTl: DEPOSIT_WEEKLY_CAP_TL,
+    starterGrantClaimed: Boolean(pMeta.starter_grant_v28_claimed),
+  } : null;
+
   return {
     ok: true,
     authenticated: true,
@@ -551,6 +582,7 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
     season,
     player,
     citadel,
+    ...(economy ? { economy } : {}),
   };
 }
 
@@ -597,6 +629,7 @@ export function mountRealmRoutes(app, deps = {}) {
     configureGateTownBoss,
     settleGateTownRevenue,
     bridgeTriLinhToLinhThach,
+    depositLinhThachToTriLinh,
     purchaseWebShopItem,
     ...(deps.services || {}),
   };
@@ -883,6 +916,19 @@ export function mountRealmRoutes(app, deps = {}) {
       ...(pool ? { pool } : {}),
       ...(body.usePvpLoot !== undefined ? { usePvpLoot: body.usePvpLoot } : {}),
       ...(body.source !== undefined ? { source: body.source } : {}),
+      ...(seasonId ? { seasonId } : {}),
+    });
+  });
+
+  registerAuthenticatedPost('/api/realm/bridge/deposit', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const idempotencyKey = resolveIdempotencyKey(req);
+    const ltAmount = body.ltAmount ?? body.rawLtAmount;
+    const seasonId = safeOptionalString(body.seasonId, 64);
+    const hasCustomService = Boolean(deps.services?.depositLinhThachToTriLinh);
+    const pool = deps.pool || (!hasCustomService ? getPoolFn(gate.nodeRole, { env: activeEnv }) : null);
+    return services.depositLinhThachToTriLinh(gate.auth.userId, ltAmount, idempotencyKey, {
+      ...(pool ? { pool } : {}),
       ...(seasonId ? { seasonId } : {}),
     });
   });

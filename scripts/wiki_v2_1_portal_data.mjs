@@ -269,7 +269,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       category_label: 'Cảnh Giới & Kinh Tế',
       question: 'Pet tử trận ở Vạn Giới mất gì, Mê Cung Slime an toàn không và Cầu Đổi Tri Linh ra LT tính ra sao?',
       answer:
-        'Điều 5 Pet từ Chặng 3 có rủi ro tử trận thật (xóa khỏi user_pets Discord) nhưng giữ 100% Trấn Cứu Cực (Signature) và hoàn 100% Ví Bé LT; còn Mê Cung Slime có Vòng Tay Hồi Sinh (0% chết thật). Cầu đổi LT theo bậc 60k–225k/tuần kèm Ngưỡng Vận Hành 70%.',
+        'Điều 5 Pet từ Chặng 3 có rủi ro tử trận thật (xóa khỏi user_pets Discord) nhưng giữ 100% Trấn Cứu Cực (Signature) và hoàn 100% Ví Bé LT; còn Mê Cung Slime có Vòng Tay Hồi Sinh (0% chết thật). Tân thủ nhận +10.000 Tri Linh Khai Quốc & 20 Dân Công + 20 Bộ Binh khi mở đầu, hỗ trợ nạp 1 chiều 10.000 LT -> 2.000 TL (2k/ngày, 10k/tuần, khóa nội bộ).',
       bullets: [
         '22 nguyên liệu thô tinh luyện thành 44 đặc sản bán ở Thành Thị (1.4x–1.7x) nhận Tri Linh Sạch.',
         'Chiến lợi phẩm PvP đốt 60%, không đổi sang LT và chỉ mua vật phẩm tại Shop Web (0% bán Đạo Tinh/Cứu Cực).',
@@ -496,23 +496,23 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
         id: 'ai_mention',
         title: 'Trợ Lý AI @Nhiễm Nhiễm',
         badge: 'Ver 2.8',
-        summary: 'Trợ lý AI phản hồi trực tiếp khi tag @Nhiễm Nhiễm với 3 tầng ký ức, Dynamic Thinking và tri thức đầy đủ về toàn bộ hệ thống SuMi Ver 2.8.',
+        summary: 'Trợ lý AI phản hồi trực tiếp khi tag @Nhiễm Nhiễm với gemini-4-hydrogen (ShopDonk), trần ngữ cảnh 30.000 token, 3 tầng ký ức mở rộng & tự động dự phòng Google Gemini.',
         steps: [
           { label: 'Cách Gọi & 2 Phong Cách Phản Hồi', detail: 'Tag @Nhiễm Nhiễm hoặc reply tin nhắn của bot để hỏi công thức, khắc hệ, chỉ số hay lộ trình chơi. Bot giữ phong thái Thanh Lãnh Slay với thành viên và Dịu Nhẹ Trung Thành riêng với Tiểu thư Fuyumi.' },
-          { label: '3 Tầng Ký Ức & Dynamic Thinking', detail: 'Kết hợp ngữ cảnh kênh (10 tin gần nhất), hội thoại cá nhân gần nhất và hồ sơ ký ức dài hạn (có thể nhắn yêu cầu quên ký ức); tự động cân chỉnh độ sâu suy luận và Search Grounding chọn lọc.' },
+          { label: '3 Tầng Ký Ức, 30.000 Token & Auto-Fallback', detail: 'Mở rộng ngữ cảnh 30.000 token (tối đa 24 tin kênh, 16 lượt đối thoại cá nhân & 20–36 ghi nhớ dài hạn); dùng gemini-4-hydrogen làm luồng chính, tự chuyển Google Gemini khi Search Grounding hoặc khi gặp lỗi.' },
         ],
       },
       {
         id: 'van-gioi-chinh-do',
         title: 'Vạn Giới Chinh Đồ (/chinhdo & realm.thodong.com) — Chiến Lược Lục Giác 900x900',
         badge: 'Ver 2.8',
-        summary: 'Cổng chiến lược Web thời gian thực (https://realm.thodong.com) kết hợp lệnh Discord /chinhdo & Radar DM 2 phút: bản đồ 900x900 (20 vùng), 4 Chặng 4 ngày, Khiên 5 ngày, hậu cần 3 khoang, 5 Pet Sinh Tử Thật, Mê Cung Slime Vòng Tay Hồi Sinh & Cầu Đổi Tri Linh.',
+        summary: 'Cổng chiến lược Web thời gian thực (https://realm.thodong.com) kết hợp lệnh Discord /chinhdo & Radar DM 2 phút: bản đồ 900x900 (20 vùng), 4 Chặng 4 ngày, Khiên 5 ngày, +10.000 Tri Linh Khai Quốc, Nạp 1 chiều LT->TL, 5 Pet Sinh Tử Thật, Mê Cung Slime & Cầu Đổi Tri Linh.',
         image_url: safeR2('assets/badges/su_realm_star.webp') || safeR2('assets/maps/explorer_world_map_v14.webp'),
         steps: [
-          { label: 'Bản Đồ 900x900, Lõi Cấm 250x250 & Chu Kỳ 4 Chặng (4 Ngày)', detail: 'Đặt Thành Chính ngoài Lõi Cấm Base 250x250 quanh Vạn Giới Thiên Đô (169 ô), giữ vành ngoài Lv.8 hợp lệ và cách Thành khác >= 12 ô. Tân thủ nhận Khiên 5 ngày (tự hủy khi đánh người chơi). Chu kỳ mở khóa Lv.1-3 -> Lv.4-5 & Mê Cung -> Lv.6-7 & 5 Pet -> Lv.8 Đế Đô.' },
+          { label: 'Bản Đồ 900x900, Lõi Cấm 250x250 & Vốn Khai Quốc +10.000 TL', detail: 'Đặt Thành Chính ngoài Lõi Cấm Base 250x250 quanh Vạn Giới Thiên Đô (169 ô), cách Thành khác >= 12 ô. Nhận ngay +10.000 Tri Linh Khai Quốc khi xác nhận /updates v2.8 (hoặc khi đặt Thành) cùng 20 Dân Công + 20 Bộ Binh và Khiên Tân Thủ 5 ngày.' },
           { label: 'Hậu Cần 3 Khoang, Radar 120–144 Ô (DM 2 Phút) & Linh Chu', detail: 'Hành quân quản lý 3 khoang Lương Thực / Nước Sạch / Đặc Sản; Quan Đạo giảm 35% thời gian, Linh Chu tăng x2 tốc & x5 tải trên Sông/Biển. Tháp Canh quét 120–144 ô và gửi cảnh báo DM mỗi 2 phút.' },
           { label: '5 Pet Sinh Tử Thật vs Mê Cung Slime (Vòng Tay Hồi Sinh)', detail: 'Từ Chặng 3 điều tối đa 5 Pet (200–800 quân). Nếu tử trận ngoài bản đồ, Pet bị xóa khỏi user_pets Discord nhưng bảo toàn 100% Trấn Cứu Cực và hoàn 100% Ví Bé LT. Khi vào Mê Cung Slime (Chặng 2+), Vòng Tay Hồi Sinh bảo hộ 0% chết thật (Rương 7 ngày).' },
-          { label: '22->44 Đặc Sản, Cầu Đổi Tri Linh -> LT & Shop Web', detail: 'Tinh chế 22 nguyên liệu thô thành 44 đặc sản (giá 1.4x–1.7x tại Thành Thị), quy đổi Tri Linh Sạch sang LT lũy tiến theo trần tuần (60k / 120k / 180k / 225k LT) với Ngưỡng Vận Hành 70%. Chiến lợi phẩm PvP đốt 60% & chỉ tiêu ở Shop Web (0 bán Đạo Tinh / Hồng Mông / Thần Thạch / Cứu Cực).' },
+          { label: '22->44 Đặc Sản, Nạp 1 Chiều (10k LT->2k TL) & Cầu Đổi LT', detail: 'Tinh chế 22 thô thành 44 đặc sản (1.4x–1.7x). Hỗ trợ nạp 1 chiều 10.000 LT = 2.000 TL (trần 2.000 TL/ngày, 10.000 TL/tuần; khóa nội bộ, ưu tiên tiêu trước). Tri Linh Sạch rút sang LT theo trần tuần (60k–225k LT, Sàn Vận Hành 70%).' },
         ],
       },
     ],
@@ -560,12 +560,12 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       { id: 'healing_fatigue', category: 'Chiến Đấu', title: 'Mệt Mỏi Hồi Máu (Từ Hiệp 8)', summary: 'Từ Hiệp 8 trở đi, hiệu quả hồi máu trong giao tranh giảm dần 8% mỗi hiệp (tối đa giảm còn 50% hiệu suất) nhằm hạn chế các trận đấu kéo dài vô tận.' },
       { id: 'graze', category: 'Chiến Đấu', title: 'Sượt Đòn (Graze)', summary: 'Khi chỉ số Né Tránh vượt trần Né cơ bản, phần dư chuyển hóa một nửa thành tỉ lệ Sượt Đòn (tối đa 20%): đòn đánh vẫn chạm mục tiêu nhưng chỉ gây 50% sát thương, không bạo kích và không kích hoạt hiệu ứng khi né.' },
       { id: 'quanli_commercial_activity', category: 'Phố /quanli & /nhiemvu', title: 'Hoạt Động Thương Mại (/quanli & /nhiemvu)', summary: 'Nhiệm vụ /quanli trong 7 Nhiệm Vụ Ngày và 5 Hợp Đồng Tuần được ghi nhận thống nhất qua cả 5 thao tác: Thu tiền quán, Ca Trực Vàng, Tiếp Tế nguyên liệu, Bảo Dưỡng quán và Nạp Ví Bé.' },
-      { id: 'nhiem_nhiem_ai', category: 'Trợ Lý AI', title: '@Nhiễm Nhiễm — AI Mention (3 Tầng Ký Ức)', summary: 'Hệ thống AI phản hồi trực tiếp khi tag @Nhiễm Nhiễm với 3 tầng ký ức (ngữ cảnh kênh 10 tin, hội thoại cá nhân gần nhất và hồ sơ dài hạn), Dynamic Thinking tự điều chỉnh độ sâu suy luận và Search Grounding chọn lọc.' },
+      { id: 'nhiem_nhiem_ai', category: 'Trợ Lý AI', title: '@Nhiễm Nhiễm — AI Mention (30k Context & Auto-Fallback)', summary: 'Hệ thống AI khi tag @Nhiễm Nhiễm dùng gemini-4-hydrogen (ShopDonk) làm luồng chính với trần 30.000 token, 3 tầng ký ức mở rộng (24 kênh / 16 lượt / 20–36 ghi nhớ dài hạn) và tự động dự phòng Google Gemini + Search Grounding chọn lọc.' },
       { id: 'dong_phu_tien_khi', category: 'Động Phủ /dongphu', title: 'Động Phủ Tiên Khí & Thanh Trọc Khí (3h–12h)', summary: '8 kênh thoại tu luyện song song (22.000 LT / 7 ngày, đổi phòng 4.000 LT giữ hạn dư, két 16.000 LT) tích Tụ Bảo Bồn 270->140 hoặc 130->260 LT/giờ; sức chịu Trọc Khí 3h–12h theo bậc Pet Chính rảnh (rời Voice tự xả -20%/giờ).' },
       { id: 'thu_trieu_minigames', category: 'Thú Triều /thutrieu', title: 'Tổ Hợp 4 Minigame Linh Thú & 16 Sổ Ấu Linh', summary: '10 lượt/ngày (CD 90 phút) gồm Thú Triều Sinh Tồn (320–600 LT/wave + BXH Tuần), Ấp Linh Đản (16 Tiểu Ấu Linh), Vân Du Tầm Bảo và Hộ Đạo Trấn Mạch; tính tiến độ nhiệm vụ Minigame và mỗi lượt thắng xả -18% Trọc Khí + +10% LT Động Phủ 2 giờ.' },
       { id: 'uoc_nguyen_linh_thu', category: 'Linh Thụ /uocnguyen', title: 'Linh Thụ Ước Nguyện, Phúc Duyên & Mưa Hoa 50/50', summary: '3 nấc cầu phúc 0% PvP (2.000/6.000/18.000 LT, trần 46.000 LT/ngày) tích Phúc Duyên đổi Danh hiệu, Đạo Cảnh, Khung Viền (+12% EXP & LT) và 4 Phúc Lợi sinh hoạt (tối đa 12g); đạt 50/50 Cây Server mở Mưa Hoa Tiên Giới 2 giờ.' },
       { id: 'thien_than_angel', category: 'Chủng Tộc Thiên Thần', title: 'Thiên Thần (Angel) & Bộ Trấn Thiên Sứ Vạn Tương', summary: '5 Thiên Thần Độc Nhất tốc độ cao (690–770 SPD). 15 món Cứu Cực Thiên Thần khi đeo khác chủ giữ 1.14x chỉ số Dạng 1 (nhân R1–R5) + 100% HAX; mặc 2 hoặc 3 món Angel kích hoạt Set Thiên Sứ Vạn Tương (+8% SPD & +6% Toàn Chỉ Số).' },
-      { id: 'van_gioi_chinh_do', category: 'Vạn Giới Chinh Đồ (/chinhdo)', title: 'Vạn Giới Chinh Đồ 900x900, 5 Pet Sinh Tử & Cầu Đổi Tri Linh', summary: 'Cổng chiến lược Web realm.thodong.com kết nối /chinhdo & Radar DM 2 phút: 4 Chặng 4 ngày, Lõi Cấm Base 250x250, Khiên 5 ngày, Mê Cung Slime Vòng Tay Hồi Sinh (0% chết thật), 5 Pet Sinh Tử bảo toàn Trấn Cứu Cực + Ví Bé và Cầu Đổi Tri Linh -> LT lũy tiến (60k–225k).' },
+      { id: 'van_gioi_chinh_do', category: 'Vạn Giới Chinh Đồ (/chinhdo)', title: 'Vạn Giới Chinh Đồ 900x900, Vốn 10k TL, Nạp 1 Chiều & Cầu Đổi LT', summary: 'Cổng chiến lược Web realm.thodong.com kết nối /chinhdo & Radar DM 2 phút: +10.000 Tri Linh Khai Quốc & 20 Dân Công + 20 Bộ Binh, nạp 1 chiều 10.000 LT = 2.000 TL (trần 2k/ngày, 10k/tuần, khóa nội bộ), Mê Cung Slime 0% chết thật, 5 Pet Sinh Tử và Cầu Đổi LT lũy tiến (60k–225k).' },
     ],
   };
 

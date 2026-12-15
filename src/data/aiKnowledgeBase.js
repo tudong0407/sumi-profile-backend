@@ -168,11 +168,11 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
 
   v28_van_gioi_chinh_do: [
     '[VẠN GIỚI CHINH ĐỒ — CHIẾN LƯỢC WEB] (/chinhdo & https://realm.thodong.com):',
-    '• Bản đồ lục giác 900×900 (20 Vùng Sinh Thái), Vạn Giới Thiên Đô 169 ô ở trung tâm, Lõi Cấm Base 250×250 (No-Base Core) cấm đặt Thành & vành ngoài Lv.8 tràn vào; giãn cách Thành >= 12 ô. Chỉ chạy trên LEGACY <-> TUF.',
-    '• Chu kỳ 4 Chặng (4 ngày/chặng): C1 Lv.1–3, C2 Lv.4–5 & Mê Cung Slime, C3 Lv.6–7 & 5 Pet Sinh Tử, C4 Lv.8 Đế Đô. Khiên Tân Thủ 5 ngày tự gỡ khi đánh người khác.',
-    '• Hậu cần 3 khoang (Lương/Nước/Hàng), Quan Đạo -35% thời gian, Linh Chu vượt sông/biển (×2 tốc, ×5 tải), Tinh Nhuệ Lv.1–10 (±10%), Radar 120–144 ô + DM cảnh báo 2 phút.',
-    '• 5 Pet Sinh Tử Thật (200–800 quân): tử trận ngoài bản đồ xóa Pet khỏi user_pets Discord nhưng giữ 100% Trấn Cứu Cực (Signature) & hoàn 100% Ví Bé LT. Mê Cung Slime có Vòng Tay Hồi Sinh (0% chết thật, Rương 7d).',
-    '• 22 thô → 44 đặc sản (1.4×–1.7×). Cầu Đổi Tri Linh → LT lũy tiến (1.25→2.50, trần tuần 60k/120k/180k/225k LT), giữ 70% Ngưỡng Vận Hành; PvP loot đốt 60% & chỉ dùng Shop Web (0 bán Đạo Tinh/Hồng Mông/Thần Thạch/Cứu Cực).',
+    '• Bản đồ lục giác 900×900 (20 Vùng Sinh Thái), Vạn Giới Thiên Đô 169 ô ở trung tâm, Lõi Cấm Base 250×250 (No-Base Core) cấm đặt Thành & vành ngoài Lv.8; giãn cách >= 12 ô. Chạy độc lập LEGACY <-> TUF.',
+    '• 4 Chặng (4 ngày/chặng): C1 Lv.1–3, C2 Lv.4–5 & Mê Cung Slime, C3 Lv.6–7 & 5 Pet Sinh Tử, C4 Lv.8 Đế Đô. Tân thủ có Khiên 5 ngày, +10.000 Tri Linh Khai Quốc & 20 Dân Công + 20 Bộ Binh (khóa nội bộ, không rút ngược LT).',
+    '• Hậu cần 3 khoang (Lương/Nước/Hàng), Quan Đạo -35%, Linh Chu (×2 tốc, ×5 tải), Tinh Nhuệ Lv.1–10 (±10%), Radar 120–144 ô + DM 2 phút.',
+    '• 5 Pet Sinh Tử Thật (200–800 quân): tử trận xóa khỏi Discord nhưng giữ 100% Cứu Cực & 100% Ví Bé LT. Mê Cung Slime dùng Vòng Tay Hồi Sinh (0% chết thật, Rương 7d).',
+    '• 22 thô → 44 đặc sản (1.4×–1.7×). Nạp 1 chiều 10.000 LT = 2.000 TL (trần 2k/ngày, 10k/tuần, khóa nội bộ). Cầu Đổi LT lũy tiến (1.25→2.50, 60k–225k/tuần, Sàn 70%); PvP loot đốt 60% & chỉ dùng Shop Web.',
   ].join('\n'),
 });
 
@@ -492,6 +492,8 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'linh chu', w: 6 },
     { kw: 'thanh chinh', w: 5 },
     { kw: 'sinh tu that', w: 6 },
+    { kw: 'nap tri linh', w: 7 },
+    { kw: 'von khai quoc', w: 7 },
   ],
 });
 

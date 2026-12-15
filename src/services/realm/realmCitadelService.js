@@ -18,6 +18,7 @@ import {
   hexDistance,
   getTile,
 } from './realmWorldEngine.js';
+import { grantStarterTriLinhInTx } from './realmBridgeAndShopService.js';
 
 const MS_PER_DAY = 86_400_000;
 
@@ -496,6 +497,35 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
       ],
     );
     citadelRow = insertCitRes?.rows?.[0];
+
+    const resolvedCitId = citadelRow?.citadel_id || citadelId;
+    const starterWorkers = Math.max(0, Math.floor(Number(REALM_CONSTANTS.STARTER_WORKERS_COUNT ?? 20)));
+    const starterInfantry = Math.max(0, Math.floor(Number(REALM_CONSTANTS.STARTER_INFANTRY_COUNT ?? 20)));
+    const starterStacks = [
+      { unitType: 'worker', count: starterWorkers },
+      { unitType: 'infantry', count: starterInfantry },
+    ];
+    for (const stack of starterStacks) {
+      if (stack.count <= 0) continue;
+      await tx.query(
+        `INSERT INTO realm.army_units (
+           unit_stack_id, season_id, player_id, citadel_id, unit_type, count, wounded, train_level, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7::timestamptz)
+         ON CONFLICT (citadel_id, unit_type) DO NOTHING;`,
+        [`stack_${resolvedCitId}_${stack.unitType}`, seasonId, playerId, resolvedCitId, stack.unitType, stack.count, nowIso],
+      );
+    }
+
+    const starterRes = await grantStarterTriLinhInTx(tx, uid, {
+      seasonId,
+      nowMs: now,
+      playerRow,
+      source: 'place_citadel_lv1',
+    });
+    if (starterRes?.player) {
+      playerRow = starterRes.player;
+    }
   } else {
     playerRow = findMockPlayer(tx, uid);
     if (!playerRow) {
@@ -503,6 +533,7 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
         player_id: playerId,
         season_id: seasonId,
         user_id: uid,
+        tri_linh: 0,
         newbie_shield_until: shieldUntilIso,
         meta: {},
         created_at: nowIso,
@@ -545,6 +576,41 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
     } else if (tx && typeof tx === 'object' && tx.existingCitadels === undefined) {
       tx.citadel = citadelRow;
     }
+
+    const mockArmyList = Array.isArray(tx?.armyUnits)
+      ? tx.armyUnits
+      : (Array.isArray(tx?.army_units) ? tx.army_units : null);
+    if (mockArmyList) {
+      const targetCitId = citadelRow.citadel_id;
+      const starterStacks = [
+        { unitType: 'worker', count: Math.max(0, Math.floor(Number(REALM_CONSTANTS.STARTER_WORKERS_COUNT ?? 20))) },
+        { unitType: 'infantry', count: Math.max(0, Math.floor(Number(REALM_CONSTANTS.STARTER_INFANTRY_COUNT ?? 20))) },
+      ];
+      for (const stack of starterStacks) {
+        if (stack.count <= 0) continue;
+        const hasStack = mockArmyList.some((u) => u && u.citadel_id === targetCitId && u.unit_type === stack.unitType);
+        if (!hasStack) {
+          mockArmyList.push({
+            unit_stack_id: `stack_${targetCitId}_${stack.unitType}`,
+            season_id: seasonId,
+            player_id: playerRow.player_id || playerId,
+            citadel_id: targetCitId,
+            unit_type: stack.unitType,
+            count: stack.count,
+            wounded: 0,
+            train_level: 0,
+            updated_at: nowIso,
+          });
+        }
+      }
+    }
+
+    await grantStarterTriLinhInTx(tx, uid, {
+      seasonId,
+      nowMs: now,
+      playerRow,
+      source: 'place_citadel_lv1',
+    });
   }
 
   const effectiveShieldUntil = playerRow?.newbie_shield_until || shieldUntilIso;

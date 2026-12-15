@@ -20,6 +20,15 @@ export const OPERATING_FLOOR_RATIO = 0.70;
 export const PVP_LOOT_BURN_RATIO = 0.60;
 const OPERATING_FLOOR_PENALTY_RATE = 10;
 
+export const DEPOSIT_CONFIG = Object.freeze({
+  ltPerTl: 5,
+  unitLt: 10000,
+  unitTl: 2000,
+  minLt: 500,
+  dailyCapTl: 2000,
+  weeklyCapTl: 10000,
+});
+
 const BANNED_WEB_SHOP_PATTERN = /dao_tinh|hong_mong|than_thach|cuu_cuc|signature|^sig_/i;
 
 export const ECONOMY_TIERS_DATA = Object.freeze({
@@ -51,14 +60,58 @@ export const WEB_SHOP_CATALOG = Object.freeze([
 ].map((it) => Object.freeze(it)));
 
 /**
+ * Computes 1-way Discord LT -> Tri Linh deposit preview (`10.000 LT = 2.000 TL`,
+ * daily cap `2.000 TL`, weekly cap `10.000 TL`, non-bridgeable internal capital).
+ */
+export function computeDepositPreview({
+  ltRequested = 2000,
+  dailyUsedTl = 0,
+  weeklyUsedTl = 0,
+} = {}) {
+  const step = DEPOSIT_CONFIG.minLt;
+  const rawReq = Math.max(0, Math.floor(Number(ltRequested) || 0));
+  const alignedReq = Math.floor(rawReq / step) * step;
+  const rawTlCredited = Math.floor(alignedReq / DEPOSIT_CONFIG.ltPerTl);
+
+  const safeDailyUsed = Math.max(0, Math.floor(Number(dailyUsedTl) || 0));
+  const safeWeeklyUsed = Math.max(0, Math.floor(Number(weeklyUsedTl) || 0));
+  const dailyRemainingTl = Math.max(0, DEPOSIT_CONFIG.dailyCapTl - safeDailyUsed);
+  const weeklyRemainingTl = Math.max(0, DEPOSIT_CONFIG.weeklyCapTl - safeWeeklyUsed);
+  const maxAllowedTl = Math.min(dailyRemainingTl, weeklyRemainingTl);
+  const maxAllowedLt = maxAllowedTl * DEPOSIT_CONFIG.ltPerTl;
+
+  const exceedsCap = rawTlCredited > maxAllowedTl;
+  const tlCredited = exceedsCap ? 0 : rawTlCredited;
+  const ltSpent = exceedsCap ? 0 : alignedReq;
+  const canSubmit = alignedReq >= step && !exceedsCap && tlCredited > 0;
+
+  return {
+    ltRequested: alignedReq,
+    ltSpent,
+    tlCredited,
+    dailyUsedTl: safeDailyUsed,
+    dailyCapTl: DEPOSIT_CONFIG.dailyCapTl,
+    dailyRemainingTl,
+    weeklyUsedTl: safeWeeklyUsed,
+    weeklyCapTl: DEPOSIT_CONFIG.weeklyCapTl,
+    weeklyRemainingTl,
+    maxAllowedTl,
+    maxAllowedLt,
+    exceedsCap,
+    canSubmit,
+  };
+}
+
+/**
  * Computes progressive TL -> LT preview, Activity Seal cap, Operating Floor breach flag,
- * and PvP spoils isolation parity with `realmBridgeAndShopService.js`.
+ * non-bridgeable starter/deposit guard, and PvP spoils isolation parity with `realmBridgeAndShopService.js`.
  */
 export function computeProgressiveBridgePreview({
   tlRequested = 0,
   alreadyClaimedLt = 0,
   tierId = 'midgame',
   pureTl = 0,
+  nonBridgeableTl = 0,
   pvpLootTl = 0,
   weeklyGrossTl = 0,
   weeklySpentTl = 0,
@@ -74,13 +127,15 @@ export function computeProgressiveBridgePreview({
   const effectiveCapLt = sealOk ? baseCapLt : Math.floor(baseCapLt * 0.35);
 
   const safePureTl = Math.max(0, Math.floor(Number(pureTl) || 0));
+  const safeNonBridgeableTl = Math.min(safePureTl, Math.max(0, Math.floor(Number(nonBridgeableTl) || 0)));
+  const safeBridgeablePureTl = Math.max(0, safePureTl - safeNonBridgeableTl);
   const safePvpLootTl = Math.max(0, Math.floor(Number(pvpLootTl) || 0));
   const pvpRetainedAfterBurn = Math.floor(safePvpLootTl * (1 - PVP_LOOT_BURN_RATIO));
 
   const claimed = Math.max(0, Math.min(effectiveCapLt, Math.floor(Number(alreadyClaimedLt) || 0)));
   const remainingCapLt = Math.max(0, effectiveCapLt - claimed);
   const rawReqTl = Math.max(0, Math.floor(Number(tlRequested) || 0));
-  const reqTl = Math.min(rawReqTl, safePureTl);
+  const reqTl = Math.min(rawReqTl, safeBridgeablePureTl);
 
   const safeGrossTl = Math.max(0, Math.floor(Number(weeklyGrossTl) || 0));
   const safeSpentTl = Math.max(0, Math.floor(Number(weeklySpentTl) || 0));
@@ -145,6 +200,8 @@ export function computeProgressiveBridgePreview({
     alreadyClaimedLt: claimed,
     remainingCapLt,
     pureTl: safePureTl,
+    nonBridgeableTl: safeNonBridgeableTl,
+    bridgeablePureTl: safeBridgeablePureTl,
     pvpLootTl: safePvpLootTl,
     pvpLootBlocked: true,
     pvpRetainedAfterBurn,
@@ -189,6 +246,7 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
 
   let state = ctx.state || {};
   let tlRequested = 15000;
+  let depositLtRequested = 2000;
   let shopCategory = 'all';
   let notice = null;
   let destroyed = false;
@@ -197,21 +255,26 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
     if (destroyed) return;
     const econ = state.economy || {};
     const pureTl = Math.max(0, Math.floor(Number(econ.pureTl ?? 85000)));
+    const nonBridgeableTl = Math.min(pureTl, Math.max(0, Math.floor(Number(econ.nonBridgeableTl ?? 0))));
     const pvpLootTl = Math.max(0, Math.floor(Number(econ.pvpLootTl ?? 14000)));
     const tierId = econ.tierId || 'midgame';
     const claimedLt = Math.max(0, Math.floor(Number(econ.claimedWeekLt ?? 18000)));
     const weeklyGrossTl = Math.max(0, Math.floor(Number(econ.weeklyGrossTl ?? 120000)));
     const weeklySpentTl = Math.max(0, Math.floor(Number(econ.weeklySpentTl ?? 62000)));
     const activitySealPassed = econ.activitySealPassed !== false;
+    const depositDailyUsedTl = Math.max(0, Math.floor(Number(econ.depositDailyUsedTl ?? 0)));
+    const depositWeeklyUsedTl = Math.max(0, Math.floor(Number(econ.depositWeeklyUsedTl ?? 0)));
     const weeklyPurchases = econ.weeklyShopPurchases || {};
 
-    if (tlRequested > pureTl) tlRequested = pureTl;
+    const bridgeableCapTl = Math.max(0, pureTl - nonBridgeableTl);
+    if (tlRequested > bridgeableCapTl) tlRequested = bridgeableCapTl;
 
     const preview = computeProgressiveBridgePreview({
       tlRequested,
       alreadyClaimedLt: claimedLt,
       tierId,
       pureTl,
+      nonBridgeableTl,
       pvpLootTl,
       weeklyGrossTl,
       weeklySpentTl,
@@ -228,8 +291,14 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
         badgeTone: preview.activitySealPassed ? 'jade' : 'cinnabar',
       },
       el('div', { className: 'dual-metric-grid tnum' },
-        makeMetricTile('Tri Linh Sạch (Đổi LT)', `${formatViNumber(preview.pureTl)} TL`, 'jade'),
+        makeMetricTile('Tri Linh Sạch (Đổi LT)', `${formatViNumber(preview.bridgeablePureTl)} TL`, 'jade'),
         makeMetricTile('Chiến Lợi Phẩm PvP (Khóa Cầu)', `${formatViNumber(preview.pvpLootTl)} TL`, 'danger'),
+      ),
+      el('div', { className: 'eta-table' },
+        el('div', { className: 'eta-row tnum' },
+          el('span', { text: 'Vốn Khóa Nội Bộ (10k Khai Quốc + Nạp LT)' }),
+          el('strong', { text: `${formatViNumber(preview.nonBridgeableTl)} TL` }),
+        ),
       ),
       el('div', { className: 'cap-progress-wrap' },
         el('div', { className: 'slider-head tnum' },
@@ -242,7 +311,115 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
       ),
       el('p', {
         className: 'ctrl-hint',
-        text: 'Chiến Lợi Phẩm PvP chịu thiêu hủy 60% khi cướp và chỉ dùng mua đồ Shop Web hoặc nuôi quân — tuyệt đối không đổi sang Linh Thạch.',
+        text: 'Vốn Khai Quốc (+10.000 TL) và Tri Linh nạp từ Discord được ưu tiên chi tiêu nội bộ trước nhưng không thể rút ngược ra LT. Chiến lợi phẩm PvP đốt 60% khi cướp.',
+      }),
+    );
+
+    const depPreviewInit = computeDepositPreview({
+      ltRequested: depositLtRequested,
+      dailyUsedTl: depositDailyUsedTl,
+      weeklyUsedTl: depositWeeklyUsedTl,
+    });
+    const depReadout = el('strong', {
+      text: `${formatViNumber(depPreviewInit.ltRequested)} LT → +${formatViNumber(Math.floor(depPreviewInit.ltRequested / DEPOSIT_CONFIG.ltPerTl))} TL`,
+    });
+    const depBadge = el('span', {
+      className: `status-tag ${depPreviewInit.canSubmit ? 'status-tag--jade' : 'status-tag--cinnabar'} tnum`,
+      text: `+${formatViNumber(depPreviewInit.tlCredited)} TL`,
+    });
+    const depLiveBox = el('div', { className: 'panel-stack-inner' });
+
+    function refreshDepositSummary() {
+      const nextDep = computeDepositPreview({
+        ltRequested: depositLtRequested,
+        dailyUsedTl: depositDailyUsedTl,
+        weeklyUsedTl: depositWeeklyUsedTl,
+      });
+      const projectedTl = Math.floor(nextDep.ltRequested / DEPOSIT_CONFIG.ltPerTl);
+      depReadout.textContent = `${formatViNumber(nextDep.ltRequested)} LT → +${formatViNumber(projectedTl)} TL`;
+      setStatusBadge(
+        depBadge,
+        nextDep.exceedsCap ? 'Vượt Trần Nạp' : `+${formatViNumber(nextDep.tlCredited)} TL`,
+        nextDep.canSubmit ? 'jade' : 'cinnabar',
+      );
+      setChildren(
+        depLiveBox,
+        nextDep.exceedsCap
+          ? makeNoticeBanner(
+              `Vượt hạn mức nạp cho phép (còn tối đa +${formatViNumber(nextDep.maxAllowedTl)} TL = ${formatViNumber(nextDep.maxAllowedLt)} LT).`,
+              'cinnabar',
+            )
+          : null,
+        el('div', { className: 'eta-table' },
+          el('div', { className: 'eta-row tnum' },
+            el('span', { text: 'Trần Nạp Ngày (UTC+7)' }),
+            el('strong', { text: `${formatViNumber(nextDep.dailyUsedTl)} / ${formatViNumber(nextDep.dailyCapTl)} TL` }),
+          ),
+          el('div', { className: 'eta-row tnum' },
+            el('span', { text: 'Trần Nạp Tuần (Thứ 2 UTC+7)' }),
+            el('strong', { text: `${formatViNumber(nextDep.weeklyUsedTl)} / ${formatViNumber(nextDep.weeklyCapTl)} TL` }),
+          ),
+        ),
+        el('div', { className: 'panel-btn-row' },
+          el('button', {
+            type: 'button',
+            className: 'panel-btn panel-btn--jade',
+            disabled: !nextDep.canSubmit,
+            dataset: { action: 'bridge-deposit' },
+            text: `Nạp Vào Vạn Giới (+${formatViNumber(nextDep.tlCredited)} TL)`,
+            onClick: async () => {
+              if (!nextDep.canSubmit) return;
+              if (typeof ctx.onAction === 'function') {
+                const res = await ctx.onAction('bridge_deposit', {
+                  ltAmount: nextDep.ltSpent,
+                  tlCredited: nextDep.tlCredited,
+                  idempotencyKey: makeIdempotencyKey('deposit'),
+                });
+                if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                render();
+              }
+            },
+          }),
+        ),
+      );
+    }
+
+    const depSlider = el('input', {
+      type: 'range',
+      className: 'panel-range',
+      min: String(DEPOSIT_CONFIG.minLt),
+      max: String(DEPOSIT_CONFIG.unitLt),
+      step: String(DEPOSIT_CONFIG.minLt),
+      value: String(Math.max(DEPOSIT_CONFIG.minLt, Math.min(DEPOSIT_CONFIG.unitLt, depositLtRequested))),
+      ariaLabel: 'Số Linh Thạch Discord muốn nạp sang Tri Linh Vạn Giới',
+      onInput: (ev) => {
+        depositLtRequested = Math.max(
+          DEPOSIT_CONFIG.minLt,
+          Math.min(DEPOSIT_CONFIG.unitLt, Math.floor(Number(ev.target.value) || DEPOSIT_CONFIG.minLt)),
+        );
+        refreshDepositSummary();
+      },
+    });
+    refreshDepositSummary();
+
+    const depositCard = makePanelCard(
+      {
+        eyebrow: 'NẠP 1 CHIỀU • 10.000 LT = 2.000 TRI LINH',
+        title: 'Nạp Vốn Khai Quốc (LT Discord → Tri Linh)',
+        iconNode: makeSpriteThumb('vg_ref_44_tri_linh', 'Nạp Tri Linh', { size: 36 }),
+        badgeNode: depBadge,
+      },
+      el('div', { className: 'slider-block' },
+        el('div', { className: 'slider-head tnum' },
+          el('span', { text: 'Số Linh Thạch Muốn Nạp' }),
+          depReadout,
+        ),
+        depSlider,
+      ),
+      depLiveBox,
+      el('p', {
+        className: 'ctrl-hint',
+        text: 'Tỉ lệ cố định 10.000 LT = 2.000 TL (tối thiểu 500 LT), giới hạn 2.000 TL/ngày & 10.000 TL/tuần; vốn nạp khóa nội bộ, không rút ngược về Discord LT.',
       }),
     );
 
@@ -259,6 +436,7 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
         alreadyClaimedLt: claimedLt,
         tierId,
         pureTl,
+        nonBridgeableTl,
         pvpLootTl,
         weeklyGrossTl,
         weeklySpentTl,
@@ -313,12 +491,12 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
       type: 'range',
       className: 'panel-range',
       min: '0',
-      max: String(Math.max(100, preview.pureTl)),
+      max: String(Math.max(100, preview.bridgeablePureTl)),
       step: '500',
       value: String(tlRequested),
       ariaLabel: 'Số Tri Linh sạch muốn quy đổi sang Linh Thạch',
       onInput: (ev) => {
-        tlRequested = Math.max(0, Math.min(preview.pureTl, Math.floor(Number(ev.target.value) || 0)));
+        tlRequested = Math.max(0, Math.min(preview.bridgeablePureTl, Math.floor(Number(ev.target.value) || 0)));
         refreshBridgeSummary();
       },
     });
@@ -412,7 +590,7 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
 
     const nodes = [];
     if (notice) nodes.push(makeNoticeBanner(notice.message, notice.tone));
-    nodes.push(walletCard, bridgeCard, shopCard);
+    nodes.push(walletCard, depositCard, bridgeCard, shopCard);
     containerEl.replaceChildren(el('div', { className: 'panel-stack' }, ...nodes));
   }
 

@@ -75,8 +75,8 @@ export const REALM_ALERT_TIMED_EVENT_SPEC = Object.freeze({
   }),
 });
 
-export const ACK_BTN_V28_LABEL = 'Xác Nhận & Nhận +2x Dải Lụa Cầu Phúc Miễn Phí';
-export const ACK_DONE_TITLE_V28 = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v2.8 (+2x Dải Lụa Cầu Phúc Miễn Phí)`;
+export const ACK_BTN_V28_LABEL = 'Xác Nhận & Nhận +2x Dải Lụa Cầu Phúc + 10k Tri Linh';
+export const ACK_DONE_TITLE_V28 = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v2.8 (+2x Dải Lụa + 10k Tri Linh)`;
 
 const UNICODE_PICTO_RE = /(?:\p{Extended_Pictographic}|\uFE0F)/u;
 

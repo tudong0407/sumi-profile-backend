@@ -212,10 +212,13 @@ export function createInitialDemoState() {
     economy: {
       tierId: 'midgame',
       pureTl: 92000,
+      nonBridgeableTl: 10000,
       pvpLootTl: 16500,
       claimedWeekLt: 24000,
       weeklyGrossTl: 140000,
       weeklySpentTl: 78000,
+      depositDailyUsedTl: 0,
+      depositWeeklyUsedTl: 0,
       activitySealPassed: true,
       weeklyShopPurchases: {},
     },
@@ -409,6 +412,7 @@ export async function bootRealmApp(opts = {}) {
         trade_alliance: '/api/realm/trade/alliance',
         labyrinth_raid: '/api/realm/labyrinth/raid',
         labyrinth_gate: '/api/realm/labyrinth/gate-town',
+        bridge_deposit: '/api/realm/bridge/deposit',
         bridge_convert: '/api/realm/bridge/convert',
         shop_buy: '/api/realm/shop/buy',
       };
@@ -421,6 +425,31 @@ export async function bootRealmApp(opts = {}) {
           });
           if (serverRes?.state) {
             Object.assign(appState, serverRes.state);
+          } else if (serverRes && typeof serverRes === 'object' && appState.economy) {
+            if (actionType === 'bridge_deposit' && !serverRes.alreadyProcessed) {
+              if (serverRes.newPureTl != null) appState.economy.pureTl = Number(serverRes.newPureTl);
+              else appState.economy.pureTl += Number(serverRes.tlCredited || 0);
+              if (serverRes.newNonBridgeableTl != null) appState.economy.nonBridgeableTl = Number(serverRes.newNonBridgeableTl);
+              else appState.economy.nonBridgeableTl = Number(appState.economy.nonBridgeableTl || 0) + Number(serverRes.tlCredited || 0);
+              if (serverRes.dailyUsedTlAfter != null) appState.economy.depositDailyUsedTl = Number(serverRes.dailyUsedTlAfter);
+              if (serverRes.weeklyUsedTlAfter != null) appState.economy.depositWeeklyUsedTl = Number(serverRes.weeklyUsedTlAfter);
+            } else if (actionType === 'bridge_convert' && !serverRes.alreadyProcessed) {
+              const totalDed = Number(serverRes.totalTlDeducted ?? serverRes.tlConsumed ?? 0);
+              appState.economy.pureTl = Math.max(0, appState.economy.pureTl - totalDed);
+              appState.economy.nonBridgeableTl = Math.min(appState.economy.nonBridgeableTl || 0, appState.economy.pureTl);
+              if (serverRes.claimedWeekLtAfter != null) appState.economy.claimedWeekLt = Number(serverRes.claimedWeekLtAfter);
+            } else if (actionType === 'shop_buy' && !serverRes.alreadyProcessed) {
+              const pvpSpent = Number(serverRes.pvpSpoilsSpentTl || 0);
+              const pureSpent = Number(serverRes.pureTlSpentTl || 0);
+              appState.economy.pvpLootTl = Math.max(0, appState.economy.pvpLootTl - pvpSpent);
+              appState.economy.pureTl = Math.max(0, appState.economy.pureTl - pureSpent);
+              appState.economy.nonBridgeableTl = Math.max(0, Number(appState.economy.nonBridgeableTl || 0) - pureSpent);
+              appState.economy.weeklySpentTl = Number(appState.economy.weeklySpentTl || 0) + pureSpent;
+              appState.economy.weeklyShopPurchases = appState.economy.weeklyShopPurchases || {};
+              if (serverRes.itemId && serverRes.weeklyBoughtAfter != null) {
+                appState.economy.weeklyShopPurchases[serverRes.itemId] = Number(serverRes.weeklyBoughtAfter);
+              }
+            }
           }
           const okMsg = serverRes?.message || 'Đã đồng bộ máy chủ Thành Công!';
           showToast(okMsg, 'jade');
@@ -542,10 +571,21 @@ export async function bootRealmApp(opts = {}) {
           message = `Đã mở Cổng Mê Cung phí ${payload.entranceFeeTl} TL (Vòng Tay Hồi Sinh 0% rủi ro)${guestSuffix}`;
         }
         break;
+      case 'bridge_deposit': {
+        const ltSpent = Math.max(0, Math.floor(Number(payload.ltAmount || 0)));
+        const tlCredited = Math.max(0, Math.floor(Number(payload.tlCredited || Math.floor(ltSpent / 5))));
+        appState.economy.pureTl += tlCredited;
+        appState.economy.nonBridgeableTl = Math.max(0, Number(appState.economy.nonBridgeableTl || 0)) + tlCredited;
+        appState.economy.depositDailyUsedTl = Math.max(0, Number(appState.economy.depositDailyUsedTl || 0)) + tlCredited;
+        appState.economy.depositWeeklyUsedTl = Math.max(0, Number(appState.economy.depositWeeklyUsedTl || 0)) + tlCredited;
+        message = `Đã nạp ${ltSpent.toLocaleString('vi-VN')} LT → +${tlCredited.toLocaleString('vi-VN')} Tri Linh nội bộ${guestSuffix}`;
+        break;
+      }
       case 'bridge_convert': {
         const tlUsed = Math.max(0, Math.floor(Number(payload.tlAmount || 0)));
         const ltOut = Math.max(0, Math.floor(Number(payload.ltOut || 0)));
         appState.economy.pureTl = Math.max(0, appState.economy.pureTl - tlUsed);
+        appState.economy.nonBridgeableTl = Math.min(Number(appState.economy.nonBridgeableTl || 0), appState.economy.pureTl);
         appState.economy.claimedWeekLt += ltOut;
         message = `Đã quy đổi ${tlUsed.toLocaleString('vi-VN')} TL → +${ltOut.toLocaleString('vi-VN')} Linh Thạch${guestSuffix}`;
         break;
@@ -558,6 +598,7 @@ export async function bootRealmApp(opts = {}) {
           const rem = price - appState.economy.pvpLootTl;
           appState.economy.pvpLootTl = 0;
           appState.economy.pureTl = Math.max(0, appState.economy.pureTl - rem);
+          appState.economy.nonBridgeableTl = Math.max(0, Number(appState.economy.nonBridgeableTl || 0) - rem);
         }
         appState.economy.weeklySpentTl += price;
         appState.economy.weeklyShopPurchases[payload.itemId] =
