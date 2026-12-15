@@ -453,38 +453,34 @@ export async function bootRealmApp(opts = {}) {
             fetchImpl: opts.fetchImpl,
           });
           if (serverRes?.state) {
-            Object.assign(appState, serverRes.state);
-          } else if (serverRes && typeof serverRes === 'object' && appState.economy) {
-            if (actionType === 'bridge_deposit' && !serverRes.alreadyProcessed) {
-              if (serverRes.newPureTl != null) appState.economy.pureTl = Number(serverRes.newPureTl);
-              else appState.economy.pureTl += Number(serverRes.tlCredited || 0);
-              if (serverRes.newNonBridgeableTl != null) appState.economy.nonBridgeableTl = Number(serverRes.newNonBridgeableTl);
-              else appState.economy.nonBridgeableTl = Number(appState.economy.nonBridgeableTl || 0) + Number(serverRes.tlCredited || 0);
-              if (serverRes.dailyUsedTlAfter != null) appState.economy.depositDailyUsedTl = Number(serverRes.dailyUsedTlAfter);
-              if (serverRes.weeklyUsedTlAfter != null) appState.economy.depositWeeklyUsedTl = Number(serverRes.weeklyUsedTlAfter);
-            } else if (actionType === 'bridge_convert' && !serverRes.alreadyProcessed) {
-              const totalDed = Number(serverRes.totalTlDeducted ?? serverRes.tlConsumed ?? 0);
-              appState.economy.pureTl = Math.max(0, appState.economy.pureTl - totalDed);
-              appState.economy.nonBridgeableTl = Math.min(appState.economy.nonBridgeableTl || 0, appState.economy.pureTl);
-              if (serverRes.claimedWeekLtAfter != null) appState.economy.claimedWeekLt = Number(serverRes.claimedWeekLtAfter);
-            } else if (actionType === 'shop_buy' && !serverRes.alreadyProcessed) {
-              const pvpSpent = Number(serverRes.pvpSpoilsSpentTl || 0);
-              const pureSpent = Number(serverRes.pureTlSpentTl || 0);
-              appState.economy.pvpLootTl = Math.max(0, appState.economy.pvpLootTl - pvpSpent);
-              appState.economy.pureTl = Math.max(0, appState.economy.pureTl - pureSpent);
-              appState.economy.nonBridgeableTl = Math.max(0, Number(appState.economy.nonBridgeableTl || 0) - pureSpent);
-              appState.economy.weeklySpentTl = Number(appState.economy.weeklySpentTl || 0) + pureSpent;
-              appState.economy.weeklyShopPurchases = appState.economy.weeklyShopPurchases || {};
-              if (serverRes.itemId && serverRes.weeklyBoughtAfter != null) {
-                appState.economy.weeklyShopPurchases[serverRes.itemId] = Number(serverRes.weeklyBoughtAfter);
+            hydrateLiveRealmState(serverRes);
+          } else {
+            try {
+              const freshState = await apiGet('/api/realm/state', { fetchImpl: opts.fetchImpl });
+              if (freshState && typeof freshState === 'object') {
+                hydrateLiveRealmState(freshState);
               }
+            } catch {
+              // Fall back gracefully if follow-up state pull is temporarily unavailable
             }
           }
-          const okMsg = serverRes?.message || 'Đã đồng bộ máy chủ Thành Công!';
+          const actionLabels = {
+            citadel_place: 'Đã đặt Thành Chính thành công (+10.000 Tri Linh Khai Quốc & 20 Dân Công + 20 Bộ Binh)!',
+            citadel_upgrade: `Đã nâng cấp Thành Chính lên Lv.${appState.citadel?.level || payload.targetLevel || 2}!`,
+            citadel_facility: 'Đã xây công trình trên ô lãnh thổ thành công!',
+            march_dispatch: 'Đã xuất quân hành quân thành công!',
+            bridge_deposit: 'Đã nạp Linh Thạch → Tri Linh nội bộ thành công!',
+            bridge_convert: 'Đã quy đổi Tri Linh → Linh Thạch thành công!',
+            shop_buy: 'Đã mua vật phẩm Shop Web thành công!',
+          };
+          const okMsg = serverRes?.message || actionLabels[actionType] || 'Đã đồng bộ máy chủ thành công!';
           showToast(okMsg, 'jade');
           syncEngineFromState();
+          if (actionType === 'citadel_place' && appState.citadel) {
+            engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 22);
+          }
           if (actionType === 'citadel_place' && appState.selectedTile) {
-            renderInspector(appState.selectedTile);
+            renderInspector({ ...appState.selectedTile, fog: appState.citadel ? 2 : appState.selectedTile.fog });
           } else {
             refreshAllPanels();
           }

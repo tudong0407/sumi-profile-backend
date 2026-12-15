@@ -404,6 +404,22 @@ const FACILITY_TYPE_ALIASES = Object.freeze({
   production: 'production',
   san_xuat: 'production',
   bld_08_san_xuat: 'production',
+  tuong_thanh: 'tuong_thanh',
+  bld_09_tuong_thanh: 'tuong_thanh',
+  thap_trinh_sat: 'thap_trinh_sat',
+  bld_10_thap_trinh_sat: 'thap_trinh_sat',
+  benh_vien: 'benh_vien',
+  bld_11_benh_vien: 'benh_vien',
+  kho_ham_bang: 'kho_ham_bang',
+  bld_12_kho_ham_bang: 'kho_ham_bang',
+  gieng_nuoc: 'gieng_nuoc',
+  bld_13_gieng_nuoc: 'gieng_nuoc',
+  ben_song: 'ben_song',
+  bld_14_ben_song: 'ben_song',
+  trai_luyen_binh: 'trai_luyen_binh',
+  bld_17_trai_luyen_binh: 'trai_luyen_binh',
+  lo_tinh_luyen: 'lo_tinh_luyen',
+  bld_18_lo_tinh_luyen: 'lo_tinh_luyen',
 });
 
 function resolveFacilityType(body = {}) {
@@ -466,9 +482,12 @@ function normalizeMarchDispatchPayload(body = {}) {
   if (body.targetQ !== undefined) out.targetQ = body.targetQ;
   if (body.targetR !== undefined) out.targetR = body.targetR;
   if (Array.isArray(body.petIds)) out.petIds = body.petIds.slice(0, 10);
-  if (body.foodTons !== undefined) out.foodTons = body.foodTons;
-  if (body.waterTons !== undefined) out.waterTons = body.waterTons;
-  if (body.tradeTons !== undefined) out.tradeTons = body.tradeTons;
+  const foodTons = body.foodTons ?? body.cargo?.foodTons;
+  const waterTons = body.waterTons ?? body.cargo?.waterTons;
+  const tradeTons = body.tradeTons ?? body.cargo?.tradeTons;
+  if (foodTons !== undefined) out.foodTons = foodTons;
+  if (waterTons !== undefined) out.waterTons = waterTons;
+  if (tradeTons !== undefined) out.tradeTons = tradeTons;
 
   const targetUserId = safeOptionalString(body.targetUserId, 32);
   if (targetUserId) out.targetUserId = targetUserId;
@@ -667,8 +686,12 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
     };
   }
 
-  const seasonState = getSeasonAndDaylightState(nowMs, { seasonStartedAt: season?.starts_at });
-  const stageState = getSeasonStageState(season?.starts_at, nowMs);
+  const seasonState = getSeasonAndDaylightState(nowMs, {
+    ...(season?.starts_at ? { seasonStartedAt: season.starts_at } : {}),
+  });
+  const stageState = season?.starts_at
+    ? getSeasonStageState(season.starts_at, nowMs)
+    : { stage: 1 };
   const currentStage = Math.max(
     1,
     Math.min(4, Math.max(Number(season?.current_stage || 1), Number(stageState?.stage || 1))),
@@ -686,63 +709,63 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
   let facilities = [];
   let marches = [];
   if (season?.season_id) {
-    try {
-      const [othersRes, facRes, marchRes] = await Promise.all([
-        pool.query(
-          `SELECT citadel_id, user_id, name, center_q, center_r, level
-           FROM realm.citadels
-           WHERE season_id = $1 AND user_id <> $2
-           ORDER BY placed_at ASC
-           LIMIT 200;`,
-          [season.season_id, auth.userId],
-        ),
-        citadel?.citadel_id
-          ? pool.query(
-              `SELECT q, r, slot_index, facility_type, level
-               FROM realm.citadel_tiles
-               WHERE citadel_id = $1
-               ORDER BY q ASC, r ASC, slot_index ASC;`,
-              [citadel.citadel_id],
-            )
-          : Promise.resolve({ rows: [] }),
-        player?.player_id
-          ? pool.query(
-              `SELECT march_id, from_q, from_r, to_q, to_r, cur_q, cur_r, status, units_json, eta_at
-               FROM realm.marches
-               WHERE season_id = $1 AND player_id = $2 AND status IN ('marching', 'retreating', 'camping')
-               ORDER BY started_at DESC
-               LIMIT 30;`,
-              [season.season_id, player.player_id],
-            )
-          : Promise.resolve({ rows: [] }),
-      ]);
-      otherCitadels = (othersRes?.rows || []).map((c) => ({
-        citadel_id: c.citadel_id,
-        center_q: Number(c.center_q),
-        center_r: Number(c.center_r),
-        level: Number(c.level || 1),
-        ownerLabel: c.name || 'Thành Láng Giềng',
-      }));
-      facilities = (facRes?.rows || []).map((f) => ({
-        q: Number(f.q),
-        r: Number(f.r),
-        slotIndex: Number(f.slot_index || 0),
-        facilityId: f.facility_type,
-        level: Number(f.level || 1),
-      }));
-      marches = (marchRes?.rows || []).map((m) => ({
-        march_id: m.march_id,
-        from: { q: Number(m.from_q), r: Number(m.from_r) },
-        to: { q: Number(m.to_q), r: Number(m.to_r) },
-        q: Number(m.cur_q ?? m.from_q),
-        r: Number(m.cur_r ?? m.from_r),
-        status: m.status,
-        leadUnit: 'infantry',
-        isHostile: false,
-      }));
-    } catch {
-      // Optional live lists fall back cleanly to empty arrays on minimal mock pools
-    }
+    const safeQuery = (sql, params) => Promise.resolve()
+      .then(() => pool.query(sql, params))
+      .catch(() => ({ rows: [] }));
+    const [othersRes, facRes, marchRes] = await Promise.all([
+      safeQuery(
+        `SELECT citadel_id, user_id, name, center_q, center_r, level
+         FROM realm.citadels
+         WHERE season_id = $1 AND user_id <> $2
+         ORDER BY placed_at ASC
+         LIMIT 200;`,
+        [season.season_id, auth.userId],
+      ),
+      citadel?.citadel_id
+        ? safeQuery(
+            `SELECT q, r, slot_index, building_id, building_level
+             FROM realm.citadel_tiles
+             WHERE citadel_id = $1
+             ORDER BY q ASC, r ASC, slot_index ASC;`,
+            [citadel.citadel_id],
+          )
+        : Promise.resolve({ rows: [] }),
+      player?.player_id
+        ? safeQuery(
+            `SELECT march_id, from_q, from_r, to_q, to_r, cur_q, cur_r, status, units_json, eta_at
+             FROM realm.marches
+             WHERE season_id = $1 AND player_id = $2 AND status IN ('marching', 'retreating', 'camping')
+             ORDER BY started_at DESC
+             LIMIT 30;`,
+            [season.season_id, player.player_id],
+          )
+        : Promise.resolve({ rows: [] }),
+    ]);
+    otherCitadels = (othersRes?.rows || []).map((c) => ({
+      citadel_id: c.citadel_id,
+      center_q: Number(c.center_q),
+      center_r: Number(c.center_r),
+      level: Number(c.level || 1),
+      ownerLabel: c.name || 'Thành Láng Giềng',
+    }));
+    facilities = (facRes?.rows || []).map((f) => ({
+      q: Number(f.q),
+      r: Number(f.r),
+      slotIndex: Number(f.slot_index || 0),
+      facilityId: f.building_id,
+      buildingId: f.building_id,
+      level: Number(f.building_level || 1),
+    }));
+    marches = (marchRes?.rows || []).map((m) => ({
+      march_id: m.march_id,
+      from: { q: Number(m.from_q), r: Number(m.from_r) },
+      to: { q: Number(m.to_q), r: Number(m.to_r) },
+      q: Number(m.cur_q ?? m.from_q),
+      r: Number(m.cur_r ?? m.from_r),
+      status: m.status,
+      leadUnit: 'infantry',
+      isHostile: false,
+    }));
   }
 
   const shieldUntilMs = player?.newbie_shield_until ? Date.parse(player.newbie_shield_until) : 0;

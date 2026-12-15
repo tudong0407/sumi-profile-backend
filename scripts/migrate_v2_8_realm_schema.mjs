@@ -258,6 +258,16 @@ CREATE TRIGGER "trg_realm_sync_capture"
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );`,
 
+    `INSERT INTO realm.seasons (
+  season_id, name, seed, grid_size, capital_q, capital_r, capital_radius,
+  no_base_half, current_stage, status, starts_at, ends_at, config_json, updated_at
+)
+VALUES (
+  'season_1', 'Mùa 1: Vạn Giới Tranh Hùng', 202628, 900, 450, 450, 7,
+  125, 1, 'active', NOW(), NOW() + INTERVAL '60 days', '{}'::jsonb, NOW()
+)
+ON CONFLICT (season_id) DO NOTHING;`,
+
     `CREATE TABLE IF NOT EXISTS realm.players (
   player_id TEXT PRIMARY KEY,
   season_id TEXT NOT NULL REFERENCES realm.seasons(season_id) ON DELETE CASCADE,

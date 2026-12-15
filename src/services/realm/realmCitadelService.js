@@ -27,6 +27,14 @@ const FACILITY_BUILDING_MAP = Object.freeze({
   trade: 'bld_06_thuong_mai',
   entertainment: 'bld_07_giai_tri',
   production: 'bld_08_san_xuat',
+  tuong_thanh: 'bld_09_tuong_thanh',
+  thap_trinh_sat: 'bld_10_thap_trinh_sat',
+  benh_vien: 'bld_11_benh_vien',
+  kho_ham_bang: 'bld_12_kho_ham_bang',
+  gieng_nuoc: 'bld_13_gieng_nuoc',
+  ben_song: 'bld_14_ben_song',
+  trai_luyen_binh: 'bld_17_trai_luyen_binh',
+  lo_tinh_luyen: 'bld_18_lo_tinh_luyen',
 });
 
 const BUILDING_TO_FACILITY = Object.freeze({
@@ -34,6 +42,14 @@ const BUILDING_TO_FACILITY = Object.freeze({
   bld_06_thuong_mai: 'trade',
   bld_07_giai_tri: 'entertainment',
   bld_08_san_xuat: 'production',
+  bld_09_tuong_thanh: 'tuong_thanh',
+  bld_10_thap_trinh_sat: 'thap_trinh_sat',
+  bld_11_benh_vien: 'benh_vien',
+  bld_12_kho_ham_bang: 'kho_ham_bang',
+  bld_13_gieng_nuoc: 'gieng_nuoc',
+  bld_14_ben_song: 'ben_song',
+  bld_17_trai_luyen_binh: 'trai_luyen_binh',
+  bld_18_lo_tinh_luyen: 'lo_tinh_luyen',
 });
 
 const CITADEL_STAGE_GATE_BY_LEVEL = Object.freeze({

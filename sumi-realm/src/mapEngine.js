@@ -2012,14 +2012,21 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         traceHex(ctx, sp.x, sp.y, drawRad);
 
         if (fog === 0 && !isTradeOverlay) {
-          ctx.fillStyle = '#111520';
+          const baseHex = tile.water ? '#1E4E7A' : biome.color;
+          const br = parseInt(baseHex.slice(1, 3), 16) || 24;
+          const bg = parseInt(baseHex.slice(3, 5), 16) || 32;
+          const bb = parseInt(baseHex.slice(5, 7), 16) || 46;
+          const fr = Math.round(br * 0.30 + 12);
+          const fg = Math.round(bg * 0.30 + 15);
+          const fb = Math.round(bb * 0.34 + 22);
+          ctx.fillStyle = `rgb(${fr}, ${fg}, ${fb})`;
           ctx.fill();
           if (engineState.hexGridStyle !== 'off') {
-            ctx.strokeStyle = 'rgba(160, 185, 215, 0.09)';
+            ctx.strokeStyle = 'rgba(180, 205, 232, 0.12)';
             ctx.lineWidth = 1;
             ctx.stroke();
           }
-          if (sz >= 13 && step === 1) {
+          if (sz >= 12 && step === 1) {
             drawTerrainGlyph(ctx, sp.x, sp.y, sz, tile.biomeId, tile.water, true, isWinter);
           }
           continue;
