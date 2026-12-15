@@ -800,7 +800,8 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
 
   it('5. BotGhost v2.8 /chinhdo, sumirealmalert2m 2m timer, /updates (22 vers) & Ack sweep pass strict validation & --offline-dry-run', () => {
     assert.equal(REALM_ALERT_TIMER_ID, 'sumirealmalert2m');
-    assert.ok(ACK_BTN_V28_LABEL.includes('Dải Lụa Cầu Phúc'));
+    assert.ok(ACK_BTN_V28_LABEL.includes('25.000 LT'));
+    assert.ok(ACK_BTN_V28_LABEL.includes('10k Tri Linh'));
     assert.ok(ACK_DONE_TITLE_V28.includes('v2.8'));
 
     const { inventory } = loadOfflineInventorySnapshot();
@@ -878,10 +879,11 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
     assert.equal(V27_CHANGELOG.version, '2.7');
     assert.ok(CHANGELOGS.some((c) => c.version === '2.8'));
     assert.ok(CHANGELOG_LIST.some((c) => c.version === '2.8'));
-    assert.equal(V28_CHANGELOG.ack_reward_lt, 0);
+    assert.equal(V28_CHANGELOG.ack_reward_lt, 25000);
     const ackBundle = getUpdateAckBundle('2.8');
-    assert.equal(ackBundle.linh_thach, 0);
-    assert.ok(ackBundle.items.some((i) => i.item_id === 'wish_silk_ribbon' && i.quantity === 2));
+    assert.equal(ackBundle.linh_thach, 25000);
+    assert.equal(ackBundle.realm_starter_tl, 10000);
+    assert.deepEqual(ackBundle.items, []);
 
     const logP1 = getChangelogPayload('2.8', 1);
     assert.equal(logP1.success, true);

@@ -458,7 +458,8 @@ describe('SuMi Ver 2.8 — Task 13 Starter Grant (+10k TL, 20+20 Troops), Non-Br
     assert.equal(REALM_CONSTANTS.DEPOSIT_MIN_LT, 500);
     assert.equal(REALM_CONSTANTS.DEPOSIT_DAILY_CAP_TL, 2000);
     assert.equal(REALM_CONSTANTS.DEPOSIT_WEEKLY_CAP_TL, 10000);
-    assert.equal(V28_CHANGELOG.ack_reward_lt, 0);
+    assert.equal(V28_CHANGELOG.ack_reward_lt, 25000);
+    assert.equal(getUpdateAckBundle('2.8').linh_thach, 25000);
     assert.equal(getUpdateAckBundle('2.8').realm_starter_tl, 10000);
   });
 
@@ -479,7 +480,8 @@ describe('SuMi Ver 2.8 — Task 13 Starter Grant (+10k TL, 20+20 Troops), Non-Br
     try {
       const ack1 = await acknowledgeUpdate(uid, { version: '2.8', now, realmPool: db.pool });
       assert.equal(ack1.success, true);
-      assert.equal(ack1.granted_lt, 0);
+      assert.equal(ack1.granted_lt, 25000);
+      assert.equal(ack1.linh_thach, 75000);
       assert.equal(ack1.granted_realm_starter_tl, 10000);
 
       const player = db.players.get(`season_1:${uid}`);

@@ -41,7 +41,7 @@ export const V27_UPDATE_GIFT_BUNDLE = Object.freeze({
 
 export function resolveUpdateAckBundle(version = LATEST_VERSION) {
   const cleanVer = String(version || LATEST_VERSION).trim().replace(/^v/i, '');
-  if (compareVersionTuple(cleanVer, '2.7') >= 0) {
+  if (cleanVer === '2.7') {
     const fromLog = getUpdateAckBundle(cleanVer);
     const hasRibbon = Array.isArray(fromLog?.items)
       && fromLog.items.some((it) => it?.item_id === 'wish_silk_ribbon');

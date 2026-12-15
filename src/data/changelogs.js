@@ -19,22 +19,14 @@ export const V28_CHANGELOG = {
   released_at: '2026-12-15',
   color: '#0ea5e9',
   is_big_update: true,
-  ack_reward_lt: 0,
+  ack_reward_lt: 25000,
   ack_reward_bundle: {
-    linh_thach: 0,
+    linh_thach: 25000,
     realm_starter_tl: 10000,
     red_gold_crystals: 0,
-    items: [
-      {
-        item_id: 'wish_silk_ribbon',
-        item_category: 'consumable',
-        quantity: 2,
-        ignore_cap: true,
-        label: 'Dải Lụa Cầu Phúc Miễn Phí',
-      },
-    ],
+    items: [],
   },
-  ack_reward_summary: '+2× Dải Lụa Cầu Phúc Miễn Phí + 10.000 Tri Linh Vạn Giới',
+  ack_reward_summary: '+25.000 LT + 10.000 Tri Linh Vạn Giới',
   summary:
     'Khai mở Cổng Chiến Lược Web Vạn Giới Chinh Đồ (https://realm.thodong.com) & lệnh Discord /chinhdo: bản đồ lục giác 900×900 (20 vùng), Đế Đô 169 ô, lõi cấm 250×250, chu kỳ 4 Chặng 4 ngày, Khiên Tân Thủ 5 ngày, hậu cần 3 khoang & Radar DM 2 phút, 5 Pet Sinh Tử Thật, Mê Cung Slime (Vòng Tay Hồi Sinh), 22→44 Đặc Sản, +10.000 Tri Linh Khai Quốc, Nạp 1 chiều 10k LT → 2k TL & Cầu Đổi Tri Linh → LT lũy tiến!',
   pages: [
@@ -86,7 +78,7 @@ export const V28_CHANGELOG = {
           bullets: [
             '**`22` Nguyên Liệu Thô → `44` Đặc Sản (`1.4×–1.7×` Nhu Cầu Vùng):** Tinh luyện tại Thành Chính, đặt Auto-Trade theo biên độ giá hoặc ký Minh Ước Thành Thị nhận Tri Linh Sạch (`tri_linh`).',
             '**Cầu Đổi Lũy Tiến `Tri Linh → LT`, Nạp Vốn 1 Chiều & Shop Web:** Áp dụng trần tuần theo bậc (`60k / 120k / 180k / 225k LT`, tỉ lệ lũy tiến `1.25 → 2.50`), **Ngưỡng Vận Hành `70%`** và **Ấn Tín Hoạt Động** (`-65%`).\n\u00A0\u00A0↳ **Nạp Vốn `LT → Tri Linh` (1 Chiều):** Tỉ lệ **`10.000 LT = 2.000 TL`** (trần **`2.000 TL/ngày`**, **`10.000 TL/tuần`**); khóa nội bộ, không rút ngược sang LT.\n\u00A0\u00A0↳ **Chiến Lợi Phẩm PvP:** Đốt `60%`, không đổi được sang Linh Thạch và chỉ dùng tại **Shop Web** *(tuyệt đối không bán Đạo Tinh / Hồng Mông / Thần Thạch / Cứu Cực)*.',
-            '**Quà Xác Nhận `/updates` v2.8:** Tặng **`+2× Dải Lụa Cầu Phúc Miễn Phí`** dùng tại `/uocnguyen` *(áp dụng điều kiện chống clone `Lv >= 15 + Discord >= 30d + active <= 14d`)* + **`+10.000 Tri Linh Khai Quốc`** (`Vạn Giới Chinh Đồ`, khóa nội bộ) ngay khi xác nhận!',
+            '**Quà Xác Nhận `/updates` v2.8:** Tặng **`+25.000 Linh Thạch`** *(áp dụng điều kiện chống clone `Lv >= 15 + Discord >= 30d + active <= 14d`)* + **`+10.000 Tri Linh Khai Quốc`** (`Vạn Giới Chinh Đồ`, khóa nội bộ) ngay khi xác nhận!',
           ],
         },
       ],

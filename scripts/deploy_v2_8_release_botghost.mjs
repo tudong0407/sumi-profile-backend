@@ -75,8 +75,8 @@ export const REALM_ALERT_TIMED_EVENT_SPEC = Object.freeze({
   }),
 });
 
-export const ACK_BTN_V28_LABEL = 'Xác Nhận & Nhận +2x Dải Lụa Cầu Phúc + 10k Tri Linh';
-export const ACK_DONE_TITLE_V28 = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v2.8 (+2x Dải Lụa + 10k Tri Linh)`;
+export const ACK_BTN_V28_LABEL = 'Xác Nhận & Nhận +25.000 LT + 10k Tri Linh';
+export const ACK_DONE_TITLE_V28 = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v2.8 (+25.000 LT + 10k Tri Linh)`;
 
 const UNICODE_PICTO_RE = /(?:\p{Extended_Pictographic}|\uFE0F)/u;
 
@@ -521,7 +521,7 @@ export function buildUpdatesV28Command() {
   const gb = new GraphBuilder();
   gb.rootSlash(
     'updates',
-    'Xem bản cập nhật mới nhất (v2.8 — Vạn Giới Chinh Đồ /chinhdo • +2x Dải Lụa Cầu Phúc)',
+    'Xem bản cập nhật mới nhất (v2.8 — Vạn Giới Chinh Đồ /chinhdo • +25.000 LT + 10k Tri Linh)',
     { ephemeral: false },
   );
   gb.errorHandlerWait();
@@ -555,7 +555,7 @@ export function buildUpdatesV28Command() {
   const bClaim = gb.advBtn(
     'btn_upds_claim_1',
     mainMsg,
-    btnCfg(ACK_BTN_V28_LABEL, 'SUCCESS', '1', '1', 'show', 'user', 'wish_silk_ribbon'),
+    btnCfg(ACK_BTN_V28_LABEL, 'SUCCESS', '1', '1', 'show', 'user', 'su_linhthach'),
     { x: -900, y: 560 },
   );
   const claimApi = apiAction(
@@ -719,6 +719,8 @@ export function buildUpdatesV28Command() {
 function replaceV27ToV28AckString(str) {
   if (typeof str !== 'string') return str;
   let next = str;
+  next = next.replace(/ĐÃ XÁC NHẬN CẬP NHẬT v2\.[0-7](?![0-9])\s*\(\+2x Dải Lụa Cầu Phúc Miễn Phí\)/g, 'ĐÃ XÁC NHẬN CẬP NHẬT v2.8 (+25.000 LT + 10k Tri Linh)');
+  next = next.replace(/Xác Nhận & Nhận \+2x Dải Lụa Cầu Phúc Miễn Phí/g, ACK_BTN_V28_LABEL);
   next = next.replace(/ĐÃ XÁC NHẬN CẬP NHẬT v2\.[0-7](?![0-9])/g, 'ĐÃ XÁC NHẬN CẬP NHẬT v2.8');
   next = next.replace(/Xác Nhận Đã Đọc & Nhận Quà v2\.[0-7](?![0-9])/g, 'Xác Nhận Đã Đọc & Nhận Quà v2.8');
   next = next.replace(/CẬP NHẬT MỚI v2\.[0-7](?![0-9])/g, 'CẬP NHẬT MỚI v2.8');
