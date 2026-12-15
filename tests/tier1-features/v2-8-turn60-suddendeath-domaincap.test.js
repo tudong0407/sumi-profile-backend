@@ -21,6 +21,7 @@ import { compileCombatant, createInitialCombatState } from '../../src/services/b
 import {
   buildAdaptiveFrames,
   createRng,
+  resolveBattleWinnerIsAttacker,
   simulateBattle,
   simulateBattleFast,
 } from '../../src/services/battleEngine/battleService.js';
@@ -448,6 +449,32 @@ test('4. Mutual-wipe tiebreaker order: defenderWinsOnTimeout -> preHpPct -> preS
   const simTeam = simulateTeamBattle([ta], [tb], { suddenDeathStartTurn: 2, rng: () => 0.99, saveBattleLog: false });
   assert.equal(simTeam.winnerSide, 'A', '3v3 mutual wipe must honor preHpPct tiebreaker for Side A');
   assert.equal(simTeam.turnCount, 2);
+
+  // 4g. Stale preSnapshot on post-Turn-51 non-SD double-KO must NOT resurrect Turn 51 tiebreaker
+  {
+    const koA = makeStalemateUnit('stale_a', 'StaleA', { maxHp: 1_000_000 });
+    const koB = makeStalemateUnit('stale_b', 'StaleB', { maxHp: 1_000_000 });
+    koA.currentHp = 0;
+    koB.currentHp = 0;
+    const staleRes = {
+      active: true,
+      triggered: true,
+      step: 1,
+      mutualWipe: false,
+      winnerSide: null,
+      preSnapshot: {
+        turn: 51,
+        step: 1,
+        A: { preHpPct: 0.90, preShieldPct: 0, totalDmgDealt: 1_000_000, maxSpd: 9999 },
+        B: { preHpPct: 0.10, preShieldPct: 0, totalDmgDealt: 100, maxSpd: 100 },
+      },
+    };
+    assert.equal(
+      resolveBattleWinnerIsAttacker(koA, koB, { suddenDeathResult: staleRes }),
+      false,
+      'Non-SD double-KO with mutualWipe: false must ignore stale Turn 51 preSnapshot and award Defender',
+    );
+  }
 });
 
 test('5. 20 Linh Mạch Hard Cap (DOMAIN_ENERGY_HARD_CAP = 20), Fuyumi ∞ exempt & all 7 runtime gain sites', async () => {
@@ -576,24 +603,39 @@ test('5. 20 Linh Mạch Hard Cap (DOMAIN_ENERGY_HARD_CAP = 20), Fuyumi ∞ exemp
     assert.equal(/\+\d+ (?:Thời Luân )?Linh Mạch/.test(joined), false, `${petType} must not log +Linh Mạch at cap 20`);
   }
 
-  // cadence veinEvery2Turns signature relic capped at 20 (19 -> 20 with +1 instead of +2)
-  const cadenceSig = cat.EQUIPMENT_CATALOG.find((e) => e.is_signature && e.item_type === 'soul');
-  if (cadenceSig) {
-    const sigOwnerPet = cadenceSig.signature_pet_type || cadenceSig.owner_pet_type || 'bach_de_kiem_ho_quan';
-    const cadUnit = await compileCombatant({
-      user_id: 'cad_lm',
-      level: 99,
-      pet: { ...(cat.PET_BY_TYPE[sigOwnerPet] || cat.PET_BY_TYPE.bach_ho), pet_type: sigOwnerPet, level: 99, star: 5, is_evolved: true, is_hon_nguyen: true },
-      equipment: { soul: { ...cadenceSig, signature_stage: 3, is_signature: true } },
-    }, 'attacker');
-    cadUnit.domainLoadout = { domain: { domain_id: 'd19_cad', name: 'Vực 19', element: 'Kim', base_energy: 19 }, sense: null, realm: null };
-    const cadDom = initDomainBattleState(cadUnit, foe);
-    cadDom.attacker.activated = true;
-    initGenesisBattleState([cadUnit], [foe], { mode: 'pvp' });
-    resetTurnGenesisBudgets([cadUnit, foe], 2);
-    triggerGenesisTurnStart(cadUnit, foe, () => 0.5, 2, { fastMode: false, mode: 'pvp' });
-    assert.ok(cadDom.attacker.energy <= 20, `Signature cadence must never exceed 20 Linh Mạch, got ${cadDom.attacker.energy}`);
-  }
+  // cadence veinEvery2Turns (1) signature relic: Turn 2 climbs 19 -> 20 (+1 Linh Mạch), Turn 4 caps at 20 with NO +1 Linh Mạch log
+  const cadenceSig = cat.EQUIPMENT_BY_ID.sig_soul_hong_mong_cuu_vy_tien
+    || cat.EQUIPMENT_CATALOG.find((e) => e.is_signature && e.signature_genesis?.axis === 'cadence');
+  assert.ok(cadenceSig, 'Expected cadence signature relic in catalog');
+  const sigOwnerPet = cadenceSig.owner_pet_id || cadenceSig.signature_pet_type || 'hong_mong_cuu_vy_tien';
+  const cadUnit = await compileCombatant({
+    user_id: 'cad_lm',
+    level: 99,
+    pet: { ...cat.PET_BY_TYPE[sigOwnerPet], pet_type: sigOwnerPet, level: 99, star: 5, is_evolved: true, is_hon_nguyen: true },
+    equipment: { soul: { ...cadenceSig, signature_stage: 3, is_signature: true } },
+  }, 'attacker');
+  cadUnit.domainLoadout = { domain: { domain_id: 'd19_cad', name: 'Vực 19', element: 'Hỗn Độn', base_energy: 19 }, sense: null, realm: null };
+  const cadDom = initDomainBattleState(cadUnit, foe);
+  cadDom.attacker.activated = true;
+  initGenesisBattleState([cadUnit], [foe], { mode: 'pvp' });
+
+  resetTurnGenesisBudgets([cadUnit, foe], 2);
+  const ts2 = triggerGenesisTurnStart(cadUnit, foe, () => 0.5, 2, { fastMode: false, mode: 'pvp' });
+  assert.equal(cadDom.attacker.energy, 20, `Turn 2 cadence must advance 19 -> 20, got ${cadDom.attacker.energy}`);
+  assert.equal(
+    (ts2.events || []).some((e) => /\+1 Linh Mạch/.test(e.skill || '')),
+    true,
+    `Turn 2 cadence 19 -> 20 must log +1 Linh Mạch, got ${JSON.stringify(ts2.events)}`,
+  );
+
+  resetTurnGenesisBudgets([cadUnit, foe], 4);
+  const ts4 = triggerGenesisTurnStart(cadUnit, foe, () => 0.5, 4, { fastMode: false, mode: 'pvp' });
+  assert.equal(cadDom.attacker.energy, 20, `Turn 4 cadence must remain capped at 20, got ${cadDom.attacker.energy}`);
+  assert.equal(
+    (ts4.events || []).some((e) => /\+\d+ Linh Mạch/.test(e.skill || '')),
+    false,
+    `Turn 4 cadence at 20/20 cap must emit NO +Linh Mạch log, got ${JSON.stringify(ts4.events)}`,
+  );
 
   // domainService.js displays Trần 20 note
   const domServiceSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/domainService.js'), 'utf8');

@@ -112,20 +112,14 @@ import {
   getGenesisAntiPierceCut,
   hasGenesisActiveUnit,
 } from './genesisEngine.js';
-import {
-  applySuddenDeathTurnEnd,
-  resolveSuddenDeathMutualWipeWinner,
-} from './suddenDeathEngine.js';
+import { applySuddenDeathTurnEnd } from './suddenDeathEngine.js';
 
-function resolveBattleWinnerIsAttacker(attacker, defender, opts = {}) {
+export function resolveBattleWinnerIsAttacker(attacker, defender, opts = {}) {
   if (attacker.currentHp > 0 && defender.currentHp <= 0) return true;
   if (defender.currentHp > 0 && attacker.currentHp <= 0) return false;
   if (attacker.currentHp <= 0 && defender.currentHp <= 0) {
-    if (opts?.suddenDeathResult?.mutualWipe) {
+    if (opts?.suddenDeathResult?.mutualWipe === true && opts?.suddenDeathResult?.winnerSide) {
       return opts.suddenDeathResult.winnerSide === 'A';
-    }
-    if (opts?.suddenDeathResult?.preSnapshot) {
-      return resolveSuddenDeathMutualWipeWinner([attacker], [defender], opts.suddenDeathResult.preSnapshot, opts) === 'A';
     }
     return false;
   }

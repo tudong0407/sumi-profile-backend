@@ -145,7 +145,7 @@ export function applySuddenDeathTurnEnd(sideA, sideB, turnNumber, opts = {}) {
   };
 
   const fastMode = Boolean(opts?.fastMode);
-  const events = fastMode ? [] : [];
+  const events = [];
 
   for (const [side, units] of [['A', unitsA], ['B', unitsB]]) {
     for (let i = 0; i < units.length; i += 1) {
