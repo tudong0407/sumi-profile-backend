@@ -929,9 +929,153 @@ export function buildV28BotGhostPlan(inventory = null) {
   };
 }
 
+const DEFAULT_V28_RELEASE_BACKUP_OUT_PATH =
+  'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\brain\\6c4e030b-fb59-4575-8414-9779337f61d9\\scratch\\botghost_v2_8_pre_release_backup.json';
+
+export function verifyPostSaveV28Inventory(postInv) {
+  const getSlash = (cmdName) => (postInv?.slash || []).find((c) => c?.name === cmdName) || null;
+  const getSlashDecomp = (cmdName) => {
+    const item = getSlash(cmdName);
+    return item ? decompressBotGhostTree(item) || [] : [];
+  };
+  const getEvent = (evName) => (postInv?.event || []).find((e) => e?.name === evName || e?.timer_id === evName) || null;
+  const getEventDecomp = (evName) => {
+    const item = getEvent(evName);
+    return item ? decompressBotGhostTree(item) || [] : [];
+  };
+
+  const chinhDoDecomp = getSlashDecomp('chinhdo');
+  const updDecomp = getSlashDecomp('updates');
+  const updVerSel = updDecomp.find((e) => e.id === 'sel_upds_ver');
+  const updatesVersionChoices = updVerSel?.data?.data?.basic_options?.length || 0;
+  const updatesLatestValue = updVerSel?.data?.data?.basic_options?.[0]?.value || null;
+  const updatesHasWikiBtn = updDecomp.some((e) => e.id === 'upds_btn_wiki_0');
+
+  const timerDecomp = getEventDecomp(REALM_ALERT_TIMER_ID);
+  const timerRegistered = (postInv?.timed_events || []).some((t) => t && t.id === REALM_ALERT_TIMER_ID);
+
+  // Check for any remaining stale v2.7 Ack strings on non-retired commands
+  const retiredSet = new Set(RETIRED_V27_COMMANDS);
+  const staleRefs = [];
+  for (const cmd of postInv?.slash || []) {
+    if (!cmd || retiredSet.has(cmd.name) || cmd.name === 'updates') continue;
+    const rawEls = decompressBotGhostTree(cmd);
+    if (!Array.isArray(rawEls)) continue;
+    const check = patchCommandV27ToV28AckLabels(rawEls);
+    if (check.patchedStrings > 0) {
+      staleRefs.push({ name: cmd.name, count: check.patchedStrings });
+    }
+  }
+
+  const summary = {
+    chinhDoElements: chinhDoDecomp.length,
+    updatesElements: updDecomp.length,
+    updatesVersionChoices,
+    updatesLatestValue,
+    updatesHasWikiBtn,
+    timerElements: timerDecomp.length,
+    timerRegistered,
+    staleV27AckCount: staleRefs.length,
+    staleRefs,
+  };
+
+  if (
+    chinhDoDecomp.length < 20
+    || updatesVersionChoices !== 22
+    || updatesLatestValue !== '2.8'
+    || !updatesHasWikiBtn
+    || timerDecomp.length < 15
+    || !timerRegistered
+    || staleRefs.length > 0
+  ) {
+    throw new Error(`Post-save v2.8 BotGhost verification failed: ${JSON.stringify(summary)}`);
+  }
+  return summary;
+}
+
+export async function applyV28ReleaseViaLiveCDP({
+  backupOutPath = DEFAULT_V28_RELEASE_BACKUP_OUT_PATH,
+  deps = {},
+} = {}) {
+  const ensureBuilderFn = deps.ensureBuilderMountedFn || ensureBuilderMounted20s;
+  const scanInventoryFn = deps.scanInventoryFn || scanBotGhostInventoryV26;
+  const deployItemFn = deps.deployItemFn || deployItemViaHardenedCDP;
+  const writeBackupFn = deps.writeBackupFn || ((filePath, invData) => {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(invData, null, 2), 'utf8');
+  });
+
+  await ensureBuilderFn();
+  const preInventory = await scanInventoryFn();
+  writeBackupFn(backupOutPath, preInventory);
+
+  const plan = buildV28BotGhostPlan(preInventory);
+  if (!plan.ok) {
+    throw new Error(`v2.8 BotGhost live plan validation failed: ${plan.validationErrors.join(' | ')}`);
+  }
+
+  const isLiveCdpRun = !deps.deployItemFn;
+  const deployWithRetry = async (item, label) => {
+    let res = null;
+    let lastErr = null;
+    const maxAttempts = isLiveCdpRun ? 3 : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        await ensureBuilderFn();
+        res = await deployItemFn(item);
+        if (res?.ok) break;
+        lastErr = new Error(`Failed saving ${label}: ${JSON.stringify(res)}`);
+      } catch (err) {
+        lastErr = err;
+      }
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 2500 * attempt));
+      }
+    }
+    if (!res?.ok) throw lastErr || new Error(`Failed saving ${label}: ${JSON.stringify(res)}`);
+    if (isLiveCdpRun) {
+      await new Promise((r) => setTimeout(r, 750));
+    }
+    return res;
+  };
+
+  const savedCommands = [];
+  for (const cmd of plan.commands) {
+    console.log(`[deploy_v2_8_release_botghost] Deploying /${cmd.name} (${cmd.reason})...`);
+    savedCommands.push(await deployWithRetry(cmd, `slash /${cmd.name}`));
+  }
+
+  const savedTimers = [];
+  for (const timer of plan.timers) {
+    console.log(`[deploy_v2_8_release_botghost] Deploying timer ${timer.name} (${timer.reason})...`);
+    savedTimers.push(await deployWithRetry(timer, `timer ${timer.name}`));
+  }
+
+  const savedSwept = [];
+  for (let i = 0; i < plan.sweptCommands.length; i += 1) {
+    const cmd = plan.sweptCommands[i];
+    console.log(`[deploy_v2_8_release_botghost] Ack-sweeping [${i + 1}/${plan.sweptCommands.length}] /${cmd.name} (${cmd.patchedStrings} strings)...`);
+    savedSwept.push(await deployWithRetry(cmd, `ack-sweep /${cmd.name}`));
+  }
+
+  await ensureBuilderFn();
+  const postInventory = await scanInventoryFn();
+  const audit = verifyPostSaveV28Inventory(postInventory);
+
+  return {
+    ok: true,
+    mode: 'live-cdp-apply',
+    backup_saved_to: backupOutPath,
+    saved_commands: savedCommands.length,
+    saved_timers: savedTimers.length,
+    saved_ack_swept: savedSwept.length,
+    audit,
+  };
+}
+
 export function executeV28ReleaseDeploy({ apply = false } = {}) {
   if (apply) {
-    throw new Error('LIVE_CDP_APPLY_DISABLED_IN_OFFLINE_STAGE: pass --offline-dry-run only until Go-Live.');
+    throw new Error('LIVE_CDP_APPLY_DISABLED_IN_OFFLINE_STAGE: use applyV28ReleaseViaLiveCDP() or CLI --apply.');
   }
   const { path: backupPath, inventory } = loadOfflineInventorySnapshot();
   const plan = buildV28BotGhostPlan(inventory);
@@ -950,7 +1094,13 @@ export function executeV28ReleaseDeploy({ apply = false } = {}) {
 async function main() {
   const args = process.argv.slice(2);
   const isApply = args.includes('--apply');
-  const result = executeV28ReleaseDeploy({ apply: isApply });
+  if (isApply) {
+    const result = await applyV28ReleaseViaLiveCDP();
+    console.log('[deploy_v2_8_release_botghost] LIVE CDP --apply PASSED:');
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  const result = executeV28ReleaseDeploy({ apply: false });
   console.log('[deploy_v2_8_release_botghost] OFFLINE DRY-RUN VALIDATION PASSED:');
   console.log(JSON.stringify(result, null, 2));
 }
