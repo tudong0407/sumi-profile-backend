@@ -26,7 +26,9 @@ import {
   placeCitadel,
   upgradeCitadel,
   buildCitadelTileFacility,
+  getSeasonStageState,
 } from './realmCitadelService.js';
+import { getSeasonAndDaylightState } from './realmLogisticsEngine.js';
 import { createMarch } from './realmMarchService.js';
 import {
   executeTradeAtRegionalCity,
@@ -665,6 +667,89 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
     };
   }
 
+  const seasonState = getSeasonAndDaylightState(nowMs, { seasonStartedAt: season?.starts_at });
+  const stageState = getSeasonStageState(season?.starts_at, nowMs);
+  const currentStage = Math.max(
+    1,
+    Math.min(4, Math.max(Number(season?.current_stage || 1), Number(stageState?.stage || 1))),
+  );
+  const worldClock = {
+    timeOfDay: seasonState.isNight ? 'night' : 'day',
+    isNight: Boolean(seasonState.isNight),
+    season: seasonState.season,
+    hourUtc7: seasonState.hourUtc7,
+    dayInSeason: Math.max(1, Number(seasonState.dayInSeason || 0) + 1),
+    serverNowMs: nowMs,
+  };
+
+  let otherCitadels = [];
+  let facilities = [];
+  let marches = [];
+  if (season?.season_id) {
+    try {
+      const [othersRes, facRes, marchRes] = await Promise.all([
+        pool.query(
+          `SELECT citadel_id, user_id, name, center_q, center_r, level
+           FROM realm.citadels
+           WHERE season_id = $1 AND user_id <> $2
+           ORDER BY placed_at ASC
+           LIMIT 200;`,
+          [season.season_id, auth.userId],
+        ),
+        citadel?.citadel_id
+          ? pool.query(
+              `SELECT q, r, slot_index, facility_type, level
+               FROM realm.citadel_tiles
+               WHERE citadel_id = $1
+               ORDER BY q ASC, r ASC, slot_index ASC;`,
+              [citadel.citadel_id],
+            )
+          : Promise.resolve({ rows: [] }),
+        player?.player_id
+          ? pool.query(
+              `SELECT march_id, from_q, from_r, to_q, to_r, cur_q, cur_r, status, units_json, eta_at
+               FROM realm.marches
+               WHERE season_id = $1 AND player_id = $2 AND status IN ('marching', 'retreating', 'camping')
+               ORDER BY started_at DESC
+               LIMIT 30;`,
+              [season.season_id, player.player_id],
+            )
+          : Promise.resolve({ rows: [] }),
+      ]);
+      otherCitadels = (othersRes?.rows || []).map((c) => ({
+        citadel_id: c.citadel_id,
+        center_q: Number(c.center_q),
+        center_r: Number(c.center_r),
+        level: Number(c.level || 1),
+        ownerLabel: c.name || 'Thành Láng Giềng',
+      }));
+      facilities = (facRes?.rows || []).map((f) => ({
+        q: Number(f.q),
+        r: Number(f.r),
+        slotIndex: Number(f.slot_index || 0),
+        facilityId: f.facility_type,
+        level: Number(f.level || 1),
+      }));
+      marches = (marchRes?.rows || []).map((m) => ({
+        march_id: m.march_id,
+        from: { q: Number(m.from_q), r: Number(m.from_r) },
+        to: { q: Number(m.to_q), r: Number(m.to_r) },
+        q: Number(m.cur_q ?? m.from_q),
+        r: Number(m.cur_r ?? m.from_r),
+        status: m.status,
+        leadUnit: 'infantry',
+        isHostile: false,
+      }));
+    } catch {
+      // Optional live lists fall back cleanly to empty arrays on minimal mock pools
+    }
+  }
+
+  const shieldUntilMs = player?.newbie_shield_until ? Date.parse(player.newbie_shield_until) : 0;
+  const newbieShieldRemainingMs = Number.isFinite(shieldUntilMs) && shieldUntilMs > nowMs
+    ? shieldUntilMs - nowMs
+    : 0;
+
   return {
     ok: true,
     authenticated: true,
@@ -676,8 +761,14 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
       avatar: auth.avatar || null,
     },
     season,
+    currentStage,
+    worldClock,
     player,
     citadel,
+    otherCitadels,
+    facilities,
+    marches,
+    newbieShieldRemainingMs,
     economy,
   };
 }

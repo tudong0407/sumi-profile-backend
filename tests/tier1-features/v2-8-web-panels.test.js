@@ -799,7 +799,8 @@ test('Fix Round 1: ARIA kebab-case serialization, live slider max/badges, Pet bu
 
     // Boot authenticated then logout cleanly (#5)
     let sessionAuthed = true;
-    const app = await bootRealmApp({
+    let app = null;
+    app = await bootRealmApp({
       fetchImpl: async (url) => {
         const u = String(url);
         if (u.includes('/api/auth/discord/session')) {
@@ -814,7 +815,9 @@ test('Fix Round 1: ARIA kebab-case serialization, live slider max/badges, Pet bu
           return new Response(JSON.stringify({
             ok: true,
             state: {
+              currentStage: 3,
               citadel: { citadel_id: 'live_c', name: 'Thành Thật', center_q: 280, center_r: 560, level: 6, foodGroups: 3, hasSpiritFruit: true },
+              pets: createInitialDemoState().pets,
               economy: { tierId: 'endgame', pureTl: 555000, pvpLootTl: 1000, claimedWeekLt: 99000, weeklyGrossTl: 600000, weeklySpentTl: 450000, activitySealPassed: true, weeklyShopPurchases: {} },
             },
           }), { status: 200 });
@@ -1432,5 +1435,118 @@ test('Fix Round 1 (Task 9): Citadel short kicker, manifestMap override, onError-
     globalThis.window = prevWin;
     globalThis.document = prevDoc;
     globalThis.Image = prevImg;
+  }
+});
+
+test('Live Hotfix: authenticated mode locks Fog/Day-Night/4-Seasons to real server clock and clears all Guest Demo placeholders', async () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const doc = createMiniDom();
+  const ids = [
+    'hexCanvas', 'minimapCanvas', 'teleCoords', 'teleFps', 'teleLod', 'wsStatusPill', 'wsStatusText',
+    'seasonStageBadge', 'realmToast', 'tacticalDock', 'toggleDockBtn', 'closeDockBtn',
+    'jumpCapital', 'jumpCitadel', 'jumpElf', 'zoomInBtn', 'zoomOutBtn', 'zoomOverviewBtn',
+    'fogStateBadge', 'worldClockBadge', 'worldClockHint', 'minimapOverlayLabel', 'legendWaterText',
+    'toggleRadarBtn', 'radarBadge', 'toggleNoBaseBtn', 'noBaseBadge',
+    'authLoginBtn', 'authLogoutBtn', 'authUserPill', 'authUserLabel',
+    'railViewInspector', 'inspBiome', 'inspCoords', 'inspDifficulty', 'inspFogState', 'inspFaction',
+    'inspTradeCity', 'inspBaseRule', 'inspSoil', 'inspWater', 'inspBuff', 'inspDebuff',
+    'inspRawList', 'inspDemandList', 'inspDistance', 'etaCav', 'etaPet', 'etaScout', 'etaInf', 'etaOther',
+    'panelSlotCitadel', 'panelSlotMarch', 'panelSlotTrade', 'panelSlotLabyrinth', 'panelSlotBridge', 'modalSlotPermadeath',
+  ];
+  for (const id of ids) {
+    const tag = id.includes('Canvas') ? 'canvas' : (id === 'authLoginBtn' ? 'a' : (id.includes('Btn') ? 'button' : 'div'));
+    const n = doc.createElement(tag);
+    n.id = id;
+    doc.body.appendChild(n);
+  }
+  const fogOn = doc.createElement('button');
+  fogOn.setAttribute('data-fog', 'on');
+  const fogOff = doc.createElement('button');
+  fogOff.setAttribute('data-fog', 'off');
+  const timeDay = doc.createElement('button');
+  timeDay.setAttribute('data-time', 'day');
+  const timeNight = doc.createElement('button');
+  timeNight.setAttribute('data-time', 'night');
+  const sSpring = doc.createElement('button');
+  sSpring.setAttribute('data-season', 'spring');
+  const sWinter = doc.createElement('button');
+  sWinter.setAttribute('data-season', 'winter');
+  for (const b of [fogOn, fogOff, timeDay, timeNight, sSpring, sWinter]) doc.body.appendChild(b);
+
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 1440,
+    devicePixelRatio: 1,
+    location: { origin: 'https://realm.thodong.com', pathname: '/', search: '' },
+    addEventListener() {},
+    removeEventListener() {},
+    matchMedia: () => ({ matches: false }),
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+  };
+
+  let app = null;
+  try {
+    app = await bootRealmApp({
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.includes('/api/auth/discord/session')) {
+          return new Response(JSON.stringify({
+            ok: true,
+            configured: true,
+            authenticated: true,
+            user: { id: '757091869183311872', username: 'Fuyumi' },
+          }), { status: 200 });
+        }
+        if (u.includes('/api/realm/state')) {
+          return new Response(JSON.stringify({
+            ok: true,
+            authenticated: true,
+            season: { season_id: 'season_1', seed: 202628, current_stage: 1, starts_at: new Date().toISOString() },
+            currentStage: 1,
+            worldClock: { timeOfDay: 'day', isNight: false, season: 'spring', hourUtc7: 17, dayInSeason: 1 },
+            player: null,
+            citadel: null,
+            otherCitadels: [],
+            facilities: [],
+            marches: [],
+            newbieShieldRemainingMs: 0,
+            economy: { tierId: 'casual', pureTl: 0, nonBridgeableTl: 0, bridgeablePureTl: 0, pvpLootTl: 0, claimedWeekLt: 0, weeklyGrossTl: 0, weeklySpentTl: 0, activitySealPassed: false, weeklyShopPurchases: {} },
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+
+    // Zero Guest Demo leaks
+    assert.equal(app.appState.currentStage, 1);
+    assert.equal(app.appState.citadel, null);
+    assert.equal(app.appState.otherCitadels.length, 0);
+    assert.equal(app.appState.pets.length, 0);
+    assert.equal(app.appState.marches.length, 0);
+    assert.equal(doc.getElementById('seasonStageBadge').textContent, 'VER 2.8 • STAGE 1/4 • ĐỒNG BỘ LIVE');
+    assert.equal(doc.getElementById('panelSlotCitadel').textContent.includes('Chưa Đặt Thành Chính'), true);
+    assert.equal(doc.getElementById('panelSlotCitadel').textContent.includes('Thành Chính Lv.3'), false);
+
+    // Sandbox controls locked in Live mode
+    assert.equal(fogOff.disabled, true);
+    assert.equal(timeDay.disabled, true);
+    assert.equal(timeNight.disabled, true);
+    assert.equal(sSpring.disabled, true);
+    assert.equal(sWinter.disabled, true);
+    assert.equal(doc.getElementById('fogStateBadge').textContent, '3 LỚP • LIVE');
+
+    const prevTime = app.appState.timeOfDay;
+    const prevSeason = app.appState.season;
+    timeNight.click();
+    sWinter.click();
+    fogOff.click();
+    assert.equal(app.appState.timeOfDay, prevTime);
+    assert.equal(app.appState.season, prevSeason);
+  } finally {
+    try { app?.destroy?.(); } catch {}
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
   }
 });

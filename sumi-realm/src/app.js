@@ -225,6 +225,35 @@ export function createInitialDemoState() {
   };
 }
 
+function computeLiveWorldClockClient(seasonStartedAt = null, nowMs = Date.now()) {
+  const UTC7_OFFSET_MS = 7 * 3_600_000;
+  const MS_PER_DAY = 86_400_000;
+  const vnDate = new Date(nowMs + UTC7_OFFSET_MS);
+  const hourUtc7 = vnDate.getUTCHours();
+  const minUtc7 = vnDate.getUTCMinutes();
+  const isNight = !(hourUtc7 >= 6 && hourUtc7 < 18);
+  const startMs = seasonStartedAt ? Date.parse(seasonStartedAt) : 0;
+  const dayInSeason = Number.isFinite(startMs) && startMs > 0
+    ? Math.max(0, Math.floor((nowMs - startMs) / MS_PER_DAY))
+    : 0;
+  const cycleDay = dayInSeason % 15;
+  const season = cycleDay <= 3
+    ? 'spring'
+    : cycleDay <= 7
+      ? 'summer'
+      : cycleDay <= 11
+        ? 'autumn'
+        : 'winter';
+  return {
+    timeOfDay: isNight ? 'night' : 'day',
+    isNight,
+    season,
+    hourUtc7,
+    minUtc7,
+    dayInSeason: dayInSeason + 1,
+  };
+}
+
 function formatEta(minutes) {
   if (minutes <= 0.1) return 'Tại chỗ';
   if (minutes < 60) return `${Math.round(minutes)} phút`;
@@ -725,9 +754,137 @@ export async function bootRealmApp(opts = {}) {
   document.getElementById('zoomOutBtn')?.addEventListener('click', () => engine.zoomBy(1 / 1.35));
   document.getElementById('zoomOverviewBtn')?.addEventListener('click', () => engine.flyToHex(CAPITAL_Q, CAPITAL_R, 1.05));
 
+  let liveClockTimer = null;
+
+  function applyWorldClockUi() {
+    const isLive = appState.authenticated === true;
+    const liveClock = isLive
+      ? computeLiveWorldClockClient(appState.seasonMeta?.starts_at || null)
+      : null;
+
+    if (isLive && liveClock) {
+      appState.timeOfDay = liveClock.timeOfDay;
+      appState.season = liveClock.season;
+      engine.setTimeOfDay(appState.timeOfDay);
+      engine.setSeason(appState.season);
+      engine.setFogEnabled(true);
+    }
+
+    // Lock / unlock Fog of War toggle (LIVE strictly forces 3-Layer Fog)
+    document.querySelectorAll('[data-fog]').forEach((b) => {
+      const isOffBtn = b.dataset.fog === 'off';
+      if (isLive) {
+        b.disabled = isOffBtn;
+        b.setAttribute('aria-disabled', String(isOffBtn));
+        b.classList.toggle('is-active', !isOffBtn);
+      } else {
+        b.disabled = false;
+        b.removeAttribute('aria-disabled');
+      }
+    });
+    const fogBadge = document.getElementById('fogStateBadge');
+    if (fogBadge && isLive) {
+      fogBadge.textContent = '3 LỚP • LIVE';
+    } else if (fogBadge && !isLive && fogBadge.textContent === '3 LỚP • LIVE') {
+      fogBadge.textContent = '3 LỚP';
+    }
+
+    // Lock / unlock Day/Night & 4-Season buttons (LIVE follows real UTC+7 server clock)
+    document.querySelectorAll('[data-time]').forEach((b) => {
+      const active = b.dataset.time === appState.timeOfDay;
+      b.classList.toggle('is-active', active);
+      b.disabled = isLive;
+      if (isLive) b.setAttribute('aria-disabled', 'true');
+      else b.removeAttribute('aria-disabled');
+    });
+    document.querySelectorAll('[data-season]').forEach((b) => {
+      const active = b.dataset.season === appState.season;
+      b.classList.toggle('is-active', active);
+      b.disabled = isLive;
+      if (isLive) b.setAttribute('aria-disabled', 'true');
+      else b.removeAttribute('aria-disabled');
+    });
+
+    const legWater = document.getElementById('legendWaterText');
+    if (legWater) legWater.textContent = appState.season === 'winter' ? 'Sông Băng' : 'Sông / Hồ';
+
+    const clockBadge = document.getElementById('worldClockBadge');
+    const clockHint = document.getElementById('worldClockHint');
+    if (isLive && liveClock) {
+      const hh = String(liveClock.hourUtc7).padStart(2, '0');
+      const mm = String(liveClock.minUtc7).padStart(2, '0');
+      if (clockBadge) clockBadge.textContent = `${hh}:${mm} GMT+7 • N${liveClock.dayInSeason}`;
+      if (clockHint) {
+        clockHint.textContent = 'Đồng bộ thời gian thực máy chủ (06:00–18:00 Ban Ngày, chu kỳ 4 Mùa tự động — không chỉnh tay ở bản Live).';
+      }
+    } else {
+      if (clockBadge) clockBadge.textContent = 'MÔ PHỎNG';
+      if (clockHint) clockHint.textContent = 'Chế độ Quan Sát: có thể bấm thử Ngày/Đêm và 4 Mùa.';
+    }
+  }
+
+  function hydrateLiveRealmState(liveRes) {
+    const src = (liveRes && typeof liveRes === 'object' && liveRes.state && typeof liveRes.state === 'object')
+      ? liveRes.state
+      : (liveRes && typeof liveRes === 'object' ? liveRes : {});
+    const seasonObj = (src.season && typeof src.season === 'object') ? src.season : null;
+    appState.seasonMeta = seasonObj;
+    appState.seasonSeed = Number(seasonObj?.seed) || undefined;
+    appState.currentStage = Math.max(
+      1,
+      Math.min(4, Math.floor(Number(src.currentStage ?? seasonObj?.current_stage ?? 1) || 1)),
+    );
+    appState.player = src.player || null;
+    appState.citadel = src.citadel || null;
+    appState.otherCitadels = Array.isArray(src.otherCitadels) ? src.otherCitadels : [];
+    appState.facilities = Array.isArray(src.facilities) ? src.facilities : [];
+    appState.watchtowers = Array.isArray(src.watchtowers) ? src.watchtowers : [];
+    appState.marches = Array.isArray(src.marches) ? src.marches : [];
+    appState.pets = Array.isArray(src.pets) ? src.pets : [];
+    appState.alliances = (src.alliances && typeof src.alliances === 'object') ? src.alliances : {};
+    appState.cityFavorability = (src.cityFavorability && typeof src.cityFavorability === 'object') ? src.cityFavorability : {};
+    appState.labyrinth = (src.labyrinth && typeof src.labyrinth === 'object')
+      ? src.labyrinth
+      : { lastChestClaimedAt: null, isOpen: false, pendingRevenueTl: 0 };
+    appState.newbieShieldRemainingMs = Math.max(0, Number(src.newbieShieldRemainingMs || 0));
+    if (src.economy && typeof src.economy === 'object') {
+      appState.economy = { ...src.economy };
+    } else {
+      appState.economy = {
+        tierId: 'casual',
+        pureTl: 0,
+        nonBridgeableTl: 0,
+        bridgeablePureTl: 0,
+        pvpLootTl: 0,
+        claimedWeekLt: 0,
+        weeklyGrossTl: 0,
+        weeklySpentTl: 0,
+        activitySealPassed: false,
+        depositDailyUsedTl: 0,
+        depositDailyCapTl: 2000,
+        depositWeeklyUsedTl: 0,
+        depositWeeklyCapTl: 10000,
+        starterGrantClaimed: false,
+        weeklyShopPurchases: {},
+      };
+    }
+
+    if (src.worldClock && typeof src.worldClock === 'object') {
+      appState.timeOfDay = src.worldClock.timeOfDay === 'night' ? 'night' : 'day';
+      if (['spring', 'summer', 'autumn', 'winter'].includes(src.worldClock.season)) {
+        appState.season = src.worldClock.season;
+      }
+    }
+    applyWorldClockUi();
+  }
+
   // Fog, Overlays, Season, Time, Rings
   document.querySelectorAll('[data-fog]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (appState.authenticated) {
+        showToast('Bản Live luôn bật Sương Mù 3 Lớp — không thể tắt bằng tay!', 'gold');
+        return;
+      }
       const on = btn.dataset.fog === 'on';
       document.querySelectorAll('[data-fog]').forEach((b) => b.classList.toggle('is-active', b === btn));
       const badge = document.getElementById('fogStateBadge');
@@ -760,6 +917,10 @@ export async function bootRealmApp(opts = {}) {
 
   document.querySelectorAll('[data-time]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (appState.authenticated) {
+        showToast('Ngày / Đêm đồng bộ theo giờ thật máy chủ (GMT+7) — không thể tự chỉnh ở bản Live!', 'gold');
+        return;
+      }
       appState.timeOfDay = btn.dataset.time === 'night' ? 'night' : 'day';
       document.querySelectorAll('[data-time]').forEach((b) => b.classList.toggle('is-active', b === btn));
       engine.setTimeOfDay(appState.timeOfDay);
@@ -769,6 +930,10 @@ export async function bootRealmApp(opts = {}) {
 
   document.querySelectorAll('[data-season]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (appState.authenticated) {
+        showToast('Chu kỳ 4 Mùa chạy tự động theo lịch mùa giải máy chủ — không thể tự chỉnh ở bản Live!', 'gold');
+        return;
+      }
       const season = btn.dataset.season || 'spring';
       appState.season = season;
       document.querySelectorAll('[data-season]').forEach((b) => b.classList.toggle('is-active', b === btn));
@@ -846,14 +1011,24 @@ export async function bootRealmApp(opts = {}) {
 
       try {
         const liveRes = await apiGet('/api/realm/state', { fetchImpl: opts.fetchImpl });
-        if (liveRes && typeof liveRes === 'object') {
-          if (liveRes.state) Object.assign(appState, liveRes.state);
-          else Object.assign(appState, liveRes);
-          syncEngineFromState();
-          refreshAllPanels();
-        }
+        hydrateLiveRealmState(liveRes);
       } catch {
-        // Backend `/api/realm/state` mounts in Task 10; keep authenticated shell active
+        hydrateLiveRealmState({});
+      }
+      syncEngineFromState();
+      if (appState.citadel) {
+        engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 22);
+      }
+      refreshAllPanels();
+      if (liveClockTimer !== null) clearInterval(liveClockTimer);
+      if (typeof setInterval === 'function') {
+        liveClockTimer = setInterval(() => {
+          if (appState.authenticated) {
+            applyWorldClockUi();
+            refreshAllPanels();
+          }
+        }, 60_000);
+        if (typeof liveClockTimer?.unref === 'function') liveClockTimer.unref();
       }
 
       try {
@@ -880,6 +1055,10 @@ export async function bootRealmApp(opts = {}) {
     } else {
       appState.authenticated = false;
       appState.mode = 'guest_preview';
+      if (liveClockTimer !== null) {
+        clearInterval(liveClockTimer);
+        liveClockTimer = null;
+      }
       shellApi.ws = null;
       authPill?.classList.remove('is-authed');
       if (authLabel) {
@@ -889,6 +1068,7 @@ export async function bootRealmApp(opts = {}) {
       if (logoutBtn) logoutBtn.hidden = true;
       if (wsPill) wsPill.dataset.wsState = 'offline';
       if (wsText) wsText.textContent = 'Khách';
+      applyWorldClockUi();
     }
     syncStageBadge();
   }
@@ -942,6 +1122,10 @@ export async function bootRealmApp(opts = {}) {
       if (toastTimer !== null) {
         clearTimeout(toastTimer);
         toastTimer = null;
+      }
+      if (liveClockTimer !== null) {
+        clearInterval(liveClockTimer);
+        liveClockTimer = null;
       }
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('resize', onViewportResize);

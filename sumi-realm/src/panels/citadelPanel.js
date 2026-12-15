@@ -348,11 +348,15 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     const stage = Math.max(1, Math.min(4, Math.floor(Number(state.currentStage || 1))));
     const stageMaxLv = CITADEL_STAGE_CAP[stage] || 3;
     const hasOwnCitadel = Boolean(state.citadel);
-    const citadel = state.citadel || { center_q: 296, center_r: 558, level: 3, name: 'Thành Chính' };
-    const citLv = Math.max(1, Math.min(8, Math.floor(Number(citadel.level || 1))));
-    const lvMeta = CITADEL_LEVELS[citLv] || CITADEL_LEVELS[1];
-    const nextLv = Math.min(8, citLv + 1);
-    const nextMeta = CITADEL_LEVELS[nextLv] || lvMeta;
+    const citadel = hasOwnCitadel
+      ? state.citadel
+      : { center_q: 296, center_r: 558, level: 0, name: 'Chưa Đặt Thành Chính' };
+    const citLv = hasOwnCitadel ? Math.max(1, Math.min(8, Math.floor(Number(citadel.level || 1)))) : 0;
+    const lvMeta = hasOwnCitadel
+      ? (CITADEL_LEVELS[citLv] || CITADEL_LEVELS[1])
+      : { hexes: 0, garrison: 0, def: 0, aura: 0 };
+    const nextLv = hasOwnCitadel ? Math.min(8, citLv + 1) : 1;
+    const nextMeta = CITADEL_LEVELS[nextLv] || CITADEL_LEVELS[1];
     const selectedHex = state.selectedHex || { q: citadel.center_q, r: citadel.center_r };
     const selectedTile = getTileData(selectedHex.q, selectedHex.r, state.seasonSeed);
 
@@ -389,13 +393,18 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     const civic = computeCivicSummary(citadel, allFacilities, citadelCenterTile);
 
     const citCodexId = citLv >= 6 ? 'vg_bld_thanh_lv8' : citLv >= 3 ? 'vg_bld_thanh_lv4' : 'vg_bld_thanh_lv1';
+    const stageCardTitle = hasOwnCitadel ? `${citadel.name || 'Thành Chính'} Lv.${citLv}` : 'Chưa Đặt Thành Chính';
     const stageCard = makePanelCard(
       {
         eyebrow: `STAGE ${stage}/4 • TRẦN LV.${stageMaxLv}`,
-        title: `${citadel.name || 'Thành Chính'} Lv.${citLv}`,
-        iconNode: makeSpriteThumb(citCodexId, `${citadel.name || 'Thành Chính'} Lv.${citLv}`, { size: 44 }),
-        badgeText: shieldRemainingMs > 0 ? `Khiên Tân Thủ: ${formatDurationMs(shieldRemainingMs)}` : 'Hết Khiên Tân Thủ',
-        badgeTone: shieldRemainingMs > 0 ? 'jade' : 'neutral',
+        title: stageCardTitle,
+        iconNode: makeSpriteThumb(citCodexId, stageCardTitle, { size: 44 }),
+        badgeText: !hasOwnCitadel
+          ? 'Chưa Lập Quốc'
+          : shieldRemainingMs > 0
+            ? `Khiên Tân Thủ: ${formatDurationMs(shieldRemainingMs)}`
+            : 'Hết Khiên Tân Thủ',
+        badgeTone: !hasOwnCitadel ? 'gold' : shieldRemainingMs > 0 ? 'jade' : 'neutral',
       },
       el(
         'div',
@@ -413,11 +422,13 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
           className: 'panel-btn panel-btn--gold',
           disabled: !canUpgrade,
           dataset: { action: 'citadel-upgrade' },
-          text: citLv >= 8
-            ? 'Đã Đạt Cấp Tối Đa Lv.8'
-            : stageBlocksUpgrade
-              ? `Nâng Lv.${nextLv} (Mở Ở Stage ${nextLv <= 5 ? 2 : nextLv <= 7 ? 3 : 4})`
-              : !upgradeVerdict.allowed
+          text: !hasOwnCitadel
+            ? 'Hãy Chọn Ô Hợp Lệ & Đặt Thành Chính Trước'
+            : citLv >= 8
+              ? 'Đã Đạt Cấp Tối Đa Lv.8'
+              : stageBlocksUpgrade
+                ? `Nâng Lv.${nextLv} (Mở Ở Stage ${nextLv <= 5 ? 2 : nextLv <= 7 ? 3 : 4})`
+                : !upgradeVerdict.allowed
                 ? `Bị Chặn Nâng Lv.${nextLv} (${upgradeVerdict.code})`
                 : `Nâng Cấp Thành Lv.${nextLv} (${nextMeta.hexes} Ô)`,
           onClick: async () => {

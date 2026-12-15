@@ -597,6 +597,17 @@
   font-weight: 600;
 }
 
+.seg-btn:disabled,
+.chip-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.seg-btn.is-active:disabled,
+.chip-btn.is-active:disabled {
+  opacity: 0.96;
+}
+
 .toggle-stack {
   display: flex;
   flex-direction: column;
