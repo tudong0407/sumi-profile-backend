@@ -245,6 +245,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
 
   let state = ctx.state || {};
   let destroyed = false;
+  let hasSyncedLiveDraft = false;
   const draftUnits = {
     infantry: 60,
     cavalry: 40,
@@ -265,8 +266,53 @@ export function mountMarchPanel(containerEl, ctx = {}) {
   let tradeTons = 120;
   let notice = null;
 
+  function syncDraftToLiveStock() {
+    if (!state.authenticated || !state.hasServerInventory || hasSyncedLiveDraft) return;
+    hasSyncedLiveDraft = true;
+    const owned = state.armyUnits || {};
+    for (const u of UNITS_DATA) {
+      draftUnits[u.id] = 0;
+    }
+    const ownedInf = Math.max(0, Math.floor(Number(owned.infantry || 0)));
+    const ownedCav = Math.max(0, Math.floor(Number(owned.cavalry || 0)));
+    const ownedArch = Math.max(0, Math.floor(Number(owned.archer || 0)));
+    const ownedScout = Math.max(0, Math.floor(Number(owned.scout || 0)));
+    const ownedWorker = Math.max(0, Math.floor(Number(owned.worker || 0)));
+    if (ownedInf > 0) draftUnits.infantry = Math.min(100, ownedInf);
+    else if (ownedCav > 0) draftUnits.cavalry = Math.min(100, ownedCav);
+    else if (ownedArch > 0) draftUnits.archer = Math.min(100, ownedArch);
+    else if (ownedScout > 0) draftUnits.scout = Math.min(100, ownedScout);
+    else if (ownedWorker > 0) draftUnits.worker = Math.min(100, ownedWorker);
+
+    const totalSel = Object.values(draftUnits).reduce((s, n) => s + Number(n || 0), 0);
+    const ownedWagons = Math.max(0, Math.floor(Number(state.warehouse?.wagons || 0)));
+    const ownedFood = Math.max(0, Math.floor(Number(state.foodStock ?? state.citadel?.food_stock ?? 0)));
+    const ownedWater = Math.max(0, Math.floor(Number(state.waterStock ?? state.citadel?.water_stock ?? 0)));
+    const ownedRef = Math.max(0, Math.floor(Number(state.warehouse?.refinedTotal || 0)));
+    wagonsCount = Math.min(MAX_WAGONS, ownedWagons);
+    isRiverBoat = false;
+    foodTons = Math.min(totalSel, ownedFood);
+    waterTons = Math.min(Math.floor(totalSel * 0.1), ownedWater);
+    tradeTons = Math.min(totalSel + wagonsCount * 100, ownedRef);
+  }
+
   function render() {
     if (destroyed) return;
+    syncDraftToLiveStock();
+    const isLive = Boolean(state.authenticated && state.hasServerInventory);
+    const ownedUnits = state.armyUnits || {};
+    const ownedFood = Math.max(0, Math.floor(Number(state.foodStock ?? state.citadel?.food_stock ?? 250)));
+    const ownedWater = Math.max(0, Math.floor(Number(state.waterStock ?? state.citadel?.water_stock ?? 250)));
+    const ownedWagons = Math.max(0, Math.floor(Number(state.warehouse?.wagons ?? (isLive ? 0 : 2))));
+    const ownedBoats = Math.max(0, Math.floor(Number(state.warehouse?.boats ?? (isLive ? 0 : 1))));
+    const ownedCargoTotal = Math.max(
+      0,
+      Math.floor(Number(
+        state.warehouse?.refinedTotal
+        ?? Object.values(state.warehouse?.refined || {}).reduce((s, n) => s + Number(n || 0), 0)
+        ?? (isLive ? 0 : 65),
+      )),
+    );
     const stage = clampInt(state.currentStage || 1, 1, 4);
     const origin = state.citadel
       ? { q: state.citadel.center_q, r: state.citadel.center_r }
@@ -295,20 +341,43 @@ export function mountMarchPanel(containerEl, ctx = {}) {
     const troopRows = UNITS_DATA.map((u) => {
       const unlocked = stage >= u.unlockStage;
       const val = draftUnits[u.id] || 0;
+      const ownedQty = Math.max(0, Math.floor(Number(ownedUnits[u.id] ?? (isLive ? 0 : 80))));
+      const inputMax = isLive ? Math.max(ownedQty, val) : 800;
       const numInput = el('input', {
         type: 'number',
         className: 'panel-input panel-input--compact tnum',
         min: '0',
-        max: '800',
-        step: '10',
+        max: String(Math.max(0, inputMax)),
+        step: '5',
         value: String(val),
         disabled: !unlocked,
         ariaLabel: `Số lượng ${u.name}`,
         onChange: (ev) => {
-          draftUnits[u.id] = clampInt(ev.target.value, 0, 800);
+          draftUnits[u.id] = clampInt(ev.target.value, 0, isLive ? Math.max(ownedQty, 0) : 800);
           render();
         },
       });
+      const recruitBtn = unlocked
+        ? el('button', {
+            type: 'button',
+            className: 'mini-recruit-btn tnum',
+            dataset: { action: 'army-recruit', unitType: u.id },
+            title: `Chiêu mộ +10 ${u.name} (${formatViNumber(u.costTl * 10)} Tri Linh)`,
+            text: `+10 (${formatViNumber(u.costTl * 10)})`,
+            onClick: async () => {
+              if (typeof ctx.onAction === 'function') {
+                const res = await ctx.onAction('army_recruit', {
+                  unitType: u.id,
+                  qty: 10,
+                  costTl: u.costTl,
+                  label: u.name,
+                });
+                if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                render();
+              }
+            },
+          })
+        : null;
       return el(
         'div',
         { className: `unit-row${!unlocked ? ' is-locked' : ''}` },
@@ -319,10 +388,19 @@ export function mountMarchPanel(containerEl, ctx = {}) {
           el('strong', { text: u.name }),
           el('span', {
             className: 'unit-row-meta tnum',
-            text: `${String(u.basePaceMin).replace('.', ',')}p/ô • ATK ${u.atk} / DEF ${u.def}${unlocked ? '' : ` • Mở Stage ${u.unlockStage}`}`,
+            text: `${String(u.basePaceMin).replace('.', ',')}p/ô • ATK ${u.atk}/DEF ${u.def}${unlocked ? '' : ` • Stage ${u.unlockStage}`}`,
           }),
         ),
-        numInput,
+        el(
+          'div',
+          { className: 'unit-row-controls' },
+          el('span', {
+            className: `unit-owned-pill tnum${ownedQty > 0 ? ' is-ready' : ' is-empty'}`,
+            text: `Có: ${ownedQty}`,
+          }),
+          recruitBtn,
+          numInput,
+        ),
       );
     });
 
@@ -330,7 +408,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
     const armyTrainLabel = el('span', { text: `Huấn Luyện Tinh Nhuệ Quân: Lv.${preview.eliteTrainLv}/10` });
     const petTrainLabel = el('span', { text: `Tốc Độ Linh Thú: Lv.${preview.petTrainLv}/10` });
     const petTrainReadout = el('strong', { text: `Auto-Retreat ${String(preview.petAutoRetreatPaceMin).replace('.', ',')}p/ô` });
-    const wagonLabel = el('span', { text: `Xe Thồ Hậu Cần: ${preview.wagonsCount} / ${MAX_WAGONS}` });
+    const wagonLabel = el('span', { text: `Xe Thồ: ${preview.wagonsCount}/${MAX_WAGONS} (Có: ${ownedWagons})` });
     const wagonReadout = el('strong', { text: `+${preview.wagonsCount * 100}t Hàng • -${preview.wagonSpeedPenaltyPct}% Tốc` });
 
     const liveLogisticsBox = el('div', { className: 'panel-stack-inner' });
@@ -340,6 +418,34 @@ export function mountMarchPanel(containerEl, ctx = {}) {
     });
     let latestPreview = preview;
     let tradeSlider = null;
+
+    function computeLiveStockShortages(next) {
+      if (!isLive) return [];
+      const issues = [];
+      for (const u of UNITS_DATA) {
+        const want = Math.max(0, Math.floor(Number(draftUnits[u.id] || 0)));
+        const have = Math.max(0, Math.floor(Number(ownedUnits[u.id] || 0)));
+        if (want > have) {
+          issues.push(`Thiếu ${want - have} ${u.name} (đang có ${have}) — bấm nút +10 để chiêu mộ.`);
+        }
+      }
+      if (!next.isRiverBoat && next.wagonsCount > ownedWagons) {
+        issues.push(`Chưa đủ Xe Thồ (chọn ${next.wagonsCount}, hiện có ${ownedWagons}) — bấm Đóng +1 Xe (180 TL).`);
+      }
+      if (next.isRiverBoat && ownedBoats <= 0) {
+        issues.push('Chưa có Linh Chu trong bến (mở ở Stage 2 — 450 TL/thuyền).');
+      }
+      if (foodTons > ownedFood) {
+        issues.push(`Lương Thực mang theo (${foodTons}t) vượt kho Thành (${ownedFood}t).`);
+      }
+      if (waterTons > ownedWater) {
+        issues.push(`Nước Sạch mang theo (${waterTons}t) vượt kho Thành (${ownedWater}t).`);
+      }
+      if (tradeTons > ownedCargoTotal) {
+        issues.push(`Hàng Thương Mại (${tradeTons}t) vượt đặc sản hiện có trong kho (${ownedCargoTotal}t).`);
+      }
+      return issues;
+    }
 
     function refreshLivePreview() {
       const next = computeMarchPreview({
@@ -359,20 +465,21 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         currentStage: stage,
       });
       latestPreview = next;
+      const stockIssues = computeLiveStockShortages(next);
 
       armyTrainLabel.textContent = `Huấn Luyện Tinh Nhuệ Quân: Lv.${next.eliteTrainLv}/10`;
       armyTrainReadout.textContent = `+${next.eliteTrainLv}% ATK/DEF • -${next.eliteTrainLv}% Thời Gian`;
       petTrainLabel.textContent = `Tốc Độ Linh Thú: Lv.${next.petTrainLv}/10`;
       petTrainReadout.textContent = `Auto-Retreat ${String(next.petAutoRetreatPaceMin).replace('.', ',')}p/ô`;
-      wagonLabel.textContent = `Xe Thồ Hậu Cần: ${next.wagonsCount} / ${MAX_WAGONS}`;
+      wagonLabel.textContent = `Xe Thồ: ${next.wagonsCount}/${MAX_WAGONS} (Có: ${ownedWagons})`;
       wagonReadout.textContent = `+${next.wagonsCount * 100}t Hàng • -${next.wagonSpeedPenaltyPct}% Tốc`;
 
-      foodCargoReadout.textContent = `${formatViNumber(foodTons)} / ${formatViNumber(next.foodCap, 1)} tấn`;
-      foodCargoReadout.className = next.foodOver ? 'meta-v--danger' : '';
-      waterCargoReadout.textContent = `${formatViNumber(waterTons)} / ${formatViNumber(next.waterCap, 1)} tấn`;
-      waterCargoReadout.className = next.waterOver ? 'meta-v--danger' : '';
-      tradeCargoReadout.textContent = `${formatViNumber(tradeTons)} / ${formatViNumber(next.tradeCap, 1)} tấn`;
-      tradeCargoReadout.className = next.tradeOver ? 'meta-v--danger' : '';
+      foodCargoReadout.textContent = `${formatViNumber(foodTons)}/${formatViNumber(next.foodCap, 1)}t (Kho ${formatViNumber(ownedFood)}t)`;
+      foodCargoReadout.className = (next.foodOver || (isLive && foodTons > ownedFood)) ? 'meta-v--danger' : '';
+      waterCargoReadout.textContent = `${formatViNumber(waterTons)}/${formatViNumber(next.waterCap, 1)}t (Kho ${formatViNumber(ownedWater)}t)`;
+      waterCargoReadout.className = (next.waterOver || (isLive && waterTons > ownedWater)) ? 'meta-v--danger' : '';
+      tradeCargoReadout.textContent = `${formatViNumber(tradeTons)}/${formatViNumber(next.tradeCap, 1)}t (Kho ${formatViNumber(ownedCargoTotal)}t)`;
+      tradeCargoReadout.className = (next.tradeOver || (isLive && tradeTons > ownedCargoTotal)) ? 'meta-v--danger' : '';
 
       if (tradeSlider) {
         const nextTradeMax = String(Math.max(10, Math.ceil(next.tradeCap * 1.25)));
@@ -388,14 +495,16 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       );
 
       const etaStr = formatEtaLabel(next.etaMinutes);
+      const dispatchBlocked = next.totalUnits <= 0 || next.anyOverCapacity || next.hasStageLockWarning || stockIssues.length > 0;
       setChildren(
         liveLogisticsBox,
         el(
           'div',
           { className: 'dual-metric-grid tnum' },
           makeMetricTile('Tốc Độ & ETA', `${String(next.effectivePaceMinPerHex).replace('.', ',')}p/ô • ${etaStr}`),
-          makeMetricTile('Xe Thồ / Thủy Vận', isRiverBoat ? 'Linh Chu (×2)' : `${next.wagonsCount}/3 (-${next.wagonSpeedPenaltyPct}%)`),
+          makeMetricTile('Xe Thồ / Thủy Vận', isRiverBoat ? `Linh Chu (Có ${ownedBoats})` : `${next.wagonsCount}/3 (Có ${ownedWagons})`),
         ),
+        ...stockIssues.map((msg) => makeNoticeBanner(msg, 'danger')),
         ...next.warnings.map((w) => makeNoticeBanner(w.message, w.tone)),
         el(
           'div',
@@ -403,11 +512,13 @@ export function mountMarchPanel(containerEl, ctx = {}) {
           el('button', {
             type: 'button',
             className: 'panel-btn panel-btn--gold',
-            disabled: next.totalUnits <= 0 || next.anyOverCapacity || next.hasStageLockWarning,
+            disabled: dispatchBlocked,
             dataset: { action: 'march-dispatch' },
-            text: `Xuất Quân (${next.totalUnits} Lính • ${etaStr})`,
+            text: stockIssues.length > 0
+              ? 'Thiếu Quân / Vật Tư Trong Kho'
+              : `Xuất Quân (${next.totalUnits} Lính • ${etaStr})`,
             onClick: async () => {
-              if (next.totalUnits <= 0 || next.anyOverCapacity || next.hasStageLockWarning) return;
+              if (dispatchBlocked) return;
               if (typeof ctx.onAction === 'function') {
                 const res = await ctx.onAction('march_dispatch', {
                   origin,
@@ -505,21 +616,56 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       'span',
       { className: 'inline-thumb-label' },
       makeSpriteThumb('vg_unit_linh_chu', 'Linh Chu Đường Thủy', { size: 24 }),
-      el('span', { text: 'Dùng Linh Chu Đường Thủy (×2 Tốc, ×5 Tải)' }),
+      el('span', { text: `Linh Chu Đường Thủy (×2 Tốc, ×5 Tải • Có ${ownedBoats}/3)` }),
     ),
     el('span', { className: `status-tag${isRiverBoat ? ' status-tag--jade' : ''}`, text: isRiverBoat ? 'BẬT' : 'TẮT' }));
 
+    const craftLogisticsRow = el(
+      'div',
+      { className: 'panel-btn-row' },
+      el('button', {
+        type: 'button',
+        className: 'panel-btn panel-btn--ghost panel-btn--sm',
+        disabled: ownedWagons >= MAX_WAGONS,
+        dataset: { action: 'craft-wagon' },
+        text: ownedWagons >= MAX_WAGONS ? 'Xe Thồ Đầy (3/3)' : `Đóng +1 Xe Thồ (180 TL • ${ownedWagons}/3)`,
+        onClick: async () => {
+          if (ownedWagons >= MAX_WAGONS) return;
+          if (typeof ctx.onAction === 'function') {
+            const res = await ctx.onAction('army_recruit', { unitType: 'wagon', qty: 1, costTl: 180, label: 'Xe Thồ Hậu Cần' });
+            if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+            render();
+          }
+        },
+      }),
+      el('button', {
+        type: 'button',
+        className: 'panel-btn panel-btn--ghost panel-btn--sm',
+        disabled: stage < 2 || ownedBoats >= 3,
+        dataset: { action: 'craft-boat' },
+        text: stage < 2 ? 'Linh Chu (Mở Stage 2)' : (ownedBoats >= 3 ? 'Linh Chu Đầy (3/3)' : `Đóng +1 Linh Chu (450 TL • ${ownedBoats}/3)`),
+        onClick: async () => {
+          if (stage < 2 || ownedBoats >= 3) return;
+          if (typeof ctx.onAction === 'function') {
+            const res = await ctx.onAction('army_recruit', { unitType: 'boat', qty: 1, costTl: 450, label: 'Linh Chu Đường Thủy' });
+            if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+            render();
+          }
+        },
+      }),
+    );
+
     const foodCargoReadout = el('strong', {
-      className: preview.foodOver ? 'meta-v--danger' : '',
-      text: `${formatViNumber(foodTons)} / ${formatViNumber(preview.foodCap, 1)} tấn`,
+      className: (preview.foodOver || (isLive && foodTons > ownedFood)) ? 'meta-v--danger' : '',
+      text: `${formatViNumber(foodTons)}/${formatViNumber(preview.foodCap, 1)}t (Kho ${formatViNumber(ownedFood)}t)`,
     });
     const waterCargoReadout = el('strong', {
-      className: preview.waterOver ? 'meta-v--danger' : '',
-      text: `${formatViNumber(waterTons)} / ${formatViNumber(preview.waterCap, 1)} tấn`,
+      className: (preview.waterOver || (isLive && waterTons > ownedWater)) ? 'meta-v--danger' : '',
+      text: `${formatViNumber(waterTons)}/${formatViNumber(preview.waterCap, 1)}t (Kho ${formatViNumber(ownedWater)}t)`,
     });
     const tradeCargoReadout = el('strong', {
-      className: preview.tradeOver ? 'meta-v--danger' : '',
-      text: `${formatViNumber(tradeTons)} / ${formatViNumber(preview.tradeCap, 1)} tấn`,
+      className: (preview.tradeOver || (isLive && tradeTons > ownedCargoTotal)) ? 'meta-v--danger' : '',
+      text: `${formatViNumber(tradeTons)}/${formatViNumber(preview.tradeCap, 1)}t (Kho ${formatViNumber(ownedCargoTotal)}t)`,
     });
 
     const makeCargoSlider = (label, curVal, capVal, readoutNode, aria, onChange) => {
@@ -559,6 +705,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         badgeNode: logisticsBadge,
       },
       boatToggle,
+      craftLogisticsRow,
       !isRiverBoat
         ? el(
             'div',

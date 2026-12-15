@@ -481,6 +481,7 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
       ? await tx.query(
           `UPDATE realm.players
            SET newbie_shield_until = COALESCE(newbie_shield_until, $1::timestamptz),
+               display_name = $4::text,
                meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('owner_name', $4::text),
                updated_at = $2::timestamptz
            WHERE player_id = $3

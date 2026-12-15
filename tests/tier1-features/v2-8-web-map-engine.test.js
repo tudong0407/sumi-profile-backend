@@ -777,7 +777,10 @@ test('Fix Round 2 (#1): renderStep & lod are camera-invariant across 50 pan posi
   assert.equal(html.includes('id="jumpCitadel"'), false);
   assert.equal(html.includes('id="jumpElf"'), false);
   assert.equal(html.includes('id="sfxToggleBtn"'), true);
-  assert.match(html, /\.\/src\/app\.js\?v=283/);
+  assert.equal(html.includes('id="resourceHudBar"'), true);
+  assert.equal(html.includes('Mê Cung'), true);
+  assert.equal(/\bSlime\b|Tempest|Veldora|Rimuru/i.test(html), false);
+  assert.match(html, /\.\/src\/app\.js\?v=\d+/);
 
   // Desktop canvas 1092x836 @ hexSize=22 -> true 1x1 LOD 0
   const desktopWin = computeVisibleHexWindow({ camX: 779, camY: 675, hexSize: 22, width: 1092, height: 836, worldSize: 900 });
@@ -1562,7 +1565,7 @@ test('UX Overhaul: OVERVIEW_RES >= 400, ethereal mist over real tile art, crisp 
     fillEvents.length = 0;
     engine.flyToHex(120, 760, 22);
     if (rafCb) { const cbFog = rafCb; rafCb = null; cbFog(performance.now() + 32); }
-    assert.equal(fillEvents.includes('rgba(13, 18, 30, 0.56)'), true, 'Expected translucent ethereal mist veil on fog === 0');
+    assert.equal(fillEvents.includes('rgba(234, 241, 250, 0.64)'), true, 'Expected dense floating white cloud shroud on fog === 0');
 
     engine.flyToHex(203, 552, 22);
     const ownHit = selectedEvents[selectedEvents.length - 1];

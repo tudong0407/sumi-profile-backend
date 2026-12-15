@@ -415,7 +415,7 @@ const BIOMES_RAW = [
     cx: 511, cy: 302, diff: 'Cao', diffClass: 'high',
     soil: 'Cấp D (Đất Chết)', water: 'Giếng Cũ Cạn',
     color: '#4D3F33', polColor: '#9C7B5C', soilScore: 1,
-    buff: 'Tỉ lệ spawn Hầm Ngục & Mê Cung Slime gấp 2× toàn bản đồ!',
+    buff: 'Tỉ lệ spawn Hầm Ngục & Cổ Tháp Mê Cung gấp 2× toàn bản đồ!',
     debuff: 'Đất chết không trồng trọt; Sơn Tặc & Vong Linh dày đặc.',
     rawIds: ['raw_11_quang_sat_dong', 'raw_16_khoang_tho_linh_thach', 'raw_12_da_tang_tho'],
     demands: ['Lương Khô Quân Nhu', 'Đan Hồi Thương Binh', 'Vũ Khí Nguyên Tố', 'Rượu Linh Quả'],
@@ -1151,39 +1151,152 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   overviewCanvas.height = OVERVIEW_RES;
   const overviewCtx = overviewCanvas.getContext('2d');
 
-  // Cached seamless 256x256 procedural ethereal mist-cloud texture ("sương ảo ảo")
-  const MIST_RES = 256;
+  // Cached seamless 320x320 dual-layer volumetric white cloud textures + 3 floating cloud puff sprites ("sương trắng đẫm lơ lửng")
+  const MIST_RES = 320;
   const mistCanvas = document.createElement('canvas');
   mistCanvas.width = MIST_RES;
   mistCanvas.height = MIST_RES;
   const mistCtx = mistCanvas.getContext('2d');
+  const mistWispCanvas = document.createElement('canvas');
+  mistWispCanvas.width = MIST_RES;
+  mistWispCanvas.height = MIST_RES;
+  const mistWispCtx = mistWispCanvas.getContext('2d');
+
   if (mistCtx && typeof mistCtx.createRadialGradient === 'function') {
-    const puffs = [
-      [42, 48, 72, 0.16],
-      [148, 36, 86, 0.14],
-      [216, 118, 76, 0.15],
-      [96, 142, 92, 0.17],
-      [182, 206, 84, 0.14],
-      [44, 212, 68, 0.13],
-      [234, 240, 62, 0.12],
-      [126, 78, 54, 0.11],
+    const basePuffs = [
+      [48, 54, 96, 0.72],
+      [158, 42, 112, 0.68],
+      [268, 78, 92, 0.70],
+      [96, 152, 118, 0.76],
+      [216, 166, 106, 0.70],
+      [304, 184, 86, 0.64],
+      [54, 248, 98, 0.72],
+      [164, 264, 114, 0.74],
+      [272, 276, 94, 0.66],
+      [126, 102, 74, 0.58],
+      [234, 112, 78, 0.60],
+      [186, 212, 82, 0.62],
     ];
-    for (const [px, py, rad, peak] of puffs) {
+    // Soft cool-silver underside shadow pass for floating 3D cloud altitude
+    for (const [px, py, rad, peak] of basePuffs) {
+      for (const ox of [-MIST_RES, 0, MIST_RES]) {
+        for (const oy of [-MIST_RES, 0, MIST_RES]) {
+          const cx = px + ox;
+          const cy = py + oy + 10;
+          if (cx + rad < 0 || cx - rad > MIST_RES || cy + rad < 0 || cy - rad > MIST_RES) continue;
+          const sh = mistCtx.createRadialGradient(cx, cy, rad * 0.12, cx, cy, rad);
+          sh.addColorStop(0, `rgba(186, 206, 228, ${(peak * 0.42).toFixed(3)})`);
+          sh.addColorStop(0.6, `rgba(176, 198, 222, ${(peak * 0.18).toFixed(3)})`);
+          sh.addColorStop(1, 'rgba(176, 198, 222, 0)');
+          mistCtx.fillStyle = sh;
+          mistCtx.beginPath();
+          mistCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+          mistCtx.fill();
+        }
+      }
+    }
+    // Luminous creamy-white cloud body pass
+    for (const [px, py, rad, peak] of basePuffs) {
       for (const ox of [-MIST_RES, 0, MIST_RES]) {
         for (const oy of [-MIST_RES, 0, MIST_RES]) {
           const cx = px + ox;
           const cy = py + oy;
           if (cx + rad < 0 || cx - rad > MIST_RES || cy + rad < 0 || cy - rad > MIST_RES) continue;
-          const grad = mistCtx.createRadialGradient(cx, cy, rad * 0.1, cx, cy, rad);
-          grad.addColorStop(0, `rgba(198, 218, 244, ${peak})`);
-          grad.addColorStop(0.55, `rgba(176, 198, 228, ${(peak * 0.45).toFixed(3)})`);
-          grad.addColorStop(1, 'rgba(176, 198, 228, 0)');
+          const grad = mistCtx.createRadialGradient(cx, cy - rad * 0.08, rad * 0.08, cx, cy, rad);
+          grad.addColorStop(0, `rgba(250, 253, 255, ${peak.toFixed(3)})`);
+          grad.addColorStop(0.48, `rgba(236, 244, 252, ${(peak * 0.62).toFixed(3)})`);
+          grad.addColorStop(1, 'rgba(232, 242, 252, 0)');
           mistCtx.fillStyle = grad;
           mistCtx.beginPath();
           mistCtx.arc(cx, cy, rad, 0, Math.PI * 2);
           mistCtx.fill();
         }
       }
+    }
+  }
+
+  if (mistWispCtx && typeof mistWispCtx.createRadialGradient === 'function') {
+    const wispPuffs = [
+      [34, 88, 76, 0.58],
+      [134, 62, 86, 0.62],
+      [252, 46, 80, 0.56],
+      [84, 198, 92, 0.64],
+      [204, 148, 84, 0.58],
+      [292, 224, 78, 0.60],
+      [152, 286, 88, 0.62],
+      [42, 294, 72, 0.52],
+      [246, 288, 70, 0.54],
+      [172, 108, 60, 0.48],
+    ];
+    for (const [px, py, rad, peak] of wispPuffs) {
+      for (const ox of [-MIST_RES, 0, MIST_RES]) {
+        for (const oy of [-MIST_RES, 0, MIST_RES]) {
+          const cx = px + ox;
+          const cy = py + oy;
+          if (cx + rad < 0 || cx - rad > MIST_RES || cy + rad < 0 || cy - rad > MIST_RES) continue;
+          const grad = mistWispCtx.createRadialGradient(cx, cy, rad * 0.05, cx, cy, rad);
+          grad.addColorStop(0, `rgba(255, 255, 255, ${peak.toFixed(3)})`);
+          grad.addColorStop(0.5, `rgba(242, 248, 255, ${(peak * 0.42).toFixed(3)})`);
+          grad.addColorStop(1, 'rgba(242, 248, 255, 0)');
+          mistWispCtx.fillStyle = grad;
+          mistWispCtx.beginPath();
+          mistWispCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+          mistWispCtx.fill();
+        }
+      }
+    }
+  }
+
+  // 3 pre-baked volumetric floating white cloud puff sprites drawn above unexplored hex seams
+  const cloudPuffSprites = [];
+  const PUFF_VARIANTS = [
+    [
+      [64, 66, 44, 0.86],
+      [42, 62, 30, 0.72],
+      [88, 64, 32, 0.74],
+      [60, 48, 28, 0.78],
+      [74, 76, 26, 0.64],
+    ],
+    [
+      [64, 64, 46, 0.84],
+      [44, 54, 30, 0.76],
+      [86, 56, 30, 0.72],
+      [54, 76, 28, 0.66],
+      [80, 74, 28, 0.68],
+    ],
+    [
+      [64, 62, 42, 0.88],
+      [38, 66, 28, 0.70],
+      [90, 62, 29, 0.72],
+      [66, 46, 28, 0.80],
+      [62, 78, 28, 0.62],
+    ],
+  ];
+  for (const lobes of PUFF_VARIANTS) {
+    const pCan = document.createElement('canvas');
+    pCan.width = 128;
+    pCan.height = 128;
+    const pCtx = pCan.getContext('2d');
+    if (pCtx && typeof pCtx.createRadialGradient === 'function') {
+      const sh = pCtx.createRadialGradient(64, 76, 8, 64, 76, 52);
+      sh.addColorStop(0, 'rgba(182, 202, 224, 0.42)');
+      sh.addColorStop(0.6, 'rgba(182, 202, 224, 0.16)');
+      sh.addColorStop(1, 'rgba(182, 202, 224, 0)');
+      pCtx.fillStyle = sh;
+      pCtx.beginPath();
+      pCtx.arc(64, 76, 52, 0, Math.PI * 2);
+      pCtx.fill();
+      for (const [lx, ly, lr, alpha] of lobes) {
+        const g = pCtx.createRadialGradient(lx, ly - lr * 0.14, lr * 0.08, lx, ly, lr);
+        g.addColorStop(0, `rgba(255, 255, 255, ${alpha.toFixed(2)})`);
+        g.addColorStop(0.52, `rgba(240, 247, 255, ${(alpha * 0.56).toFixed(2)})`);
+        g.addColorStop(1, 'rgba(236, 245, 255, 0)');
+        pCtx.fillStyle = g;
+        pCtx.beginPath();
+        pCtx.arc(lx, ly, lr, 0, Math.PI * 2);
+        pCtx.fill();
+      }
+      cloudPuffSprites.push(pCan);
     }
   }
 
@@ -1340,6 +1453,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   let rafId = null;
   let lastTs = 0;
   let simClock = 0;
+  let mistFrameAccum = 0;
   let fpsFrames = 0;
   let fpsTimer = 0;
   let lastFps = 60;
@@ -1548,13 +1662,15 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         if (engineState.fogEnabled && engineState.overlay !== 'trade') {
           const fog = getFogLevel(q, r);
           if (fog === 0) {
-            rr = Math.round(rr * 0.45 + 14);
-            gg = Math.round(gg * 0.45 + 18);
-            bb = Math.round(bb * 0.50 + 26);
+            const cloudN = smoothNoise(px * 0.085, py * 0.085, engineState.seasonSeed);
+            const mistMix = 0.56 + cloudN * 0.26;
+            rr = Math.round(rr * (1 - mistMix) + 236 * mistMix);
+            gg = Math.round(gg * (1 - mistMix) + 243 * mistMix);
+            bb = Math.round(bb * (1 - mistMix) + 251 * mistMix);
           } else if (fog === 1) {
-            rr = Math.round(rr * 0.68 + 10);
-            gg = Math.round(gg * 0.68 + 12);
-            bb = Math.round(bb * 0.72 + 16);
+            rr = Math.round(rr * 0.74 + 58);
+            gg = Math.round(gg * 0.74 + 62);
+            bb = Math.round(bb * 0.76 + 66);
           }
         }
 
@@ -2048,6 +2164,13 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     const isWinter = engineState.season === 'winter';
     const isTradeOverlay = engineState.overlay === 'trade';
     const pendingMines = [];
+    const pendingFogClouds = [];
+    const camScreenOriginX = -engineState.camX * sz + canvasW * 0.5;
+    const camScreenOriginY = -engineState.camY * sz + canvasH * 0.5;
+    const drift1X = reducedMotion ? 0 : (simClock * 9.5) % MIST_RES;
+    const drift1Y = reducedMotion ? 0 : (simClock * 2.4) % MIST_RES;
+    const drift2X = reducedMotion ? 0 : (-simClock * 5.8) % MIST_RES;
+    const drift2Y = reducedMotion ? 0 : (simClock * 4.2) % MIST_RES;
     const rStart = step === 1
       ? (win.rawRMin ?? win.rMin)
       : (win.rStart ?? Math.max(0, Math.floor(((win.rawRMin ?? win.rMin) - step) / step) * step));
@@ -2123,24 +2246,41 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
           ctx.fillStyle = 'rgba(12, 15, 24, 0.44)';
           ctx.fill();
         } else if (fog === 0 || fog === 1) {
-          ctx.fillStyle = fog === 0 ? 'rgba(13, 18, 30, 0.56)' : 'rgba(13, 18, 30, 0.26)';
+          // Dense floating white cloud shroud ("sương trắng đẫm lơ lửng") for fog === 0, pale translucent veil for fog === 1
+          ctx.fillStyle = fog === 0 ? 'rgba(234, 241, 250, 0.64)' : 'rgba(226, 236, 248, 0.28)';
           ctx.fill();
           if (mistCtx) {
-            const driftX = reducedMotion ? 0 : (simClock * 6) % MIST_RES;
-            const worldTileX = Math.floor((sp.x + driftX) / MIST_RES) * MIST_RES - driftX;
-            const worldTileY = Math.floor(sp.y / MIST_RES) * MIST_RES;
+            const drawTiledMist = (imgSrc, dx, dy, alpha) => {
+              const ox = camScreenOriginX + dx;
+              const oy = camScreenOriginY + dy;
+              const startX = ox + Math.floor((sp.x - drawRad - ox) / MIST_RES) * MIST_RES;
+              const startY = oy + Math.floor((sp.y - drawRad - oy) / MIST_RES) * MIST_RES;
+              ctx.globalAlpha = alpha;
+              for (let tx = startX; tx < sp.x + drawRad; tx += MIST_RES) {
+                for (let ty = startY; ty < sp.y + drawRad; ty += MIST_RES) {
+                  ctx.drawImage(imgSrc, tx, ty, MIST_RES, MIST_RES);
+                }
+              }
+            };
             ctx.save();
             ctx.clip();
-            ctx.globalAlpha = fog === 0 ? 0.72 : 0.28;
-            ctx.drawImage(mistCanvas, worldTileX, worldTileY, MIST_RES, MIST_RES);
-            if (worldTileX + MIST_RES < sp.x + drawRad) {
-              ctx.drawImage(mistCanvas, worldTileX + MIST_RES, worldTileY, MIST_RES, MIST_RES);
-            }
-            if (worldTileY + MIST_RES < sp.y + drawRad) {
-              ctx.drawImage(mistCanvas, worldTileX, worldTileY + MIST_RES, MIST_RES, MIST_RES);
+            if (fog === 0) {
+              drawTiledMist(mistCanvas, drift1X, drift1Y, 0.86);
+              if (mistWispCtx) drawTiledMist(mistWispCanvas, drift2X, drift2Y, 0.66);
+            } else if (mistWispCtx) {
+              drawTiledMist(mistWispCanvas, drift2X, drift2Y, 0.36);
             }
             ctx.restore();
             traceHex(ctx, sp.x, sp.y, drawRad);
+          }
+          if (fog === 0 && cloudPuffSprites.length > 0) {
+            pendingFogClouds.push({
+              x: sp.x,
+              y: sp.y,
+              rad: drawRad,
+              variant: tile.variant,
+              phase: ((sampleQ * 0.71 + sampleR * 1.13) % 6.283),
+            });
           }
         }
 
@@ -2150,7 +2290,11 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         }
 
         if (engineState.hexGridStyle === 'raised') {
-          ctx.strokeStyle = fog === 2 ? 'rgba(8, 10, 14, 0.24)' : 'rgba(180, 205, 232, 0.14)';
+          ctx.strokeStyle = fog === 2
+            ? 'rgba(8, 10, 14, 0.24)'
+            : fog === 1
+              ? 'rgba(220, 232, 246, 0.26)'
+              : 'rgba(255, 255, 255, 0.22)';
           ctx.lineWidth = sz >= 16 ? 1.0 : 0.75;
           ctx.stroke();
           if (sz >= 16 && step === 1 && fog === 2) {
@@ -2160,7 +2304,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
             ctx.stroke();
           }
         } else if (engineState.hexGridStyle === 'subtle') {
-          ctx.strokeStyle = fog === 2 ? 'rgba(10, 12, 16, 0.14)' : 'rgba(180, 205, 232, 0.09)';
+          ctx.strokeStyle = fog === 2 ? 'rgba(10, 12, 16, 0.14)' : 'rgba(235, 244, 255, 0.16)';
           ctx.lineWidth = 0.75;
           ctx.stroke();
         }
@@ -2187,6 +2331,27 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
           ctx.fillText(grades[biome.soilScore], sp.x, sp.y);
         }
       }
+    }
+
+    // Post-hex floating white cloud plumes pass ("sương trắng đẫm lơ lửng") spilling softly across fog === 0 hex seams
+    if (pendingFogClouds.length > 0 && cloudPuffSprites.length > 0) {
+      ctx.save();
+      for (let i = 0; i < pendingFogClouds.length; i += 1) {
+        const cl = pendingFogClouds[i];
+        const spr = cloudPuffSprites[Math.floor(cl.variant * cloudPuffSprites.length) % cloudPuffSprites.length];
+        const floatX = reducedMotion ? 0 : Math.cos(simClock * 0.46 + cl.phase) * cl.rad * 0.18;
+        const floatY = reducedMotion ? 0 : Math.sin(simClock * 0.72 + cl.phase) * cl.rad * 0.14;
+        const puffSize = cl.rad * (2.48 + (cl.variant * 0.58));
+        ctx.globalAlpha = 0.74 + cl.variant * 0.14;
+        ctx.drawImage(
+          spr,
+          cl.x + floatX - puffSize * 0.5,
+          cl.y + floatY - puffSize * 0.5,
+          puffSize,
+          puffSize,
+        );
+      }
+      ctx.restore();
     }
 
     // Post-hex mine pass prevents adjacent hex borders from drawing across protruding mine sprites
@@ -2387,10 +2552,18 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       }
     }
 
-    if (engineState.marches.length > 0 && !reducedMotion) {
+    if ((engineState.marches.length > 0 || engineState.fogEnabled) && !reducedMotion) {
       simClock += dt;
       animating = true;
-      dirty = true;
+      if (engineState.marches.length > 0) {
+        dirty = true;
+      } else {
+        mistFrameAccum += dt;
+        if (mistFrameAccum >= 0.042) {
+          mistFrameAccum = 0;
+          dirty = true;
+        }
+      }
     }
 
     if (engineState.pulseHex) {

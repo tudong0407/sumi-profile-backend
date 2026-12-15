@@ -1702,13 +1702,25 @@ test('UX Overhaul: sfxEngine headless safety, full-screen drawer toggle, right-c
     doc.getElementById('closeDrawerBtn').click();
     assert.equal(doc.getElementById('hexInspector').classList.contains('is-open'), false);
 
-    // 4. Right-clicking ANY empty hex opens anchored mini context menu with [Hành Quân] & [Soi Ô]
+    // 4. Right-clicking ANY empty hex opens anchored mini context menu with EST Time + [Hành Quân] & [Soi Ô]
     const emptyTile = getTileData(180, 560);
-    globalThis.window.__SUMI_REALM_SHELL__.renderInspector({ ...emptyTile, trigger: 'contextmenu', screenX: 520, screenY: 360 });
+    globalThis.window.__SUMI_REALM_SHELL__.renderInspector({ ...emptyTile, hasMine: false, trigger: 'contextmenu', screenX: 520, screenY: 360 });
     assert.equal(doc.getElementById('mapEntityPopover').hidden, false);
     assert.equal(doc.getElementById('mapEntityPopover').classList.contains('is-anchored'), true);
+    assert.equal(doc.getElementById('entityPopoverStats').textContent.includes('EST Bộ / Kỵ'), true);
     assert.ok(doc.getElementById('entityPopoverActions').querySelector('[data-action="context-march-here"]'));
     assert.ok(doc.getElementById('entityPopoverActions').querySelector('[data-action="context-inspect-here"]'));
+
+    // 4b. Clicking a Resource Mine hex pops up Mine card with resource title, EST & [Khai Thác]
+    const mineTile = { ...getTileData(204, 550), hasMine: true, fog: 2, trigger: 'click', screenX: 430, screenY: 310 };
+    globalThis.window.__SUMI_REALM_SHELL__.renderInspector(mineTile);
+    assert.equal(doc.getElementById('entityPopoverEyebrow').textContent.includes('MỎ'), true);
+    assert.ok(doc.getElementById('entityPopoverActions').querySelector('[data-action="mine-harvest-quick"]'));
+
+    // 4c. Pure Xianxia Labyrinth copy (zero Slime / Tempest / Veldora / Rimuru in rendered panel)
+    const labText = doc.getElementById('panelSlotLabyrinth').textContent;
+    assert.equal(/Slime|Tempest|Veldora|Rimuru/i.test(labText), false);
+    assert.equal(labText.includes('Linh Hoàn Hồi Sinh'), true);
 
     // 5. Clicking Regional Trade City (Lang Trại Thành, Biome 1) -> [Giao Thương] opens Trade drawer on Biome 1
     const cityTile = getTileData(318, 552);
@@ -1719,6 +1731,8 @@ test('UX Overhaul: sfxEngine headless safety, full-screen drawer toggle, right-c
     assert.equal(doc.getElementById('hexInspector').classList.contains('is-open'), true);
     assert.equal(doc.getElementById('panelSlotTrade').hidden, false);
     assert.equal(doc.getElementById('tradeCitySelect').value, '1');
+    assert.ok(doc.getElementById('panelSlotTrade').querySelector('[data-action="goods-refine"]'));
+    assert.ok(doc.getElementById('panelSlotTrade').querySelector('[data-action="trade-send-caravan"]'));
   } finally {
     try { app?.destroy?.(); } catch {}
     globalThis.window = prevWin;

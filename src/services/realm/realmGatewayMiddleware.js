@@ -44,12 +44,23 @@ import {
   bridgeTriLinhToLinhThach,
   depositLinhThachToTriLinh,
   purchaseWebShopItem,
+  consumeNonBridgeableTlFromMeta,
   getPlayerNonBridgeableTl,
   getVnDateKeyFromMs,
   DEPOSIT_DAILY_CAP_TL,
   DEPOSIT_WEEKLY_CAP_TL,
 } from './realmBridgeAndShopService.js';
-import { getVnMondayWeekKey } from './realmMineService.js';
+import {
+  claimOrHarvestResourceNode,
+  getVnMondayWeekKey,
+} from './realmMineService.js';
+import {
+  BIOMES_BY_ID,
+  RAW_RESOURCE_BY_ID,
+  REFINED_GOOD_BY_ID,
+  UNIT_BY_ID,
+} from '../../data/v28RealmCatalog.js';
+import { getTile, hexDistance } from './realmWorldEngine.js';
 import {
   REALM_PORTAL_URL,
   getRealmDiscordHubEmbed,
@@ -343,6 +354,11 @@ const REALM_STATUS_400_PREFIXES = [
   'WATER_IMPASSABLE',
   'PATH_REQUIRED',
   'NEGOTIATION_OFFER_NOT_FOUND',
+  'NO_MINE_AT_HEX',
+  'TOO_FAR_TO_HARVEST',
+  'NO_WORKERS_AVAILABLE',
+  'WAGON_CAP_REACHED',
+  'BOAT_CAP_REACHED',
 ];
 
 function mapRealmErrorToHttp(err) {
@@ -709,20 +725,43 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
   const newbieShieldRemainingMs = Number.isFinite(shieldUntilMs) && shieldUntilMs > nowMs
     ? shieldUntilMs - nowMs
     : 0;
-  const myOwnerName = auth.globalName || auth.username || player?.meta?.owner_name || null;
+  const myOwnerName = auth.globalName || auth.username || player?.display_name || player?.meta?.owner_name || null;
+
+  if (player?.player_id && myOwnerName && (!player.display_name || player.meta?.owner_name !== myOwnerName)) {
+    pool.query(
+      `UPDATE realm.players
+       SET display_name = $1::text,
+           meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('owner_name', $1::text),
+           updated_at = NOW()
+       WHERE player_id = $2;`,
+      [String(myOwnerName).slice(0, 48), player.player_id],
+    ).catch(() => {});
+  }
 
   let otherCitadels = [];
   let facilities = [];
   let marches = [];
+  const armyUnits = {
+    infantry: 0,
+    cavalry: 0,
+    archer: 0,
+    shield: 0,
+    mage: 0,
+    beast_tamer: 0,
+    scout: 0,
+    siege: 0,
+    worker: 0,
+  };
+  const woundedUnits = {};
   if (season?.season_id) {
     const safeQuery = (sql, params) => Promise.resolve()
       .then(() => pool.query(sql, params))
       .catch(() => ({ rows: [] }));
-    const [othersRes, facRes, marchRes] = await Promise.all([
+    const [othersRes, facRes, marchRes, armyRes] = await Promise.all([
       safeQuery(
         `SELECT c.citadel_id, c.user_id, c.name, c.center_q, c.center_r, c.level,
                 c.def_power, c.hp, c.max_hp, c.stability, c.biome_id,
-                p.newbie_shield_until, p.meta->>'owner_name' AS meta_owner_name
+                p.newbie_shield_until, p.display_name, p.meta->>'owner_name' AS meta_owner_name
          FROM realm.citadels c
          LEFT JOIN realm.players p ON p.player_id = c.player_id
          WHERE c.season_id = $1 AND c.user_id <> $2
@@ -741,7 +780,7 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
         : Promise.resolve({ rows: [] }),
       player?.player_id
         ? safeQuery(
-            `SELECT march_id, from_q, from_r, to_q, to_r, cur_q, cur_r, status, units_json, eta_at
+            `SELECT march_id, mission_type, from_q, from_r, to_q, to_r, cur_q, cur_r, status, units_json, cargo_json, eta_at
              FROM realm.marches
              WHERE season_id = $1 AND player_id = $2 AND status IN ('marching', 'retreating', 'camping')
              ORDER BY started_at DESC
@@ -749,18 +788,34 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
             [season.season_id, player.player_id],
           )
         : Promise.resolve({ rows: [] }),
+      citadel?.citadel_id
+        ? safeQuery(
+            `SELECT unit_type, count, wounded, train_level
+             FROM realm.army_units
+             WHERE citadel_id = $1;`,
+            [citadel.citadel_id],
+          )
+        : Promise.resolve({ rows: [] }),
     ]);
+
+    for (const row of (armyRes?.rows || [])) {
+      const ut = String(row?.unit_type || '').trim();
+      if (!ut) continue;
+      armyUnits[ut] = Math.max(0, Math.floor(Number(row.count || 0)));
+      const w = Math.max(0, Math.floor(Number(row.wounded || 0)));
+      if (w > 0) woundedUnits[ut] = w;
+    }
 
     const otherRows = othersRes?.rows || [];
     const missingNameUserIds = [...new Set(
       otherRows
-        .filter((c) => c?.user_id && !c.meta_owner_name)
+        .filter((c) => c?.user_id && !c.display_name && !c.meta_owner_name)
         .map((c) => String(c.user_id)),
     )];
     const profileUsernameByUid = new Map();
     if (missingNameUserIds.length > 0) {
       const profRes = await safeQuery(
-        `SELECT user_id, username FROM public.profiles WHERE user_id = ANY($1::text[]);`,
+        `SELECT user_id, username FROM public.users WHERE user_id = ANY($1::text[]);`,
         [missingNameUserIds],
       );
       for (const pr of (profRes?.rows || [])) {
@@ -771,11 +826,13 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
     }
 
     otherCitadels = otherRows.map((c) => {
-      const resolvedOwner = c.meta_owner_name
+      const resolvedOwner = c.display_name
+        || c.meta_owner_name
         || (c.user_id ? profileUsernameByUid.get(String(c.user_id)) : null)
         || c.name
         || 'Lãnh Chúa';
-      const resolvedLabel = c.meta_owner_name
+      const resolvedLabel = c.display_name
+        || c.meta_owner_name
         || (c.user_id ? profileUsernameByUid.get(String(c.user_id)) : null)
         || c.name
         || 'Thành Láng Giềng';
@@ -806,15 +863,51 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
     }));
     marches = (marchRes?.rows || []).map((m) => ({
       march_id: m.march_id,
+      missionType: m.mission_type || 'march',
       from: { q: Number(m.from_q), r: Number(m.from_r) },
       to: { q: Number(m.to_q), r: Number(m.to_r) },
       q: Number(m.cur_q ?? m.from_q),
       r: Number(m.cur_r ?? m.from_r),
       status: m.status,
+      etaAt: m.eta_at || null,
       leadUnit: 'infantry',
       isHostile: false,
     }));
   }
+
+  const rawInv = (citadel?.inventory_json && typeof citadel.inventory_json === 'object') ? citadel.inventory_json : {};
+  const rawStock = {};
+  const refinedStock = {};
+  let rawTotal = 0;
+  let refinedTotal = 0;
+  for (const [k, v] of Object.entries(rawInv)) {
+    const qty = Math.max(0, Math.floor(Number(v || 0)));
+    if (qty <= 0) continue;
+    if (k.startsWith('raw_')) {
+      rawStock[k] = qty;
+      rawTotal += qty;
+    } else if (k.startsWith('ref_')) {
+      refinedStock[k] = qty;
+      refinedTotal += qty;
+    }
+  }
+  const warehouse = {
+    items: { ...rawInv },
+    raw: rawStock,
+    refined: refinedStock,
+    rawTotal,
+    refinedTotal,
+    wagons: Math.max(0, Math.floor(Number(rawInv.wagon || 0))),
+    boats: Math.max(0, Math.floor(Number(rawInv.boat || 0))),
+  };
+  const armyTotalCount = Object.values(armyUnits).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0);
+  const foodStock = citadel ? Math.max(0, Math.floor(Number(citadel.food_stock ?? 0))) : 0;
+  const waterStock = citadel ? Math.max(0, Math.floor(Number(citadel.water_stock ?? 0))) : 0;
+  const lastHarvestMs = player?.meta?.last_harvest_at ? Date.parse(player.meta.last_harvest_at) : 0;
+  const harvestCooldownMs = 180_000;
+  const harvestCooldownRemainingMs = Number.isFinite(lastHarvestMs) && lastHarvestMs > 0
+    ? Math.max(0, lastHarvestMs + harvestCooldownMs - nowMs)
+    : 0;
 
   const enrichedCitadel = citadel
     ? {
@@ -841,6 +934,13 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
     otherCitadels,
     facilities,
     marches,
+    armyUnits,
+    woundedUnits,
+    armyTotalCount,
+    foodStock,
+    waterStock,
+    warehouse,
+    harvestCooldownRemainingMs,
     newbieShieldRemainingMs,
     economy,
   };
@@ -1014,6 +1114,324 @@ export function mountRealmRoutes(app, deps = {}) {
       (tx) => services.createMarch(tx, gate.auth.userId, normalizedParams),
       useMock,
     );
+  });
+
+  // Core Gameplay Loop Routes: Recruit Troops/Wagons/Boats, Harvest Resource Mines, Refine Raw->Refined
+  registerAuthenticatedPost('/api/realm/army/recruit', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const unitType = String(body.unitType || body.unit_type || '').trim().toLowerCase();
+    const qty = Math.floor(Number(body.qty ?? 10));
+    if (!Number.isInteger(qty) || qty <= 0 || qty > 200) {
+      const err = new Error('INVALID_RECRUIT_QTY: Số lượng chiêu mộ phải từ 1 đến 200.');
+      err.code = 'INVALID_RECRUIT_QTY';
+      throw err;
+    }
+    const isWagon = unitType === 'wagon';
+    const isBoat = unitType === 'boat';
+    const unitMeta = Object.hasOwn(UNIT_BY_ID, unitType) ? UNIT_BY_ID[unitType] : null;
+    if (!isWagon && !isBoat && !unitMeta) {
+      const err = new Error(`INVALID_UNIT_TYPE: Không tìm thấy binh chủng "${unitType}".`);
+      err.code = 'INVALID_UNIT_TYPE';
+      throw err;
+    }
+    const seasonId = safeOptionalString(body.seasonId, 64) || 'season_1';
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const weekKey = getVnMondayWeekKey(nowMs);
+
+    return runRealmTx(gate.nodeRole, activeEnv, async (tx) => {
+      const [sRes, pRes, cRes] = await Promise.all([
+        tx.query(`SELECT * FROM realm.seasons WHERE season_id = $1 LIMIT 1;`, [seasonId]),
+        tx.query(`SELECT * FROM realm.players WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`, [seasonId, gate.auth.userId]),
+        tx.query(`SELECT * FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`, [seasonId, gate.auth.userId]),
+      ]);
+      const season = sRes?.rows?.[0];
+      const player = pRes?.rows?.[0];
+      const citadel = cRes?.rows?.[0];
+      if (!player || !citadel) {
+        const err = new Error('CITADEL_NOT_FOUND: Bạn cần đặt Thành Chính trước khi chiêu mộ.');
+        err.code = 'CITADEL_NOT_FOUND';
+        throw err;
+      }
+      const stageState = season?.starts_at ? getSeasonStageState(season.starts_at, nowMs) : { stage: 1 };
+      const currentStage = Math.max(Number(season?.current_stage || 1), Number(stageState.stage || 1));
+      const reqStage = isBoat ? 2 : (isWagon ? 1 : Number(unitMeta.unlockStage || 1));
+      if (currentStage < reqStage) {
+        const err = new Error(`STAGE_LOCKED: Hạng mục này mở khóa ở Stage ${reqStage} (hiện tại Stage ${currentStage}).`);
+        err.code = 'STAGE_LOCKED';
+        throw err;
+      }
+      const unitCostTl = isWagon ? 180 : (isBoat ? 450 : Number(unitMeta.costTl || 45));
+      const totalCostTl = unitCostTl * qty;
+      const curTl = Math.max(0, Math.floor(Number(player.tri_linh || 0)));
+      if (curTl < totalCostTl) {
+        const err = new Error(`INSUFFICIENT_TRI_LINH: Cần ${totalCostTl.toLocaleString('vi-VN')} Tri Linh, hiện có ${curTl.toLocaleString('vi-VN')} TL.`);
+        err.code = 'INSUFFICIENT_TRI_LINH';
+        throw err;
+      }
+
+      if (isWagon || isBoat) {
+        const inv = { ...(citadel.inventory_json || {}) };
+        const curQty = Math.max(0, Math.floor(Number(inv[unitType] || 0)));
+        if (curQty + qty > 3) {
+          const err = new Error(`${isWagon ? 'WAGON_CAP_REACHED' : 'BOAT_CAP_REACHED'}: Tối đa 3 ${isWagon ? 'Xe Thồ' : 'Linh Chu'} tại Thành (hiện có ${curQty}/3).`);
+          err.code = isWagon ? 'WAGON_CAP_REACHED' : 'BOAT_CAP_REACHED';
+          throw err;
+        }
+        inv[unitType] = curQty + qty;
+        await tx.query(
+          `UPDATE realm.citadels SET inventory_json = $1::jsonb, updated_at = $2::timestamptz WHERE citadel_id = $3;`,
+          [JSON.stringify(inv), nowIso, citadel.citadel_id],
+        );
+      } else {
+        await tx.query(
+          `INSERT INTO realm.army_units (
+             unit_stack_id, season_id, player_id, citadel_id, unit_type, count, wounded, train_level, updated_at
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7::timestamptz)
+           ON CONFLICT (citadel_id, unit_type)
+           DO UPDATE SET count = realm.army_units.count + EXCLUDED.count, updated_at = EXCLUDED.updated_at;`,
+          [`stack_${citadel.citadel_id}_${unitType}`, seasonId, player.player_id, citadel.citadel_id, unitType, qty, nowIso],
+        );
+      }
+
+      const nextTl = curTl - totalCostTl;
+      const baseMeta = (player.meta && typeof player.meta === 'object') ? { ...player.meta } : {};
+      const nextMeta = consumeNonBridgeableTlFromMeta(baseMeta, totalCostTl, nextTl);
+      const prevWeekSpent = nextMeta.weekly_spent_week === weekKey ? Math.max(0, Math.floor(Number(nextMeta.weekly_spent_tl || 0))) : 0;
+      nextMeta.weekly_spent_week = weekKey;
+      nextMeta.weekly_spent_tl = prevWeekSpent + totalCostTl;
+
+      await tx.query(
+        `UPDATE realm.players SET tri_linh = $1, meta = $2::jsonb, updated_at = $3::timestamptz WHERE player_id = $4;`,
+        [nextTl, JSON.stringify(nextMeta), nowIso, player.player_id],
+      );
+      await tx.query(
+        `INSERT INTO realm.economy_ledger (ledger_id, season_id, player_id, tx_type, tl_delta, lt_delta, is_pvp_spoils, meta, created_at)
+         VALUES ($1, $2, $3, 'army_recruit', $4, 0, FALSE, $5::jsonb, $6::timestamptz);`,
+        [`rec_${crypto.randomUUID()}`, seasonId, player.player_id, -totalCostTl, JSON.stringify({ unitType, qty }), nowIso],
+      );
+
+      const label = isWagon ? 'Xe Thồ Hậu Cần' : (isBoat ? 'Linh Chu Đường Thủy' : unitMeta.name);
+      return {
+        ok: true,
+        unitType,
+        qty,
+        totalCostTl,
+        newTriLinh: nextTl,
+        message: `Đã chiêu mộ / chế tạo +${qty} ${label} (-${totalCostTl.toLocaleString('vi-VN')} Tri Linh)!`,
+      };
+    });
+  });
+
+  registerAuthenticatedPost('/api/realm/mine/harvest', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const q = Math.trunc(Number(body.q));
+    const r = Math.trunc(Number(body.r));
+    if (!Number.isFinite(q) || !Number.isFinite(r) || q < 0 || r < 0) {
+      const err = new Error('INVALID_COORDINATES: Tọa độ ô khai thác không hợp lệ.');
+      err.code = 'INVALID_COORDINATES';
+      throw err;
+    }
+    const seasonId = safeOptionalString(body.seasonId, 64) || 'season_1';
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    return runRealmTx(gate.nodeRole, activeEnv, async (tx) => {
+      const [sRes, pRes, cRes] = await Promise.all([
+        tx.query(`SELECT * FROM realm.seasons WHERE season_id = $1 LIMIT 1;`, [seasonId]),
+        tx.query(`SELECT * FROM realm.players WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`, [seasonId, gate.auth.userId]),
+        tx.query(`SELECT * FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`, [seasonId, gate.auth.userId]),
+      ]);
+      const season = sRes?.rows?.[0];
+      const player = pRes?.rows?.[0];
+      const citadel = cRes?.rows?.[0];
+      if (!player || !citadel) {
+        const err = new Error('CITADEL_NOT_FOUND: Bạn cần đặt Thành Chính trước khi khai thác mỏ.');
+        err.code = 'CITADEL_NOT_FOUND';
+        throw err;
+      }
+
+      const lastHarvMs = player.meta?.last_harvest_at ? Date.parse(player.meta.last_harvest_at) : 0;
+      const cooldownMs = 180_000;
+      if (Number.isFinite(lastHarvMs) && lastHarvMs > 0 && nowMs - lastHarvMs < cooldownMs) {
+        const remSec = Math.ceil((lastHarvMs + cooldownMs - nowMs) / 1000);
+        const err = new Error(`HARVEST_COOLDOWN: Dân Công đang nghỉ hồi sức, vui lòng thử lại sau ${remSec} giây.`);
+        err.code = 'HARVEST_COOLDOWN';
+        throw err;
+      }
+
+      const worldCfg = { WORLD_GRID_SIZE: Number(season?.grid_size || 900) };
+      const tile = getTile(q, r, season?.seed ?? 202628, worldCfg);
+      if (!tile.hasMine) {
+        const err = new Error(`NO_MINE_AT_HEX: Ô (${q}, ${r}) không có mỏ tài nguyên để khai thác.`);
+        err.code = 'NO_MINE_AT_HEX';
+        throw err;
+      }
+
+      const dist = hexDistance(Number(citadel.center_q), Number(citadel.center_r), q, r);
+      if (dist > 24) {
+        const err = new Error(`TOO_FAR_TO_HARVEST: Mỏ tại (${q}, ${r}) cách Thành ${dist} ô (> 24 ô tầm Dân Công). Hãy khai thác mỏ gần hơn!`);
+        err.code = 'TOO_FAR_TO_HARVEST';
+        throw err;
+      }
+
+      const wRes = await tx.query(
+        `SELECT count FROM realm.army_units WHERE citadel_id = $1 AND unit_type = 'worker' LIMIT 1;`,
+        [citadel.citadel_id],
+      );
+      const ownedWorkers = Math.max(0, Math.floor(Number(wRes?.rows?.[0]?.count || 0)));
+      if (ownedWorkers <= 0) {
+        const err = new Error('NO_WORKERS_AVAILABLE: Bạn không có Dân Công Khai Khoáng (hãy chiêu mộ thêm ở tab Quân).');
+        err.code = 'NO_WORKERS_AVAILABLE';
+        throw err;
+      }
+      const reqWorkers = body.workersCount != null ? Math.floor(Number(body.workersCount)) : ownedWorkers;
+      const workers = Math.max(1, Math.min(ownedWorkers, Number.isFinite(reqWorkers) && reqWorkers > 0 ? reqWorkers : ownedWorkers));
+
+      const biome = BIOMES_BY_ID[tile.biomeId] || BIOMES_BY_ID[1];
+      const rawId = biome.rawIds?.[0] || 'raw_16_khoang_tho_linh_thach';
+      const rawMeta = RAW_RESOURCE_BY_ID[rawId];
+      const nodeId = `node_${seasonId}_${q}_${r}`;
+      const defaultRemaining = tile.isRareMine ? 500000 : 120000;
+      await tx.query(
+        `INSERT INTO realm.resource_nodes (
+           node_id, season_id, q, r, biome_id, node_kind, raw_id, remaining_qty, is_permanent, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+         ON CONFLICT (season_id, q, r) DO NOTHING;`,
+        [nodeId, seasonId, q, r, tile.biomeId, tile.isRareMine ? 'ancient_rare' : 'weekly_node', rawId, defaultRemaining, !tile.isRareMine, nowIso],
+      );
+
+      const harvestRes = await claimOrHarvestResourceNode(tx, gate.auth.userId, q, r, workers, nowMs, {
+        seasonId,
+        durationHours: 0.25,
+        harvestPerWorkerPerHour: 8,
+      });
+      const qtyGain = Math.max(0, Math.floor(Number(harvestRes?.harvestedQty || 0)));
+      const foodCost = Math.min(Math.floor(Number(citadel.food_stock || 0)), Math.max(2, Math.ceil(harvestRes.consumedFood || 4)));
+      const waterCost = Math.min(Math.floor(Number(citadel.water_stock || 0)), Math.max(2, Math.ceil(harvestRes.consumedWater || 4)));
+      const isFoodRaw = ['raw_01_lua_gao', 'raw_02_ngo_lua_mach', 'raw_03_gia_suc', 'raw_04_gia_cam', 'raw_05_rau_xanh', 'raw_06_ca_thuy_san'].includes(rawId);
+      const nextFood = Math.max(0, Math.floor(Number(citadel.food_stock || 0)) - foodCost + (isFoodRaw ? Math.floor(qtyGain * 0.5) : 0));
+      const nextWater = Math.max(0, Math.floor(Number(citadel.water_stock || 0)) - waterCost + 8);
+      const inv = { ...(citadel.inventory_json || {}) };
+      inv[rawId] = Math.max(0, Math.floor(Number(inv[rawId] || 0))) + qtyGain;
+
+      await tx.query(
+        `UPDATE realm.citadels
+         SET inventory_json = $1::jsonb, food_stock = $2, water_stock = $3, updated_at = $4::timestamptz
+         WHERE citadel_id = $5;`,
+        [JSON.stringify(inv), nextFood, nextWater, nowIso, citadel.citadel_id],
+      );
+      const nextMeta = { ...(player.meta || {}), last_harvest_at: nowIso };
+      await tx.query(
+        `UPDATE realm.players SET meta = $1::jsonb, updated_at = $2::timestamptz WHERE player_id = $3;`,
+        [JSON.stringify(nextMeta), nowIso, player.player_id],
+      );
+
+      return {
+        ok: true,
+        q,
+        r,
+        rawId,
+        rawName: rawMeta?.name || rawId,
+        workersUsed: workers,
+        harvestedQty: qtyGain,
+        remainingQty: harvestRes.remainingQty,
+        foodStock: nextFood,
+        waterStock: nextWater,
+        message: `${workers} Dân Công đã khai thác +${qtyGain} ${rawMeta?.name || rawId} tại (${q}, ${r}) đưa về Kho Thành!`,
+      };
+    });
+  });
+
+  registerAuthenticatedPost('/api/realm/refine', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const refinedItemId = String(body.refinedItemId || body.itemId || '').trim();
+    const qty = Math.floor(Number(body.qty ?? 10));
+    if (!Number.isInteger(qty) || qty <= 0 || qty > 200) {
+      const err = new Error('INVALID_REFINE_QTY: Số lượng tinh luyện phải từ 1 đến 200.');
+      err.code = 'INVALID_REFINE_QTY';
+      throw err;
+    }
+    const good = Object.hasOwn(REFINED_GOOD_BY_ID, refinedItemId) ? REFINED_GOOD_BY_ID[refinedItemId] : null;
+    if (!good) {
+      const err = new Error(`UNKNOWN_REFINED_GOOD: Không tìm thấy công thức tinh luyện "${refinedItemId}".`);
+      err.code = 'UNKNOWN_REFINED_GOOD';
+      throw err;
+    }
+    const rawMeta = RAW_RESOURCE_BY_ID[good.rawId];
+    const seasonId = safeOptionalString(body.seasonId, 64) || 'season_1';
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const weekKey = getVnMondayWeekKey(nowMs);
+    const feeTl = Math.max(1, Math.ceil(Number(good.basePriceTl || 30) * 0.12)) * qty;
+
+    return runRealmTx(gate.nodeRole, activeEnv, async (tx) => {
+      const [pRes, cRes] = await Promise.all([
+        tx.query(`SELECT * FROM realm.players WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`, [seasonId, gate.auth.userId]),
+        tx.query(`SELECT * FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`, [seasonId, gate.auth.userId]),
+      ]);
+      const player = pRes?.rows?.[0];
+      const citadel = cRes?.rows?.[0];
+      if (!player || !citadel) {
+        const err = new Error('CITADEL_NOT_FOUND: Bạn cần đặt Thành Chính trước khi tinh luyện.');
+        err.code = 'CITADEL_NOT_FOUND';
+        throw err;
+      }
+      const inv = { ...(citadel.inventory_json || {}) };
+      const ownedRaw = Math.max(0, Math.floor(Number(inv[good.rawId] || 0)));
+      if (ownedRaw < qty) {
+        const err = new Error(`INSUFFICIENT_RAW_RESOURCE: Cần ${qty} ${rawMeta?.name || good.rawId}, kho đang có ${ownedRaw}. Hãy bấm vào Mỏ trên bản đồ để khai thác!`);
+        err.code = 'INSUFFICIENT_RAW_RESOURCE';
+        throw err;
+      }
+      const curTl = Math.max(0, Math.floor(Number(player.tri_linh || 0)));
+      if (curTl < feeTl) {
+        const err = new Error(`INSUFFICIENT_TRI_LINH: Phí lò tinh luyện cần ${feeTl.toLocaleString('vi-VN')} TL, hiện có ${curTl.toLocaleString('vi-VN')} TL.`);
+        err.code = 'INSUFFICIENT_TRI_LINH';
+        throw err;
+      }
+
+      inv[good.rawId] = ownedRaw - qty;
+      inv[good.id] = Math.max(0, Math.floor(Number(inv[good.id] || 0))) + qty;
+      const foodBonus = ['ref_01_luong_kho', 'ref_02_thit_muoi', 'ref_03_khau_phan', 'ref_06_bot_mi_tinh', 'ref_07_ca_muoi'].includes(good.id) ? qty : 0;
+      const waterBonus = good.id === 'ref_26_nuoc_sach_dong_binh' ? qty : 0;
+      const nextFood = Math.max(0, Math.floor(Number(citadel.food_stock || 0))) + foodBonus;
+      const nextWater = Math.max(0, Math.floor(Number(citadel.water_stock || 0))) + waterBonus;
+
+      await tx.query(
+        `UPDATE realm.citadels SET inventory_json = $1::jsonb, food_stock = $2, water_stock = $3, updated_at = $4::timestamptz WHERE citadel_id = $5;`,
+        [JSON.stringify(inv), nextFood, nextWater, nowIso, citadel.citadel_id],
+      );
+
+      const nextTl = curTl - feeTl;
+      const baseMeta = (player.meta && typeof player.meta === 'object') ? { ...player.meta } : {};
+      const nextMeta = consumeNonBridgeableTlFromMeta(baseMeta, feeTl, nextTl);
+      const prevWeekSpent = nextMeta.weekly_spent_week === weekKey ? Math.max(0, Math.floor(Number(nextMeta.weekly_spent_tl || 0))) : 0;
+      nextMeta.weekly_spent_week = weekKey;
+      nextMeta.weekly_spent_tl = prevWeekSpent + feeTl;
+
+      await tx.query(
+        `UPDATE realm.players SET tri_linh = $1, meta = $2::jsonb, updated_at = $3::timestamptz WHERE player_id = $4;`,
+        [nextTl, JSON.stringify(nextMeta), nowIso, player.player_id],
+      );
+      await tx.query(
+        `INSERT INTO realm.economy_ledger (ledger_id, season_id, player_id, tx_type, tl_delta, lt_delta, is_pvp_spoils, meta, created_at)
+         VALUES ($1, $2, $3, 'refine_goods', $4, 0, FALSE, $5::jsonb, $6::timestamptz);`,
+        [`ref_${crypto.randomUUID()}`, seasonId, player.player_id, -feeTl, JSON.stringify({ refinedItemId: good.id, rawId: good.rawId, qty }), nowIso],
+      );
+
+      return {
+        ok: true,
+        refinedItemId: good.id,
+        rawId: good.rawId,
+        qty,
+        feeTl,
+        newTriLinh: nextTl,
+        message: `Đã tinh luyện +${qty} ${good.name} từ ${qty} ${rawMeta?.name || good.rawId} (-${feeTl.toLocaleString('vi-VN')} TL)!`,
+      };
+    });
   });
 
   registerAuthenticatedPost('/api/realm/trade/sell', async (req, gate, activeEnv) => {

@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Vạn Giới Chinh Đồ • realm.thodong.com | SuMi Ver 2.8</title>
-  <meta name="description" content="Cổng chiến lược Web Hex MMO 900x900 Vạn Giới Chinh Đồ của SuMi Ver 2.8 — Bản đồ 3-LOD 60 FPS, Sương Mù 3 Lớp, Giao Thương, Mê Cung Slime & Đồng Bộ Discord.">
+  <meta name="description" content="Cổng chiến lược Web Hex MMO 900x900 Vạn Giới Chinh Đồ của SuMi Ver 2.8 — Bản đồ 3-LOD 60 FPS, Sương Mù 3 Lớp, Giao Thương, Cổ Tháp Mê Cung & Đồng Bộ Discord.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles/tokens.css?v=283">
-  <link rel="stylesheet" href="./styles/app.css?v=283">
+  <link rel="stylesheet" href="./styles/tokens.css?v=284">
+  <link rel="stylesheet" href="./styles/app.css?v=284">
 </head>
 <body>
   <div class="grain-overlay" aria-hidden="true"></div>
@@ -103,10 +103,34 @@
 
             <div class="quick-drawer-bar hairline-ring elevation-ambient" id="quickDrawerBar" role="group" aria-label="Mở nhanh bảng quản lý">
               <button type="button" class="map-tool-btn" data-drawer-open="citadel">Thành</button>
+              <button type="button" class="map-tool-btn" data-drawer-open="march">Quân</button>
               <button type="button" class="map-tool-btn" data-drawer-open="trade">Thương</button>
-              <button type="button" class="map-tool-btn" data-drawer-open="labyrinth">Slime</button>
+              <button type="button" class="map-tool-btn" data-drawer-open="labyrinth">Mê Cung</button>
               <button type="button" class="map-tool-btn" data-drawer-open="bridge">Cầu LT</button>
             </div>
+          </div>
+
+          <div class="resource-hud-bar hairline-ring elevation-ambient tnum" id="resourceHudBar" role="region" aria-label="Tài nguyên và quân số hiện có">
+            <button type="button" class="res-hud-chip res-hud-chip--gold" data-drawer-open="bridge" title="Tổng Tri Linh hiện có (bấm để mở Cầu LT & Shop)">
+              <span class="res-hud-k">Tri Linh</span>
+              <strong class="res-hud-v" id="hudTriLinh">0 TL</strong>
+            </button>
+            <button type="button" class="res-hud-chip" data-drawer-open="march" id="hudArmyChip" title="Tổng quân đồn trú tại Thành (bấm để chiêu mộ hoặc xuất quân)">
+              <span class="res-hud-k">Quân</span>
+              <strong class="res-hud-v" id="hudArmyTotal">0 Lính</strong>
+            </button>
+            <button type="button" class="res-hud-chip" data-drawer-open="march" title="Lương Thực dự trữ trong kho Thành">
+              <span class="res-hud-k">Lương</span>
+              <strong class="res-hud-v" id="hudFoodStock">0t</strong>
+            </button>
+            <button type="button" class="res-hud-chip res-hud-chip--azure" data-drawer-open="march" title="Nước Sạch dự trữ trong kho Thành">
+              <span class="res-hud-k">Nước</span>
+              <strong class="res-hud-v" id="hudWaterStock">0t</strong>
+            </button>
+            <button type="button" class="res-hud-chip res-hud-chip--jade" data-drawer-open="trade" id="hudWarehouseChip" title="Nguyên liệu thô & Đặc sản tinh luyện trong kho (bấm để tinh luyện hoặc giao thương)">
+              <span class="res-hud-k">Kho</span>
+              <strong class="res-hud-v" id="hudWarehouseTotal">0 món</strong>
+            </button>
           </div>
 
           <div class="founding-banner hairline-ring elevation-ambient" id="foundingBanner" role="status" hidden>
@@ -172,7 +196,7 @@
           <span class="legend-chip"><i class="swatch swatch--gold" aria-hidden="true"></i>Đế Đô (169 Ô) / Thành Trì</span>
           <span class="legend-chip"><i class="swatch swatch--road" aria-hidden="true"></i>Quan Đạo</span>
           <span class="legend-chip"><i class="swatch swatch--river" aria-hidden="true"></i><span id="legendWaterText">Sông / Hồ</span></span>
-          <span class="legend-chip"><i class="swatch swatch--fog" aria-hidden="true"></i>Sương Mờ Lộ Bóng</span>
+          <span class="legend-chip"><i class="swatch swatch--fog" aria-hidden="true"></i>Sương Trắng Lơ Lửng</span>
           <span class="legend-chip"><i class="swatch swatch--nobase" aria-hidden="true"></i>Cấm Base 250×250</span>
           <span class="legend-chip legend-chip--hint">Chuột phải ô: Menu nhanh</span>
         </div>
@@ -186,7 +210,7 @@
             <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="citadel" id="railTabCitadel">Thành</button>
             <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="march" id="railTabMarch">Quân</button>
             <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="trade" id="railTabTrade">Thương</button>
-            <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="labyrinth" id="railTabLabyrinth">Slime</button>
+            <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="labyrinth" id="railTabLabyrinth">Mê Cung</button>
             <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="bridge" id="railTabBridge">Cầu LT</button>
           </div>
           <button type="button" class="icon-btn drawer-close-btn" id="closeDrawerBtn" aria-label="Đóng bảng chi tiết" title="Đóng (Esc)">
@@ -314,8 +338,8 @@
         <div class="rail-view" id="panelSlotLabyrinth" data-panel-slot="labyrinth" role="tabpanel" aria-labelledby="railTabLabyrinth" hidden>
           <div class="panel-slot-placeholder">
             <span class="eyebrow">PHÂN HỆ MÊ CUNG</span>
-            <h2>Mê Cung Slime Tempest</h2>
-            <p>Thiết lập độ sâu mê cung, phí vé Tri Linh và nhật ký lữ khách PvE/PvP được bảo hộ bởi Vòng Tay Hồi Sinh.</p>
+            <h2>Cổ Tháp Mê Cung</h2>
+            <p>Thiết lập độ sâu cổ tháp, phí vé Tri Linh và nhật ký lữ khách PvE/PvP được bảo hộ bởi Linh Hoàn Hồi Sinh.</p>
           </div>
         </div>
 
@@ -335,7 +359,7 @@
 
   <div class="toast-pill" id="realmToast" role="status" aria-live="polite" hidden></div>
 
-  <script src="./manifest.js?v=283"></script>
-  <script type="module" src="./src/app.js?v=283"></script>
+  <script src="./manifest.js?v=284"></script>
+  <script type="module" src="./src/app.js?v=284"></script>
 </body>
 </html>

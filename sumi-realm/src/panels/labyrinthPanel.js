@@ -22,7 +22,7 @@ export const MAX_ENTRANCE_FEE_TL = 5000;
 export const LABYRINTH_CHEST_COOLDOWN_MS = 7 * 86_400_000;
 
 export const LABYRINTH_PRESETS = Object.freeze([
-  { id: 'lab_preset_slime_sanctuary', name: 'Mê Cung Sơ Khai Tempest', floorDepth: 3, recommendedPower: 1800, defaultEntryFeeTl: 250, npcVisitorsPerHour: 6, reviveBraceletProtected: true },
+  { id: 'lab_preset_slime_sanctuary', name: 'Cổ Tháp Sơ Khai — Tầng 3', floorDepth: 3, recommendedPower: 1800, defaultEntryFeeTl: 250, npcVisitorsPerHour: 6, reviveBraceletProtected: true },
   { id: 'lab_preset_crystal_cavern', name: 'Hang Động Tinh Thạch Lam', floorDepth: 5, recommendedPower: 4200, defaultEntryFeeTl: 500, npcVisitorsPerHour: 10, reviveBraceletProtected: true },
   { id: 'lab_preset_phantom_shrine', name: 'Ảo Ảnh Huyễn Điện', floorDepth: 7, recommendedPower: 8500, defaultEntryFeeTl: 900, npcVisitorsPerHour: 14, reviveBraceletProtected: true },
   { id: 'lab_preset_dragon_abyss', name: 'Long Uyên Thử Thách', floorDepth: 9, recommendedPower: 15000, defaultEntryFeeTl: 1500, npcVisitorsPerHour: 18, reviveBraceletProtected: true },
@@ -170,24 +170,24 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
     const braceletBanner = el(
       'div',
       { className: 'effect-card effect-card--buff bracelet-banner' },
-      makeSpriteThumb('vg_bld_vong_hoi_sinh', 'Vòng Tay Hồi Sinh', { size: 32 }),
+      makeSpriteThumb('vg_bld_vong_hoi_sinh', 'Linh Hoàn Hồi Sinh', { size: 32 }),
       el(
         'div',
         { className: 'bracelet-banner-copy' },
         el('span', { className: 'effect-tag', text: 'AN TOÀN 0%' }),
         el('span', {
-          text: 'Vòng Tay Hồi Sinh (Veldora / Rimuru): 0% Chết Thật. Mọi Linh Thú & trang bị bại trận trong Mê Cung đều tự động dịch chuyển an toàn.',
+          text: 'Linh Hoàn Hồi Sinh: 0% Chết Thật. Mọi Linh Thú & pháp bảo bại trận trong Cổ Tháp Mê Cung đều tự động truyền tống an toàn về Thành.',
         }),
       ),
     );
 
     const stageLockBanner = !access.unlocked
-      ? makeNoticeBanner('Mê Cung Slime Tempest mở khóa ở Stage 2 (Ngày 5+ của mùa giải).', 'danger')
+      ? makeNoticeBanner('Cổ Tháp Mê Cung mở khóa ở Stage 2 (Ngày 5+ của mùa giải).', 'danger')
       : null;
 
     const modeSwitcher = el(
       'div',
-      { className: 'seg-group', role: 'group', ariaLabel: 'Chọn chế độ Mê Cung Slime' },
+      { className: 'seg-group', role: 'group', ariaLabel: 'Chọn chế độ Cổ Tháp Mê Cung' },
       el('button', {
         type: 'button',
         className: `seg-btn${mode === 'raid' ? ' is-active' : ''}`,
@@ -215,7 +215,7 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
       {
         className: 'panel-select',
         id: 'labPresetSelect',
-        ariaLabel: 'Chọn tầng Mê Cung Tempest',
+        ariaLabel: 'Chọn tầng Cổ Tháp Mê Cung',
         onChange: (ev) => {
           selectedPresetId = String(ev.target.value);
           render();
@@ -416,9 +416,9 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
 
     const headerCard = makePanelCard(
       {
-        eyebrow: `MÊ CUNG SLIME TEMPEST • STAGE ${stage}/4`,
-        title: 'Bảo Hộ Vòng Tay Hồi Sinh',
-        iconNode: makeSpriteThumb('vg_bld_me_cung_gate', 'Cổng Mê Cung Tempest', { size: 36 }),
+        eyebrow: `CỔ THÁP MÊ CUNG • STAGE ${stage}/4`,
+        title: 'Bảo Hộ Linh Hoàn Hồi Sinh',
+        iconNode: makeSpriteThumb('vg_bld_me_cung_gate', 'Cổng Cổ Tháp Mê Cung', { size: 36 }),
         badgeText: access.unlocked ? 'Đang Mở' : 'Khóa (S2)',
         badgeTone: access.unlocked ? 'jade' : 'cinnabar',
       },

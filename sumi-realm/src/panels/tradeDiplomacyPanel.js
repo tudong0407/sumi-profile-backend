@@ -4,7 +4,7 @@
  * Auto-Trade price band editor, 4h manual negotiation countdown, and Stage 2+ Diplomacy & Mercenaries.
  */
 
-import { BIOMES_DATA } from '../mapEngine.js';
+import { BIOMES_DATA, RAW_RESOURCE_NAMES, hexDistance } from '../mapEngine.js';
 import {
   el,
   formatViNumber,
@@ -15,50 +15,50 @@ import {
 } from './panelDom.js';
 
 export const REFINED_GOODS_CATALOG = Object.freeze([
-  { id: 'ref_01_luong_kho', codexId: 'vg_ref_01_luong_kho', name: 'Lương Khô Quân Nhu', sub: 'Quân Nhu', tier: 1, basePriceTl: 34 },
-  { id: 'ref_02_thit_muoi', codexId: 'vg_ref_02_thit_muoi', name: 'Thịt Muối Hun Khói', sub: 'Quân Nhu', tier: 1, basePriceTl: 46 },
-  { id: 'ref_03_khau_phan', codexId: 'vg_ref_03_khau_phan', name: 'Khẩu Phần Dinh Dưỡng', sub: 'Dinh Dưỡng', tier: 1, basePriceTl: 38 },
-  { id: 'ref_04_tiec_dac_san', codexId: 'vg_ref_04_tiec_dac_san', name: 'Tiệc Đặc Sản', sub: 'Dinh Dưỡng', tier: 2, basePriceTl: 52 },
-  { id: 'ref_05_da_thuoc', codexId: 'vg_ref_05_da_thuoc', name: 'Da Thuộc Tinh Chế', sub: 'Công Nghiệp', tier: 1, basePriceTl: 48 },
-  { id: 'ref_06_bot_mi_tinh', codexId: 'vg_ref_06_bot_mi_tinh', name: 'Bột Mì Tinh', sub: 'Quân Nhu', tier: 1, basePriceTl: 32 },
-  { id: 'ref_07_ca_muoi', codexId: 'vg_ref_07_ca_muoi', name: 'Cá Muối Bảo Quản', sub: 'Quân Nhu', tier: 1, basePriceTl: 40 },
-  { id: 'ref_08_dau_ca', codexId: 'vg_ref_08_dau_ca', name: 'Dầu Cá Tinh Lọc', sub: 'Dược / Công', tier: 2, basePriceTl: 45 },
-  { id: 'ref_09_dan_hoi_thuong', codexId: 'vg_ref_09_dan_hoi_thuong', name: 'Đan Hồi Thương Binh', sub: 'Dược Phẩm', tier: 2, basePriceTl: 74 },
-  { id: 'ref_10_cao_duoc', codexId: 'vg_ref_10_cao_duoc', name: 'Cao Dược Phục Hồi', sub: 'Dược Phẩm', tier: 2, basePriceTl: 68 },
-  { id: 'ref_11_thuoc_giai_doc', codexId: 'vg_ref_11_thuoc_giai_doc', name: 'Thuốc Giải Độc', sub: 'Dược Phẩm', tier: 2, basePriceTl: 78 },
-  { id: 'ref_12_doc_tam_tien', codexId: 'vg_ref_12_doc_tam_tien', name: 'Độc Tẩm Tiễn', sub: 'Vũ Khí', tier: 2, basePriceTl: 82 },
-  { id: 'ref_13_tra_tinh_tam', codexId: 'vg_ref_13_tra_tinh_tam', name: 'Trà Tĩnh Tâm', sub: 'Thương Phẩm', tier: 2, basePriceTl: 66 },
-  { id: 'ref_14_ruou_linh_qua', codexId: 'vg_ref_14_ruou_linh_qua', name: 'Rượu Linh Quả', sub: 'Thương Phẩm', tier: 2, basePriceTl: 72 },
-  { id: 'ref_15_mang_ngoc', codexId: 'vg_ref_15_mang_ngoc', name: 'Măng Ngọc Ngự Thiện', sub: 'Thương Phẩm', tier: 2, basePriceTl: 70 },
-  { id: 'ref_16_vai_lua_quy', codexId: 'vg_ref_16_vai_lua_quy', name: 'Vải Lụa Quý', sub: 'Xa Xỉ', tier: 2, basePriceTl: 76 },
-  { id: 'ref_17_thep_tinh_luyen', codexId: 'vg_ref_17_thep_tinh_luyen', name: 'Thép Tinh Luyện', sub: 'Kim Loại', tier: 2, basePriceTl: 62 },
-  { id: 'ref_18_vu_khi_thep', codexId: 'vg_ref_18_vu_khi_thep', name: 'Vũ Khí Thép', sub: 'Vũ Khí', tier: 2, basePriceTl: 88 },
-  { id: 'ref_19_vat_lieu_tuong', codexId: 'vg_ref_19_vat_lieu_tuong', name: 'Vật Liệu Tường Thành', sub: 'Xây Dựng', tier: 1, basePriceTl: 42 },
-  { id: 'ref_20_da_khac_an', codexId: 'vg_ref_20_da_khac_an', name: 'Đá Khắc Ấn Thành', sub: 'Xây Dựng', tier: 2, basePriceTl: 64 },
-  { id: 'ref_21_go_dong_xe', codexId: 'vg_ref_21_go_dong_xe', name: 'Gỗ Đóng Xe & Thuyền', sub: 'Hậu Cần', tier: 1, basePriceTl: 44 },
-  { id: 'ref_22_banh_xe_gia_co', codexId: 'vg_ref_22_banh_xe_gia_co', name: 'Bánh Xe Gia Cố', sub: 'Hậu Cần', tier: 2, basePriceTl: 58 },
-  { id: 'ref_23_than_tinh_luyen', codexId: 'vg_ref_23_than_tinh_luyen', name: 'Than Tinh Luyện', sub: 'Nhiên Liệu', tier: 2, basePriceTl: 54 },
-  { id: 'ref_24_thuoc_no_cong_thanh', codexId: 'vg_ref_24_thuoc_no', name: 'Thuốc Nổ Công Thành', sub: 'Vũ Khí', tier: 2, basePriceTl: 92 },
-  { id: 'ref_25_muoi_bao_quan', codexId: 'vg_ref_25_muoi_bao_quan', name: 'Muối Bảo Quản Tinh', sub: 'Hậu Cần', tier: 1, basePriceTl: 46 },
-  { id: 'ref_26_nuoc_sach_dong_binh', codexId: 'vg_ref_26_nuoc_sach_binh', name: 'Nước Sạch Đóng Bình', sub: 'Hậu Cần', tier: 1, basePriceTl: 50 },
-  { id: 'ref_27_thach_tinh_luyen', codexId: 'vg_ref_27_thach_tinh_luyen', name: 'Thạch Tinh Luyện', sub: 'Linh Thạch', tier: 3, basePriceTl: 115 },
-  { id: 'ref_28_linh_an_bang', codexId: 'vg_ref_28_linh_an_bang', name: 'Linh Ấn Băng Bảo Quản', sub: 'Băng Tinh', tier: 3, basePriceTl: 125 },
-  { id: 'ref_29_ngoc_bang_mai_giac', codexId: 'vg_ref_29_ngoc_bang', name: 'Ngọc Băng Mài Giác', sub: 'Băng Tinh', tier: 3, basePriceTl: 135 },
-  { id: 'ref_30_vu_khi_hoa_tinh', codexId: 'vg_ref_30_vu_khi_hoa_tinh', name: 'Vũ Khí Hỏa Tinh', sub: 'Hỏa Tinh', tier: 3, basePriceTl: 140 },
-  { id: 'ref_31_dan_linh_phao', codexId: 'vg_ref_31_dan_linh_phao', name: 'Đạn Linh Pháo', sub: 'Hỏa Tinh', tier: 3, basePriceTl: 130 },
-  { id: 'ref_32_loi_ngoc_mai_giac', codexId: 'vg_ref_32_loi_ngoc', name: 'Lôi Ngọc Mài Giác', sub: 'Lôi Phách', tier: 3, basePriceTl: 145 },
-  { id: 'ref_33_loi_toc_loi', codexId: 'vg_ref_33_loi_toc_loi', name: 'Lõi Tốc Lôi', sub: 'Lôi Phách', tier: 3, basePriceTl: 150 },
-  { id: 'ref_34_trang_suc_vang_ngoc', codexId: 'vg_ref_34_trang_suc_vang', name: 'Trang Sức Vàng Ngọc', sub: 'Xa Xỉ', tier: 3, basePriceTl: 165 },
-  { id: 'ref_35_thuong_bai_hoang_kim', codexId: 'vg_ref_35_thuong_bai_vang', name: 'Thương Bài Hoàng Kim', sub: 'Xa Xỉ', tier: 3, basePriceTl: 170 },
-  { id: 'ref_36_vu_khi_quang_minh', codexId: 'vg_ref_36_vu_khi_quang', name: 'Vũ Khí Quang Minh', sub: 'Quang / Huyết', tier: 4, basePriceTl: 210 },
-  { id: 'ref_37_phu_ho_menh_dem', codexId: 'vg_ref_37_phu_ho_menh', name: 'Phù Hộ Mệnh Đêm', sub: 'Quang / Huyết', tier: 4, basePriceTl: 195 },
-  { id: 'ref_38_huyet_chau_tinh_che', codexId: 'vg_ref_38_huyet_chau', name: 'Huyết Châu Tinh Chế', sub: 'Quang / Huyết', tier: 4, basePriceTl: 215 },
-  { id: 'ref_39_am_an_mai_phuc', codexId: 'vg_ref_39_am_an_mai_phuc', name: 'Ám Ấn Mai Phục', sub: 'Quang / Huyết', tier: 4, basePriceTl: 205 },
-  { id: 'ref_40_loi_sach_ky_nang', codexId: 'vg_ref_40_sach_ky_nang', name: 'Lõi Sách Kỹ Năng', sub: 'Hư Không / Hồng Mông', tier: 4, basePriceTl: 260 },
-  { id: 'ref_41_tinh_the_hu_khong', codexId: 'vg_ref_41_tinh_the_hukhong', name: 'Tinh Thể Hư Không', sub: 'Hư Không / Hồng Mông', tier: 4, basePriceTl: 270 },
-  { id: 'ref_42_vu_khi_nguyen_to', codexId: 'vg_ref_42_vu_khi_nguyento', name: 'Vũ Khí Nguyên Tố', sub: 'Hư Không / Hồng Mông', tier: 4, basePriceTl: 290 },
-  { id: 'ref_43_hong_mong_linh_loi', codexId: 'vg_ref_43_hong_mong_loi', name: 'Hồng Mông Linh Lõi', sub: 'Hư Không / Hồng Mông', tier: 4, basePriceTl: 340 },
-  { id: 'ref_44_dong_tien_tri_linh', codexId: 'vg_ref_44_tri_linh', name: 'Đồng Tiền Tri Linh (TL)', sub: 'Tiền Tệ Web', tier: 3, basePriceTl: 100 },
+  { id: 'ref_01_luong_kho', codexId: 'vg_ref_01_luong_kho', rawId: 'raw_01_lua_gao', name: 'Lương Khô Quân Nhu', sub: 'Quân Nhu', tier: 1, basePriceTl: 34 },
+  { id: 'ref_02_thit_muoi', codexId: 'vg_ref_02_thit_muoi', rawId: 'raw_03_gia_suc', name: 'Thịt Muối Hun Khói', sub: 'Quân Nhu', tier: 1, basePriceTl: 46 },
+  { id: 'ref_03_khau_phan', codexId: 'vg_ref_03_khau_phan', rawId: 'raw_05_rau_xanh', name: 'Khẩu Phần Dinh Dưỡng', sub: 'Dinh Dưỡng', tier: 1, basePriceTl: 38 },
+  { id: 'ref_04_tiec_dac_san', codexId: 'vg_ref_04_tiec_dac_san', rawId: 'raw_04_gia_cam', name: 'Tiệc Đặc Sản', sub: 'Dinh Dưỡng', tier: 2, basePriceTl: 52 },
+  { id: 'ref_05_da_thuoc', codexId: 'vg_ref_05_da_thuoc', rawId: 'raw_03_gia_suc', name: 'Da Thuộc Tinh Chế', sub: 'Công Nghiệp', tier: 1, basePriceTl: 48 },
+  { id: 'ref_06_bot_mi_tinh', codexId: 'vg_ref_06_bot_mi_tinh', rawId: 'raw_02_ngo_lua_mach', name: 'Bột Mì Tinh', sub: 'Quân Nhu', tier: 1, basePriceTl: 32 },
+  { id: 'ref_07_ca_muoi', codexId: 'vg_ref_07_ca_muoi', rawId: 'raw_06_ca_thuy_san', name: 'Cá Muối Bảo Quản', sub: 'Quân Nhu', tier: 1, basePriceTl: 40 },
+  { id: 'ref_08_dau_ca', codexId: 'vg_ref_08_dau_ca', rawId: 'raw_06_ca_thuy_san', name: 'Dầu Cá Tinh Lọc', sub: 'Dược / Công', tier: 2, basePriceTl: 45 },
+  { id: 'ref_09_dan_hoi_thuong', codexId: 'vg_ref_09_dan_hoi_thuong', rawId: 'raw_08_thao_duoc_co', name: 'Đan Hồi Thương Binh', sub: 'Dược Phẩm', tier: 2, basePriceTl: 74 },
+  { id: 'ref_10_cao_duoc', codexId: 'vg_ref_10_cao_duoc', rawId: 'raw_08_thao_duoc_co', name: 'Cao Dược Phục Hồi', sub: 'Dược Phẩm', tier: 2, basePriceTl: 68 },
+  { id: 'ref_11_thuoc_giai_doc', codexId: 'vg_ref_11_thuoc_giai_doc', rawId: 'raw_09_doc_thao_nam_den', name: 'Thuốc Giải Độc', sub: 'Dược Phẩm', tier: 2, basePriceTl: 78 },
+  { id: 'ref_12_doc_tam_tien', codexId: 'vg_ref_12_doc_tam_tien', rawId: 'raw_09_doc_thao_nam_den', name: 'Độc Tẩm Tiễn', sub: 'Vũ Khí', tier: 2, basePriceTl: 82 },
+  { id: 'ref_13_tra_tinh_tam', codexId: 'vg_ref_13_tra_tinh_tam', rawId: 'raw_10_hoa_tien_tra_mang', name: 'Trà Tĩnh Tâm', sub: 'Thương Phẩm', tier: 2, basePriceTl: 66 },
+  { id: 'ref_14_ruou_linh_qua', codexId: 'vg_ref_14_ruou_linh_qua', rawId: 'raw_07_linh_nhan_qua', name: 'Rượu Linh Quả', sub: 'Thương Phẩm', tier: 2, basePriceTl: 72 },
+  { id: 'ref_15_mang_ngoc', codexId: 'vg_ref_15_mang_ngoc', rawId: 'raw_10_hoa_tien_tra_mang', name: 'Măng Ngọc Ngự Thiện', sub: 'Thương Phẩm', tier: 2, basePriceTl: 70 },
+  { id: 'ref_16_vai_lua_quy', codexId: 'vg_ref_16_vai_lua_quy', rawId: 'raw_05_rau_xanh', name: 'Vải Lụa Quý', sub: 'Xa Xỉ', tier: 2, basePriceTl: 76 },
+  { id: 'ref_17_thep_tinh_luyen', codexId: 'vg_ref_17_thep_tinh_luyen', rawId: 'raw_11_quang_sat_dong', name: 'Thép Tinh Luyện', sub: 'Kim Loại', tier: 2, basePriceTl: 62 },
+  { id: 'ref_18_vu_khi_thep', codexId: 'vg_ref_18_vu_khi_thep', rawId: 'raw_11_quang_sat_dong', name: 'Vũ Khí Thép', sub: 'Vũ Khí', tier: 2, basePriceTl: 88 },
+  { id: 'ref_19_vat_lieu_tuong', codexId: 'vg_ref_19_vat_lieu_tuong', rawId: 'raw_12_da_tang_tho', name: 'Vật Liệu Tường Thành', sub: 'Xây Dựng', tier: 1, basePriceTl: 42 },
+  { id: 'ref_20_da_khac_an', codexId: 'vg_ref_20_da_khac_an', rawId: 'raw_12_da_tang_tho', name: 'Đá Khắc Ấn Thành', sub: 'Xây Dựng', tier: 2, basePriceTl: 64 },
+  { id: 'ref_21_go_dong_xe', codexId: 'vg_ref_21_go_dong_xe', rawId: 'raw_13_go_cung_tram', name: 'Gỗ Đóng Xe & Thuyền', sub: 'Hậu Cần', tier: 1, basePriceTl: 44 },
+  { id: 'ref_22_banh_xe_gia_co', codexId: 'vg_ref_22_banh_xe_gia_co', rawId: 'raw_13_go_cung_tram', name: 'Bánh Xe Gia Cố', sub: 'Hậu Cần', tier: 2, basePriceTl: 58 },
+  { id: 'ref_23_than_tinh_luyen', codexId: 'vg_ref_23_than_tinh_luyen', rawId: 'raw_14_than_da_tho', name: 'Than Tinh Luyện', sub: 'Nhiên Liệu', tier: 2, basePriceTl: 54 },
+  { id: 'ref_24_thuoc_no_cong_thanh', codexId: 'vg_ref_24_thuoc_no', rawId: 'raw_14_than_da_tho', name: 'Thuốc Nổ Công Thành', sub: 'Vũ Khí', tier: 2, basePriceTl: 92 },
+  { id: 'ref_25_muoi_bao_quan', codexId: 'vg_ref_25_muoi_bao_quan', rawId: 'raw_15_muoi_trang_tho', name: 'Muối Bảo Quản Tinh', sub: 'Hậu Cần', tier: 1, basePriceTl: 46 },
+  { id: 'ref_26_nuoc_sach_dong_binh', codexId: 'vg_ref_26_nuoc_sach_binh', rawId: 'raw_15_muoi_trang_tho', name: 'Nước Sạch Đóng Bình', sub: 'Hậu Cần', tier: 1, basePriceTl: 50 },
+  { id: 'ref_27_thach_tinh_luyen', codexId: 'vg_ref_27_thach_tinh_luyen', rawId: 'raw_16_khoang_tho_linh_thach', name: 'Thạch Tinh Luyện', sub: 'Linh Thạch', tier: 3, basePriceTl: 115 },
+  { id: 'ref_28_linh_an_bang', codexId: 'vg_ref_28_linh_an_bang', rawId: 'raw_17_bang_tinh_tho', name: 'Linh Ấn Băng Bảo Quản', sub: 'Băng Tinh', tier: 3, basePriceTl: 125 },
+  { id: 'ref_29_ngoc_bang_mai_giac', codexId: 'vg_ref_29_ngoc_bang', rawId: 'raw_17_bang_tinh_tho', name: 'Ngọc Băng Mài Giác', sub: 'Băng Tinh', tier: 3, basePriceTl: 135 },
+  { id: 'ref_30_vu_khi_hoa_tinh', codexId: 'vg_ref_30_vu_khi_hoa_tinh', rawId: 'raw_18_hoa_tinh_tho', name: 'Vũ Khí Hỏa Tinh', sub: 'Hỏa Tinh', tier: 3, basePriceTl: 140 },
+  { id: 'ref_31_dan_linh_phao', codexId: 'vg_ref_31_dan_linh_phao', rawId: 'raw_18_hoa_tinh_tho', name: 'Đạn Linh Pháo', sub: 'Hỏa Tinh', tier: 3, basePriceTl: 130 },
+  { id: 'ref_32_loi_ngoc_mai_giac', codexId: 'vg_ref_32_loi_ngoc', rawId: 'raw_19_loi_phach_tho', name: 'Lôi Ngọc Mài Giác', sub: 'Lôi Phách', tier: 3, basePriceTl: 145 },
+  { id: 'ref_33_loi_toc_loi', codexId: 'vg_ref_33_loi_toc_loi', rawId: 'raw_19_loi_phach_tho', name: 'Lõi Tốc Lôi', sub: 'Lôi Phách', tier: 3, basePriceTl: 150 },
+  { id: 'ref_34_trang_suc_vang_ngoc', codexId: 'vg_ref_34_trang_suc_vang', rawId: 'raw_20_vang_ngoc_trai_tho', name: 'Trang Sức Vàng Ngọc', sub: 'Xa Xỉ', tier: 3, basePriceTl: 165 },
+  { id: 'ref_35_thuong_bai_hoang_kim', codexId: 'vg_ref_35_thuong_bai_vang', rawId: 'raw_20_vang_ngoc_trai_tho', name: 'Thương Bài Hoàng Kim', sub: 'Xa Xỉ', tier: 3, basePriceTl: 170 },
+  { id: 'ref_36_vu_khi_quang_minh', codexId: 'vg_ref_36_vu_khi_quang', rawId: 'raw_21_quang_minh_huyet_tinh_tho', name: 'Vũ Khí Quang Minh', sub: 'Quang / Huyết', tier: 4, basePriceTl: 210 },
+  { id: 'ref_37_phu_ho_menh_dem', codexId: 'vg_ref_37_phu_ho_menh', rawId: 'raw_21_quang_minh_huyet_tinh_tho', name: 'Phù Hộ Mệnh Đêm', sub: 'Quang / Huyết', tier: 4, basePriceTl: 195 },
+  { id: 'ref_38_huyet_chau_tinh_che', codexId: 'vg_ref_38_huyet_chau', rawId: 'raw_21_quang_minh_huyet_tinh_tho', name: 'Huyết Châu Tinh Chế', sub: 'Quang / Huyết', tier: 4, basePriceTl: 215 },
+  { id: 'ref_39_am_an_mai_phuc', codexId: 'vg_ref_39_am_an_mai_phuc', rawId: 'raw_21_quang_minh_huyet_tinh_tho', name: 'Ám Ấn Mai Phục', sub: 'Quang / Huyết', tier: 4, basePriceTl: 205 },
+  { id: 'ref_40_loi_sach_ky_nang', codexId: 'vg_ref_40_sach_ky_nang', rawId: 'raw_22_hu_khong_hong_mong_tho', name: 'Lõi Sách Kỹ Năng', sub: 'Hư Không / Hồng Mông', tier: 4, basePriceTl: 260 },
+  { id: 'ref_41_tinh_the_hu_khong', codexId: 'vg_ref_41_tinh_the_hukhong', rawId: 'raw_22_hu_khong_hong_mong_tho', name: 'Tinh Thể Hư Không', sub: 'Hư Không / Hồng Mông', tier: 4, basePriceTl: 270 },
+  { id: 'ref_42_vu_khi_nguyen_to', codexId: 'vg_ref_42_vu_khi_nguyento', rawId: 'raw_22_hu_khong_hong_mong_tho', name: 'Vũ Khí Nguyên Tố', sub: 'Hư Không / Hồng Mông', tier: 4, basePriceTl: 290 },
+  { id: 'ref_43_hong_mong_linh_loi', codexId: 'vg_ref_43_hong_mong_loi', rawId: 'raw_22_hu_khong_hong_mong_tho', name: 'Hồng Mông Linh Lõi', sub: 'Hư Không / Hồng Mông', tier: 4, basePriceTl: 340 },
+  { id: 'ref_44_dong_tien_tri_linh', codexId: 'vg_ref_44_tri_linh', rawId: 'raw_16_khoang_tho_linh_thach', name: 'Đồng Tiền Tri Linh (TL)', sub: 'Tiền Tệ Web', tier: 3, basePriceTl: 100 },
 ].map((g) => Object.freeze(g)));
 
 const GOOD_MAP = Object.freeze(Object.fromEntries(REFINED_GOODS_CATALOG.map((g) => [g.id, g])));
@@ -237,6 +237,8 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
   let selectedBiomeId = 16; // Bạch Kim Khoáng Mạch (1.7x Lương Khô)
   let selectedItemId = 'ref_01_luong_kho';
   let sellQty = 20;
+  let refineItemId = 'ref_13_tra_tinh_tam';
+  let refineQty = 10;
   let minMult = 1.4;
   let maxMult = 1.8;
   let testOfferMult = 1.55;
@@ -244,14 +246,141 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
   let notice = null;
   let destroyed = false;
 
+  function formatShortEta(minutes) {
+    const mins = Math.max(0, Math.round(Number(minutes) || 0));
+    if (mins <= 0) return '0p';
+    if (mins < 60) return `${mins}p`;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m > 0 ? `${h}g ${String(m).padStart(2, '0')}p` : `${h}g`;
+  }
+
   function render() {
     if (destroyed) return;
+    const isLive = Boolean(state.authenticated && state.hasServerInventory);
     const stage = Math.max(1, Math.min(4, Math.floor(Number(state.currentStage || 1))));
     const alliances = state.alliances || {};
     const favorabilityMap = state.cityFavorability || {};
     const isAllied = Boolean(alliances[String(selectedBiomeId)]);
     const favorability = Number(favorabilityMap[String(selectedBiomeId)] ?? (selectedBiomeId === 1 ? 25 : 15));
     const commerceLevel = Number(state.commerceLevel ?? 2);
+    const rawStock = state.warehouse?.raw || {};
+    const refStock = state.warehouse?.refined || {};
+
+    // Auto-focus refining recipe onto a raw material the player actually owns if current one has 0
+    const curRefRecipe = GOOD_MAP[refineItemId] || REFINED_GOODS_CATALOG[0];
+    if (Number(rawStock[curRefRecipe.rawId] || 0) <= 0) {
+      const ownedRawKey = Object.keys(rawStock).find((k) => Number(rawStock[k] || 0) > 0);
+      if (ownedRawKey) {
+        const matchGood = REFINED_GOODS_CATALOG.find((g) => g.rawId === ownedRawKey);
+        if (matchGood) refineItemId = matchGood.id;
+      }
+    }
+    const activeRefineGood = GOOD_MAP[refineItemId] || REFINED_GOODS_CATALOG[0];
+    const ownedRawForRecipe = Math.max(0, Math.floor(Number(rawStock[activeRefineGood.rawId] || 0)));
+    const refineFeeTl = Math.max(1, Math.ceil(activeRefineGood.basePriceTl * 0.12)) * refineQty;
+
+    const rawEntries = Object.entries(rawStock).filter(([, v]) => Number(v) > 0);
+    const refEntries = Object.entries(refStock).filter(([, v]) => Number(v) > 0);
+    const warehousePills = [
+      ...rawEntries.map(([id, qty]) => el('span', { className: 'warehouse-item-pill tnum' },
+        el('span', { text: RAW_RESOURCE_NAMES[id] || id }),
+        el('strong', { text: `×${formatViNumber(qty)}` }),
+      )),
+      ...refEntries.map(([id, qty]) => el('span', { className: 'warehouse-item-pill tnum' },
+        el('span', { text: GOOD_MAP[id]?.name || id }),
+        el('strong', { text: `×${formatViNumber(qty)}` }),
+      )),
+    ];
+
+    const refineSelect = el(
+      'select',
+      {
+        className: 'panel-select',
+        id: 'refineItemSelect',
+        ariaLabel: 'Chọn công thức tinh luyện đặc sản',
+        onChange: (ev) => {
+          refineItemId = String(ev.target.value);
+          render();
+        },
+      },
+      ...REFINED_GOODS_CATALOG.map((g) => {
+        const haveRaw = Math.max(0, Math.floor(Number(rawStock[g.rawId] || 0)));
+        return el('option', {
+          value: g.id,
+          selected: g.id === refineItemId ? 'selected' : null,
+          text: `${g.name} ← ${RAW_RESOURCE_NAMES[g.rawId] || g.rawId} (Có: ${haveRaw})`,
+        });
+      }),
+    );
+    refineSelect.value = refineItemId;
+
+    const refineQtyInput = el('input', {
+      type: 'number',
+      id: 'refineQtyInput',
+      className: 'panel-input tnum',
+      min: '1',
+      max: '200',
+      value: String(refineQty),
+      onChange: (ev) => {
+        refineQty = Math.max(1, Math.min(200, Math.floor(Number(ev.target.value) || 1)));
+        render();
+      },
+    });
+
+    const canRefineNow = ownedRawForRecipe >= refineQty;
+    const refineCard = makePanelCard(
+      {
+        eyebrow: 'BƯỚC 1–2 • KHO THÀNH & LÒ TINH LUYỆN',
+        title: 'Kho Hàng & Tinh Luyện Đặc Sản',
+        iconNode: makeSpriteThumb('vg_bld_lo_tinh_luyen', 'Lò Tinh Luyện', { size: 32 }),
+        badgeText: `${rawEntries.length + refEntries.length} Loại`,
+        badgeTone: warehousePills.length > 0 ? 'jade' : 'neutral',
+      },
+      warehousePills.length > 0
+        ? el('div', { className: 'warehouse-pill-list' }, ...warehousePills)
+        : makeNoticeBanner('Kho Thành đang trống — hãy bấm vào biểu tượng Mỏ Tài Nguyên gần Thành để Dân Công khai thác nguyên liệu thô trước!', 'gold'),
+      el('div', { className: 'field-group' },
+        el('label', { className: 'field-label', for: 'refineItemSelect', text: 'Công Thức Tinh Luyện (1 Thô → 1 Đặc Sản)' }),
+        refineSelect,
+      ),
+      el('div', { className: 'dual-metric-grid tnum' },
+        el('div', { className: 'field-group' },
+          el('label', { className: 'field-label', for: 'refineQtyInput', text: 'Số Lượng Tinh Luyện' }),
+          refineQtyInput,
+        ),
+        makeMetricTile(
+          'Nguyên Liệu / Phí Lò',
+          `Có ${formatViNumber(ownedRawForRecipe)}/${refineQty} • -${formatViNumber(refineFeeTl)} TL`,
+          canRefineNow ? 'jade' : 'danger',
+        ),
+      ),
+      el('div', { className: 'panel-btn-row' },
+        el('button', {
+          type: 'button',
+          className: 'panel-btn panel-btn--jade',
+          disabled: !canRefineNow,
+          dataset: { action: 'goods-refine' },
+          text: canRefineNow
+            ? `Tinh Luyện +${refineQty} ${activeRefineGood.name}`
+            : `Thiếu ${RAW_RESOURCE_NAMES[activeRefineGood.rawId] || 'Nguyên Liệu Thô'} (${ownedRawForRecipe}/${refineQty})`,
+          onClick: async () => {
+            if (!canRefineNow) return;
+            if (typeof ctx.onAction === 'function') {
+              const res = await ctx.onAction('goods_refine', {
+                refinedItemId: activeRefineGood.id,
+                rawId: activeRefineGood.rawId,
+                itemName: activeRefineGood.name,
+                qty: refineQty,
+                feeTl: refineFeeTl,
+              });
+              if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+              render();
+            }
+          },
+        }),
+      ),
+    );
 
     const quote = computeTradeQuote({
       biomeId: selectedBiomeId,
@@ -260,6 +389,14 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
       commerceLevel,
       isAllied,
     });
+    const destBiome = BIOMES_DATA[selectedBiomeId] || BIOMES_DATA[1];
+    const originCoord = state.citadel
+      ? { q: state.citadel.center_q, r: state.citadel.center_r }
+      : { q: 296, r: 558 };
+    const cityDist = hexDistance(originCoord.q, originCoord.r, destBiome.cx, destBiome.cy);
+    const caravanEtaLabel = formatShortEta(cityDist * 3.1);
+    const ownedSelectedGood = Math.max(0, Math.floor(Number(refStock[selectedItemId] ?? (isLive ? 0 : 40))));
+    const lacksGoodsLive = isLive && ownedSelectedGood < sellQty;
 
     const citySelect = el(
       'select',
@@ -291,11 +428,14 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
           render();
         },
       },
-      ...REFINED_GOODS_CATALOG.map((g) => el('option', {
-        value: g.id,
-        selected: g.id === selectedItemId ? 'selected' : null,
-        text: `${g.name} (Gốc ${g.basePriceTl} TL • Cấp ${g.tier})`,
-      })),
+      ...REFINED_GOODS_CATALOG.map((g) => {
+        const have = Math.max(0, Math.floor(Number(refStock[g.id] ?? (isLive ? 0 : 40))));
+        return el('option', {
+          value: g.id,
+          selected: g.id === selectedItemId ? 'selected' : null,
+          text: `${g.name} (Kho: ${have} • Gốc ${g.basePriceTl} TL)`,
+        });
+      }),
     );
     itemSelect.value = selectedItemId;
 
@@ -317,7 +457,7 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
 
     const tradeCard = makePanelCard(
       {
-        eyebrow: '44 ĐẶC SẢN • THU MUA 1.4×–1.7×',
+        eyebrow: `BƯỚC 3 • CÁCH ${cityDist} Ô • EST ĐOÀN THƯƠNG ~${caravanEtaLabel}`,
         title: 'Thương Hội 20 Thành Thương & Đế Đô',
         iconNode: makeSpriteThumb(cityCodexId, quote.cityName, { size: 36 }),
         badgeText: quote.isHighDemand ? `Giá Cao ${quote.multiplier}×` : `Cơ Bản ${quote.multiplier}×`,
@@ -337,7 +477,7 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
           el(
             'div',
             { className: 'selected-good-copy' },
-            el('strong', { text: selectedGood.name }),
+            el('strong', { text: `${selectedGood.name} • Kho: ${formatViNumber(ownedSelectedGood)}` }),
             el('span', { className: 'unit-row-meta tnum', text: `${selectedGood.sub} • Cấp ${selectedGood.tier} • Gốc ${selectedGood.basePriceTl} TL` }),
           ),
         ),
@@ -346,6 +486,9 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
         el('label', { className: 'field-label', for: 'tradeQtyInput', text: 'Số Lượng Giao Dịch' }),
         qtyInput,
       ),
+      lacksGoodsLive
+        ? makeNoticeBanner(`Kho hiện chỉ có ${ownedSelectedGood}/${sellQty} ${selectedGood.name}. Hãy khai thác mỏ & tinh luyện ở Lò phía trên trước khi giao thương!`, 'gold')
+        : null,
       el('div', { className: 'dual-metric-grid tnum' },
         makeMetricTile('Đơn Giá Thực Nhận', `${formatViNumber(quote.unitPriceTl)} TL`),
         makeMetricTile('Tổng Tri Linh Sạch', `+${formatViNumber(quote.totalPureTl)} TL`, 'jade'),
@@ -354,9 +497,13 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
         el('button', {
           type: 'button',
           className: 'panel-btn panel-btn--gold',
+          disabled: lacksGoodsLive,
           dataset: { action: 'trade-sell' },
-          text: `Bán Tại ${quote.cityName} (+${formatViNumber(quote.totalPureTl)} TL)`,
+          text: lacksGoodsLive
+            ? `Chưa Đủ Hàng (${ownedSelectedGood}/${sellQty})`
+            : `Bán Tại ${quote.cityName} (+${formatViNumber(quote.totalPureTl)} TL)`,
           onClick: async () => {
+            if (lacksGoodsLive) return;
             if (typeof ctx.onAction === 'function') {
               const res = await ctx.onAction('trade_sell', {
                 biomeId: selectedBiomeId,
@@ -366,6 +513,17 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
               });
               if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
               render();
+            }
+          },
+        }),
+        el('button', {
+          type: 'button',
+          className: 'panel-btn panel-btn--ghost panel-btn--sm',
+          dataset: { action: 'trade-send-caravan' },
+          text: `Cử Đoàn Thương (${cityDist} Ô • ${caravanEtaLabel})`,
+          onClick: async () => {
+            if (typeof ctx.onAction === 'function') {
+              await ctx.onAction('trade_send_caravan', { biomeId: selectedBiomeId });
             }
           },
         }),
@@ -516,7 +674,7 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
 
     const nodes = [];
     if (notice) nodes.push(makeNoticeBanner(notice.message, notice.tone));
-    nodes.push(tradeCard, autoCard, diplomacyCard);
+    nodes.push(refineCard, tradeCard, autoCard, diplomacyCard);
     containerEl.replaceChildren(el('div', { className: 'panel-stack' }, ...nodes));
   }
 

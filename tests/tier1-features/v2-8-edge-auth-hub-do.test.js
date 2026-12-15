@@ -777,12 +777,19 @@ describe('Task 2 — Express realmGatewayMiddleware & server.js /api/realm/* + /
         if (s.includes('c.user_id <> $2')) {
           return {
             rows: [
-              { citadel_id: 'cit_other', user_id: '111111111111111111', name: 'Thành Láng Giềng', center_q: 265, center_r: 545, level: 2, def_power: 375, hp: 1225, max_hp: 1225, stability: 100, biome_id: 1, newbie_shield_until: null, meta_owner_name: 'Hắc Long' },
+              { citadel_id: 'cit_other', user_id: '111111111111111111', name: 'Thành Láng Giềng', center_q: 265, center_r: 545, level: 2, def_power: 375, hp: 1225, max_hp: 1225, stability: 100, biome_id: 1, newbie_shield_until: null, display_name: null, meta_owner_name: 'Hắc Long' },
+              { citadel_id: 'cit_felix', user_id: '1311778045991850019', name: 'Thành Chính', center_q: 277, center_r: 458, level: 3, def_power: 465, hp: 1450, max_hp: 1450, stability: 100, biome_id: 5, newbie_shield_until: null, display_name: null, meta_owner_name: null },
             ],
           };
         }
+        if (s.includes('FROM public.users')) {
+          return { rows: [{ user_id: '1311778045991850019', username: 'felix.tws' }] };
+        }
+        if (s.includes('FROM realm.army_units')) {
+          return { rows: [{ unit_type: 'infantry', count: 20, wounded: 0 }, { unit_type: 'worker', count: 20, wounded: 0 }] };
+        }
         if (s.includes('FROM realm.citadels')) {
-          return { rows: [{ citadel_id: 'cit_me', user_id: '757091869183311872', name: 'Thành Chính', center_q: 203, center_r: 552, level: 3, def_power: 465, hp: 1450, max_hp: 1450 }] };
+          return { rows: [{ citadel_id: 'cit_me', user_id: '757091869183311872', name: 'Thành Chính', center_q: 203, center_r: 552, level: 3, def_power: 465, hp: 1450, max_hp: 1450, food_stock: 200, water_stock: 200, inventory_json: { raw_10_hoa_tien_tra_mang: 40, wagon: 1 } }] };
         }
         return { rows: [] };
       },
@@ -810,9 +817,16 @@ describe('Task 2 — Express realmGatewayMiddleware & server.js /api/realm/* + /
       assert.equal(stRes.status, 200);
       const stBody = await stRes.json();
       assert.equal(stBody.citadel.ownerName, 'Fuyumi');
-      assert.equal(stBody.otherCitadels.length, 1);
+      assert.equal(stBody.otherCitadels.length, 2);
       assert.equal(stBody.otherCitadels[0].ownerName, 'Hắc Long');
-      assert.equal(stBody.otherCitadels[0].def_power, 375);
+      assert.equal(stBody.otherCitadels[1].ownerName, 'felix.tws');
+      assert.equal(stBody.armyUnits.infantry, 20);
+      assert.equal(stBody.armyUnits.worker, 20);
+      assert.equal(stBody.armyTotalCount, 40);
+      assert.equal(stBody.foodStock, 200);
+      assert.equal(stBody.waterStock, 200);
+      assert.equal(stBody.warehouse.raw.raw_10_hoa_tien_tra_mang, 40);
+      assert.equal(stBody.warehouse.wagons, 1);
 
       const plRes = await fetch(`${baseUrl}/api/realm/citadel/place`, {
         method: 'POST',
