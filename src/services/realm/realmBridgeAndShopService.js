@@ -227,11 +227,17 @@ async function fetchPgPlayerAndBridgeLock(tx, cleanUid, deps, weekKey) {
   const ledgerGrossTl = Math.max(0, Math.floor(Number(grossRes?.rows?.[0]?.weekly_gross_tl || 0)));
 
   const spentRes = await tx.query(
-    `SELECT COALESCE(SUM(ABS(tl_delta)), 0) AS weekly_spent_tl
+    `SELECT COALESCE(SUM(
+       CASE
+         WHEN tx_type = 'web_shop_purchase' AND (meta ? 'pureSpent')
+           THEN GREATEST(0, COALESCE((meta->>'pureSpent')::bigint, 0))
+         ELSE ABS(tl_delta)
+       END
+     ), 0) AS weekly_spent_tl
      FROM realm.economy_ledger
      WHERE player_id = $1
        AND tl_delta < 0
-       AND tx_type NOT IN ('bridge_lt', 'bridge_lt_floor_penalty')
+       AND tx_type NOT IN ('bridge_lt', 'bridge_lt_floor_penalty', 'bridge_convert', 'bridge_tri_linh_to_lt', 'pvp_loot_transfer', 'pvp_loot_burn')
        AND is_pvp_spoils = FALSE
        AND created_at >= $2::timestamptz;`,
     [player.player_id, weekStartIso],

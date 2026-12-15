@@ -6,7 +6,7 @@
  *      Ack Gate `v2.8`, `GET /api/realm/discord/hub/{user_id}?bg=1`, Embed + Link Button
  *      `Mở Bản Đồ Vạn Giới` (`https://realm.thodong.com`) + `[Làm Mới]` button).
  *   2. `buildRealmAlert2mTimerEvent()` — `sumirealmalert2m` (`timedEvent`,
- *      `Every 2 Minutes`, calls `POST /api/realm/discord/dm-poll` with `x-sync-key`,
+ *      `Every 2 Minutes`, calls `POST /api/realm/discord/dm-poll` with `x-api-key: {SECRET_BACKEND_KEY}`,
  *      loops deliveries with `2s` wait pacing, sends Radar/Permadeath/Shield/Vassal DMs).
  *   3. `buildUpdatesV28Command()` — `/updates` slash command (`22` versions `2.8..1.1`
  *      in `sel_upds_ver`, `4` page buttons `btn_upds_p1..p4`, `ACK_BTN_V28_LABEL`,

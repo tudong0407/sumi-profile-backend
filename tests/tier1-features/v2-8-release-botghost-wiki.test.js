@@ -28,6 +28,7 @@ import {
   drainRealmDmOutboxBatch,
 } from '../../src/services/realm/realmDiscordHubService.js';
 import { mountRealmRoutes } from '../../src/services/realm/realmGatewayMiddleware.js';
+import { signTradeCityAllianceOrContract } from '../../src/services/realm/realmTradeService.js';
 import { bridgeTriLinhToLinhThach } from '../../src/services/realm/realmBridgeAndShopService.js';
 import { isBotGhostExpressApiPath } from '../../src/server.js';
 import {
@@ -542,6 +543,7 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
           biomeId: 1,
           contractType: 'hire_mercenaries',
           count: 5,
+          citadelId: 'foreign_cit_999',
           deductCost: false,
           seasonStage: 4,
           favorability: 999,
@@ -554,7 +556,7 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
       assert.equal(allianceOk.status, 200);
       const lastAllCall = calls.filter((c) => c.route === 'trade/alliance').pop();
       assert.equal(lastAllCall.opts.count, 5);
-      for (const k of ['deductCost', 'seasonStage', 'favorability', 'isAllied', 'allianceFeeTl', 'priceMult', 'nowMs']) {
+      for (const k of ['citadelId', 'deductCost', 'seasonStage', 'favorability', 'isAllied', 'allianceFeeTl', 'priceMult', 'nowMs']) {
         assert.equal(lastAllCall.opts[k], undefined, `Must strip spoofed ${k} on trade/alliance`);
       }
 
@@ -662,13 +664,17 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
       });
       assert.equal(okHubPost.status, 200);
 
-      // DM Poll: 403 without key, 200 when x-api-key succeeds even alongside stale x-sync-key
-      const pollNoKey = await srv.fetch('/api/realm/discord/dm-poll', {
+      // DM Poll: 403 without key (+ BotGhost ?bg=1 envelope), 200 when x-api-key succeeds alongside stale x-sync-key
+      const pollNoKey = await srv.fetch('/api/realm/discord/dm-poll?bg=1', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ limit: 5 }),
       });
       assert.equal(pollNoKey.status, 403);
+      const pollNoKeyJson = await pollNoKey.json();
+      assert.equal(pollNoKeyJson.needs_update_ack, 'false');
+      assert.ok(pollNoKeyJson.title && pollNoKeyJson.description);
+      assert.equal(pollNoKeyJson.portalUrl, REALM_PORTAL_URL);
 
       const pollShadowTest = await srv.fetch('/api/realm/discord/dm-poll', {
         method: 'POST',
@@ -1051,5 +1057,157 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
     });
     assert.equal(hitFloor.breachedOperatingFloor, true);
     assert.equal(hitFloor.citadelLevelDelta, -2);
+  });
+
+  it('8. Fix Round 2 regressions: IDOR citadel check on long_term_contract, mixed Web Shop pureSpent ledger math, biomeId guard, [q, r] path tuples & migrate-realm-db auth', async () => {
+    // 1) Programmatic long_term_contract MUST verify citadel_id ownership against user_id in PG
+    const idorQueries = [];
+    const idorTx = {
+      async query(sql, params = []) {
+        idorQueries.push({ sql: String(sql), params });
+        if (/FROM realm\.players/i.test(sql)) {
+          return { rows: [{ player_id: 'season_1:owner_1', season_id: 'season_1', user_id: 'owner_1', meta: {} }] };
+        }
+        if (/FROM realm\.seasons/i.test(sql)) {
+          return { rows: [{ season_id: 'season_1', current_stage: 2, starts_at: new Date(Date.now() - 5 * 86_400_000).toISOString() }] };
+        }
+        if (/FROM realm\.citadels/i.test(sql) && /citadel_id = \$1 AND user_id = \$2/i.test(sql)) {
+          // Foreign citadel belonging to another user -> empty rows
+          return { rows: [] };
+        }
+        return { rows: [] };
+      },
+    };
+    await assert.rejects(
+      () => signTradeCityAllianceOrContract(idorTx, 'owner_1', 1, 'long_term_contract', {
+        goodsId: 'ref_01_luong_kho',
+        qtyPerRun: 10,
+        citadelId: 'foreign_citadel_victim',
+      }),
+      /CITADEL_NOT_FOUND/,
+    );
+    assert.ok(
+      idorQueries.some((q) => /FROM realm\.citadels/i.test(q.sql) && /citadel_id = \$1 AND user_id = \$2/i.test(q.sql) && q.params[0] === 'foreign_citadel_victim' && q.params[1] === 'owner_1'),
+      'long_term_contract must execute PG citadel ownership check WHEN opts.citadelId is provided',
+    );
+
+    // 2) Mixed PvP + Pure Web Shop ledger row (tl_delta = -51000, meta = { pvpSpent: 50000, pureSpent: 1000 }) credits ONLY pureSpent (1000) toward weekly_spent_tl
+    const now = Date.UTC(2026, 11, 14, 12, 0, 0);
+    const ledgerRows = [
+      { player_id: 'p_mix_1', tx_type: 'regional_trade', tl_delta: 100_000, is_pvp_spoils: false, meta: {} },
+      { player_id: 'p_mix_1', tx_type: 'web_shop_purchase', tl_delta: -51_000, is_pvp_spoils: false, meta: { pvpSpent: 50_000, pureSpent: 1_000 } },
+    ];
+    const mixQueries = [];
+    let mixTriLinh = 80_000;
+    const mixedLedger = new Map();
+    const mixedPool = {
+      async connect() {
+        return {
+          async query(sql, params = []) {
+            mixQueries.push({ sql: String(sql), params });
+            if (/SELECT ledger_id/i.test(sql)) {
+              const hit = mixedLedger.get(params[0]);
+              return { rows: hit ? [hit] : [] };
+            }
+            if (/FROM realm\.players/i.test(sql) && /FOR UPDATE/i.test(sql)) {
+              return {
+                rows: [{
+                  player_id: 'p_mix_1',
+                  season_id: 's1',
+                  user_id: '757091869183311872',
+                  tri_linh: mixTriLinh,
+                  pvp_spoils_tl: 0,
+                  weekly_lt_bridged: 0,
+                  weekly_lt_week: '2026-12-14',
+                  econ_tier: 'casual',
+                  meta: { discord_age_days: 90, bot_age_days: 60, active_days_this_week: 7 },
+                }],
+              };
+            }
+            if (/FROM realm\.citadels/i.test(sql)) return { rows: [{ citadel_id: 'cit_mix', level: 4 }] };
+            if (/AS weekly_gross_tl/i.test(sql)) {
+              const gross = ledgerRows.filter((r) => r.tl_delta > 0 && !r.is_pvp_spoils).reduce((s, r) => s + r.tl_delta, 0);
+              return { rows: [{ weekly_gross_tl: gross }] };
+            }
+            if (/AS weekly_spent_tl/i.test(sql)) {
+              const excluded = new Set(['bridge_lt', 'bridge_lt_floor_penalty', 'bridge_convert', 'bridge_tri_linh_to_lt', 'pvp_loot_transfer', 'pvp_loot_burn']);
+              const spent = ledgerRows
+                .filter((r) => r.tl_delta < 0 && !r.is_pvp_spoils && !excluded.has(r.tx_type))
+                .reduce((s, r) => s + (r.tx_type === 'web_shop_purchase' && Object.hasOwn(r.meta, 'pureSpent')
+                  ? Math.max(0, Number(r.meta.pureSpent || 0))
+                  : Math.abs(r.tl_delta)), 0);
+              return { rows: [{ weekly_spent_tl: spent }] };
+            }
+            if (/INSERT INTO realm\.economy_ledger/i.test(sql)) {
+              mixedLedger.set(params[0], { ledger_id: params[0], player_id: params[2], tx_type: params[3] });
+              return { rows: [{ ledger_id: params[0] }] };
+            }
+            if (/UPDATE realm\.players/i.test(sql) && /tri_linh = tri_linh - \$1/i.test(sql)) {
+              mixTriLinh -= Number(params[0]);
+              return { rows: [{ tri_linh: mixTriLinh, weekly_lt_bridged: 0 }] };
+            }
+            return { rows: [] };
+          },
+          release() {},
+        };
+      },
+    };
+    const mixRes = await bridgeTriLinhToLinhThach('757091869183311872', 11_000, 'idem-mix-1', {
+      pool: mixedPool,
+      nowMs: now,
+      creditPublicLt: async () => ({ ok: true }),
+    });
+    const spentSql = mixQueries.find((q) => /AS weekly_spent_tl/i.test(q.sql))?.sql || '';
+    assert.ok(/WHEN tx_type = 'web_shop_purchase' AND \(meta \? 'pureSpent'\)/i.test(spentSql));
+    assert.equal(mixRes.floorReserveRequiredTl, 69_000, '70% of 100k (70k) minus pureSpent 1,000 = 69,000 (NOT 19,000)');
+    assert.equal(mixRes.breachedOperatingFloor, false);
+
+    // 3) auto-rule biomeId validation (0..20), [q, r] tuple paths in sanitizeCoordPair, and migrate-realm-db multi-header sync auth
+    const EDGE_SECRET = 'task10-fr2-edge';
+    const SYNC_SECRET = 'task10-fr2-sync';
+    const capturedMarches = [];
+    const app = express();
+    app.use(express.json());
+    mountRealmRoutes(app, {
+      env: { NODE_ROLE: 'legacy', EDGE_AUTH_SECRET: EDGE_SECRET, ADMIN_SYNC_SECRET: SYNC_SECRET },
+      services: {
+        createMarch: async (_tx, _uid, params) => {
+          capturedMarches.push(params);
+          return { ok: true, path: params.path };
+        },
+      },
+    });
+    const srv = await createCustomAppServer(app);
+    try {
+      const headers = makeEdgeHmacHeaders({ secret: EDGE_SECRET });
+      for (const badBiome of [999, -1, 1.5, '../hack', '']) {
+        const badRes = await srv.fetch('/api/realm/trade/auto-rule', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ biomeId: badBiome, minMult: 1.4, maxMult: 1.7 }),
+        });
+        assert.equal(badRes.status, 400, `Expected 400 for biomeId=${JSON.stringify(badBiome)}`);
+        assert.equal((await badRes.json()).error, 'INVALID_BIOME_ID');
+      }
+
+      const tupleMarch = await srv.fetch('/api/realm/marches/dispatch', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ path: [[10, 20], [11, 20]], units: { infantry: 20 } }),
+      });
+      assert.equal(tupleMarch.status, 200);
+      assert.deepEqual(capturedMarches[0].path, [{ q: 10, r: 20 }, { q: 11, r: 20 }]);
+
+      // Stale x-sync-key does NOT shadow valid x-api-key on /api/admin/migrate-realm-db (reaches target guard -> 400 SUPA_FORBIDDEN_FOR_REALM)
+      const migRes = await srv.fetch('/api/admin/migrate-realm-db', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-sync-key': 'wrong-stale', 'x-api-key': SYNC_SECRET },
+        body: JSON.stringify({ target: 'supa' }),
+      });
+      assert.equal(migRes.status, 400);
+      assert.equal((await migRes.json()).error, 'SUPA_FORBIDDEN_FOR_REALM');
+    } finally {
+      await srv.close();
+    }
   });
 });

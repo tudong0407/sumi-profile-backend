@@ -219,12 +219,17 @@ function requireSyncKeyMiddleware(verifySyncTokenFn, activeEnv) {
     const xSyncKey = req.headers['x-sync-key'] || '';
     const xApiKey = req.headers['x-api-key'] || '';
     if (!verifySyncTokenFn(xSyncKey, activeEnv) && !verifySyncTokenFn(xApiKey, activeEnv)) {
-      return res.status(403).json({
-        ok: false,
-        success: false,
-        error: 'FORBIDDEN',
-        message: 'Thiếu hoặc sai khóa đồng bộ x-sync-key.',
-      });
+      return res.status(403).json(
+        withBotGhostEnvelope(req, {
+          ok: false,
+          success: false,
+          error: 'FORBIDDEN',
+          message: 'Thiếu hoặc sai khóa đồng bộ x-sync-key.',
+        }, {
+          fallbackTitle: 'Lỗi Xác Thực Radar DM',
+          color: '#ef4444',
+        }),
+      );
     }
     return next();
   };
@@ -403,6 +408,9 @@ function safeOptionalString(raw, maxLen = 128) {
 }
 
 function sanitizeCoordPair(raw) {
+  if (Array.isArray(raw)) {
+    return { q: raw[0], r: raw[1] };
+  }
   if (!raw || typeof raw !== 'object') return raw;
   return { q: raw.q, r: raw.r };
 }
@@ -470,8 +478,6 @@ function buildAllowlistedAllianceOpts(body = {}) {
   if (body.qtyPerRun !== undefined) opts.qtyPerRun = body.qtyPerRun;
   if (body.count !== undefined) opts.count = body.count;
   if (body.autoEnabled !== undefined) opts.autoEnabled = Boolean(body.autoEnabled);
-  const citadelId = safeOptionalString(body.citadelId, 128);
-  if (citadelId) opts.citadelId = citadelId;
   const seasonId = safeOptionalString(body.seasonId, 64);
   if (seasonId) opts.seasonId = seasonId;
   return opts;
@@ -742,8 +748,19 @@ export function mountRealmRoutes(app, deps = {}) {
 
   registerAuthenticatedPost('/api/realm/trade/auto-rule', async (req, gate, activeEnv) => {
     const body = req.body || {};
+    let cleanBiomeId = null;
+    if (body.biomeId !== undefined && body.biomeId !== null) {
+      const isValidType = typeof body.biomeId === 'number' || (typeof body.biomeId === 'string' && body.biomeId.trim() !== '');
+      const parsed = isValidType ? Number(body.biomeId) : NaN;
+      if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 20) {
+        const err = new Error('INVALID_BIOME_ID: biomeId must be an integer between 0 and 20');
+        err.code = 'INVALID_BIOME_ID';
+        throw err;
+      }
+      cleanBiomeId = parsed;
+    }
     const listing = {
-      biomeId: body.biomeId,
+      biomeId: cleanBiomeId,
       minMult: body.minMult ?? body.min_mult,
       maxMult: body.maxMult ?? body.max_mult,
       basePriceTl: body.basePriceTl ?? body.base_price_tl ?? body.unit_price_tl,
@@ -755,7 +772,7 @@ export function mountRealmRoutes(app, deps = {}) {
       gate.nodeRole,
       activeEnv,
       async (tx) => {
-        if (typeof tx?.query !== 'function' || body.biomeId == null) return;
+        if (typeof tx?.query !== 'function' || cleanBiomeId === null) return;
         const pRes = await tx.query(
           `SELECT player_id, meta FROM realm.players WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1 FOR UPDATE;`,
           [gate.auth.userId],
@@ -764,8 +781,8 @@ export function mountRealmRoutes(app, deps = {}) {
         if (!pRow) return;
         const nextMeta = { ...(pRow.meta || {}) };
         const rules = { ...(nextMeta.auto_trade_rules || {}) };
-        rules[String(body.biomeId)] = {
-          biomeId: body.biomeId,
+        rules[String(cleanBiomeId)] = {
+          biomeId: cleanBiomeId,
           minMult: listing.minMult,
           maxMult: listing.maxMult,
           updatedAt: new Date().toISOString(),
@@ -782,7 +799,7 @@ export function mountRealmRoutes(app, deps = {}) {
       ok: true,
       userId: gate.auth.userId,
       rule: {
-        biomeId: body.biomeId ?? null,
+        biomeId: cleanBiomeId,
         minMult: listing.minMult ?? null,
         maxMult: listing.maxMult ?? null,
       },
@@ -1061,8 +1078,9 @@ export function mountRealmRoutes(app, deps = {}) {
 
   app.post('/api/admin/migrate-realm-db', async (req, res) => {
     const activeEnv = getActiveEnv();
-    const token = req.headers['x-sync-key'] || req.headers['x-api-key'] || '';
-    if (!verifySyncTokenFn(token, activeEnv)) {
+    const xSyncKey = req.headers['x-sync-key'] || '';
+    const xApiKey = req.headers['x-api-key'] || '';
+    if (!verifySyncTokenFn(xSyncKey, activeEnv) && !verifySyncTokenFn(xApiKey, activeEnv)) {
       return res.status(403).json({
         ok: false,
         success: false,

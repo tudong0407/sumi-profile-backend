@@ -878,8 +878,14 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
     if (isPgTx(tx)) {
       if (!citadelId) {
         const citRes = await tx.query(
-          `SELECT citadel_id FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1;`,
+          `SELECT citadel_id FROM realm.citadels WHERE season_id = $1 AND user_id = $2 ORDER BY placed_at ASC LIMIT 1;`,
           [seasonId, cleanUid],
+        );
+        citadelId = citRes?.rows?.[0]?.citadel_id || null;
+      } else {
+        const citRes = await tx.query(
+          `SELECT citadel_id FROM realm.citadels WHERE citadel_id = $1 AND user_id = $2 LIMIT 1;`,
+          [String(citadelId), cleanUid],
         );
         citadelId = citRes?.rows?.[0]?.citadel_id || null;
       }
