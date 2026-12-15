@@ -52,7 +52,7 @@ import {
   createInitialDemoState,
   bootRealmApp,
 } from '../../sumi-realm/src/app.js';
-import { el as panelEl, makeSpriteThumb, resolveActiveCdnBase, setChildren } from '../../sumi-realm/src/panels/panelDom.js';
+import { el as panelEl, makeSpriteThumb, resolveActiveCdnBase, resolveActiveManifestMap, setChildren } from '../../sumi-realm/src/panels/panelDom.js';
 import { getTileData } from '../../sumi-realm/src/mapEngine.js';
 
 import {
@@ -1257,5 +1257,180 @@ test('Task 9 Part B: onerror-safe Codex WebP thumbnails across Inspector & all 6
   } finally {
     globalThis.window = prevWin;
     globalThis.document = prevDoc;
+  }
+});
+
+test('Fix Round 1 (Task 9): Citadel short kicker, manifestMap override, onError-before-src & march_dispatch leadUnit', async () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevImg = globalThis.Image;
+  const doc = createMiniDom();
+
+  const canvasSpriteUrls = [];
+  let appRafCb = null;
+  class TrackingMockImage {
+    constructor() {
+      this.listeners = new Map();
+      this.complete = false;
+      this.naturalWidth = 0;
+      this._src = '';
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    set src(val) {
+      this._src = val;
+      canvasSpriteUrls.push(val);
+      this.complete = true;
+      this.naturalWidth = 256;
+      for (const fn of this.listeners.get('load') || []) fn({});
+    }
+    get src() { return this._src; }
+  }
+  globalThis.Image = TrackingMockImage;
+
+  const imgAttrOrder = [];
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const node = origCreate(tag);
+    if (String(tag).toLowerCase() === 'img') {
+      const logOrder = [];
+      imgAttrOrder.push(logOrder);
+      const origAdd = node.addEventListener.bind(node);
+      const origSetAttr = node.setAttribute.bind(node);
+      node.addEventListener = (type, fn) => {
+        if (type === 'error') logOrder.push('addError');
+        return origAdd(type, fn);
+      };
+      node.setAttribute = (name, val) => {
+        if (name === 'src') {
+          logOrder.push('setSrc');
+          if (String(val).includes('__force_err__')) {
+            origSetAttr(name, val);
+            node.dispatchEvent({ type: 'error' });
+            return;
+          }
+        }
+        return origSetAttr(name, val);
+      };
+    }
+    return node;
+  };
+
+  const idsNeeded = [
+    'hexCanvas', 'minimapCanvas', 'teleCoords', 'teleFps', 'teleLod', 'wsStatusPill', 'wsStatusText',
+    'seasonStageBadge', 'realmToast', 'tacticalDock', 'toggleDockBtn', 'closeDockBtn',
+    'jumpCapital', 'jumpCitadel', 'jumpElf', 'zoomInBtn', 'zoomOutBtn', 'zoomOverviewBtn',
+    'fogStateBadge', 'minimapOverlayLabel', 'legendWaterText', 'hexGridBadge', 'toggleRadarBtn', 'radarBadge',
+    'toggleNoBaseBtn', 'noBaseBadge', 'authLoginBtn', 'authLogoutBtn', 'authUserPill', 'authUserLabel',
+    'railViewInspector', 'inspBiomeThumb', 'inspBiome', 'inspCoords', 'inspDifficulty', 'inspFogState', 'inspFaction',
+    'inspTradeCity', 'inspBaseRule', 'inspSoil', 'inspWater', 'inspBuff', 'inspDebuff',
+    'inspRawList', 'inspDemandList', 'inspDistance', 'etaCav', 'etaPet', 'etaScout', 'etaInf', 'etaOther',
+    'panelSlotCitadel', 'panelSlotMarch', 'panelSlotTrade', 'panelSlotLabyrinth', 'panelSlotBridge', 'modalSlotPermadeath',
+  ];
+  for (const id of idsNeeded) {
+    const tag = id.includes('Canvas') ? 'canvas' : (id === 'authLoginBtn' ? 'a' : (id.includes('Btn') ? 'button' : 'div'));
+    const node = origCreate(tag);
+    node.id = id;
+    doc.body.appendChild(node);
+  }
+
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 1440,
+    devicePixelRatio: 1,
+    __SUMI_REALM_MANIFEST_MAP__: {
+      'assets/realm/units/vg_unit_ky_binh.webp': 'v2/cafef00d/assets/realm/units/vg_unit_ky_binh.webp',
+      'assets/realm/units/vg_unit_bo_binh.webp': '__force_err__/assets/realm/units/vg_unit_bo_binh.webp',
+      'assets/realm/buildings/vg_bld_thanh_lv4.webp': 'v2/dead1234/assets/realm/buildings/vg_bld_thanh_lv4.webp',
+    },
+    location: { origin: 'https://realm.thodong.com', pathname: '/', search: '' },
+    addEventListener() {},
+    removeEventListener() {},
+    matchMedia: () => ({ matches: false }),
+    requestAnimationFrame(fn) { appRafCb = fn; return 1; },
+    cancelAnimationFrame() { appRafCb = null; },
+  };
+
+  try {
+    // 1. manifestMap resolved automatically + onError wired BEFORE src catches synchronous error
+    assert.ok(resolveActiveManifestMap());
+    const manifestThumb = makeSpriteThumb('vg_unit_ky_binh', 'Kỵ Binh', { size: 26 });
+    assert.equal(
+      manifestThumb.querySelector('img').getAttribute('src'),
+      'https://cdn.thodong.com/v2/cafef00d/assets/realm/units/vg_unit_ky_binh.webp',
+    );
+    const syncFailThumb = makeSpriteThumb('vg_unit_bo_binh', 'Bộ Binh', { size: 26 });
+    assert.equal(syncFailThumb.querySelector('img').hidden, true);
+    assert.equal(syncFailThumb.classList.contains('is-fallback'), true);
+    assert.deepEqual(imgAttrOrder[0], ['addError', 'setSrc']);
+
+    // 2. Citadel compact kicker + mapEngine manifestMap forwarding + Guest Preview march_dispatch leadUnit derivation
+    const app = await bootRealmApp({ skipAutoNetwork: true });
+    if (appRafCb) { const cb = appRafCb; appRafCb = null; cb(performance.now() + 16); }
+    assert.equal(
+      canvasSpriteUrls.includes('https://cdn.thodong.com/v2/dead1234/assets/realm/buildings/vg_bld_thanh_lv4.webp'),
+      true,
+      'app.js must forward window.__SUMI_REALM_MANIFEST_MAP__ to mapEngine',
+    );
+    const citText = doc.getElementById('panelSlotCitadel').textContent;
+    assert.equal(citText.includes('STAGE 3/4 • TRẦN LV.7'), true);
+    assert.equal(citText.includes('GIỚI HẠN THÀNH'), false);
+
+    // 2a. Cavalry majority dispatch -> isRiverBoat: false, leadUnit: 'cavalry'
+    const baseMarchLen = app.appState.marches.length;
+    const marchSlot = doc.getElementById('panelSlotMarch');
+    const cavInput = marchSlot.querySelector('[aria-label="Số lượng Kỵ Binh Xung Kích"]');
+    const infInput = marchSlot.querySelector('[aria-label="Số lượng Bộ Binh Trường Thương"]');
+    assert.ok(cavInput && infInput);
+    infInput.value = '10';
+    infInput.dispatchEvent({ type: 'change' });
+    cavInput.value = '60';
+    cavInput.dispatchEvent({ type: 'change' });
+    marchSlot.querySelector('[data-action="march-dispatch"]').click();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(app.appState.marches.length, baseMarchLen + 1);
+    const latestCavMarch = app.appState.marches[app.appState.marches.length - 1];
+    assert.equal(latestCavMarch.isRiverBoat, false);
+    assert.equal(latestCavMarch.leadUnit, 'cavalry');
+
+    // 2b. Wagon logistics dispatch (worker + wagons, 0 combat units -> leadUnit: 'wagon')
+    marchSlot.querySelector('[aria-label="Số lượng Kỵ Binh Xung Kích"]').value = '0';
+    marchSlot.querySelector('[aria-label="Số lượng Kỵ Binh Xung Kích"]').dispatchEvent({ type: 'change' });
+    marchSlot.querySelector('[aria-label="Số lượng Bộ Binh Trường Thương"]').value = '0';
+    marchSlot.querySelector('[aria-label="Số lượng Bộ Binh Trường Thương"]').dispatchEvent({ type: 'change' });
+    marchSlot.querySelector('[aria-label="Số lượng Trinh Sát & Ám Sát"]').value = '0';
+    marchSlot.querySelector('[aria-label="Số lượng Trinh Sát & Ám Sát"]').dispatchEvent({ type: 'change' });
+    marchSlot.querySelector('[aria-label="Số lượng Dân Công Khai Khoáng"]').value = '100';
+    marchSlot.querySelector('[aria-label="Số lượng Dân Công Khai Khoáng"]').dispatchEvent({ type: 'change' });
+    const wagonSlider = marchSlot.querySelector('[aria-label="Số lượng Xe Thồ 0 đến 3"]');
+    wagonSlider.value = '2';
+    wagonSlider.dispatchEvent({ type: 'input' });
+    const wagonBtn = marchSlot.querySelector('[data-action="march-dispatch"]');
+    assert.equal(wagonBtn.disabled, false);
+    wagonBtn.click();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(app.appState.marches.length, baseMarchLen + 2);
+    const latestWagonMarch = app.appState.marches[app.appState.marches.length - 1];
+    assert.equal(latestWagonMarch.isRiverBoat, false);
+    assert.equal(latestWagonMarch.leadUnit, 'wagon');
+
+    // 2c. River Boat dispatch -> isRiverBoat: true, leadUnit: 'boat'
+    const boatBtn = marchSlot.querySelectorAll('button').find((b) => b.textContent.includes('Linh Chu Đường Thủy'));
+    assert.ok(boatBtn);
+    boatBtn.click();
+    marchSlot.querySelector('[data-action="march-dispatch"]').click();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(app.appState.marches.length, baseMarchLen + 3);
+    const latestBoatMarch = app.appState.marches[app.appState.marches.length - 1];
+    assert.equal(latestBoatMarch.isRiverBoat, true);
+    assert.equal(latestBoatMarch.leadUnit, 'boat');
+
+    app.destroy();
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.Image = prevImg;
   }
 });

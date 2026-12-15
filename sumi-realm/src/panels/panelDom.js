@@ -17,6 +17,20 @@ export function resolveActiveCdnBase() {
 }
 
 /**
+ * Resolves the active manifest map (`window.__SUMI_REALM_MANIFEST_MAP__` when provided).
+ */
+export function resolveActiveManifestMap() {
+  if (
+    typeof window !== 'undefined'
+    && window.__SUMI_REALM_MANIFEST_MAP__
+    && typeof window.__SUMI_REALM_MANIFEST_MAP__ === 'object'
+  ) {
+    return window.__SUMI_REALM_MANIFEST_MAP__;
+  }
+  return null;
+}
+
+/**
  * Formats integer / decimal numbers cleanly with Vietnamese grouping.
  */
 export function formatViNumber(value, maxDecimals = 0) {
@@ -146,28 +160,33 @@ export function makeSpriteThumb(codexId, altText = '', opts = {}) {
   const src = resolveRealmSpriteUrl(
     codexId,
     opts?.cdnBase || resolveActiveCdnBase(),
-    opts?.manifestMap || null,
+    opts?.manifestMap ?? resolveActiveManifestMap(),
   );
   if (!src) return null;
 
   const extraClass = opts?.className ? ` ${String(opts.className).trim()}` : '';
   let wrap = null;
-  const img = el('img', {
-    src,
+  let img = null;
+  let failedSync = false;
+  img = el('img', {
     alt: String(altText || codexId || 'Biểu tượng Vạn Giới'),
     width: String(size),
     height: String(size),
     loading: 'lazy',
     decoding: 'async',
-    onError: () => {
-      img.hidden = true;
-      wrap?.classList?.add('is-fallback');
+    onError: (ev) => {
+      failedSync = true;
+      const target = ev?.currentTarget || ev?.target || img;
+      if (target) target.hidden = true;
+      if (wrap?.classList) wrap.classList.add('is-fallback');
     },
+    src,
   });
+  if (failedSync) img.hidden = true;
   wrap = el(
     'span',
     {
-      className: `sprite-thumb${extraClass}`,
+      className: `sprite-thumb${extraClass}${failedSync ? ' is-fallback' : ''}`,
       style: `--thumb-size: ${size}px`,
     },
     img,

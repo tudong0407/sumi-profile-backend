@@ -391,7 +391,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     const citCodexId = citLv >= 6 ? 'vg_bld_thanh_lv8' : citLv >= 3 ? 'vg_bld_thanh_lv4' : 'vg_bld_thanh_lv1';
     const stageCard = makePanelCard(
       {
-        eyebrow: `STAGE ${stage} / 4 • GIỚI HẠN THÀNH LV.${stageMaxLv}`,
+        eyebrow: `STAGE ${stage}/4 • TRẦN LV.${stageMaxLv}`,
         title: `${citadel.name || 'Thành Chính'} Lv.${citLv}`,
         iconNode: makeSpriteThumb(citCodexId, `${citadel.name || 'Thành Chính'} Lv.${citLv}`, { size: 44 }),
         badgeText: shieldRemainingMs > 0 ? `Khiên Tân Thủ: ${formatDurationMs(shieldRemainingMs)}` : 'Hết Khiên Tân Thủ',

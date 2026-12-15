@@ -1221,3 +1221,196 @@ test('Task 9 Part B: real Codex sprites (Capital, Citadel, Trade City, Mine, Wat
     globalThis.Image = prevImg;
   }
 });
+
+test('Fix Round 1 (Task 9): Capital 30° flat-top ring, offline diamond fallback, below-sprite nameplates, and deferred post-hex mines', () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevImg = globalThis.Image;
+
+  const events = [];
+  const labelDraws = [];
+  const arcsSeen = [];
+  const closedPolys = [];
+  let currentPathPts = [];
+  let rafCb = null;
+
+  function makeCtx() {
+    return {
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      lineDashOffset: 0,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      imageSmoothingEnabled: true,
+      setTransform() {},
+      save() {},
+      restore() {},
+      translate() {},
+      scale() {},
+      clip() {},
+      clearRect() {},
+      fillRect() {},
+      strokeRect() {},
+      createRadialGradient() { return { addColorStop() {} }; },
+      createImageData(w, h) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; },
+      putImageData() {},
+      beginPath() { currentPathPts = []; },
+      moveTo(x, y) { currentPathPts.push({ x, y }); },
+      lineTo(x, y) { currentPathPts.push({ x, y }); },
+      quadraticCurveTo() {},
+      closePath() {
+        if (currentPathPts.length >= 4) {
+          closedPolys.push({
+            pts: currentPathPts.slice(),
+            fillStyle: String(this.fillStyle),
+          });
+        }
+      },
+      arc(x, y, r) {
+        arcsSeen.push({ x, y, r, strokeStyle: String(this.strokeStyle), fillStyle: String(this.fillStyle) });
+      },
+      fill() {
+        if (currentPathPts.length === 4) {
+          closedPolys.push({ pts: currentPathPts.slice(), fillStyle: String(this.fillStyle), filled: true });
+        }
+      },
+      stroke() {
+        events.push({ kind: 'stroke', strokeStyle: String(this.strokeStyle), pts: currentPathPts.slice() });
+      },
+      setLineDash() {},
+      measureText(txt) { return { width: String(txt || '').length * 6 }; },
+      fillText(txt, x, y) { labelDraws.push({ txt: String(txt), x, y }); },
+      drawImage(img) {
+        if (img && img.src) {
+          events.push({ kind: 'image', src: img.src });
+        }
+      },
+    };
+  }
+  function makeCanvas(w, h) {
+    const c2d = makeCtx();
+    return {
+      width: w,
+      height: h,
+      clientWidth: w,
+      clientHeight: h,
+      classList: { add() {}, remove() {} },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: w, height: h }),
+      getContext: () => c2d,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+  }
+  class SyncCodexImage {
+    constructor() {
+      this.listeners = new Map();
+      this.complete = false;
+      this.naturalWidth = 0;
+      this._src = '';
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    set src(val) {
+      this._src = val;
+      this.complete = true;
+      this.naturalWidth = 256;
+      for (const fn of this.listeners.get('load') || []) fn({});
+    }
+    get src() { return this._src; }
+  }
+
+  globalThis.window = {
+    devicePixelRatio: 1,
+    matchMedia: () => ({ matches: false }),
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame(fn) { rafCb = fn; return 1; },
+    cancelAnimationFrame() { rafCb = null; },
+  };
+  globalThis.document = { createElement: () => makeCanvas(200, 200) };
+  globalThis.Image = SyncCodexImage;
+
+  try {
+    // 1. Offline / pre-sprite Capital diamond fallback & 30° flat-top golden perimeter alignment
+    const capCanvas = makeCanvas(1092, 836);
+    const engine = createHexMapEngine(capCanvas, makeCanvas(160, 160), {
+      initialCenter: { q: 450, r: 450 },
+      initialHexSize: 22,
+      fogEnabled: false,
+      reducedMotion: true,
+      showDemoCitadel: false,
+    });
+    engine.start();
+    if (rafCb) { const cb1 = rafCb; rafCb = null; cb1(performance.now() + 16); }
+
+    // Centered canvas => capS = (546, 418); radius = (7 + 0.56) * sqrt(3) * 22
+    const expectedRingR = (CAPITAL_HEX_RADIUS + 0.56) * Math.sqrt(3) * 22;
+    const capPerimeter = events.find(
+      (e) => e.kind === 'stroke' && e.strokeStyle === 'rgba(245, 215, 122, 0.72)' && e.pts.length === 6,
+    );
+    assert.ok(capPerimeter, 'Expected 6-vertex Capital outer perimeter stroke');
+    assert.ok(Math.abs((capPerimeter.pts[0].x - 546) - expectedRingR) < 0.05);
+    assert.ok(Math.abs(capPerimeter.pts[0].y - 418) < 0.05);
+    const eastGateDot = arcsSeen.find((a) => a.fillStyle === '#EBC374' && Math.abs((a.x - 546) - expectedRingR) < 0.05 && Math.abs(a.y - 418) < 0.05);
+    assert.ok(eastGateDot, 'Expected East gate dot at flat-top 0° vertex');
+    assert.equal(
+      closedPolys.some((p) => p.fillStyle === '#FFF2B8' && p.pts.length === 4),
+      true,
+      'Expected crisp #FFF2B8 diamond emblem fallback when capSprite is not ready yet',
+    );
+
+    // Frame 2: Capital sprite renders & "Vạn Giới Thiên Đô" nameplate lies cleanly BELOW sprite
+    labelDraws.length = 0;
+    events.length = 0;
+    if (rafCb) { const cb2 = rafCb; rafCb = null; cb2(performance.now() + 32); }
+    assert.equal(events.some((e) => e.kind === 'image' && e.src.endsWith('/vg_capital_thien_do.webp')), true);
+    const capLabel = labelDraws.find((l) => l.txt.includes('Vạn Giới Thiên Đô'));
+    assert.ok(capLabel, 'Expected Vạn Giới Thiên Đô label');
+    const expectedCapOffset = Math.max(22, Math.min(260, 22 * 6.2) * 0.48 + 12);
+    assert.ok(Math.abs((capLabel.y - 418) - expectedCapOffset) < 0.2, `Capital label offset ${capLabel.y - 418} vs ${expectedCapOffset}`);
+
+    // 2. Regional City nameplate below vg_bld_thanh_thuong + Deferred Mine post-hex pass
+    events.length = 0;
+    labelDraws.length = 0;
+    engine.flyToHex(318, 552, 22);
+    if (rafCb) { const cb3 = rafCb; rafCb = null; cb3(performance.now() + 48); }
+    assert.ok(rafCb, 'Expected follow-up frame cb4 queued after Biome 1 sprites load');
+    events.length = 0;
+    labelDraws.length = 0;
+    { const cb4 = rafCb; rafCb = null; cb4(performance.now() + 64); }
+
+    const regLabel = labelDraws.find((l) => l.txt.includes('Lang Trại Thành'));
+    assert.ok(regLabel, 'Expected Lang Trại Thành label');
+    assert.ok(Math.abs((regLabel.y - 418) - 22 * 1.18) < 0.2, 'Regional City label must sit cleanly below sprite');
+
+    let lastHexBorderIdx = -1;
+    let firstMineSpriteIdx = Infinity;
+    events.forEach((ev, idx) => {
+      if (ev.kind === 'stroke' && ev.strokeStyle === 'rgba(8, 10, 14, 0.48)') {
+        lastHexBorderIdx = idx;
+      }
+      if (ev.kind === 'image' && /\/vg_raw_[a-z0-9_]+\.webp$/.test(ev.src) && idx < firstMineSpriteIdx) {
+        firstMineSpriteIdx = idx;
+      }
+    });
+    assert.equal(lastHexBorderIdx >= 0, true);
+    assert.equal(Number.isFinite(firstMineSpriteIdx), true);
+    assert.equal(
+      firstMineSpriteIdx > lastHexBorderIdx,
+      true,
+      `Mine sprites (${firstMineSpriteIdx}) must draw strictly AFTER all hex borders (${lastHexBorderIdx})`,
+    );
+
+    engine.destroy();
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.Image = prevImg;
+  }
+});

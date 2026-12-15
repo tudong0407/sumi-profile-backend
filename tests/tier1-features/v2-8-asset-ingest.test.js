@@ -207,13 +207,35 @@ test('3. planV28AssetIngestion & ingestV28RealmAssets reject duplicate target_re
     /duplicate/i,
   );
 
-  // Emoji collision rejection
+  // Emoji collision rejection (missing guild_id or non-Vault guild_id)
   const colEmojisPath = path.join(tmpRoot, 'col_emojis.json');
-  fs.writeFileSync(colEmojisPath, JSON.stringify({ vg_unit_bo_binh: { id: '999', name: 'vg_unit_bo_binh' } }));
+  fs.writeFileSync(colEmojisPath, JSON.stringify({ vg_unit_bo_binh: { id: '999', name: 'vg_unit_bo_binh', guild_id: '999888777666' } }));
   await assert.rejects(
     () => ingestV28RealmAssets({ dryRun: true, masterJsonPath: masterPath, sourceDir: srcDir, customEmojisPath: colEmojisPath, projectRoot: projDir, silent: true }),
     /collision/i,
   );
+
+  // Idempotent Vault emoji resume: entries whose guild_id belongs to discovered Vault guilds are NOT collisions
+  const resumeEmojisPath = path.join(tmpRoot, 'resume_vault_emojis.json');
+  fs.writeFileSync(resumeEmojisPath, JSON.stringify({
+    vg_unit_bo_binh: { id: '555001', name: 'vg_unit_bo_binh', guild_id: '1581540497149923370' },
+  }));
+  const resumePlan = planV28AssetIngestion({
+    masterJsonPath: masterPath,
+    sourceDir: srcDir,
+    customEmojisPath: resumeEmojisPath,
+    projectRoot: projDir,
+  });
+  assert.equal(resumePlan.emojiCollisions.length, 0);
+  const resumeApply = await ingestV28RealmAssets({
+    apply: true,
+    masterJsonPath: masterPath,
+    sourceDir: srcDir,
+    customEmojisPath: resumeEmojisPath,
+    projectRoot: projDir,
+    silent: true,
+  });
+  assert.equal(resumeApply.writtenFiles, 2);
 });
 
 test('4. verifyRealmAssetsManifestParity enforces v2/<sha8>/assets/realm/... parity in r2Manifest', (t) => {

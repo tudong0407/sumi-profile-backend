@@ -189,6 +189,7 @@ export function planV28AssetIngestion({
   customEmojisPath,
   projectRoot = ROOT,
   hiRes = false,
+  vaultGuilds: customVaultGuilds = null,
 } = {}) {
   const resolvedRoot = path.resolve(projectRoot || ROOT);
   const resolvedMasterPath = path.resolve(masterJsonPath || DEFAULT_MASTER_JSON_PATH);
@@ -205,6 +206,14 @@ export function planV28AssetIngestion({
   const customEmojis = fs.existsSync(resolvedCustomEmojisPath)
     ? JSON.parse(fs.readFileSync(resolvedCustomEmojisPath, 'utf8'))
     : {};
+
+  const discoveredVaults = discoverDynamicEmojiVaultGuilds(
+    Array.isArray(customVaultGuilds) && customVaultGuilds.length > 0 ? customVaultGuilds : EMOJI_VAULT_GUILDS,
+  );
+  const vaultGuilds = discoveredVaults.length > 0
+    ? discoveredVaults
+    : (Array.isArray(customVaultGuilds) && customVaultGuilds.length > 0 ? customVaultGuilds : EMOJI_VAULT_GUILDS);
+  const vaultGuildIdSet = new Set(vaultGuilds.map((g) => String(g?.id || '').trim()).filter(Boolean));
 
   const seenTargetPaths = new Map();
   const duplicateTargetPaths = [];
@@ -251,11 +260,17 @@ export function planV28AssetIngestion({
         emoji_api_name: emojiKey,
       });
       if (Object.hasOwn(customEmojis, emojiKey)) {
-        emojiCollisions.push({
-          id,
-          emojiKey,
-          existingId: customEmojis[emojiKey]?.id || null,
-        });
+        const existingRec = customEmojis[emojiKey];
+        const existingGuildId = String(existingRec?.guild_id || '').trim();
+        const isOwnedByVault = Boolean(existingGuildId && vaultGuildIdSet.has(existingGuildId));
+        if (!isOwnedByVault) {
+          emojiCollisions.push({
+            id,
+            emojiKey,
+            existingId: existingRec?.id || null,
+            existingGuildId: existingGuildId || null,
+          });
+        }
       }
     }
 
@@ -275,8 +290,6 @@ export function planV28AssetIngestion({
     });
   }
 
-  const discoveredVaults = discoverDynamicEmojiVaultGuilds(EMOJI_VAULT_GUILDS);
-  const vaultGuilds = discoveredVaults.length > 0 ? discoveredVaults : EMOJI_VAULT_GUILDS;
   const vaultReport = buildVaultCapacityReport({
     totalManifestEmojisNeeded: desiredEmojiEntries.length,
     matchedStaticNeeded: entries.filter((e) => e.sourcePath && e.emojiKey).length,

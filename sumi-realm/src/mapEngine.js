@@ -1623,7 +1623,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     const capW = hexToWorldPixel(worldCfg.CAPITAL_Q, worldCfg.CAPITAL_R, 1);
     const capS = worldToScreen(capW.x, capW.y);
     const sz = engineState.hexSize;
-    const capRingR = Math.max(12, (worldCfg.CAPITAL_HEX_RADIUS + 0.6) * SQRT3 * sz);
+    const capRingR = Math.max(12, (worldCfg.CAPITAL_HEX_RADIUS + 0.56) * SQRT3 * sz);
     if (
       capS.x + capRingR < -20 || capS.x - capRingR > canvasW + 20
       || capS.y + capRingR < -20 || capS.y - capRingR > canvasH + 20
@@ -1634,12 +1634,21 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     ctx.save();
     ctx.strokeStyle = 'rgba(245, 215, 122, 0.72)';
     ctx.lineWidth = Math.max(1.6, sz * 0.11);
-    traceHex(ctx, capS.x, capS.y, capRingR);
+    // Radius-7 pointy-top hex cluster has outer vertices at flat-top corners (0°, 60°, ..., 300°)
+    ctx.beginPath();
+    for (let i = 0; i < 6; i += 1) {
+      const ang = (Math.PI / 3) * i;
+      const vx = capS.x + capRingR * Math.cos(ang);
+      const vy = capS.y + capRingR * Math.sin(ang);
+      if (i === 0) ctx.moveTo(vx, vy);
+      else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
     ctx.stroke();
 
-    // 6 symmetric gate vertices
+    // 6 symmetric gate vertices at flat-top corners
     for (let i = 0; i < 6; i += 1) {
-      const ang = (Math.PI / 180) * (60 * i - 30);
+      const ang = (Math.PI / 3) * i;
       const gx = capS.x + capRingR * Math.cos(ang);
       const gy = capS.y + capRingR * Math.sin(ang);
       ctx.fillStyle = '#EBC374';
@@ -1660,6 +1669,19 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       ctx.stroke();
       if (capSprite) {
         drawGroundedSprite(ctx, capSprite, capS.x, capS.y, capSprSize, { shadowAlpha: 0.52 });
+      } else {
+        const dRad = Math.max(7, Math.min(22, sz * 0.62));
+        ctx.fillStyle = '#FFF2B8';
+        ctx.beginPath();
+        ctx.moveTo(capS.x, capS.y - dRad);
+        ctx.lineTo(capS.x + dRad * 0.85, capS.y);
+        ctx.lineTo(capS.x, capS.y + dRad);
+        ctx.lineTo(capS.x - dRad * 0.85, capS.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#D9A84E';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
       }
     }
     ctx.restore();
@@ -1724,12 +1746,12 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         : (isMacro ? b.name : `${b.city}${engineState.overlay === 'trade' ? ' (1.5×)' : ''}`);
       const tw = ctx.measureText(label).width + 12;
       const ly = s.y + (
-        isMacro
-          ? 14
-          : i === 0 && sz >= 6
-            ? Math.max(18, sz * 1.15)
-            : spriteDrawn || sz >= 10
-              ? Math.max(16, sz * 0.88)
+        i === 0 && sz >= 6
+          ? Math.max(22, Math.min(260, sz * 6.2) * 0.48 + 12)
+          : isMacro
+            ? 14
+            : i > 0 && (spriteDrawn || sz >= 10)
+              ? Math.max(18, sz * 1.18)
               : Math.max(12, sz * 0.68)
       );
       ctx.fillStyle = 'rgba(14, 14, 20, 0.86)';
@@ -1956,6 +1978,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     const drawRad = sz * step * (step >= 2 ? 1.005 : 1.002);
     const isWinter = engineState.season === 'winter';
     const isTradeOverlay = engineState.overlay === 'trade';
+    const pendingMines = [];
     const rStart = step === 1
       ? (win.rawRMin ?? win.rMin)
       : (win.rStart ?? Math.max(0, Math.floor(((win.rawRMin ?? win.rMin) - step) / step) * step));
@@ -2069,27 +2092,12 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
 
         if (win.lod === 0 && !citadelOccupiedMap.has(`${sampleQ},${sampleR}`)) {
           if (tile.hasMine && step === 1 && (fog === 2 || isTradeOverlay)) {
-            const rawCodexId = RAW_ID_TO_CODEX_ID[biome.rawIds[0]] || 'vg_raw_16_khoang_linh_thach';
-            const mineSprite = getOrLoadSprite(rawCodexId);
-            ctx.fillStyle = tile.isRareMine ? 'rgba(235, 195, 116, 0.22)' : 'rgba(166, 181, 201, 0.16)';
-            ctx.strokeStyle = tile.isRareMine ? '#EBC374' : '#A6B5C9';
-            ctx.lineWidth = 1.3;
-            ctx.beginPath();
-            ctx.arc(sp.x, sp.y, sz * 0.34, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-            if (mineSprite) {
-              drawGroundedSprite(ctx, mineSprite, sp.x, sp.y, sz * 1.42);
-            } else {
-              ctx.fillStyle = tile.isRareMine ? '#EBC374' : '#A6B5C9';
-              ctx.beginPath();
-              ctx.moveTo(sp.x, sp.y - sz * 0.28);
-              ctx.lineTo(sp.x + sz * 0.24, sp.y);
-              ctx.lineTo(sp.x, sp.y + sz * 0.28);
-              ctx.lineTo(sp.x - sz * 0.24, sp.y);
-              ctx.closePath();
-              ctx.fill();
-            }
+            pendingMines.push({
+              x: sp.x,
+              y: sp.y,
+              isRareMine: tile.isRareMine,
+              rawCodexId: RAW_ID_TO_CODEX_ID[biome.rawIds[0]] || 'vg_raw_16_khoang_linh_thach',
+            });
           } else if (!sprite && step === 1 && (tile.variant > 0.35 || tile.water || tile.biomeId === 0)) {
             drawTerrainGlyph(ctx, sp.x, sp.y, sz, tile.biomeId, tile.water, false, isWinter);
           }
@@ -2103,6 +2111,30 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
           ctx.textBaseline = 'middle';
           ctx.fillText(grades[biome.soilScore], sp.x, sp.y);
         }
+      }
+    }
+
+    // Post-hex mine pass prevents adjacent hex borders from drawing across protruding mine sprites
+    for (const mine of pendingMines) {
+      const mineSprite = getOrLoadSprite(mine.rawCodexId);
+      ctx.fillStyle = mine.isRareMine ? 'rgba(235, 195, 116, 0.22)' : 'rgba(166, 181, 201, 0.16)';
+      ctx.strokeStyle = mine.isRareMine ? '#EBC374' : '#A6B5C9';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(mine.x, mine.y, sz * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (mineSprite) {
+        drawGroundedSprite(ctx, mineSprite, mine.x, mine.y, sz * 1.42);
+      } else {
+        ctx.fillStyle = mine.isRareMine ? '#EBC374' : '#A6B5C9';
+        ctx.beginPath();
+        ctx.moveTo(mine.x, mine.y - sz * 0.28);
+        ctx.lineTo(mine.x + sz * 0.24, mine.y);
+        ctx.lineTo(mine.x, mine.y + sz * 0.28);
+        ctx.lineTo(mine.x - sz * 0.24, mine.y);
+        ctx.closePath();
+        ctx.fill();
       }
     }
 

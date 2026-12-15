@@ -39,6 +39,27 @@ function makeClientIdemKey(prefix) {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function deriveLeadUnit(payload = {}) {
+  if (payload.isRiverBoat) return 'boat';
+  const units = payload.units && typeof payload.units === 'object' ? payload.units : {};
+  let totalCombat = 0;
+  let bestKey = 'infantry';
+  let bestCount = 0;
+  for (const [key, rawCount] of Object.entries(units)) {
+    const cnt = Math.max(0, Math.floor(Number(rawCount) || 0));
+    if (cnt <= 0) continue;
+    if (key !== 'worker') totalCombat += cnt;
+    if (cnt > bestCount) {
+      bestCount = cnt;
+      bestKey = key;
+    }
+  }
+  if ((Number(payload.wagonsCount) || 0) > 0 && totalCombat === 0) {
+    return 'wagon';
+  }
+  return bestKey;
+}
+
 /**
  * Creates a complete, realistic Vietnamese demo state for Guest Preview mode
  * so every panel & the 2-step Pet Permadeath modal work interactively with 0 network 401s.
@@ -347,8 +368,14 @@ export async function bootRealmApp(opts = {}) {
   }
 
   const cdnBase = (typeof window !== 'undefined' && window.__SUMI_REALM_CDN_BASE__) || DEFAULT_CDN_BASE;
+  const manifestMap = (
+    typeof window !== 'undefined'
+    && window.__SUMI_REALM_MANIFEST_MAP__
+    && typeof window.__SUMI_REALM_MANIFEST_MAP__ === 'object'
+  ) ? window.__SUMI_REALM_MANIFEST_MAP__ : null;
   const engine = createHexMapEngine(hexCanvas, minimapCanvas, {
     cdnBase,
+    manifestMap,
     initialCenter: { q: appState.citadel.center_q, r: appState.citadel.center_r },
     initialHexSize: 22,
     onSelectHex: renderInspector,
@@ -446,11 +473,15 @@ export async function bootRealmApp(opts = {}) {
         break;
       }
       case 'march_dispatch': {
+        const isRiverBoat = Boolean(payload.isRiverBoat);
+        const leadUnit = deriveLeadUnit(payload);
         appState.marches.push({
           from: payload.origin,
           to: payload.target,
           q: payload.origin.q,
           r: payload.origin.r,
+          leadUnit,
+          isRiverBoat,
           isHostile: false,
         });
         message = `Đã xuất quân hướng (${payload.target.q}, ${payload.target.r})${guestSuffix}`;
