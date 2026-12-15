@@ -6104,6 +6104,70 @@ app.post('/api/admin/self-update', async (req, res) => {
   return res.status(result.ok ? 200 : 500).json(result);
 });
 
+const ALLOWED_AI_SYNC_ENV_KEYS = new Set([
+  'AI_OPENAI_BASE_URL',
+  'AI_OPENAI_API_KEY',
+  'AI_OPENAI_MODEL',
+  'AI_OPENAI_REASONING_EFFORT',
+  'AI_OPENAI_TIMEOUT_MS',
+  'AI_MAX_CONTEXT_TOKENS',
+]);
+
+app.post('/api/admin/sync-ai-env', async (req, res) => {
+  const token = req.headers['x-sync-key'] || req.headers['x-api-key'] || '';
+  if (!verifySyncToken(token)) {
+    return res.status(403).json({
+      ok: false,
+      success: false,
+      error: 'FORBIDDEN',
+      message: 'Thiếu hoặc sai khóa đồng bộ x-sync-key.',
+    });
+  }
+  if (process.env.RENDER) {
+    return res.status(400).json({ ok: false, error: 'UNSUPPORTED_ON_RENDER' });
+  }
+  const vars = req.body?.vars;
+  if (!vars || typeof vars !== 'object' || Array.isArray(vars)) {
+    return res.status(400).json({ ok: false, error: 'INVALID_VARS_PAYLOAD' });
+  }
+  const updates = [];
+  for (const [k, rawVal] of Object.entries(vars)) {
+    if (!ALLOWED_AI_SYNC_ENV_KEYS.has(k)) {
+      return res.status(400).json({ ok: false, error: 'DISALLOWED_ENV_KEY', key: k });
+    }
+    const val = String(rawVal ?? '').trim();
+    if (!val || val.length > 256 || /[\r\n\0]/.test(val)) {
+      return res.status(400).json({ ok: false, error: 'INVALID_ENV_VALUE', key: k });
+    }
+    updates.push([k, val]);
+  }
+  if (updates.length === 0) {
+    return res.status(400).json({ ok: false, error: 'EMPTY_UPDATES' });
+  }
+  try {
+    const envPath = path.join(PROJECT_ROOT, '.env');
+    let raw = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : '';
+    const lines = raw ? raw.split(/\r?\n/) : [];
+    for (const [k, val] of updates) {
+      const idx = lines.findIndex((l) => l.startsWith(`${k}=`));
+      if (idx >= 0) lines[idx] = `${k}=${val}`;
+      else lines.push(`${k}=${val}`);
+      process.env[k] = val;
+    }
+    const cleanOut = `${lines.join('\n').replace(/\n+$/, '')}\n`;
+    fs.writeFileSync(envPath, cleanOut, 'utf8');
+    return res.status(200).json({
+      ok: true,
+      success: true,
+      nodeRole: String(process.env.NODE_ROLE || '').trim().toLowerCase() || 'unknown',
+      updated_keys: updates.map(([k]) => k),
+      live_applied: true,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: 'SYNC_AI_ENV_FAILED', message: err?.message || String(err) });
+  }
+});
+
 app.post('/api/admin/migrate-local-db', async (req, res) => {
   const token = req.headers['x-sync-key'] || req.headers['x-api-key'] || '';
   if (!verifySyncToken(token)) {
