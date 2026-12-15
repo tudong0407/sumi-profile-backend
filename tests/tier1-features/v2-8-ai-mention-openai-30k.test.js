@@ -376,4 +376,109 @@ describe('SuMi Ver 2.8 — Task 14 @Nhiễm Nhiễm AI Mention (gemini-4-hydroge
       __resetAiMentionTestStore(null);
     }
   });
+
+  it('6. Neon Review fixes: medium effort for banter, thinking-part strip, total-failure fallback label, dedup & expanded facts cap', async () => {
+    // 1) AI_OPENAI_REASONING_EFFORT=high in env must NOT override thinkingLevel='medium' for casual banter
+    const prevEff = process.env.AI_OPENAI_REASONING_EFFORT;
+    process.env.AI_OPENAI_REASONING_EFFORT = 'high';
+    try {
+      const seenBodies = [];
+      const resMed = await callOpenAiCompatibleChat({
+        apiKey: 'mock-key',
+        baseUrl: '   ', // whitespace-only falls back to DEFAULT_OPENAI_BASE_URL
+        systemPrompt: 'sys',
+        userPrompt: 'chao em',
+        thinkingLevel: 'medium',
+        maxTokens: 700,
+        fetchImpl: async (url, init) => {
+          seenBodies.push({ url: String(url), body: JSON.parse(init.body) });
+          return new Response(
+            JSON.stringify({
+              model: 'gemini-4-hydrogen',
+              choices: [{
+                message: {
+                  role: 'assistant',
+                  content: [
+                    { type: 'thinking', text: 'INTERNAL_SECRET_THOUGHT' },
+                    { thought: true, text: 'HIDDEN_REASONING' },
+                    { type: 'text', text: 'Chào Tiểu thư!' },
+                  ],
+                },
+              }],
+            }),
+            { status: 200 },
+          );
+        },
+      });
+      assert.equal(resMed.ok, true);
+      assert.equal(resMed.text, 'Chào Tiểu thư!');
+      assert.equal(resMed.text.includes('INTERNAL_SECRET_THOUGHT'), false);
+      assert.equal(seenBodies[0].url, 'https://api.shopdonk.com/v1/chat/completions');
+      assert.equal(seenBodies[0].body.reasoning_effort, 'medium');
+      assert.equal(seenBodies[0].body.max_tokens, 700);
+    } finally {
+      if (prevEff === undefined) delete process.env.AI_OPENAI_REASONING_EFFORT;
+      else process.env.AI_OPENAI_REASONING_EFFORT = prevEff;
+    }
+
+    // 2) Total-failure returns model_used='fallback' and provider_used='fallback'
+    __resetAiMentionTestStore({
+      messages: [],
+      memories: {
+        '888888888888888899': {
+          facts_json: Array.from({ length: 15 }, (_, idx) => `Fact cu so ${idx + 1}`),
+          summary: 'Cu',
+        },
+      },
+    });
+    try {
+      const resFail = await handleAiMention(
+        { userId: FUYUMI_USER_ID, channelId: 'ch_tot_fail', message: `<@${NHIEM_NHIEM_BOT_ID}> Giải thích giúp?` },
+        {
+          openaiApiKey: 'mock-sd',
+          apiKey: '',
+          fetchImpl: async () => new Response('down', { status: 503 }),
+        },
+      );
+      assert.equal(resFail.fallback_used, true);
+      assert.equal(resFail.model, 'fallback');
+      assert.equal(resFail.model_used, 'fallback');
+      assert.equal(resFail.provider_used, 'fallback');
+
+      // 3) Expanded facts retention > 12 (up to 20 for regular user)
+      const resFact = await handleAiMention(
+        {
+          userId: '888888888888888899',
+          username: 'Lan',
+          channelId: 'ch_facts',
+          message: `<@${NHIEM_NHIEM_BOT_ID}> tên tôi là Lan nhé`,
+        },
+        {
+          openaiApiKey: 'mock-sd',
+          apiKey: '',
+          awaitMemoryHook: true,
+          fetchImpl: async () => new Response(
+            JSON.stringify({ model: 'gemini-4-hydrogen', choices: [{ message: { content: 'Ghi nhận.' } }] }),
+            { status: 200 },
+          ),
+        },
+      );
+      assert.equal(resFact.ok, true);
+      const st = __getAiMentionTestState('888888888888888899');
+      assert.equal(st.memory.facts_json.length, 16, 'Expanded mode must keep up to 20 facts (15 existing + 1 new = 16 > legacy 12)');
+    } finally {
+      __resetAiMentionTestStore(null);
+    }
+
+    // 4) Dedup check when identical message appears in both userMsgs & channelMsgs
+    const sharedMsg = { message_id: 'dup_1', user_id: '1', author_name: 'A', role: 'user', content: 'UNIQUE_DUP_MARKER', created_at: '2026-12-15T00:00:00Z' };
+    const dedupFit = fitPromptWithinTokenBudget({
+      systemPrompt: 'sys',
+      userMsgs: [sharedMsg],
+      channelMsgs: [sharedMsg],
+      currentMessageLine: '[Current]: ping',
+      maxContextTokens: 1000,
+    });
+    assert.equal(dedupFit.userPrompt.split('UNIQUE_DUP_MARKER').length - 1, 1);
+  });
 });

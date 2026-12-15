@@ -7658,6 +7658,8 @@ app.post('/api/ai/mention', requireBackendApiKey, async (req, res) => {
       thinking_level: result?.thinking_level || 'medium',
       model: result?.model || result?.model_used || 'none',
       model_used: result?.model_used || result?.model || 'none',
+      ...(result?.provider_used ? { provider_used: result.provider_used } : {}),
+      ...(result?.context_tokens_est != null ? { context_tokens_est: result.context_tokens_est } : {}),
       used_search: Boolean(result?.used_search),
       reset_performed: Boolean(result?.reset_performed),
       ...(result?.reason ? { reason: result.reason } : {}),

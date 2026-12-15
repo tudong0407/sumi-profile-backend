@@ -489,10 +489,12 @@ test('7. Express routes /api/ai/mention & /api/ai/reset-memory work without requ
   });
   const prevApiKey = process.env.BACKEND_API_KEY;
   const prevGeminiKey = process.env.GEMINI_API_KEY;
+  const prevOpenAiKey = process.env.AI_OPENAI_API_KEY;
   const origFetch = globalThis.fetch;
   const geminiBodies = [];
   process.env.BACKEND_API_KEY = 'test-backend-secret';
   process.env.GEMINI_API_KEY = 'test-gemini-secret';
+  delete process.env.AI_OPENAI_API_KEY;
   globalThis.fetch = async (url, init) => {
     geminiBodies.push(JSON.parse(init.body));
     return new Response(
@@ -573,6 +575,8 @@ test('7. Express routes /api/ai/mention & /api/ai/reset-memory work without requ
     else process.env.BACKEND_API_KEY = prevApiKey;
     if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = prevGeminiKey;
+    if (prevOpenAiKey === undefined) delete process.env.AI_OPENAI_API_KEY;
+    else process.env.AI_OPENAI_API_KEY = prevOpenAiKey;
     __resetAiMentionTestStore(null);
   }
 });

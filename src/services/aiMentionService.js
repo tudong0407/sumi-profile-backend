@@ -830,7 +830,11 @@ function extractOpenAiAssistantText(data) {
   if (typeof content === 'string') return content.trim();
   if (Array.isArray(content)) {
     return content
-      .filter((part) => typeof part?.text === 'string' || typeof part?.content === 'string')
+      .filter((part) => (
+        !part?.thought
+        && !['thinking', 'reasoning', 'thought'].includes(String(part?.type || '').toLowerCase())
+        && (typeof part?.text === 'string' || typeof part?.content === 'string')
+      ))
       .map((part) => part.text ?? part.content ?? '')
       .join('')
       .trim();
@@ -848,11 +852,12 @@ export async function callOpenAiCompatibleChat({
   model = process.env.AI_OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
   reasoningEffort,
   timeoutMs = process.env.AI_OPENAI_TIMEOUT_MS || DEFAULT_OPENAI_TIMEOUT_MS,
+  maxTokens = 1536,
   systemPrompt,
   userPrompt,
   thinkingLevel = 'high',
   fetchImpl = globalThis.fetch,
-}) {
+} = {}) {
   const cleanKey = String(apiKey || '').trim();
   const cleanModel = String(model || DEFAULT_OPENAI_MODEL).trim() || DEFAULT_OPENAI_MODEL;
   if (!cleanKey) {
@@ -862,13 +867,16 @@ export async function callOpenAiCompatibleChat({
     return { ok: false, error: 'FETCH_UNAVAILABLE', modelUsed: cleanModel, providerUsed: 'openai_compat', usedSearch: false };
   }
 
-  const normalizedBase = String(baseUrl || DEFAULT_OPENAI_BASE_URL).trim().replace(/\/+$/, '');
+  const trimmedBase = String(baseUrl ?? '').trim();
+  const normalizedBase = (trimmedBase || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, '');
   const endpoint = /\/chat\/completions$/i.test(normalizedBase)
     ? normalizedBase
     : `${normalizedBase}/chat/completions`;
   const timeout = Math.max(1000, Math.floor(Number(timeoutMs) || DEFAULT_OPENAI_TIMEOUT_MS));
+  const safeMaxTokens = Math.max(64, Math.min(2048, Math.floor(Number(maxTokens) || 1536)));
+  const envEffort = String(process.env.AI_OPENAI_REASONING_EFFORT || '').trim();
   const rawEffort = reasoningEffort === undefined
-    ? (process.env.AI_OPENAI_REASONING_EFFORT || (thinkingLevel === 'high' ? DEFAULT_OPENAI_REASONING_EFFORT : 'medium'))
+    ? (thinkingLevel === 'high' ? (envEffort || DEFAULT_OPENAI_REASONING_EFFORT) : 'medium')
     : reasoningEffort;
   const cleanEffort = rawEffort === false || rawEffort === null ? '' : String(rawEffort).trim();
 
@@ -883,7 +891,7 @@ export async function callOpenAiCompatibleChat({
         { role: 'user', content: userPrompt },
       ],
       temperature: thinkingLevel === 'high' ? 0.55 : 0.75,
-      max_tokens: 1536,
+      max_tokens: safeMaxTokens,
       ...(includeEffort && cleanEffort ? { reasoning_effort: cleanEffort } : {}),
     };
 
@@ -1203,7 +1211,9 @@ export async function handleAiMention(payload = {}, opts = {}) {
   const openaiApiKey = hasExplicitOpenAiKey
     ? String(opts.openaiApiKey || '').trim()
     : (hasExplicitGoogleKey ? '' : String(process.env.AI_OPENAI_API_KEY || '').trim());
-  const googleApiKey = String(opts.apiKey || process.env.GEMINI_API_KEY || '').trim();
+  const googleApiKey = Object.hasOwn(opts, 'apiKey')
+    ? String(opts.apiKey || '').trim()
+    : String(process.env.GEMINI_API_KEY || '').trim();
   const useExpandedMemory = Boolean(openaiApiKey);
 
   const db = getActiveDb(opts);
@@ -1279,6 +1289,7 @@ export async function handleAiMention(payload = {}, opts = {}) {
     model: opts.openaiModel || process.env.AI_OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
     reasoningEffort: opts.reasoningEffort,
     timeoutMs: opts.openaiTimeoutMs || process.env.AI_OPENAI_TIMEOUT_MS || DEFAULT_OPENAI_TIMEOUT_MS,
+    maxTokens: fitted.reserveOutputTokens || 1536,
     systemPrompt: fitted.systemPrompt,
     userPrompt: fitted.userPrompt,
     thinkingLevel,
@@ -1324,9 +1335,9 @@ export async function handleAiMention(payload = {}, opts = {}) {
       reply_content: errClamped,
       reply: errClamped,
       thinking_level: thinkingLevel,
-      model: aiRes.modelUsed,
-      model_used: aiRes.modelUsed,
-      provider_used: aiRes.providerUsed || 'fallback',
+      model: 'fallback',
+      model_used: 'fallback',
+      provider_used: 'fallback',
       context_tokens_est: fitted.totalEstimatedTokens,
       used_search: false,
       reset_performed: false,
