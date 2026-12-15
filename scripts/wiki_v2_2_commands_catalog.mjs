@@ -210,7 +210,7 @@ export function buildCommandsCatalog() {
       name: '/updates',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/updates',
-      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.7 — Linh Thụ Ước Nguyện /uocnguyen, 274 Linh Thú với 5 Thiên Thần, 526 Pháp Bảo / 162 Cứu Cực, 96 Linh Vực, /autoroll Cứu Cực, Kinh Tế 2.7B & Chống Clone 4 lớp), lật 4 trang chi tiết, chọn lại lịch sử từ v1.1 đến v2.7 và nhận quà +2x Dải Lụa Cầu Phúc Miễn Phí.',
+      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.8 — Cổng Chiến Lược Web Vạn Giới Chinh Đồ realm.thodong.com, lệnh /chinhdo, bản đồ 900×900 20 vùng, 5 Pet Sinh Tử, Mê Cung Slime & Kinh Tế Tri Linh), lật 4 trang chi tiết, chọn lại lịch sử từ v1.1 đến v2.8 và nhận quà +25.000 LT + 10.000 Tri Linh Khai Quốc.',
       guide: '/guides/#changelogs',
       kpi: {
         cooldown: 'Không khóa',
@@ -220,10 +220,10 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Xác Nhận & Nhận +2x Dải Lụa Cầu Phúc Miễn Phí', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.7 (+2x Dải Lụa Cầu Phúc Miễn Phí — 0 LT) nếu đủ điều kiện và mở khóa Update Ack Gate cho toàn bộ lệnh gameplay.' },
-        { label: 'Trang 1/4 .. Trang 4/4', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.7 chia 4 phần.' },
+        { label: 'Xác Nhận & Nhận +25.000 LT + 10k Tri Linh', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.8 (+25.000 LT nếu đủ điều kiện chống clone + 10.000 Tri Linh Khai Quốc tự cấp vào Web realm.thodong.com) và mở khóa Update Ack Gate cho toàn bộ lệnh gameplay.' },
+        { label: 'Trang 1/4 .. Trang 4/4', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.8 chia 4 phần.' },
         { label: 'Mở Web Wiki SuMi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhanh https://wiki.thodong.com/ trên trình duyệt.' },
-        { label: 'Xem lại lịch sử các phiên bản (v2.7 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.7.' },
+        { label: 'Xem lại lịch sử các phiên bản (v2.8 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.8.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -231,14 +231,14 @@ export function buildCommandsCatalog() {
         ram_cache: 'CAS trên users.last_seen_update_version chống nhận quà đúp',
       },
       pitfalls: [
-        'Khi ra bản mới (v2.7), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.7 trước 1 lần.',
-        'Nếu tài khoản chưa đủ Lv.15, Discord < 30 ngày hoặc nghỉ > 14 ngày trước mốc phát hành, hệ thống chỉ bỏ qua gói quà +2x Dải Lụa nhưng vẫn mở khóa chơi bình thường.',
+        'Khi ra bản mới (v2.8), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.8 trước 1 lần.',
+        'Nếu tài khoản chưa đủ Lv.15, Discord < 30 ngày hoặc nghỉ > 14 ngày trước mốc phát hành, hệ thống chỉ bỏ qua phần +25.000 LT Discord nhưng vẫn tự cấp +10.000 Tri Linh Khai Quốc và mở khóa chơi bình thường.',
       ],
-      related: ['wiki', 'uocnguyen', 'profile', 'daily', 'tournament'],
+      related: ['chinhdo', 'wiki', 'uocnguyen', 'profile', 'daily', 'tournament'],
       quick_steps: [
-        'Gõ /updates để đọc 4 trang tóm tắt tính năng mới nhất của Ver 2.7.',
-        'Bấm nút Xác Nhận & Nhận +2x Dải Lụa Cầu Phúc Miễn Phí để mở khóa lệnh và lĩnh quà.',
-        'Dùng menu chọn phiên bản nếu muốn xem lại lịch sử cập nhật cũ (v1.1–v2.7).',
+        'Gõ /updates để đọc 4 trang tóm tắt tính năng mới nhất của Ver 2.8.',
+        'Bấm nút Xác Nhận & Nhận +25.000 LT + 10k Tri Linh để mở khóa lệnh và lĩnh quà.',
+        'Dùng menu chọn phiên bản nếu muốn xem lại lịch sử cập nhật cũ (v1.1–v2.8).',
       ],
     },
     {
@@ -2558,6 +2558,41 @@ export function buildCommandsCatalog() {
         'Hoàn tất lượt chơi để nhận thưởng, xả -18% Trọc Khí và +10% LT Động Phủ.',
       ],
     },
+    {
+      id: 'chinhdo',
+      name: '/chinhdo',
+      group: 'Chiến Đấu & Thí Luyện',
+      usage: '/chinhdo',
+      description: 'Mở Cổng Chiến Lược Web Vạn Giới Chinh Đồ (https://realm.thodong.com) & xem tóm tắt Thành Chính Lv.1-8, Mùa giải 4 Chặng (4 ngày/chặng), ngân khố Tri Linh (tri_linh & pvp_spoils_tl), cầu đổi tuần Linh Thạch và cảnh báo Radar Trinh Sát (vận hành riêng trên cụm LEGACY <-> TUF).',
+      guide: '/guides/#van-gioi-chinh-do',
+      kpi: {
+        cooldown: 'Không khóa (DM Radar đẩy tự động mỗi 2 phút)',
+        daily_limit: 'Cầu đổi Tri Linh -> LT tính theo trần tuần (60k / 120k / 180k / 225k LT)',
+        cost_tax: 'Miễn phí xem Hub • Cầu đổi áp Ngưỡng Vận Hành 70% & Ấn Tín Hoạt Động',
+        requirement: 'Đã xác nhận /updates v2.8; đăng nhập Discord OAuth2 trên https://realm.thodong.com',
+      },
+      params: [],
+      components: [
+        { label: 'Mở Bản Đồ Vạn Giới', kind: 'button', style: 'link', permission: 'Mọi người', desc: 'Mở trực tiếp cổng chiến lược 900x900 thời gian thực tại https://realm.thodong.com.' },
+        { label: 'Làm Mới', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Cập nhật ngay cấp Thành Chính, số Tri Linh Sạch, cánh quân đang hành quân và cảnh báo Radar.' },
+      ],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['realm.seasons', 'realm.players', 'realm.citadels', 'realm.marches', 'realm.dm_outbox'],
+        ram_cache: 'SumiRealmHubDO WebSocket thời gian thực + DM Outbox Poller 2 phút (sumirealmalert2m)',
+      },
+      pitfalls: [
+        'Cấm đặt Thành Chính trong vùng Lõi Cấm Base 250x250 quanh Vạn Giới Thiên Đô (kiểm tra cả vành ngoài Lv.8 19 ô) và giữ khoảng cách >= 12 ô với Thành khác.',
+        'Linh Thú tử trận ngoài Mê Cung Slime bị xóa vĩnh viễn khỏi user_pets Discord nhưng bảo toàn 100% Trấn Cứu Cực (Signature) và hoàn 100% Ví Bé LT.',
+        'Chiến lợi phẩm PvP đốt 60%, không đổi sang Linh Thạch và chỉ mua vật phẩm tại Shop Web (tuyệt đối không bán Đạo Tinh, Hồng Mông Tinh, Thần Thạch hay Cứu Cực).',
+      ],
+      related: ['updates', 'pet', 'explorer', 'quanli'],
+      quick_steps: [
+        'Gõ /chinhdo để xem tóm tắt Thành Chính, Mùa giải Chặng 1-4 và ngân khố Tri Linh.',
+        'Bấm [Mở Bản Đồ Vạn Giới] để truy cập https://realm.thodong.com và đăng nhập Discord.',
+        'Đặt Thành Chính ngoài lõi cấm 250x250, khai thác 22->44 Đặc Sản và bật Tháp Canh nhận DM Radar 2 phút.',
+      ],
+    },
 
     // =========================================================================
     // 9. TRỢ LÝ AI & TIỆN ÍCH (1)
@@ -2567,7 +2602,7 @@ export function buildCommandsCatalog() {
       name: '@Nhiễm Nhiễm',
       group: 'Trợ Lý AI & Tiện Ích',
       usage: '@Nhiễm Nhiễm <câu hỏi hoặc trò chuyện>',
-      description: 'Trợ lý AI Mention phản hồi trực tiếp khi tag @Nhiễm Nhiễm hoặc reply tin nhắn của bot: vận hành bằng 3 tầng ký ức dài hạn (10 tin gần nhất của kênh, 8 lượt đối thoại riêng gần nhất và hồ sơ ký ức cá nhân), tự chọn độ sâu suy luận Dynamic Thinking (medium cho tán gẫu, high cho cơ chế SuMi / toán / code), Mini-RAG tri thức Ver 2.7 và Google Search Grounding chọn lọc cho tra cứu thực tế.',
+      description: 'Trợ lý AI Mention phản hồi trực tiếp khi tag @Nhiễm Nhiễm hoặc reply tin nhắn của bot: vận hành bằng 3 tầng ký ức dài hạn (10 tin gần nhất của kênh, 8 lượt đối thoại riêng gần nhất và hồ sơ ký ức cá nhân), tự chọn độ sâu suy luận Dynamic Thinking (medium cho tán gẫu, high cho cơ chế SuMi / toán / code), Mini-RAG tri thức Ver 2.8 (gồm /chinhdo & realm.thodong.com) và Google Search Grounding chọn lọc cho tra cứu thực tế.',
       guide: '/guides/#ai_mention',
       kpi: {
         cooldown: '3 giây / lượt (miễn trừ cho Tiểu thư Fuyumi)',
@@ -2600,7 +2635,7 @@ export function buildCommandsCatalog() {
   ];
 
   return {
-    version: '2.7',
+    version: '2.8',
     total: commands.length,
     commands,
   };

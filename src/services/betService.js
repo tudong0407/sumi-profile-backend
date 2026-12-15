@@ -541,13 +541,13 @@ export async function getBalancedBetMatchup(epoch) {
             cloneCombatantForFastSim(compiledA),
             cloneCombatantForFastSim(compiledB),
             {
-              maxTurns: 30,
+              maxTurns: 60,
               mode: 'bet_arena',
               rng: createRng(seed, true),
             },
           );
           if (sim?.attackerWon) aWins += 1;
-          if ((sim?.turnCount || 0) >= 30) timeouts += 1;
+          if ((sim?.turnCount || 0) >= 60) timeouts += 1;
         }
         if (aWins === 0 || aWins === stage1) {
           const fallbackMetric = Math.abs((aWins / stage1) - 0.5) * 10 + (timeouts / stage1) * 0.5 + idx * 0.001;
@@ -566,13 +566,13 @@ export async function getBalancedBetMatchup(epoch) {
             cloneCombatantForFastSim(compiledA),
             cloneCombatantForFastSim(compiledB),
             {
-              maxTurns: 30,
+              maxTurns: 60,
               mode: 'bet_arena',
               rng: createRng(seed, true),
             },
           );
           if (sim?.attackerWon) aWins += 1;
-          if ((sim?.turnCount || 0) >= 30) timeouts += 1;
+          if ((sim?.turnCount || 0) >= 60) timeouts += 1;
         }
 
         const wrA = aWins / totalSeeds;

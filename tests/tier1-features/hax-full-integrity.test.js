@@ -1230,7 +1230,7 @@ test('17. Permanent Static Gate: Zero Raw .currentHp Bypass Outside Canonical Ch
   const fullPart = src.battleService.slice(0, fastIdx);
   const fastPart = src.battleService.slice(fastIdx);
 
-  for (const hook of ['resolveLethalForUnits', 'triggerBattleStart', 'triggerGenesisBattleStart', 'processTurnDomainPhase', 'tickUltimateTurn', 'triggerTurnStart', 'tryTriggerUltimate', 'tryTriggerSignatureRelicUltimates', 'triggerHaxTurnEnd', 'triggerGenesisTurnEnd', 'tickEndOfTurnImmortality', 'tickEndOfTurnAntiEffects']) {
+  for (const hook of ['resolveLethalForUnits', 'triggerBattleStart', 'triggerGenesisBattleStart', 'processTurnDomainPhase', 'tickUltimateTurn', 'triggerTurnStart', 'tryTriggerUltimate', 'tryTriggerSignatureRelicUltimates', 'triggerHaxTurnEnd', 'triggerGenesisTurnEnd', 'applySuddenDeathTurnEnd', 'tickEndOfTurnImmortality', 'tickEndOfTurnAntiEffects']) {
     assert.ok(new RegExp(`\\b${hook}\\b`).test(fullPart), `simulateBattle (full) missing hook: ${hook}`);
     assert.ok(new RegExp(`\\b${hook}\\b`).test(fastPart), `simulateBattleFast missing hook: ${hook}`);
     assert.ok(new RegExp(`\\b${hook}\\b`).test(src.teamBattleService), `simulateTeamBattle (3v3) missing hook: ${hook}`);

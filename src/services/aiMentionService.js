@@ -29,6 +29,17 @@ export const TIER2_USER_ROW_LIMIT = TIER2_USER_EXCHANGE_LIMIT * 2;
 export const MAX_USER_FACTS_FUYUMI = 24;
 export const MAX_USER_FACTS_DEFAULT = 12;
 
+export const AI_MAX_CONTEXT_TOKENS = 30000;
+export const DEFAULT_OPENAI_BASE_URL = 'https://api.shopdonk.com/v1';
+export const DEFAULT_OPENAI_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_OPENAI_TIMEOUT_MS = 18000;
+export const DEFAULT_OPENAI_REASONING_EFFORT = 'high';
+export const EXPANDED_TIER1_CHANNEL_LIMIT = 24;
+export const EXPANDED_TIER2_USER_EXCHANGE_LIMIT = 16;
+export const EXPANDED_TIER2_USER_ROW_LIMIT = EXPANDED_TIER2_USER_EXCHANGE_LIMIT * 2;
+export const EXPANDED_MAX_USER_FACTS_DEFAULT = 20;
+export const EXPANDED_MAX_USER_FACTS_FUYUMI = 36;
+
 export const VERIFIED_GEMINI_MODELS = Object.freeze([
   Object.freeze({ id: 'gemini-3.6-flash', supportsThinking: true, timeoutMs: 15000 }),
   Object.freeze({ id: 'gemini-3.5-flash', supportsThinking: true, timeoutMs: 13000 }),
@@ -365,6 +376,132 @@ function formatMemoryContextBlock({ channelMsgs = [], userMsgs = [], replyContex
   return lines.join('\n\n');
 }
 
+/**
+ * Resolves effective max context token budget, clamping strictly to `<= 30,000` tokens.
+ */
+export function resolveMaxContextTokens(rawOverride, env = process.env) {
+  const raw = rawOverride !== undefined && rawOverride !== null && rawOverride !== ''
+    ? rawOverride
+    : env?.AI_MAX_CONTEXT_TOKENS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return AI_MAX_CONTEXT_TOKENS;
+  }
+  return Math.max(256, Math.min(AI_MAX_CONTEXT_TOKENS, Math.floor(parsed)));
+}
+
+/**
+ * Conservative Unicode/Vietnamese-safe token estimator (`Math.ceil(chars / 3)`).
+ */
+export function estimateTokens(text) {
+  const str = String(text ?? '');
+  if (!str) return 0;
+  return Math.ceil(str.length / 3);
+}
+
+/**
+ * Trims 3-tier memory sections cleanly by priority so `(prompt + reserveOutputTokens) <= maxContextTokens <= 30000`:
+ * Priority: `systemPrompt + currentMessageLine > replyContext > newest userMsgs > newest channelMsgs`.
+ */
+export function fitPromptWithinTokenBudget({
+  systemPrompt = '',
+  channelMsgs = [],
+  userMsgs = [],
+  replyContext = null,
+  currentMessageLine = '',
+  maxContextTokens = AI_MAX_CONTEXT_TOKENS,
+  reserveOutputTokens = 1536,
+} = {}) {
+  const cap = resolveMaxContextTokens(maxContextTokens);
+  const safeReserve = Math.min(
+    Math.floor(cap * 0.45),
+    Math.max(0, Math.floor(Number(reserveOutputTokens ?? 1536) || 0)),
+  );
+  const promptTokenBudget = Math.max(64, cap - safeReserve);
+
+  let safeSystem = String(systemPrompt ?? '');
+  let safeCurrent = String(currentMessageLine ?? '');
+  const assembleUserPrompt = (keptChan, keptUser, keptReply) => {
+    const block = formatMemoryContextBlock({
+      channelMsgs: keptChan,
+      userMsgs: keptUser,
+      replyContext: keptReply,
+    });
+    return block ? `${block}\n\n${safeCurrent}` : safeCurrent;
+  };
+  const measurePromptTokens = (sys, usr) => estimateTokens(sys) + estimateTokens(usr);
+
+  if (measurePromptTokens(safeSystem, safeCurrent) > promptTokenBudget) {
+    const curBudget = Math.max(24, Math.floor(promptTokenBudget * 0.35));
+    const maxCurChars = curBudget * 3;
+    if (estimateTokens(safeCurrent) > curBudget) {
+      safeCurrent = safeCurrent.slice(0, maxCurChars);
+    }
+    const sysBudget = Math.max(24, promptTokenBudget - estimateTokens(safeCurrent));
+    if (estimateTokens(safeSystem) > sysBudget) {
+      safeSystem = safeSystem.slice(0, sysBudget * 3);
+    }
+  }
+
+  let keptReply = replyContext && (replyContext.content || replyContext.contextLabel)
+    ? { ...replyContext }
+    : null;
+  if (keptReply && measurePromptTokens(safeSystem, assembleUserPrompt([], [], keptReply)) > promptTokenBudget) {
+    const availForReply = Math.max(0, promptTokenBudget - measurePromptTokens(safeSystem, safeCurrent) - 16);
+    if (availForReply <= 12) {
+      keptReply = null;
+    } else if (keptReply.content) {
+      keptReply.content = String(keptReply.content).slice(0, availForReply * 3);
+      if (measurePromptTokens(safeSystem, assembleUserPrompt([], [], keptReply)) > promptTokenBudget) {
+        keptReply = null;
+      }
+    } else {
+      keptReply = null;
+    }
+  }
+
+  const keptUser = [];
+  const rawUserList = Array.isArray(userMsgs) ? userMsgs : [];
+  for (let i = rawUserList.length - 1; i >= 0; i -= 1) {
+    const cand = rawUserList[i];
+    if (!cand) continue;
+    const trial = [cand, ...keptUser];
+    if (measurePromptTokens(safeSystem, assembleUserPrompt([], trial, keptReply)) <= promptTokenBudget) {
+      keptUser.unshift(cand);
+    } else {
+      break;
+    }
+  }
+
+  const keptChan = [];
+  const rawChanList = Array.isArray(channelMsgs) ? channelMsgs : [];
+  for (let i = rawChanList.length - 1; i >= 0; i -= 1) {
+    const cand = rawChanList[i];
+    if (!cand) continue;
+    const trial = [cand, ...keptChan];
+    if (measurePromptTokens(safeSystem, assembleUserPrompt(trial, keptUser, keptReply)) <= promptTokenBudget) {
+      keptChan.unshift(cand);
+    } else {
+      break;
+    }
+  }
+
+  const userPrompt = assembleUserPrompt(keptChan, keptUser, keptReply);
+  const estimatedPromptTokens = measurePromptTokens(safeSystem, userPrompt);
+
+  return {
+    systemPrompt: safeSystem,
+    userPrompt,
+    keptChannelMsgs: keptChan,
+    keptUserMsgs: keptUser,
+    keptReplyContext: keptReply,
+    estimatedPromptTokens,
+    reserveOutputTokens: safeReserve,
+    totalEstimatedTokens: estimatedPromptTokens + safeReserve,
+    maxContextTokens: cap,
+  };
+}
+
 function extractHeuristicUserFacts(message, existingFacts = [], maxFacts = MAX_USER_FACTS_DEFAULT) {
   const clean = stripBotMention(message);
   if (!clean || clean.length < 4) return { facts: [...existingFacts], changed: false };
@@ -432,20 +569,31 @@ function buildReplyUserFallback(replyToUserId) {
   };
 }
 
-async function loadThreeTierMemory(db, { userId, channelId, replyToMessageId, replyToUserId, replyContent, replyAuthor }) {
+async function loadThreeTierMemory(db, {
+  userId,
+  channelId,
+  replyToMessageId,
+  replyToUserId,
+  replyContent,
+  replyAuthor,
+  channelLimit = TIER1_CHANNEL_LIMIT,
+  userRowLimit = TIER2_USER_ROW_LIMIT,
+}) {
   const { resolvedReplyToUserId, cleanReplyContent } = normalizeReplyInputs({ replyToUserId, replyContent });
+  const safeChanLimit = Math.max(1, Math.floor(Number(channelLimit) || TIER1_CHANNEL_LIMIT));
+  const safeUserRowLimit = Math.max(2, Math.floor(Number(userRowLimit) || TIER2_USER_ROW_LIMIT));
 
   if (!db && memAiStore) {
     const chanMsgs = memAiStore.messages
       .filter((m) => String(m.channel_id) === String(channelId))
       .sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))
-      .slice(0, TIER1_CHANNEL_LIMIT)
+      .slice(0, safeChanLimit)
       .reverse();
 
     const userMsgs = memAiStore.messages
       .filter((m) => String(m.user_id) === String(userId) && (m.role === 'user' || m.role === 'assistant'))
       .sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))
-      .slice(0, TIER2_USER_ROW_LIMIT)
+      .slice(0, safeUserRowLimit)
       .reverse();
 
     let replyTarget = cleanReplyContent ? { author: replyAuthor || 'Tin nhắn gốc', content: cleanReplyContent } : null;
@@ -512,7 +660,7 @@ async function loadThreeTierMemory(db, { userId, channelId, replyToMessageId, re
           .select('id, channel_id, message_id, user_id, author_name, role, content, created_at')
           .eq('channel_id', String(channelId))
           .order('created_at', { ascending: false })
-          .limit(TIER1_CHANNEL_LIMIT)
+          .limit(safeChanLimit)
       : Promise.resolve({ data: [] }),
     db
       .from('ai_chat_messages')
@@ -520,7 +668,7 @@ async function loadThreeTierMemory(db, { userId, channelId, replyToMessageId, re
       .eq('user_id', String(userId))
       .in('role', ['user', 'assistant'])
       .order('created_at', { ascending: false })
-      .limit(TIER2_USER_ROW_LIMIT),
+      .limit(safeUserRowLimit),
     db
       .from('ai_user_memory')
       .select('user_id, facts_json, summary, updated_at')
@@ -598,9 +746,12 @@ async function persistAiMentionMemory(db, {
   assistantReply,
   prevMemory,
   nowIso,
+  expandedMemory = false,
 }) {
   const isFuyumi = String(userId) === FUYUMI_USER_ID;
-  const maxFacts = isFuyumi ? MAX_USER_FACTS_FUYUMI : MAX_USER_FACTS_DEFAULT;
+  const maxFacts = expandedMemory
+    ? (isFuyumi ? EXPANDED_MAX_USER_FACTS_FUYUMI : EXPANDED_MAX_USER_FACTS_DEFAULT)
+    : (isFuyumi ? MAX_USER_FACTS_FUYUMI : MAX_USER_FACTS_DEFAULT);
   const prevFacts = Array.isArray(prevMemory?.facts_json) ? prevMemory.facts_json : [];
   const { facts, changed } = extractHeuristicUserFacts(userMessage, prevFacts, maxFacts);
   const nextSummary = buildUpdatedSummary(prevMemory?.summary, userMessage, { isFuyumi });
@@ -672,6 +823,132 @@ async function persistAiMentionMemory(db, {
       console.warn('[AiMention] Failed upserting ai_user_memory:', err.message);
     }
   }
+}
+
+function extractOpenAiAssistantText(data) {
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .filter((part) => (
+        !part?.thought
+        && !['thinking', 'reasoning', 'thought'].includes(String(part?.type || '').toLowerCase())
+        && (typeof part?.text === 'string' || typeof part?.content === 'string')
+      ))
+      .map((part) => part.text ?? part.content ?? '')
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
+/**
+ * Primary OpenAI-compatible chat completion caller (ShopDonk `gemini-4-hydrogen`),
+ * with timeout safety and clean one-shot fallback without `reasoning_effort` if rejected by upstream.
+ */
+export async function callOpenAiCompatibleChat({
+  apiKey,
+  baseUrl = process.env.AI_OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL,
+  model = process.env.AI_OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
+  reasoningEffort,
+  timeoutMs = process.env.AI_OPENAI_TIMEOUT_MS || DEFAULT_OPENAI_TIMEOUT_MS,
+  maxTokens = 1536,
+  systemPrompt,
+  userPrompt,
+  thinkingLevel = 'high',
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  const cleanKey = String(apiKey || '').trim();
+  const cleanModel = String(model || DEFAULT_OPENAI_MODEL).trim() || DEFAULT_OPENAI_MODEL;
+  if (!cleanKey) {
+    return { ok: false, error: 'MISSING_OPENAI_API_KEY', modelUsed: cleanModel, providerUsed: 'openai_compat', usedSearch: false };
+  }
+  if (typeof fetchImpl !== 'function') {
+    return { ok: false, error: 'FETCH_UNAVAILABLE', modelUsed: cleanModel, providerUsed: 'openai_compat', usedSearch: false };
+  }
+
+  const trimmedBase = String(baseUrl ?? '').trim();
+  const normalizedBase = (trimmedBase || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, '');
+  const endpoint = /\/chat\/completions$/i.test(normalizedBase)
+    ? normalizedBase
+    : `${normalizedBase}/chat/completions`;
+  const timeout = Math.max(1000, Math.floor(Number(timeoutMs) || DEFAULT_OPENAI_TIMEOUT_MS));
+  const safeMaxTokens = Math.max(64, Math.min(2048, Math.floor(Number(maxTokens) || 1536)));
+  const envEffort = String(process.env.AI_OPENAI_REASONING_EFFORT || '').trim();
+  const rawEffort = reasoningEffort === undefined
+    ? (thinkingLevel === 'high' ? (envEffort || DEFAULT_OPENAI_REASONING_EFFORT) : 'medium')
+    : reasoningEffort;
+  const cleanEffort = rawEffort === false || rawEffort === null ? '' : String(rawEffort).trim();
+
+  const attemptModes = cleanEffort ? [true, false] : [false];
+  let lastError = null;
+
+  for (const includeEffort of attemptModes) {
+    const body = {
+      model: cleanModel,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      temperature: thinkingLevel === 'high' ? 0.55 : 0.75,
+      max_tokens: safeMaxTokens,
+      ...(includeEffort && cleanEffort ? { reasoning_effort: cleanEffort } : {}),
+    };
+
+    try {
+      const res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cleanKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeout),
+      });
+
+      const rawText = await res.text();
+      let data = null;
+      try { data = JSON.parse(rawText); } catch { data = null; }
+
+      if (!res.ok) {
+        lastError = `${cleanModel}:${res.status}`;
+        if (
+          includeEffort
+          && res.status === 400
+          && /reasoning_effort|unsupported|unknown.*param/i.test(rawText)
+        ) {
+          continue;
+        }
+        break;
+      }
+
+      const answerText = extractOpenAiAssistantText(data);
+      if (!answerText) {
+        lastError = `${cleanModel}:empty_choices`;
+        break;
+      }
+
+      return {
+        ok: true,
+        text: answerText,
+        modelUsed: String(data?.model || cleanModel),
+        providerUsed: 'openai_compat',
+        usedSearch: false,
+      };
+    } catch (err) {
+      const isTimeout = err?.name === 'AbortError' || err?.name === 'TimeoutError';
+      lastError = `${cleanModel}:${isTimeout ? 'timeout' : err.message}`;
+      break;
+    }
+  }
+
+  return {
+    ok: false,
+    error: lastError || 'OPENAI_COMPAT_UNAVAILABLE',
+    modelUsed: cleanModel,
+    providerUsed: 'openai_compat',
+    usedSearch: false,
+  };
 }
 
 function getModelChainFromEnv() {
@@ -768,6 +1045,7 @@ async function callGeminiWithFallback({
           ok: true,
           text: answerText,
           modelUsed: modelSpec.id,
+          providerUsed: 'gemini',
           usedSearch,
         };
       } catch (err) {
@@ -778,7 +1056,7 @@ async function callGeminiWithFallback({
     }
   }
 
-  return { ok: false, error: lastError || 'GEMINI_UNAVAILABLE', modelUsed: 'fallback', usedSearch: false };
+  return { ok: false, error: lastError || 'GEMINI_UNAVAILABLE', modelUsed: 'fallback', providerUsed: 'gemini', usedSearch: false };
 }
 
 /**
@@ -928,6 +1206,16 @@ export async function handleAiMention(payload = {}, opts = {}) {
     userCooldownMap.set(userId, nowMs);
   }
 
+  const hasExplicitGoogleKey = Object.hasOwn(opts, 'apiKey') && String(opts.apiKey || '').trim() !== '';
+  const hasExplicitOpenAiKey = Object.hasOwn(opts, 'openaiApiKey');
+  const openaiApiKey = hasExplicitOpenAiKey
+    ? String(opts.openaiApiKey || '').trim()
+    : (hasExplicitGoogleKey ? '' : String(process.env.AI_OPENAI_API_KEY || '').trim());
+  const googleApiKey = Object.hasOwn(opts, 'apiKey')
+    ? String(opts.apiKey || '').trim()
+    : String(process.env.GEMINI_API_KEY || '').trim();
+  const useExpandedMemory = Boolean(openaiApiKey);
+
   const db = getActiveDb(opts);
   const memoryState = await loadThreeTierMemory(db, {
     userId,
@@ -936,6 +1224,8 @@ export async function handleAiMention(payload = {}, opts = {}) {
     replyToUserId,
     replyContent,
     replyAuthor,
+    channelLimit: useExpandedMemory ? EXPANDED_TIER1_CHANNEL_LIMIT : TIER1_CHANNEL_LIMIT,
+    userRowLimit: useExpandedMemory ? EXPANDED_TIER2_USER_ROW_LIMIT : TIER2_USER_ROW_LIMIT,
   });
 
   const hasReply = Boolean(
@@ -951,29 +1241,25 @@ export async function handleAiMention(payload = {}, opts = {}) {
   const useSearch = needsGoogleSearchGrounding(rawMessage);
   const rag = selectRelevantKnowledgeSlices(cleanedMessage || rawMessage);
 
-  const systemPrompt = buildAiSystemPrompt({
+  const systemPromptRaw = buildAiSystemPrompt({
     userId,
     username,
     knowledgeText: rag.text,
     memorySummary: memoryState.userMem?.summary || '',
     memoryFacts: memoryState.userMem?.facts_json || [],
   });
-
-  const contextBlock = formatMemoryContextBlock({
+  const currentMessageLine = `[Tin nhắn hiện tại từ ${isFuyumi ? 'Tiểu thư Fuyumi' : username}]: ${cleanedMessage || '(vừa nhắc tên Nhiễm Nhiễm)'}`;
+  const fitted = fitPromptWithinTokenBudget({
+    systemPrompt: systemPromptRaw,
     channelMsgs: memoryState.chanMsgs,
     userMsgs: memoryState.userMsgs,
     replyContext: memoryState.replyTarget,
+    currentMessageLine,
+    maxContextTokens: resolveMaxContextTokens(opts.maxContextTokens),
+    reserveOutputTokens: 1536,
   });
 
-  const userPromptParts = [];
-  if (contextBlock) userPromptParts.push(contextBlock);
-  userPromptParts.push(
-    `[Tin nhắn hiện tại từ ${isFuyumi ? 'Tiểu thư Fuyumi' : username}]: ${cleanedMessage || '(vừa nhắc tên Nhiễm Nhiễm)'}`,
-  );
-  const userPrompt = userPromptParts.join('\n\n');
-
-  const apiKey = String(opts.apiKey || process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) {
+  if (!openaiApiKey && !googleApiKey) {
     const missingReply = isFuyumi
       ? 'Tiểu thư ơi, khóa trí tuệ backend hiện chưa được nạp nên em tạm chưa kết nối được. <:ui_crown_king:1574471981275811850> <:fox_SilvervaleLove:1571059627968172054>'
       : 'Hệ thống tư duy tạm thời ngoại tuyến, lát nữa quay lại sau. <:fox_SilvervaleCool:1571059509642919966>';
@@ -989,19 +1275,51 @@ export async function handleAiMention(payload = {}, opts = {}) {
       thinking_level: thinkingLevel,
       model: 'fallback_no_key',
       model_used: 'fallback_no_key',
+      provider_used: 'fallback',
+      context_tokens_est: fitted.totalEstimatedTokens,
       used_search: false,
       reset_performed: false,
     };
   }
 
-  const aiRes = await callGeminiWithFallback({
-    apiKey,
-    systemPrompt,
-    userPrompt,
+  const fetchImpl = opts.fetchImpl || globalThis.fetch;
+  const tryOpenAiPrimary = () => callOpenAiCompatibleChat({
+    apiKey: openaiApiKey,
+    baseUrl: opts.openaiBaseUrl || process.env.AI_OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL,
+    model: opts.openaiModel || process.env.AI_OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
+    reasoningEffort: opts.reasoningEffort,
+    timeoutMs: opts.openaiTimeoutMs || process.env.AI_OPENAI_TIMEOUT_MS || DEFAULT_OPENAI_TIMEOUT_MS,
+    maxTokens: fitted.reserveOutputTokens || 1536,
+    systemPrompt: fitted.systemPrompt,
+    userPrompt: fitted.userPrompt,
     thinkingLevel,
-    useSearch,
-    fetchImpl: opts.fetchImpl || globalThis.fetch,
+    fetchImpl,
   });
+  const tryGeminiFallback = ({ withSearchFlag }) => callGeminiWithFallback({
+    apiKey: googleApiKey,
+    systemPrompt: fitted.systemPrompt,
+    userPrompt: fitted.userPrompt,
+    thinkingLevel,
+    useSearch: withSearchFlag,
+    fetchImpl,
+  });
+
+  let aiRes = { ok: false, modelUsed: 'fallback', providerUsed: 'fallback', usedSearch: false };
+  if (useSearch) {
+    if (googleApiKey) {
+      aiRes = await tryGeminiFallback({ withSearchFlag: true });
+    }
+    if (!aiRes.ok && openaiApiKey) {
+      aiRes = await tryOpenAiPrimary();
+    }
+  } else {
+    if (openaiApiKey) {
+      aiRes = await tryOpenAiPrimary();
+    }
+    if (!aiRes.ok && googleApiKey) {
+      aiRes = await tryGeminiFallback({ withSearchFlag: false });
+    }
+  }
 
   if (!aiRes.ok) {
     const errReply = isFuyumi
@@ -1017,8 +1335,10 @@ export async function handleAiMention(payload = {}, opts = {}) {
       reply_content: errClamped,
       reply: errClamped,
       thinking_level: thinkingLevel,
-      model: aiRes.modelUsed,
-      model_used: aiRes.modelUsed,
+      model: 'fallback',
+      model_used: 'fallback',
+      provider_used: 'fallback',
+      context_tokens_est: fitted.totalEstimatedTokens,
       used_search: false,
       reset_performed: false,
     };
@@ -1044,6 +1364,7 @@ export async function handleAiMention(payload = {}, opts = {}) {
     assistantReply: cleanReply,
     prevMemory: memoryState.userMem,
     nowIso,
+    expandedMemory: useExpandedMemory,
   }).catch((err) => {
     console.warn('[AiMention] Memory post-hook error:', err.message);
   });
@@ -1062,7 +1383,9 @@ export async function handleAiMention(payload = {}, opts = {}) {
     thinking_level: thinkingLevel,
     model: aiRes.modelUsed,
     model_used: aiRes.modelUsed,
-    used_search: aiRes.usedSearch,
+    provider_used: aiRes.providerUsed || (useSearch ? 'gemini' : 'openai_compat'),
+    context_tokens_est: fitted.totalEstimatedTokens,
+    used_search: Boolean(aiRes.usedSearch),
     reset_performed: false,
   };
 }

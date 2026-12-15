@@ -4,6 +4,9 @@ import {
   DB_HEALTH_SOURCES,
   MODE_CHAINS,
   DB_SOURCE_CHAINS,
+  REALM_ORIGIN,
+  isRealmPath,
+  buildRealmChain,
   isHeavyHomeRoute,
   resolveRouteChain,
   parseJsonObjectBody,
@@ -14,18 +17,26 @@ import {
   handleRouterRequest,
   buildInternalRouterErrorResponse,
 } from './routerCore.js';
+import {
+  SumiRealmHubDO as SumiRealmHubCore,
+  createRealmHubEngine,
+} from './realmHubDO.js';
 
 export {
   NODES,
   DB_HEALTH_SOURCES,
   MODE_CHAINS,
   DB_SOURCE_CHAINS,
+  REALM_ORIGIN,
+  isRealmPath,
+  buildRealmChain,
   isHeavyHomeRoute,
   resolveRouteChain,
   parseJsonObjectBody,
   createDefaultControlState,
   createControlStateEngine,
   createInMemoryControlState,
+  createRealmHubEngine,
   probeDbSource,
   handleRouterRequest,
   buildInternalRouterErrorResponse,
@@ -133,6 +144,33 @@ export class SumiControlDO extends DurableObject {
       return Response.json(res, { status: res.status || (res.ok ? 200 : 400) });
     }
     return new Response('Not Found', { status: 404 });
+  }
+}
+
+export class SumiRealmHubDO extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.core = new SumiRealmHubCore(ctx, env);
+  }
+
+  async fetch(request) {
+    return this.core.fetch(request);
+  }
+
+  async webSocketMessage(ws, message) {
+    return this.core.webSocketMessage(ws, message);
+  }
+
+  async webSocketClose(ws, code, reason, wasClean) {
+    return this.core.webSocketClose(ws, code, reason, wasClean);
+  }
+
+  async webSocketError(ws, error) {
+    return this.core.webSocketError(ws, error);
+  }
+
+  async broadcastRealmEvent(channelKey, payload) {
+    return this.core.broadcastRealmEvent(channelKey, payload);
   }
 }
 

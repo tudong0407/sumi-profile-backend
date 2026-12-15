@@ -140,11 +140,13 @@ test('2. POST /api/ai/mention returns __IGNORE__ contract with 0 Gemini calls wh
   __resetAiMentionTestStore({ messages: [], memories: {} });
   const prevApiKey = process.env.BACKEND_API_KEY;
   const prevGeminiKey = process.env.GEMINI_API_KEY;
+  const prevOpenAiKey = process.env.AI_OPENAI_API_KEY;
   const origFetch = globalThis.fetch;
   let geminiHits = 0;
 
   process.env.BACKEND_API_KEY = 'v25-test-key';
   process.env.GEMINI_API_KEY = 'v25-gemini-key';
+  delete process.env.AI_OPENAI_API_KEY;
   globalThis.fetch = async () => {
     geminiHits += 1;
     return new Response(
@@ -203,6 +205,8 @@ test('2. POST /api/ai/mention returns __IGNORE__ contract with 0 Gemini calls wh
     else process.env.BACKEND_API_KEY = prevApiKey;
     if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = prevGeminiKey;
+    if (prevOpenAiKey === undefined) delete process.env.AI_OPENAI_API_KEY;
+    else process.env.AI_OPENAI_API_KEY = prevOpenAiKey;
     __resetAiMentionTestStore(null);
   }
 });

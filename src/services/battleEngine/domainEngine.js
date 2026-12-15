@@ -86,6 +86,8 @@ function getEquipDomainBonuses(combatantOrEquip) {
   return { extraEnergy, buffBonusPct, debuffBonusPct, drainResistChance: Math.min(0.95, drainResistChance) };
 }
 
+export const DOMAIN_ENERGY_HARD_CAP = 20;
+
 export function computeEffectiveDomainEnergy({ domain, sense = null, equipment = null, setBonus = null, signatureSetBonus = null } = {}) {
   if (!domain) {
     return {
@@ -96,6 +98,8 @@ export function computeEffectiveDomainEnergy({ domain, sense = null, equipment =
       extraFromEquip: 0,
       extraFromSet: 0,
       extraFromSignatureSet: 0,
+      rawTotalEnergy: 0,
+      capped: false,
       totalEnergy: 0,
       eqBonuses: { extraEnergy: 0, buffBonusPct: 0, debuffBonusPct: 0, drainResistChance: 0 },
       label: 'Chưa khai mở',
@@ -112,6 +116,8 @@ export function computeEffectiveDomainEnergy({ domain, sense = null, equipment =
       extraFromEquip: 0,
       extraFromSet: 0,
       extraFromSignatureSet: 0,
+      rawTotalEnergy: 999,
+      capped: false,
       totalEnergy: 999,
       eqBonuses,
       label: '∞ (Bất Hoại)',
@@ -122,7 +128,9 @@ export function computeEffectiveDomainEnergy({ domain, sense = null, equipment =
   const extraFromEquip = Number(eqBonuses.extraEnergy || 0);
   const extraFromSet = Number(setBonus?.bonusStartingLinhMach || 0);
   const extraFromSignatureSet = Number(signatureSetBonus?.bonusStartingLinhMach || 0);
-  const totalEnergy = baseEnergy + senseBonus + extraFromEquip + extraFromSet + extraFromSignatureSet;
+  const rawTotalEnergy = baseEnergy + senseBonus + extraFromEquip + extraFromSet + extraFromSignatureSet;
+  const capped = rawTotalEnergy > DOMAIN_ENERGY_HARD_CAP;
+  const totalEnergy = Math.min(DOMAIN_ENERGY_HARD_CAP, rawTotalEnergy);
   return {
     hasDomain: true,
     isInfinite: false,
@@ -131,9 +139,59 @@ export function computeEffectiveDomainEnergy({ domain, sense = null, equipment =
     extraFromEquip,
     extraFromSet,
     extraFromSignatureSet,
+    rawTotalEnergy,
+    capped,
     totalEnergy,
     eqBonuses,
     label: `${totalEnergy} Linh Mạch`,
+  };
+}
+
+export function addDomainEnergy(combatant, amount) {
+  const domSide = combatant?.domainRuntime?.side;
+  if (!domSide || !domSide.hasDomain || !domSide.activated || Number(domSide.energy || 0) <= 0) {
+    return {
+      added: 0,
+      energy: Number(domSide?.energy || 0),
+      maxEnergy: Number(domSide?.maxEnergy || 0),
+      capped: false,
+      indestructible: Boolean(domSide?.indestructible),
+    };
+  }
+  if (domSide.indestructible) {
+    return {
+      added: 0,
+      energy: domSide.energy,
+      maxEnergy: domSide.maxEnergy,
+      capped: false,
+      indestructible: true,
+    };
+  }
+  const gain = Math.max(0, Math.floor(Number(amount) || 0));
+  if (gain <= 0) {
+    return {
+      added: 0,
+      energy: domSide.energy,
+      maxEnergy: domSide.maxEnergy,
+      capped: domSide.energy >= DOMAIN_ENERGY_HARD_CAP,
+      indestructible: false,
+    };
+  }
+  const prevEnergy = Number(domSide.energy || 0);
+  const nextEnergy = Math.min(DOMAIN_ENERGY_HARD_CAP, prevEnergy + gain);
+  const added = Math.max(0, nextEnergy - prevEnergy);
+  domSide.energy = nextEnergy;
+  domSide.maxEnergy = Math.min(DOMAIN_ENERGY_HARD_CAP, Math.max(Number(domSide.maxEnergy || 0), nextEnergy));
+  if (combatant.domainRuntime?.own) {
+    combatant.domainRuntime.own.energy = domSide.energy;
+    combatant.domainRuntime.own.maxEnergy = domSide.maxEnergy;
+  }
+  return {
+    added,
+    energy: domSide.energy,
+    maxEnergy: domSide.maxEnergy,
+    capped: domSide.energy >= DOMAIN_ENERGY_HARD_CAP,
+    indestructible: false,
   };
 }
 

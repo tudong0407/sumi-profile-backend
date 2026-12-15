@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vạn Giới Chinh Đồ • realm.thodong.com | SuMi Ver 2.8</title>
+  <meta name="description" content="Cổng chiến lược Web Hex MMO 900x900 Vạn Giới Chinh Đồ của SuMi Ver 2.8 — Bản đồ 3-LOD 60 FPS, Sương Mù 3 Lớp, Giao Thương, Mê Cung Slime & Đồng Bộ Discord.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles/tokens.css">
+  <link rel="stylesheet" href="./styles/app.css">
+</head>
+<body>
+  <div class="grain-overlay" aria-hidden="true"></div>
+
+  <!-- TOP COMMAND HEADER (64px) -->
+  <header class="cmd-header hairline-bottom" role="banner">
+    <div class="cmd-brand">
+      <div class="brand-seal" aria-hidden="true">
+        <svg viewBox="0 0 36 36" width="32" height="32" fill="none">
+          <polygon points="18,2 32,10 32,26 18,34 4,26 4,10" stroke="#D9A84E" stroke-width="1.5" fill="rgba(217,168,78,0.08)"/>
+          <polygon points="18,6 28,12 28,24 18,30 8,24 8,12" stroke="rgba(217,168,78,0.45)" stroke-width="1" fill="none"/>
+          <path d="M18 10L24 18L18 26L12 18Z" fill="#D9A84E"/>
+          <circle cx="18" cy="18" r="2.6" fill="#0C0C0E"/>
+        </svg>
+      </div>
+      <div class="brand-copy">
+        <h1 class="brand-title">Vạn Giới Chinh Đồ</h1>
+        <div class="brand-sub">
+          <span class="ver-pill" id="seasonStageBadge">VER 2.8 • MÙA CHINH ĐỒ</span>
+          <span class="brand-domain">realm.thodong.com</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="cmd-telemetry-group">
+      <div class="telemetry-bar tnum" aria-live="polite">
+        <span id="teleCoords">(296, 558)</span>
+        <span class="tele-div" aria-hidden="true">|</span>
+        <span id="teleFps">60 FPS</span>
+        <span class="tele-div" aria-hidden="true">|</span>
+        <span id="teleLod">LOD 0</span>
+        <span class="tele-div" aria-hidden="true">|</span>
+        <span class="ws-status-pill" id="wsStatusPill" data-ws-state="offline">
+          <i class="ws-dot" aria-hidden="true"></i>
+          <span id="wsStatusText">Khách</span>
+        </span>
+      </div>
+
+      <div class="quick-jumps" role="group" aria-label="Di chuyển nhanh trên bản đồ">
+        <button type="button" class="jump-btn" id="jumpCapital">Đế Đô</button>
+        <button type="button" class="jump-btn jump-btn--gold" id="jumpCitadel">Thành Chính</button>
+        <button type="button" class="jump-btn" id="jumpElf">Rừng Elf</button>
+      </div>
+    </div>
+
+    <div class="cmd-auth" id="authStatusSlot">
+      <div class="auth-pill" id="authUserPill">
+        <i class="auth-avatar-dot" aria-hidden="true"></i>
+        <span class="auth-label" id="authUserLabel">Chế Độ Quan Sát</span>
+      </div>
+      <a class="auth-btn" id="authLoginBtn" href="https://api.thodong.com/api/auth/discord/login">Đăng Nhập Discord</a>
+      <button type="button" class="auth-btn auth-btn--subtle" id="authLogoutBtn" hidden>Đăng Xuất</button>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="app-main">
+    <div class="map-workspace">
+      <!-- FULL-BLEED HEX MAP STAGE -->
+      <section class="map-stage" id="mapStage" aria-label="Sa bàn lục giác Vạn Giới Chinh Đồ">
+        <canvas id="hexCanvas" aria-label="Bản đồ lục giác Vạn Giới Chinh Đồ 900 nhân 900 ô"></canvas>
+
+        <!-- Dock Toggle FAB -->
+        <button type="button" class="dock-toggle-fab hairline-ring" id="toggleDockBtn" aria-expanded="true" aria-controls="tacticalDock" aria-label="Mở hoặc thu gọn bảng điều khiển chiến thuật">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+            <path d="M3 5h14M3 10h10M3 15h14"/>
+          </svg>
+          <span>Điều Khiển</span>
+        </button>
+
+        <!-- FLOATING LEFT TACTICAL DOCK -->
+        <aside class="tactical-dock hairline-ring elevation-ambient" id="tacticalDock" aria-label="Bảng điều khiển chiến thuật">
+          <div class="dock-head">
+            <div>
+              <span class="eyebrow">SA BÀN CHIẾN LƯỢC</span>
+              <h2 class="dock-title">900×900 • 810.000 Ô</h2>
+            </div>
+            <button type="button" class="icon-btn" id="closeDockBtn" aria-label="Thu gọn bảng điều khiển" title="Thu gọn">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                <path d="M12.5 5L7.5 10l5 5"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="dock-scroll">
+            <!-- Fog of War Toggle -->
+            <div class="ctrl-block">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">Sương Mù 3 Lớp</span>
+                <span class="status-tag status-tag--gold" id="fogStateBadge">3 LỚP</span>
+              </div>
+              <div class="seg-group" role="group" aria-label="Chế độ sương mù">
+                <button type="button" class="seg-btn is-active" data-fog="on">3 Lớp</button>
+                <button type="button" class="seg-btn" data-fog="off">Sáng</button>
+              </div>
+              <p class="ctrl-hint">Ô chưa mở lộ bóng địa hình mờ; Đế Đô, 20 Thành Thương và Quan Đạo luôn sáng.</p>
+            </div>
+
+            <!-- 4 Tactical Overlays -->
+            <div class="ctrl-block">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">4 Lớp Chiến Lược</span>
+              </div>
+              <div class="overlay-grid" role="group" aria-label="Chế độ lớp bản đồ">
+                <button type="button" class="chip-btn is-active" data-overlay="terrain">Địa Hình</button>
+                <button type="button" class="chip-btn" data-overlay="political">Chính Trị</button>
+                <button type="button" class="chip-btn" data-overlay="logistics">Hậu Cần</button>
+                <button type="button" class="chip-btn" data-overlay="trade">Thương Mại</button>
+              </div>
+            </div>
+
+            <!-- Sculpted Hex Border Style -->
+            <div class="ctrl-block">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">Lưới Ô Lục Giác</span>
+                <span class="status-tag status-tag--gold" id="hexGridBadge">NỔI</span>
+              </div>
+              <div class="seg-group seg-group--3" role="group" aria-label="Kiểu viền ô lục giác">
+                <button type="button" class="seg-btn is-active" data-hex-grid="raised">Nổi</button>
+                <button type="button" class="seg-btn" data-hex-grid="subtle">Mảnh</button>
+                <button type="button" class="seg-btn" data-hex-grid="off">Tắt</button>
+              </div>
+            </div>
+
+            <!-- Tactical Rings & Boundaries -->
+            <div class="ctrl-block">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">Vành Đai &amp; Ranh Giới</span>
+              </div>
+              <div class="toggle-stack">
+                <button type="button" class="toggle-row-btn" id="toggleRadarBtn" aria-pressed="false">
+                  <span>Vành Đai Trinh Sát (120–144 ô)</span>
+                  <span class="status-tag" id="radarBadge">TẮT</span>
+                </button>
+                <button type="button" class="toggle-row-btn is-active" id="toggleNoBaseBtn" aria-pressed="true">
+                  <span>Ranh Giới Cấm Base 250×250</span>
+                  <span class="status-tag status-tag--cinnabar" id="noBaseBadge">HIỆN</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Season & Time Preview -->
+            <div class="ctrl-block">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">Ngày / Đêm &amp; 4 Mùa</span>
+              </div>
+              <div class="seg-group" role="group" aria-label="Thời gian trong ngày">
+                <button type="button" class="seg-btn is-active" data-time="day">Ban Ngày</button>
+                <button type="button" class="seg-btn" data-time="night">Ban Đêm</button>
+              </div>
+              <div class="season-row" role="group" aria-label="Mùa trong năm">
+                <button type="button" class="chip-btn is-active" data-season="spring">Xuân</button>
+                <button type="button" class="chip-btn" data-season="summer">Hạ</button>
+                <button type="button" class="chip-btn" data-season="autumn">Thu</button>
+                <button type="button" class="chip-btn" data-season="winter">Đông</button>
+              </div>
+            </div>
+
+            <!-- Task 8 Gameplay Quick Launchers -->
+            <div class="ctrl-block">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">Phân Hệ Tác Chiến</span>
+              </div>
+              <div class="module-launch-grid" role="group" aria-label="Mở phân hệ tác chiến">
+                <button type="button" class="module-launch-btn" data-rail-target="citadel">Thành Trì</button>
+                <button type="button" class="module-launch-btn" data-rail-target="march">Hành Quân</button>
+                <button type="button" class="module-launch-btn" data-rail-target="trade">Thương Hội</button>
+                <button type="button" class="module-launch-btn" data-rail-target="labyrinth">Mê Cung</button>
+                <button type="button" class="module-launch-btn" data-rail-target="bridge">Cầu LT &amp; Shop</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- ZOOM & MINIMAP CORNER -->
+        <div class="map-corner-tools">
+          <div class="zoom-stack hairline-ring" role="group" aria-label="Điều khiển thu phóng bản đồ">
+            <button type="button" class="zoom-btn" id="zoomInBtn" aria-label="Phóng to bản đồ" title="Phóng to">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M10 4v12M4 10h12"/>
+              </svg>
+            </button>
+            <button type="button" class="zoom-btn" id="zoomOutBtn" aria-label="Thu nhỏ bản đồ" title="Thu nhỏ">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M4 10h12"/>
+              </svg>
+            </button>
+            <button type="button" class="zoom-btn" id="zoomOverviewBtn" aria-label="Xem toàn cảnh 900 nhân 900" title="Toàn cảnh 900×900">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <rect x="3" y="3" width="14" height="14" rx="2"/>
+                <circle cx="10" cy="10" r="2.2"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="minimap-shell hairline-ring elevation-ambient">
+            <canvas id="minimapCanvas" width="160" height="160" aria-label="Bản đồ thu nhỏ 900 nhân 900, bấm để di chuyển"></canvas>
+            <div class="minimap-foot tnum">
+              <span>900×900</span>
+              <span id="minimapOverlayLabel">Địa Hình</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- MAP LEGEND -->
+        <div class="map-legend hairline-ring" id="mapLegend">
+          <span class="legend-chip"><i class="swatch swatch--gold" aria-hidden="true"></i>Đế Đô (169 Ô) / Thành Trì</span>
+          <span class="legend-chip"><i class="swatch swatch--road" aria-hidden="true"></i>Quan Đạo</span>
+          <span class="legend-chip"><i class="swatch swatch--river" aria-hidden="true"></i><span id="legendWaterText">Sông / Hồ</span></span>
+          <span class="legend-chip"><i class="swatch swatch--fog" aria-hidden="true"></i>Sương Mờ Lộ Bóng</span>
+          <span class="legend-chip"><i class="swatch swatch--nobase" aria-hidden="true"></i>Cấm Base 250×250</span>
+        </div>
+      </section>
+
+      <!-- RIGHT HEX INSPECTOR & TASK 8 GAMEPLAY DRAWER -->
+      <aside class="inspector-panel hairline-ring" id="hexInspector" aria-label="Thanh tra ô lục giác và bảng tác vụ">
+        <div class="rail-tabs" role="tablist" aria-label="Chọn bảng thông tin bên phải">
+          <button type="button" class="rail-tab-btn is-active" role="tab" aria-selected="true" data-rail-tab="inspector" id="railTabInspector">Soi Ô</button>
+          <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="citadel" id="railTabCitadel">Thành</button>
+          <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="march" id="railTabMarch">Quân</button>
+          <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="trade" id="railTabTrade">Thương</button>
+          <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="labyrinth" id="railTabLabyrinth">Slime</button>
+          <button type="button" class="rail-tab-btn" role="tab" aria-selected="false" data-rail-tab="bridge" id="railTabBridge">Cầu LT</button>
+        </div>
+
+        <!-- HEX INSPECTOR VIEW -->
+        <div class="rail-view" id="railViewInspector" role="tabpanel" aria-labelledby="railTabInspector">
+          <div class="inspector-head">
+            <div class="inspector-head-main">
+              <span class="sprite-thumb-slot" id="inspBiomeThumb"></span>
+              <div>
+                <span class="eyebrow">TRA CỨU Ô LỤC GIÁC</span>
+                <div class="inspector-coord-row">
+                  <h2 class="inspector-biome" id="inspBiome">Thanh Thảo Bình Nguyên</h2>
+                  <span class="coord-badge tnum" id="inspCoords">(296, 558)</span>
+                </div>
+              </div>
+            </div>
+            <span class="diff-pill diff-pill--low" id="inspDifficulty">Thấp</span>
+          </div>
+
+          <div class="inspector-scroll">
+            <div class="insp-meta-card">
+              <div class="meta-line">
+                <span class="meta-k">Tầm nhìn</span>
+                <strong class="meta-v" id="inspFogState">Sáng Trực Tiếp</strong>
+              </div>
+              <div class="meta-line">
+                <span class="meta-k">Tộc bản địa</span>
+                <strong class="meta-v" id="inspFaction">Thú Nhân</strong>
+              </div>
+              <div class="meta-line">
+                <span class="meta-k">Thành thương vùng</span>
+                <strong class="meta-v meta-v--gold" id="inspTradeCity">Lang Trại Thành</strong>
+              </div>
+              <div class="meta-line">
+                <span class="meta-k">Quy tắc đặt thành</span>
+                <strong class="meta-v meta-v--jade" id="inspBaseRule">Hợp Lệ Đặt Thành Chính</strong>
+              </div>
+            </div>
+
+            <div class="insp-section">
+              <h3 class="insp-section-title">Đất Đai &amp; Nguồn Nước</h3>
+              <div class="dual-metric-grid tnum">
+                <div class="metric-box">
+                  <span class="metric-box-label">Chất Lượng Đất</span>
+                  <strong class="metric-box-val" id="inspSoil">Cấp A (+25% Nông Sản)</strong>
+                </div>
+                <div class="metric-box">
+                  <span class="metric-box-label">Nguồn Nước</span>
+                  <strong class="metric-box-val" id="inspWater">Mạch Sông &amp; Giếng</strong>
+                </div>
+              </div>
+            </div>
+
+            <div class="insp-section">
+              <h3 class="insp-section-title">Hiệu Ứng Địa Hình</h3>
+              <div class="effect-card effect-card--buff">
+                <span class="effect-tag">BUFF</span>
+                <span id="inspBuff">+20% tốc di chuyển; Trinh sát +2 ô tầm nhìn.</span>
+              </div>
+              <div class="effect-card effect-card--debuff">
+                <span class="effect-tag">DEBUFF</span>
+                <span id="inspDebuff">Địa hình thoáng, địch cũng nhìn thấy quân mình xa hơn +2 ô.</span>
+              </div>
+            </div>
+
+            <div class="insp-section">
+              <h3 class="insp-section-title">Tài Nguyên Thô Tại Ô</h3>
+              <div class="tag-flow" id="inspRawList"></div>
+            </div>
+
+            <div class="insp-section">
+              <h3 class="insp-section-title">Nhu Cầu Thu Mua Giá Cao (1.4×–1.7×)</h3>
+              <div class="tag-flow" id="inspDemandList"></div>
+            </div>
+
+            <div class="insp-section">
+              <div class="insp-section-head">
+                <h3 class="insp-section-title">Khoảng Cách &amp; ETA Từ Thành Chính</h3>
+                <span class="coord-badge tnum" id="inspDistance">0 ô</span>
+              </div>
+              <div class="eta-table tnum" id="inspEtaTable">
+                <div class="eta-row"><span>Kỵ Binh (2,00p/ô)</span><strong id="etaCav">Tại chỗ</strong></div>
+                <div class="eta-row"><span>Pet Auto-Retreat (2,05p/ô)</span><strong id="etaPet">Tại chỗ</strong></div>
+                <div class="eta-row"><span>Trinh Sát (2,50p/ô)</span><strong id="etaScout">Tại chỗ</strong></div>
+                <div class="eta-row"><span>Bộ / Xạ Binh (3,00p/ô)</span><strong id="etaInf">Tại chỗ</strong></div>
+                <div class="eta-row"><span>Công Thành / Dân Công (5,00p/ô)</span><strong id="etaOther">Tại chỗ</strong></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TASK 8 DEDICATED MOUNT SLOTS -->
+        <div class="rail-view" id="panelSlotCitadel" data-panel-slot="citadel" role="tabpanel" aria-labelledby="railTabCitadel" hidden>
+          <div class="panel-slot-placeholder">
+            <span class="eyebrow">PHÂN HỆ THÀNH TRÌ</span>
+            <h2>Quản Lý Thành Trì &amp; Công Trình</h2>
+            <p>Đặt Thành Chính ngoài lõi 250×250, nâng cấp Lv.1–Lv.8 (1→19 ô) và xây tối đa 4 công trình trên mỗi ô lãnh thổ.</p>
+          </div>
+        </div>
+
+        <div class="rail-view" id="panelSlotMarch" data-panel-slot="march" role="tabpanel" aria-labelledby="railTabMarch" hidden>
+          <div class="panel-slot-placeholder">
+            <span class="eyebrow">PHÂN HỆ HÀNH QUÂN</span>
+            <h2>Điều Quân, Mai Phục &amp; Thần Thú</h2>
+            <p>Xuất quân chinh phạt, điều Trinh Sát mở sương mù, gài bẫy chặn đầu và quản lý chế độ Auto-Retreat 100 ô.</p>
+          </div>
+        </div>
+
+        <div class="rail-view" id="panelSlotTrade" data-panel-slot="trade" role="tabpanel" aria-labelledby="railTabTrade" hidden>
+          <div class="panel-slot-placeholder">
+            <span class="eyebrow">PHÂN HỆ THƯƠNG HỘI</span>
+            <h2>Giao Thương 20 Vùng &amp; Ngoại Giao</h2>
+            <p>Vận chuyển 44 đặc sản tinh luyện qua Quan Đạo tới các Thành Thương bản địa và ký hiệp ước Đồng Minh.</p>
+          </div>
+        </div>
+
+        <div class="rail-view" id="panelSlotLabyrinth" data-panel-slot="labyrinth" role="tabpanel" aria-labelledby="railTabLabyrinth" hidden>
+          <div class="panel-slot-placeholder">
+            <span class="eyebrow">PHÂN HỆ MÊ CUNG</span>
+            <h2>Mê Cung Slime Tempest</h2>
+            <p>Thiết lập độ sâu mê cung, phí vé Tri Linh và nhật ký lữ khách PvE/PvP được bảo hộ bởi Vòng Tay Hồi Sinh.</p>
+          </div>
+        </div>
+
+        <div class="rail-view" id="panelSlotBridge" data-panel-slot="bridge" role="tabpanel" aria-labelledby="railTabBridge" hidden>
+          <div class="panel-slot-placeholder">
+            <span class="eyebrow">KINH TẾ &amp; CẦU NỐI</span>
+            <h2>Cầu Tri Linh → Linh Thạch &amp; Shop</h2>
+            <p>Quy đổi lũy tiến an toàn lạm phát (trần tuần 120k / 225k LT) và mua vật phẩm hỗ trợ bằng đồng Tri Linh.</p>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- TASK 8 PET PERMADEATH MODAL MOUNT SLOT -->
+  <div class="modal-slot-backdrop" id="modalSlotPermadeath" data-panel-slot="permadeath-modal" role="dialog" aria-modal="true" aria-label="Xác nhận điều quân sinh tử Linh Thú" hidden></div>
+
+  <div class="toast-pill" id="realmToast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

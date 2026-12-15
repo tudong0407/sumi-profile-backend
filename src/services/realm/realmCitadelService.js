@@ -1,0 +1,1031 @@
+/**
+ * src/services/realm/realmCitadelService.js
+ * Player Citadel placement (Lv.1-8 circular/diamond hex footprints, 250x250 No-Base Core guard,
+ * 12-hex spacing across odd-r parity), 4-day stage gates, 5-day personal Newbie Shield,
+ * 4-slot/hex Civic Life facilities, Civic Unrest, Water Supply Rate, and Nutrition Resonance.
+ */
+
+import {
+  REALM_CONSTANTS,
+  CITADEL_LEVELS,
+  BIOMES_BY_ID,
+  BUILDING_BY_ID,
+} from '../../data/v28RealmCatalog.js';
+import {
+  computeCitadelHexes,
+  isInsideNoBaseCore,
+  isImperialCapitalHex,
+  hexDistance,
+  getTile,
+} from './realmWorldEngine.js';
+import { grantStarterTriLinhInTx } from './realmBridgeAndShopService.js';
+
+const MS_PER_DAY = 86_400_000;
+
+const FACILITY_BUILDING_MAP = Object.freeze({
+  security: 'bld_05_an_ninh',
+  trade: 'bld_06_thuong_mai',
+  entertainment: 'bld_07_giai_tri',
+  production: 'bld_08_san_xuat',
+});
+
+const BUILDING_TO_FACILITY = Object.freeze({
+  bld_05_an_ninh: 'security',
+  bld_06_thuong_mai: 'trade',
+  bld_07_giai_tri: 'entertainment',
+  bld_08_san_xuat: 'production',
+});
+
+const CITADEL_STAGE_GATE_BY_LEVEL = Object.freeze({
+  1: 1,
+  2: 1,
+  3: 1,
+  4: 2,
+  5: 2,
+  6: 3,
+  7: 3,
+  8: 4,
+});
+
+function parseStrictInt(val) {
+  if (typeof val === 'number') return Number.isInteger(val) ? val : null;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const n = Number(val);
+    return Number.isInteger(n) ? n : null;
+  }
+  return null;
+}
+
+function toMs(val, fallback = null) {
+  if (val === undefined || val === null || val === '') return fallback;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+  if (val instanceof Date) {
+    const t = val.getTime();
+    return Number.isFinite(t) ? t : fallback;
+  }
+  const parsed = Date.parse(String(val));
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function isPgTx(tx) {
+  return Boolean(tx && typeof tx.query === 'function');
+}
+
+function resolveWorldCfgFromOpts(opts = {}, tx = null) {
+  const season = tx?.season || opts?.season || {};
+  const gridSize = Math.max(
+    REALM_CONSTANTS.WORLD_GRID_SIZE,
+    Math.floor(Number(opts.gridSize ?? season.grid_size ?? REALM_CONSTANTS.WORLD_GRID_SIZE) || REALM_CONSTANTS.WORLD_GRID_SIZE),
+  );
+  const cfg = { WORLD_GRID_SIZE: gridSize };
+  const capQ = opts.capitalQ ?? season.capital_q;
+  const capR = opts.capitalR ?? season.capital_r;
+  const capRad = opts.capitalHexRadius ?? season.capital_radius;
+  const noBaseHalf = opts.noBaseHalf ?? season.no_base_half;
+  if (capQ !== undefined && capQ !== null) cfg.CAPITAL_Q = Math.floor(Number(capQ));
+  if (capR !== undefined && capR !== null) cfg.CAPITAL_R = Math.floor(Number(capR));
+  if (capRad !== undefined && capRad !== null) cfg.CAPITAL_HEX_RADIUS = Math.floor(Number(capRad));
+  if (noBaseHalf !== undefined && noBaseHalf !== null) cfg.NO_BASE_HALF = Math.floor(Number(noBaseHalf));
+  return {
+    gridSize,
+    seasonSeed: opts.seasonSeed ?? season.seed ?? 20261214,
+    cfg,
+  };
+}
+
+function hydrateCitadelRow(row) {
+  if (!row) return null;
+  const level = Math.max(1, Math.min(8, Math.floor(Number(row.level || 1))));
+  const lvMeta = CITADEL_LEVELS[level];
+  const centerQ = Math.trunc(Number(row.center_q));
+  const centerR = Math.trunc(Number(row.center_r));
+  return {
+    ...row,
+    level,
+    center_q: centerQ,
+    center_r: centerR,
+    hexes: computeCitadelHexes(centerQ, centerR, level),
+    def_power: row.def_power != null ? Number(row.def_power) : lvMeta.def,
+    aura_radius: lvMeta.aura,
+    garrison_cap: lvMeta.garrison,
+  };
+}
+
+function assertFootprintValid(cq, cr, level, seasonSeed, cfg, gridSize) {
+  const hexes = computeCitadelHexes(cq, cr, level);
+  for (const h of hexes) {
+    if (isInsideNoBaseCore(h.q, h.r, cfg)) {
+      const err = new Error(
+        `LV8_SPILLS_INTO_NO_BASE_CORE: citadel Lv.${level} at (${cq}, ${cr}) spills hex (${h.q}, ${h.r}) into 250x250 core`,
+      );
+      err.code = 'LV8_SPILLS_INTO_NO_BASE_CORE';
+      throw err;
+    }
+    if (h.q < 0 || h.q >= gridSize || h.r < 0 || h.r >= gridSize) {
+      const err = new Error(
+        `LV8_FOOTPRINT_BLOCKED: citadel Lv.${level} hex (${h.q}, ${h.r}) is out of bounds [0, ${gridSize - 1}]`,
+      );
+      err.code = 'LV8_FOOTPRINT_BLOCKED';
+      throw err;
+    }
+    if (isImperialCapitalHex(h.q, h.r, cfg)) {
+      const err = new Error(
+        `LV8_FOOTPRINT_BLOCKED: citadel Lv.${level} hex (${h.q}, ${h.r}) overlaps Imperial Capital`,
+      );
+      err.code = 'LV8_FOOTPRINT_BLOCKED';
+      throw err;
+    }
+    const tile = getTile(h.q, h.r, seasonSeed, cfg);
+    if (tile.water) {
+      const err = new Error(
+        `LV8_FOOTPRINT_BLOCKED: citadel Lv.${level} hex (${h.q}, ${h.r}) overlaps water (${tile.water})`,
+      );
+      err.code = 'LV8_FOOTPRINT_BLOCKED';
+      throw err;
+    }
+  }
+}
+
+function findMockCitadel(tx, userId, citadelId = null) {
+  const uid = String(userId);
+  if (citadelId) {
+    if (tx?.citadel && String(tx.citadel.citadel_id) === String(citadelId)) return tx.citadel;
+    const pool = [
+      ...(Array.isArray(tx?.citadels) ? tx.citadels : []),
+      ...(Array.isArray(tx?.existingCitadels) ? tx.existingCitadels : []),
+    ];
+    return pool.find((c) => String(c.citadel_id) === String(citadelId)) || null;
+  }
+  if (tx?.citadel && String(tx.citadel.user_id) === uid) return tx.citadel;
+  const pool = [
+    ...(Array.isArray(tx?.citadels) ? tx.citadels : []),
+    ...(Array.isArray(tx?.existingCitadels) ? tx.existingCitadels : []),
+  ];
+  return pool.find((c) => String(c.user_id) === uid) || null;
+}
+
+async function resolveSeasonRow(tx, seasonId, opts = {}, { forUpdate = false } = {}) {
+  if (isPgTx(tx) && seasonId && (forUpdate || !opts?.season)) {
+    const lockClause = forUpdate ? ' FOR UPDATE' : '';
+    const sRes = await tx.query(`SELECT * FROM realm.seasons WHERE season_id = $1${lockClause};`, [String(seasonId)]);
+    return opts?.season || sRes?.rows?.[0] || null;
+  }
+  if (opts?.season) return opts.season;
+  return tx?.season || null;
+}
+
+async function resolveCitadelForUser(tx, uid, opts = {}, { forUpdate = false } = {}) {
+  if (isPgTx(tx)) {
+    const lockClause = forUpdate ? ' FOR UPDATE' : '';
+    const citRes = opts.citadelId
+      ? await tx.query(`SELECT * FROM realm.citadels WHERE citadel_id = $1 AND user_id = $2 LIMIT 1${lockClause};`, [String(opts.citadelId), uid])
+      : opts.seasonId
+        ? await tx.query(`SELECT * FROM realm.citadels WHERE season_id = $1 AND user_id = $2 LIMIT 1${lockClause};`, [String(opts.seasonId), uid])
+        : await tx.query(`SELECT * FROM realm.citadels WHERE user_id = $1 ORDER BY placed_at DESC LIMIT 1${lockClause};`, [uid]);
+    return citRes?.rows?.[0] || null;
+  }
+  return findMockCitadel(tx, uid, opts.citadelId || null);
+}
+
+function findMockPlayer(tx, userId) {
+  const uid = String(userId);
+  if (tx?.player && String(tx.player.user_id) === uid) return tx.player;
+  if (Array.isArray(tx?.players)) {
+    return tx.players.find((p) => String(p.user_id) === uid) || null;
+  }
+  return null;
+}
+
+/**
+ * Computes the automatic 4-day season stage (1..4) and feature unlocks for a 60-day season.
+ */
+export function getSeasonStageState(seasonStartedAt, nowMs = Date.now()) {
+  const startMs = toMs(seasonStartedAt);
+  if (startMs === null) {
+    throw new Error('INVALID_SEASON_START_TIMESTAMP');
+  }
+  const now = toMs(nowMs, Date.now());
+  const elapsedMs = Math.max(0, now - startMs);
+  const elapsedDays = elapsedMs / MS_PER_DAY;
+  const intervalDays = REALM_CONSTANTS.STAGE_INTERVAL_DAYS;
+  const seasonDays = REALM_CONSTANTS.SEASON_DAYS;
+
+  const stage = Math.min(4, Math.max(1, Math.floor(elapsedDays / intervalDays) + 1));
+  const dayOfSeason = Math.min(seasonDays, Math.floor(elapsedDays) + 1);
+  const nextStageInDays = stage >= 4
+    ? 0
+    : Math.max(0, Number((stage * intervalDays - elapsedDays).toFixed(6)));
+
+  const citadelMaxLevel = stage === 1 ? 3 : stage === 2 ? 5 : stage === 3 ? 7 : 8;
+
+  return {
+    stage,
+    elapsedDays,
+    dayOfSeason,
+    seasonDays,
+    nextStageInDays,
+    unlocks: {
+      citadelMaxLevel,
+      labyrinth: stage >= 2,
+      tradeContracts: stage >= 2,
+      autoTrade: stage >= 2,
+      siegeAndPet: stage >= 3,
+      eliteTraining: stage >= 3,
+      capitalAndTide: stage >= 4,
+    },
+  };
+}
+
+/**
+ * Evaluates a player's 5-day personal Newbie Shield status, respecting early PvP breaks.
+ */
+export function getPlayerShieldState(playerRow, nowMs = Date.now()) {
+  const now = toMs(nowMs, Date.now());
+  const brokenEarly = Boolean(
+    playerRow?.newbie_shield_broken || playerRow?.meta?.newbie_shield_broken,
+  );
+  const expiresAtMs = toMs(playerRow?.newbie_shield_until, 0) || 0;
+  const remainingMs = brokenEarly ? 0 : Math.max(0, expiresAtMs - now);
+  const active = !brokenEarly && remainingMs > 0;
+  return {
+    active,
+    brokenEarly,
+    expiresAtMs,
+    remainingMs,
+  };
+}
+
+/**
+ * Breaks a player's personal Newbie Shield early when initiating PvP.
+ * Requires explicit `{ confirmed: true }`.
+ */
+export async function breakNewbieShieldOnPvp(tx, userId, { confirmed = false, nowMs = Date.now(), seasonId = null } = {}) {
+  if (confirmed !== true) {
+    const err = new Error('PV_SHIELD_CONFIRMATION_REQUIRED: breaking Newbie Shield requires { confirmed: true }');
+    err.code = 'PV_SHIELD_CONFIRMATION_REQUIRED';
+    throw err;
+  }
+  const now = toMs(nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+  const uid = String(userId);
+
+  if (isPgTx(tx)) {
+    const findRes = seasonId
+      ? await tx.query(
+          `SELECT player_id, season_id, user_id, newbie_shield_until, meta
+           FROM realm.players
+           WHERE season_id = $1 AND user_id = $2
+           LIMIT 1;`,
+          [String(seasonId), uid],
+        )
+      : await tx.query(
+          `SELECT player_id, season_id, user_id, newbie_shield_until, meta
+           FROM realm.players
+           WHERE user_id = $1
+           ORDER BY created_at DESC
+           LIMIT 1;`,
+          [uid],
+        );
+    const existing = findRes?.rows?.[0];
+    if (!existing) {
+      const err = new Error(`PLAYER_NOT_FOUND: user '${uid}' has no realm.players row`);
+      err.code = 'PLAYER_NOT_FOUND';
+      throw err;
+    }
+    const updRes = await tx.query(
+      `UPDATE realm.players
+       SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('newbie_shield_broken', true, 'newbie_shield_broken_at', $1::text),
+           updated_at = $2::timestamptz
+       WHERE player_id = $3
+       RETURNING *;`,
+      [nowIso, nowIso, existing.player_id],
+    );
+    const updated = updRes?.rows?.[0] || {
+      ...existing,
+      meta: { ...(existing.meta || {}), newbie_shield_broken: true, newbie_shield_broken_at: nowIso },
+    };
+    return {
+      userId: uid,
+      brokenEarly: true,
+      shield: getPlayerShieldState(updated, now),
+      player: updated,
+    };
+  }
+
+  let player = findMockPlayer(tx, uid);
+  if (!player) {
+    player = {
+      user_id: uid,
+      newbie_shield_until: null,
+      meta: {},
+    };
+    if (Array.isArray(tx?.players)) {
+      tx.players.push(player);
+    } else if (tx && typeof tx === 'object') {
+      tx.player = player;
+    }
+  }
+  player.newbie_shield_broken = true;
+  player.meta = {
+    ...(player.meta || {}),
+    newbie_shield_broken: true,
+    newbie_shield_broken_at: nowIso,
+  };
+  player.updated_at = nowIso;
+
+  return {
+    userId: uid,
+    brokenEarly: true,
+    shield: getPlayerShieldState(player, now),
+    player,
+  };
+}
+
+/**
+ * Places a player's Lv.1 Citadel after enforcing bounds, 250x250 No-Base Core (including Lv.8 spill),
+ * Capital, Water, and >=12-hex spacing across odd-r row parity, and grants a 5-day Newbie Shield.
+ */
+export async function placeCitadel(tx, userId, q, r, opts = {}) {
+  const cq = parseStrictInt(q);
+  const cr = parseStrictInt(r);
+  if (cq === null || cr === null) {
+    const err = new Error('INVALID_COORDINATES: q and r must be finite integers');
+    err.code = 'INVALID_COORDINATES';
+    throw err;
+  }
+
+  const uid = String(userId);
+  const seasonId = String(opts.seasonId || 'season_1');
+  const now = toMs(opts.nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+  const seasonRow = await resolveSeasonRow(tx, seasonId, opts, { forUpdate: true });
+  const { gridSize, seasonSeed, cfg } = resolveWorldCfgFromOpts(opts, { season: seasonRow });
+
+  if (cq < 0 || cq >= gridSize || cr < 0 || cr >= gridSize) {
+    const err = new Error(`CITADEL_OUT_OF_BOUNDS: (${cq}, ${cr}) outside [0, ${gridSize - 1}]`);
+    err.code = 'CITADEL_OUT_OF_BOUNDS';
+    throw err;
+  }
+
+  // Check 250x250 No-Base Core BEFORE Imperial Capital so (450, 450) consistently throws NO_BASE_CORE_FORBIDDEN
+  if (isInsideNoBaseCore(cq, cr, cfg)) {
+    const err = new Error(`NO_BASE_CORE_FORBIDDEN: (${cq}, ${cr}) lies inside central 250x250 No-Base Core`);
+    err.code = 'NO_BASE_CORE_FORBIDDEN';
+    throw err;
+  }
+
+  if (isImperialCapitalHex(cq, cr, cfg)) {
+    const err = new Error(`CAPITAL_HEX_FORBIDDEN: (${cq}, ${cr}) overlaps Imperial Capital`);
+    err.code = 'CAPITAL_HEX_FORBIDDEN';
+    throw err;
+  }
+
+  const centerTile = getTile(cq, cr, seasonSeed, cfg);
+  if (centerTile.water) {
+    const err = new Error(`WATER_HEX_FORBIDDEN: (${cq}, ${cr}) is water (${centerTile.water})`);
+    err.code = 'WATER_HEX_FORBIDDEN';
+    throw err;
+  }
+
+  // Review Focus #3: verify all 19 future Lv.8 outer bastion hexes stay outside 250x250, in bounds, non-water, non-capital
+  assertFootprintValid(cq, cr, 8, seasonSeed, cfg, gridSize);
+
+  let existingCitadels = [];
+  if (isPgTx(tx)) {
+    const citRes = await tx.query(
+      `SELECT citadel_id, user_id, center_q, center_r, level
+       FROM realm.citadels
+       WHERE season_id = $1;`,
+      [seasonId],
+    );
+    existingCitadels = Array.isArray(citRes?.rows) ? citRes.rows : [];
+  } else {
+    existingCitadels = [
+      ...(Array.isArray(opts.existingCitadels) ? opts.existingCitadels : []),
+      ...(Array.isArray(tx?.existingCitadels) ? tx.existingCitadels : []),
+      ...(Array.isArray(tx?.citadels) ? tx.citadels : []),
+      ...(tx?.citadel ? [tx.citadel] : []),
+    ];
+  }
+
+  for (const other of existingCitadels) {
+    if (!other) continue;
+    if (String(other.user_id) === uid && !opts.allowMultiple) {
+      const err = new Error(`PLAYER_ALREADY_HAS_CITADEL: user '${uid}' already placed a citadel`);
+      err.code = 'PLAYER_ALREADY_HAS_CITADEL';
+      throw err;
+    }
+    const dist = hexDistance(cq, cr, Number(other.center_q), Number(other.center_r));
+    if (dist < REALM_CONSTANTS.MIN_CITADEL_SPACING) {
+      const err = new Error(
+        `TOO_CLOSE_TO_CITADEL: (${cq}, ${cr}) is distance ${dist} (< ${REALM_CONSTANTS.MIN_CITADEL_SPACING}) from (${other.center_q}, ${other.center_r})`,
+      );
+      err.code = 'TOO_CLOSE_TO_CITADEL';
+      throw err;
+    }
+  }
+
+  const shieldUntilMs = now + REALM_CONSTANTS.NEWBIE_SHIELD_DAYS * MS_PER_DAY;
+  const shieldUntilIso = new Date(shieldUntilMs).toISOString();
+  const lv1 = CITADEL_LEVELS[1];
+  const hexes = computeCitadelHexes(cq, cr, 1);
+
+  let playerId = String(opts.playerId || `${seasonId}:${uid}`);
+  const citadelId = String(opts.citadelId || `cit_${seasonId}_${uid}`);
+  const citadelName = String(opts.name || 'Thành Chính');
+
+  let playerRow;
+  let citadelRow;
+
+  if (isPgTx(tx)) {
+    const existingPlayerRes = await tx.query(
+      `SELECT player_id, season_id, user_id, newbie_shield_until, meta
+       FROM realm.players
+       WHERE season_id = $1 AND user_id = $2
+       LIMIT 1;`,
+      [seasonId, uid],
+    );
+    const existingPlayer = existingPlayerRes?.rows?.[0] || null;
+    if (existingPlayer?.player_id) {
+      playerId = existingPlayer.player_id;
+    } else {
+      await tx.query(
+        `INSERT INTO realm.players (player_id, season_id, user_id, newbie_shield_until, meta, created_at, updated_at)
+         VALUES ($1, $2, $3, $4::timestamptz, '{}'::jsonb, $5::timestamptz, $5::timestamptz)
+         ON CONFLICT (player_id) DO NOTHING;`,
+        [playerId, seasonId, uid, shieldUntilIso, nowIso],
+      );
+    }
+
+    const updPlayerRes = await tx.query(
+      `UPDATE realm.players
+       SET newbie_shield_until = COALESCE(newbie_shield_until, $1::timestamptz),
+           updated_at = $2::timestamptz
+       WHERE player_id = $3
+       RETURNING *;`,
+      [shieldUntilIso, nowIso, playerId],
+    );
+    playerRow = updPlayerRes?.rows?.[0] || existingPlayer || {
+      player_id: playerId,
+      season_id: seasonId,
+      user_id: uid,
+      newbie_shield_until: shieldUntilIso,
+      meta: {},
+    };
+
+    const insertCitRes = await tx.query(
+      `INSERT INTO realm.citadels (
+         citadel_id, season_id, player_id, user_id, name,
+         center_q, center_r, biome_id, level, hp, max_hp,
+         def_power, stability, water_stock, food_stock, auto_defend,
+         buildings_json, inventory_json, placed_at, updated_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, 1000, 1000, $9, 100, 200, 200, TRUE, '{}'::jsonb, '{}'::jsonb, $10::timestamptz, $11::timestamptz)
+       RETURNING *;`,
+      [
+        citadelId,
+        seasonId,
+        playerId,
+        uid,
+        citadelName,
+        cq,
+        cr,
+        centerTile.biomeId,
+        lv1.def,
+        nowIso,
+        nowIso,
+      ],
+    );
+    citadelRow = insertCitRes?.rows?.[0];
+
+    const resolvedCitId = citadelRow?.citadel_id || citadelId;
+    const starterWorkers = Math.max(0, Math.floor(Number(REALM_CONSTANTS.STARTER_WORKERS_COUNT ?? 20)));
+    const starterInfantry = Math.max(0, Math.floor(Number(REALM_CONSTANTS.STARTER_INFANTRY_COUNT ?? 20)));
+    const starterStacks = [
+      { unitType: 'worker', count: starterWorkers },
+      { unitType: 'infantry', count: starterInfantry },
+    ];
+    for (const stack of starterStacks) {
+      if (stack.count <= 0) continue;
+      await tx.query(
+        `INSERT INTO realm.army_units (
+           unit_stack_id, season_id, player_id, citadel_id, unit_type, count, wounded, train_level, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7::timestamptz)
+         ON CONFLICT (citadel_id, unit_type) DO NOTHING;`,
+        [`stack_${resolvedCitId}_${stack.unitType}`, seasonId, playerId, resolvedCitId, stack.unitType, stack.count, nowIso],
+      );
+    }
+
+    const starterRes = await grantStarterTriLinhInTx(tx, uid, {
+      seasonId,
+      nowMs: now,
+      playerRow,
+      source: 'place_citadel_lv1',
+    });
+    if (starterRes?.player) {
+      playerRow = starterRes.player;
+    }
+  } else {
+    playerRow = findMockPlayer(tx, uid);
+    if (!playerRow) {
+      playerRow = {
+        player_id: playerId,
+        season_id: seasonId,
+        user_id: uid,
+        tri_linh: 0,
+        newbie_shield_until: shieldUntilIso,
+        meta: {},
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      if (Array.isArray(tx?.players)) {
+        tx.players.push(playerRow);
+      } else if (tx && typeof tx === 'object') {
+        tx.player = playerRow;
+      }
+    } else if (!playerRow.newbie_shield_until) {
+      playerRow.newbie_shield_until = shieldUntilIso;
+      playerRow.updated_at = nowIso;
+    }
+
+    citadelRow = {
+      citadel_id: citadelId,
+      season_id: seasonId,
+      player_id: playerRow.player_id || playerId,
+      user_id: uid,
+      name: citadelName,
+      center_q: cq,
+      center_r: cr,
+      biome_id: centerTile.biomeId,
+      level: 1,
+      hp: 1000,
+      max_hp: 1000,
+      def_power: lv1.def,
+      stability: 100,
+      water_stock: 200,
+      food_stock: 200,
+      auto_defend: true,
+      buildings_json: {},
+      inventory_json: {},
+      placed_at: nowIso,
+      updated_at: nowIso,
+    };
+    if (Array.isArray(tx?.citadels)) {
+      tx.citadels.push(citadelRow);
+    } else if (tx && typeof tx === 'object' && tx.existingCitadels === undefined) {
+      tx.citadel = citadelRow;
+    }
+
+    const mockArmyList = Array.isArray(tx?.armyUnits)
+      ? tx.armyUnits
+      : (Array.isArray(tx?.army_units) ? tx.army_units : null);
+    if (mockArmyList) {
+      const targetCitId = citadelRow.citadel_id;
+      const starterStacks = [
+        { unitType: 'worker', count: Math.max(0, Math.floor(Number(REALM_CONSTANTS.STARTER_WORKERS_COUNT ?? 20))) },
+        { unitType: 'infantry', count: Math.max(0, Math.floor(Number(REALM_CONSTANTS.STARTER_INFANTRY_COUNT ?? 20))) },
+      ];
+      for (const stack of starterStacks) {
+        if (stack.count <= 0) continue;
+        const hasStack = mockArmyList.some((u) => u && u.citadel_id === targetCitId && u.unit_type === stack.unitType);
+        if (!hasStack) {
+          mockArmyList.push({
+            unit_stack_id: `stack_${targetCitId}_${stack.unitType}`,
+            season_id: seasonId,
+            player_id: playerRow.player_id || playerId,
+            citadel_id: targetCitId,
+            unit_type: stack.unitType,
+            count: stack.count,
+            wounded: 0,
+            train_level: 0,
+            updated_at: nowIso,
+          });
+        }
+      }
+    }
+
+    await grantStarterTriLinhInTx(tx, uid, {
+      seasonId,
+      nowMs: now,
+      playerRow,
+      source: 'place_citadel_lv1',
+    });
+  }
+
+  const effectiveShieldUntil = playerRow?.newbie_shield_until || shieldUntilIso;
+  const shield = getPlayerShieldState(
+    { ...playerRow, newbie_shield_until: effectiveShieldUntil },
+    now,
+  );
+
+  return {
+    ...citadelRow,
+    citadel_id: citadelRow?.citadel_id || citadelId,
+    player_id: citadelRow?.player_id || playerId,
+    user_id: uid,
+    center_q: cq,
+    center_r: cr,
+    level: 1,
+    hexes,
+    def_power: lv1.def,
+    aura_radius: lv1.aura,
+    garrison_cap: lv1.garrison,
+    biome_id: centerTile.biomeId,
+    newbie_shield_until: effectiveShieldUntil,
+    shield,
+  };
+}
+
+/**
+ * Upgrades a player's Citadel to Lv.2..8 after enforcing 4-day stage gates and footprint safety.
+ */
+export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
+  const opts = typeof targetLevelOrOpts === 'object' && targetLevelOrOpts !== null
+    ? targetLevelOrOpts
+    : { targetLevel: targetLevelOrOpts };
+  const uid = String(userId);
+  const now = toMs(opts.nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+
+  const citadel = await resolveCitadelForUser(tx, uid, opts, { forUpdate: true });
+  if (!citadel) {
+    const err = new Error(`CITADEL_NOT_FOUND: no citadel found for user '${uid}'`);
+    err.code = 'CITADEL_NOT_FOUND';
+    throw err;
+  }
+
+  const seasonRow = await resolveSeasonRow(tx, citadel.season_id || opts.seasonId, opts);
+
+  const currentLevel = Math.max(1, Math.min(8, Math.floor(Number(citadel.level || 1))));
+  const rawTarget = opts.targetLevel !== undefined && opts.targetLevel !== null
+    ? Math.trunc(Number(opts.targetLevel))
+    : currentLevel + 1;
+
+  if (!Number.isInteger(rawTarget) || rawTarget < 1 || rawTarget > 8) {
+    const err = new Error(`INVALID_CITADEL_LEVEL: target level '${rawTarget}' must be between 1 and 8`);
+    err.code = 'INVALID_CITADEL_LEVEL';
+    throw err;
+  }
+  if (rawTarget <= currentLevel) {
+    const err = new Error(`CITADEL_LEVEL_NOT_INCREASED: target Lv.${rawTarget} must exceed current Lv.${currentLevel}`);
+    err.code = 'CITADEL_LEVEL_NOT_INCREASED';
+    throw err;
+  }
+
+  let seasonStage = null;
+  if (opts.seasonStage !== undefined && opts.seasonStage !== null) {
+    seasonStage = Math.floor(Number(opts.seasonStage));
+  } else if (opts.currentStage !== undefined && opts.currentStage !== null) {
+    seasonStage = Math.floor(Number(opts.currentStage));
+  } else if (opts.seasonStartedAt !== undefined && opts.seasonStartedAt !== null) {
+    seasonStage = getSeasonStageState(opts.seasonStartedAt, now).stage;
+  } else if (tx?.seasonStage !== undefined && tx?.seasonStage !== null) {
+    seasonStage = Math.floor(Number(tx.seasonStage));
+  } else {
+    const explicitStage = seasonRow?.current_stage != null ? Math.floor(Number(seasonRow.current_stage)) : 1;
+    const elapsedStage = seasonRow?.starts_at != null ? getSeasonStageState(seasonRow.starts_at, now).stage : 1;
+    seasonStage = Math.max(explicitStage, elapsedStage);
+  }
+
+  const requiredStage = CITADEL_STAGE_GATE_BY_LEVEL[rawTarget];
+  if (seasonStage < requiredStage) {
+    const err = new Error(
+      `STAGE_LOCKED: Citadel Lv.${rawTarget} requires Stage ${requiredStage} (current Stage ${seasonStage})`,
+    );
+    err.code = 'STAGE_LOCKED';
+    throw err;
+  }
+
+  const { gridSize, seasonSeed, cfg } = resolveWorldCfgFromOpts(opts, { season: seasonRow });
+  assertFootprintValid(citadel.center_q, citadel.center_r, rawTarget, seasonSeed, cfg, gridSize);
+
+  const lvMeta = CITADEL_LEVELS[rawTarget];
+  const hexes = computeCitadelHexes(citadel.center_q, citadel.center_r, rawTarget);
+  const prevMaxHp = Number(citadel.max_hp || 1000);
+  const nextMaxHp = Math.max(prevMaxHp, lvMeta.def * 3 + 100);
+  const maxHpDelta = Math.max(0, nextMaxHp - prevMaxHp);
+  const nextHp = citadel.hp != null
+    ? Math.min(nextMaxHp, Math.max(0, Number(citadel.hp) + maxHpDelta))
+    : nextMaxHp;
+
+  let updatedRow;
+  if (isPgTx(tx)) {
+    const updRes = await tx.query(
+      `UPDATE realm.citadels
+       SET level = $1, def_power = $2, max_hp = $3, hp = $4, updated_at = $5::timestamptz
+       WHERE citadel_id = $6 AND level < $1
+       RETURNING *;`,
+      [rawTarget, lvMeta.def, nextMaxHp, nextHp, nowIso, citadel.citadel_id],
+    );
+    if (!updRes?.rows?.length) {
+      const err = new Error(`CITADEL_CONCURRENT_UPGRADE_CONFLICT: citadel '${citadel.citadel_id}' already at or above Lv.${rawTarget}`);
+      err.code = 'CITADEL_CONCURRENT_UPGRADE_CONFLICT';
+      throw err;
+    }
+    updatedRow = updRes.rows[0];
+  } else {
+    citadel.level = rawTarget;
+    citadel.def_power = lvMeta.def;
+    citadel.max_hp = nextMaxHp;
+    citadel.hp = nextHp;
+    citadel.hexes = hexes;
+    citadel.aura_radius = lvMeta.aura;
+    citadel.garrison_cap = lvMeta.garrison;
+    citadel.updated_at = nowIso;
+    updatedRow = citadel;
+  }
+
+  return {
+    ...updatedRow,
+    level: rawTarget,
+    hexes,
+    def_power: lvMeta.def,
+    aura_radius: lvMeta.aura,
+    garrison_cap: lvMeta.garrison,
+  };
+}
+
+/**
+ * Builds or upgrades one of the 4 civic life facilities (slots 0..3) on an owned Citadel hex.
+ */
+export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, slotIndex, opts = {}) {
+  const buildingId = FACILITY_BUILDING_MAP[facilityType];
+  if (!buildingId) {
+    const err = new Error(
+      `INVALID_FACILITY_TYPE: '${facilityType}' must be one of security | trade | entertainment | production`,
+    );
+    err.code = 'INVALID_FACILITY_TYPE';
+    throw err;
+  }
+
+  const isValidSlotType = typeof slotIndex === 'number' || (typeof slotIndex === 'string' && slotIndex.trim() !== '');
+  const slot = isValidSlotType ? Number(slotIndex) : NaN;
+  if (!Number.isInteger(slot) || slot < 0 || slot > 3) {
+    const err = new Error(`INVALID_FACILITY_SLOT_INDEX: slotIndex '${slotIndex}' must be an integer 0..3`);
+    err.code = 'INVALID_FACILITY_SLOT_INDEX';
+    throw err;
+  }
+
+  const iq = parseStrictInt(q);
+  const ir = parseStrictInt(r);
+  if (iq === null || ir === null) {
+    const err = new Error('INVALID_COORDINATES: q and r must be finite integers');
+    err.code = 'INVALID_COORDINATES';
+    throw err;
+  }
+
+  const uid = String(userId);
+  const now = toMs(opts.nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+
+  const citadel = await resolveCitadelForUser(tx, uid, opts);
+
+  if (!citadel) {
+    const err = new Error(`CITADEL_NOT_FOUND: no citadel found for user '${uid}'`);
+    err.code = 'CITADEL_NOT_FOUND';
+    throw err;
+  }
+
+  const buildingMeta = BUILDING_BY_ID[buildingId];
+  let explicitStage = null;
+  if (opts.seasonStage !== undefined && opts.seasonStage !== null) {
+    explicitStage = Math.floor(Number(opts.seasonStage));
+  } else if (opts.currentStage !== undefined && opts.currentStage !== null) {
+    explicitStage = Math.floor(Number(opts.currentStage));
+  } else if (opts.seasonStartedAt !== undefined && opts.seasonStartedAt !== null) {
+    explicitStage = getSeasonStageState(opts.seasonStartedAt, now).stage;
+  } else if (tx?.seasonStage !== undefined && tx?.seasonStage !== null) {
+    explicitStage = Math.floor(Number(tx.seasonStage));
+  } else if (tx?.season) {
+    const exp = tx.season.current_stage != null ? Math.floor(Number(tx.season.current_stage)) : 1;
+    const elp = tx.season.starts_at != null ? getSeasonStageState(tx.season.starts_at, now).stage : 1;
+    explicitStage = Math.max(exp, elp);
+  }
+
+  if (explicitStage !== null && explicitStage < buildingMeta.unlockStage) {
+    const err = new Error(
+      `FACILITY_STAGE_LOCKED: '${facilityType}' (${buildingId}) unlocks in Stage ${buildingMeta.unlockStage}`,
+    );
+    err.code = 'FACILITY_STAGE_LOCKED';
+    throw err;
+  }
+
+  const hydrated = hydrateCitadelRow(citadel);
+  const inFootprint = hydrated.hexes.some((h) => h.q === iq && h.r === ir);
+  if (!inFootprint) {
+    const err = new Error(
+      `TILE_NOT_IN_CITADEL_FOOTPRINT: hex (${iq}, ${ir}) is outside Lv.${hydrated.level} footprint`,
+    );
+    err.code = 'TILE_NOT_IN_CITADEL_FOOTPRINT';
+    throw err;
+  }
+
+  const maxLv = buildingMeta.maxLevel || 10;
+  const requestedLv = Math.floor(Number(opts.buildingLevel ?? 1));
+  const buildingLevel = Math.max(1, Math.min(maxLv, Number.isFinite(requestedLv) ? requestedLv : 1));
+  const isCore = iq === hydrated.center_q && ir === hydrated.center_r;
+  const seasonId = String(hydrated.season_id || opts.seasonId || 'season_1');
+  const tileKey = `${hydrated.citadel_id}:${iq}:${ir}:slot${slot}`;
+
+  if (isPgTx(tx)) {
+    const res = await tx.query(
+      `INSERT INTO realm.citadel_tiles (
+         tile_key, season_id, citadel_id, q, r, slot_index, slot_role,
+         building_id, building_level, is_core, updated_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz)
+       ON CONFLICT (tile_key) DO UPDATE SET
+         slot_index = EXCLUDED.slot_index,
+         slot_role = EXCLUDED.slot_role,
+         building_id = EXCLUDED.building_id,
+         building_level = EXCLUDED.building_level,
+         is_core = EXCLUDED.is_core,
+         updated_at = EXCLUDED.updated_at
+       RETURNING *;`,
+      [tileKey, seasonId, hydrated.citadel_id, iq, ir, slot, facilityType, buildingId, buildingLevel, isCore, nowIso],
+    );
+    const row = res?.rows?.[0] || {};
+    return {
+      ...row,
+      tile_key: row.tile_key || tileKey,
+      q: iq,
+      r: ir,
+      slotIndex: slot,
+      slot_index: slot,
+      slotRole: facilityType,
+      slot_role: facilityType,
+      buildingId,
+      building_id: buildingId,
+      buildingLevel,
+      building_level: buildingLevel,
+    };
+  }
+
+  const record = {
+    tile_key: tileKey,
+    season_id: seasonId,
+    citadel_id: hydrated.citadel_id,
+    q: iq,
+    r: ir,
+    slotIndex: slot,
+    slot_index: slot,
+    slotRole: facilityType,
+    slot_role: facilityType,
+    buildingId,
+    building_id: buildingId,
+    buildingLevel,
+    building_level: buildingLevel,
+    is_core: isCore,
+    updated_at: nowIso,
+  };
+
+  const targetArr = Array.isArray(tx?.facilities)
+    ? tx.facilities
+    : Array.isArray(tx?.citadel_tiles)
+      ? tx.citadel_tiles
+      : null;
+  if (targetArr) {
+    const idx = targetArr.findIndex((item) => item?.tile_key === tileKey);
+    if (idx >= 0) targetArr[idx] = record;
+    else targetArr.push(record);
+  }
+
+  return record;
+}
+
+/**
+ * Computes Civic Unrest (0..100), Stability (100 - unrest), Trade Margin Bonus, and Garrison Morale modifier.
+ */
+export function settleCivicUnrest(citadelRow, facilities = [], _nowMs = Date.now()) {
+  const level = Math.max(1, Math.min(8, Math.floor(Number(citadelRow?.level || 1))));
+  const levelPressure = 10 + (level - 1) * 5;
+
+  let secLv = 0;
+  let entLv = 0;
+  let prodLv = 0;
+  let tradeLv = 0;
+
+  for (const f of facilities || []) {
+    if (!f) continue;
+    const role = f.slotRole || f.slot_role || f.facilityType || BUILDING_TO_FACILITY[f.buildingId || f.building_id];
+    const lv = Math.max(0, Math.floor(Number(f.buildingLevel ?? f.building_level ?? f.level ?? 1) || 0));
+    if (role === 'security') secLv += lv;
+    else if (role === 'entertainment') entLv += lv;
+    else if (role === 'production') prodLv += lv;
+    else if (role === 'trade') tradeLv += lv;
+  }
+
+  const nutritionReduction = Number(
+    citadelRow?.nutritionUnrestReduction ?? citadelRow?.nutrition_unrest_reduction ?? 0,
+  ) || 0;
+  const rawUnrest = levelPressure + prodLv * 2 - secLv * 6 - entLv * 5 - nutritionReduction;
+  const unrest = Math.max(0, Math.min(100, Math.round(rawUnrest)));
+  const stability = 100 - unrest;
+  const tradeMarginBonusPct = Math.min(25, tradeLv * 2.5);
+  const hasSecurityChaosPenalty = secLv === 0 || unrest >= 60;
+  const penaltyRaw = -Math.min(30, Math.round(unrest * 0.35));
+  const garrisonMoraleModPct = hasSecurityChaosPenalty
+    ? (penaltyRaw === 0 ? 0 : penaltyRaw)
+    : (unrest <= 15 ? 10 : 0);
+
+  return {
+    unrest,
+    stability,
+    tradeMarginBonusPct,
+    garrisonMoraleModPct,
+    hasSecurityChaosPenalty,
+  };
+}
+
+/**
+ * Evaluates Nutrition Resonance bonuses across 3 food groups + optional Spirit Fruit (Linh Quả).
+ */
+export function evaluateNutritionResonance(foodGroupsPresent, hasSpiritFruit = false) {
+  let groupCount = 0;
+  if (typeof foodGroupsPresent === 'number') {
+    groupCount = Math.max(0, Math.floor(foodGroupsPresent));
+  } else if (typeof foodGroupsPresent === 'string') {
+    groupCount = foodGroupsPresent.trim() ? 1 : 0;
+  } else if (foodGroupsPresent && typeof foodGroupsPresent[Symbol.iterator] === 'function') {
+    const uniq = new Set();
+    for (const g of foodGroupsPresent) {
+      const clean = String(g ?? '').trim().toLowerCase();
+      if (clean) uniq.add(clean);
+    }
+    groupCount = uniq.size;
+  }
+
+  const hasFruit = Boolean(hasSpiritFruit);
+  if (groupCount <= 1) {
+    return {
+      groupCount,
+      hasSpiritFruit: hasFruit,
+      recoveryBonusPct: 0,
+      growthBonusPct: 0,
+      moraleBonusPct: 0,
+      unrestReductionPct: 0,
+    };
+  }
+  if (groupCount === 2) {
+    return {
+      groupCount,
+      hasSpiritFruit: hasFruit,
+      recoveryBonusPct: 10,
+      growthBonusPct: 0,
+      moraleBonusPct: 5,
+      unrestReductionPct: 0,
+    };
+  }
+  if (!hasFruit) {
+    return {
+      groupCount,
+      hasSpiritFruit: false,
+      recoveryBonusPct: 10,
+      growthBonusPct: 10,
+      moraleBonusPct: 8,
+      unrestReductionPct: 5,
+    };
+  }
+  return {
+    groupCount,
+    hasSpiritFruit: true,
+    recoveryBonusPct: 10,
+    growthBonusPct: 20,
+    moraleBonusPct: 10,
+    unrestReductionPct: 15,
+  };
+}
+
+/**
+ * Computes hourly water supply rate and steadiness for Rivers/Lakes/Oases vs Wells vs Ambient Soil.
+ */
+export function computeWaterSupplyRate(tile, facilities = []) {
+  const water = tile?.water || null;
+  if (water === 'river' || water === 'lake') {
+    return { sourceKind: water, unitsPerHour: 120, steady: false };
+  }
+  if (water === 'oasis') {
+    return { sourceKind: 'oasis', unitsPerHour: 80, steady: false };
+  }
+
+  let wellLv = 0;
+  for (const f of facilities || []) {
+    if (!f) continue;
+    const bid = f.buildingId || f.building_id;
+    const role = f.slotRole || f.slot_role || f.facilityType;
+    if (bid === 'bld_13_gieng_nuoc' || role === 'well') {
+      wellLv += Math.max(0, Math.floor(Number(f.buildingLevel ?? f.building_level ?? f.level ?? 1) || 0));
+    }
+  }
+  if (wellLv > 0) {
+    return { sourceKind: 'well', unitsPerHour: 15 + 5 * wellLv, steady: true };
+  }
+
+  const soilScore = Number(tile?.soilScore ?? BIOMES_BY_ID[tile?.biomeId]?.soilScore ?? 1);
+  return {
+    sourceKind: 'ambient',
+    unitsPerHour: soilScore >= 4 ? 25 : (soilScore >= 2 ? 12 : 5),
+    steady: true,
+  };
+}

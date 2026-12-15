@@ -37,6 +37,7 @@ import {
   isCombatantImmortal,
   getEffectiveCombatSpd,
 } from './haxEngine.js';
+import { addDomainEnergy } from './domainEngine.js';
 
 export const TIER_RANK = Object.freeze({
   common: 0,
@@ -604,15 +605,25 @@ function buildSkillCtx({
       if (exempt && victim && effRaw > Number(actor.atk || 500) * 2.5) {
         effRaw = Math.round(Number(actor.atk || 500) * 2.5);
       }
+      const prevShield = Number(victim?.shield || 0);
       const res = computeGenesisDmg(actor, victim, effRaw, turnNumber, {
         dmgType,
         mode,
         dungeonRules,
         minHp: 0,
       });
-      if (res.hpLoss > 0 && label) {
-        const shNote = res.absorbed > 0 ? ` *(khiên chặn ${res.absorbed.toLocaleString('vi-VN')})*` : '';
-        log(`${label} (-${res.hpLoss.toLocaleString('vi-VN')} HP${shNote})`);
+      if (!fastMode && tags && label) {
+        if (res.immortalBlocked) {
+          log(`${label} (Bất Tử miễn nhiễm)`);
+        } else if (res.hpLoss > 0 && res.absorbed === 0) {
+          const isShieldBypass = dmgType === 'true' || dmgType === 'absolute' || prevShield > 0;
+          const bypassTag = isShieldBypass ? ' • ST chuẩn xuyên khiên' : '';
+          log(`${label} (-${res.hpLoss.toLocaleString('vi-VN')} HP${bypassTag})`);
+        } else if (res.hpLoss > 0 && res.absorbed > 0) {
+          log(`${label} (-${res.hpLoss.toLocaleString('vi-VN')} HP • khiên chặn ${res.absorbed.toLocaleString('vi-VN')})`);
+        } else if (res.hpLoss === 0 && res.absorbed > 0) {
+          log(`${label} (-0 HP • khiên chặn ${res.absorbed.toLocaleString('vi-VN')})`);
+        }
       }
       return res;
     },
@@ -997,9 +1008,14 @@ const RAW_GENESIS_SKILLS = [
         g.flags.bloomStacks += 1;
         const pct = scale(0.15, 'selfStat');
         const gainHp = Math.round((g.baseMaxHp || actor.maxHp) * pct);
-        actor.maxHp += gainHp;
-        actor.currentHp = Math.min(actor.maxHp, actor.currentHp + gainHp);
-        log(`Thế Giới Thụ Nở Hoa (+${Math.round(pct * 100)}% MaxHP)`);
+        const sdCap = Number(actor.state?._suddenDeathMaxHpCap || 0);
+        const nextMax = sdCap > 0 ? Math.min(sdCap, actor.maxHp + gainHp) : (actor.maxHp + gainHp);
+        const actualGain = Math.max(0, nextMax - actor.maxHp);
+        if (actualGain > 0) {
+          actor.maxHp = nextMax;
+          actor.currentHp = Math.min(actor.maxHp, actor.currentHp + actualGain);
+          log(`Thế Giới Thụ Nở Hoa (+${Math.round(pct * 100)}% MaxHP)`);
+        }
       }
       if (target && target.currentHp > 0) {
         const poisonPct = Math.min(0.24, 0.13 + (g.flags.bloomStacks || 0) * 0.03);
@@ -1862,12 +1878,9 @@ const RAW_GENESIS_SKILLS = [
       }
       if ((g.flags.antiPierceTriggered || 0) === 0 && ctx.turnNumber >= 2) {
         g.flags.antiPierceTriggered = 1;
-        const domSide = actor.domainRuntime?.side;
-        if (domSide && domSide.hasDomain && !domSide.indestructible) {
-          domSide.energy += 1;
-          domSide.maxEnergy = Math.max(domSide.maxEnergy || 0, domSide.energy);
-          if (actor.domainRuntime?.own) actor.domainRuntime.own.energy = domSide.energy;
-          log('Kình Ca Phục Hồi +1 Linh Mạch');
+        const lmRes = addDomainEnergy(actor, 1);
+        if (lmRes.added > 0) {
+          log(`Kình Ca Phục Hồi +${lmRes.added} Linh Mạch`);
         }
       }
     },
@@ -2627,15 +2640,9 @@ const RAW_GENESIS_SKILLS = [
       }
 
       if (turnNumber >= 2 && turnNumber % 2 === 0) {
-        const domSide = actor.domainRuntime?.side;
-        if (domSide && domSide.hasDomain && !domSide.indestructible && domSide.energy > 0) {
-          domSide.energy += 1;
-          domSide.maxEnergy = Math.max(domSide.maxEnergy || 0, domSide.energy);
-          if (actor.domainRuntime?.own) {
-            actor.domainRuntime.own.energy = domSide.energy;
-            actor.domainRuntime.own.maxEnergy = domSide.maxEnergy;
-          }
-          log('+1 Linh Mạch Vong Xuyên');
+        const lmRes = addDomainEnergy(actor, 1);
+        if (lmRes.added > 0) {
+          log(`+${lmRes.added} Linh Mạch Vong Xuyên`);
         }
       }
     },
@@ -2766,15 +2773,9 @@ const RAW_GENESIS_SKILLS = [
     onTurnEnd(ctx) {
       const { actor, turnNumber, log } = ctx;
       if (turnNumber >= 2 && turnNumber % 2 === 0) {
-        const domSide = actor.domainRuntime?.side;
-        if (domSide && domSide.hasDomain && !domSide.indestructible && domSide.energy > 0) {
-          domSide.energy += 1;
-          domSide.maxEnergy = Math.max(domSide.maxEnergy || 0, domSide.energy);
-          if (actor.domainRuntime?.own) {
-            actor.domainRuntime.own.energy = domSide.energy;
-            actor.domainRuntime.own.maxEnergy = domSide.maxEnergy;
-          }
-          log('+1 Linh Mạch Trường Sinh');
+        const lmRes = addDomainEnergy(actor, 1);
+        if (lmRes.added > 0) {
+          log(`+${lmRes.added} Linh Mạch Trường Sinh`);
         }
       }
     },
@@ -3141,15 +3142,9 @@ const RAW_GENESIS_SKILLS = [
       if (turnNumber % 2 === 0) {
         actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 1);
         actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.12);
-        const domSide = actor.domainRuntime?.side;
-        if (domSide && domSide.hasDomain && !domSide.indestructible && domSide.energy > 0) {
-          domSide.energy += 1;
-          domSide.maxEnergy = Math.max(domSide.maxEnergy || 0, domSide.energy);
-          if (actor.domainRuntime?.own) {
-            actor.domainRuntime.own.energy = domSide.energy;
-            actor.domainRuntime.own.maxEnergy = domSide.maxEnergy;
-          }
-          log('+1 Thời Luân Linh Mạch');
+        const lmRes = addDomainEnergy(actor, 1);
+        if (lmRes.added > 0) {
+          log(`+${lmRes.added} Thời Luân Linh Mạch`);
         }
       }
     },
@@ -3458,17 +3453,8 @@ export function triggerGenesisTurnStart(actor, target, rng = Math.random, turnNu
         }
       } else if (sg.axis === 'cadence') {
         if (Number(p.veinEvery2Turns || 0) > 0 && tNum % 2 === 0) {
-          const domSide = actor.domainRuntime?.side;
-          if (domSide && domSide.hasDomain && !domSide.indestructible && domSide.energy > 0) {
-            const addVein = Number(p.veinEvery2Turns);
-            domSide.energy += addVein;
-            domSide.maxEnergy = Math.max(domSide.maxEnergy || 0, domSide.energy);
-            if (actor.domainRuntime?.own) {
-              actor.domainRuntime.own.energy = domSide.energy;
-              actor.domainRuntime.own.maxEnergy = domSide.maxEnergy;
-            }
-            if (tags) tags.push(`+${addVein} Linh Mạch`);
-          }
+          const lmRes = addDomainEnergy(actor, p.veinEvery2Turns);
+          if (tags && lmRes.added > 0) tags.push(`+${lmRes.added} Linh Mạch`);
         }
         if (Number(p.ultCdReduce || 0) > 0 && tNum % 3 === 0 && actor.state?.ultimate?.cooldown > 0) {
           actor.state.ultimate.cooldown = Math.max(0, actor.state.ultimate.cooldown - Number(p.ultCdReduce));
@@ -3981,7 +3967,10 @@ export function onGenesisHealApplied(combatant, rawHeal, actualHeal, overheal, e
     const capBonus = Math.floor((g.baseMaxHp || combatant.maxHp) * (g.hasEnemyPeerOrHigher ? 0.1225 : 0.35));
     const curBonus = Number(g.flags.tempMaxHpAdded || 0);
     const room = Math.max(0, capBonus - curBonus);
-    const addHp = Math.min(room, Math.floor(overheal * g.flags.overhealToMaxHpRatio));
+    const rawAddHp = Math.min(room, Math.floor(overheal * g.flags.overhealToMaxHpRatio));
+    const sdCap = Number(combatant.state?._suddenDeathMaxHpCap || 0);
+    const maxRoom = sdCap > 0 ? Math.max(0, sdCap - combatant.maxHp) : rawAddHp;
+    const addHp = Math.min(rawAddHp, maxRoom);
     if (addHp > 0) {
       g.flags.tempMaxHpAdded = curBonus + addHp;
       combatant.maxHp += addHp;

@@ -419,6 +419,10 @@ import {
   startAutoSyncPoller,
   verifySyncToken,
 } from './services/autoSyncService.js';
+import {
+  applyExpressRealmCors,
+  mountRealmRoutes,
+} from './services/realm/realmGatewayMiddleware.js';
 
 dotenv.config();
 
@@ -494,6 +498,19 @@ app.use((req, res, next) => {
   const isWikiMe = normLower === '/api/wiki/me' || normLower.startsWith('/api/wiki/me/');
   const isLiveMeta = normLower === '/api/quanli/live-meta';
   const isUniqueOwners = normLower === '/api/wiki/unique-owners';
+  const isRealm = normLower === '/api/realm' || normLower.startsWith('/api/realm/');
+  if (isRealm) {
+    const allowed = applyExpressRealmCors(req, res, {
+      allowMethods: 'GET, POST, OPTIONS',
+      isPreflight: req.method === 'OPTIONS',
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'OPTIONS') {
+      if (allowed) res.setHeader('Access-Control-Max-Age', '600');
+      return res.status(204).end();
+    }
+    return next();
+  }
   if (isWikiMe || isLiveMeta || isUniqueOwners) {
     const allowed = applyExpressWikiCors(req, res);
     if (isWikiMe) {
@@ -654,10 +671,14 @@ function clearAllImageAndRenderCaches() {
 export function isBotGhostExpressApiPath(rawPath = '/') {
   const normLower = normalizeExpressPathnameLower(rawPath) || String(rawPath || '').toLowerCase();
   if (!normLower.startsWith('/api/')) return false;
+  if (normLower === '/api/realm/discord' || normLower.startsWith('/api/realm/discord/')) {
+    return true;
+  }
   if (
     normLower === '/api/wiki' || normLower.startsWith('/api/wiki/')
     || normLower === '/api/auth' || normLower.startsWith('/api/auth/')
     || normLower === '/api/admin' || normLower.startsWith('/api/admin/')
+    || normLower === '/api/realm' || normLower.startsWith('/api/realm/')
     || normLower === '/api/quanli/live-meta'
     || normLower === '/_router' || normLower.startsWith('/_router/')
     || normLower === '/health'
@@ -6137,6 +6158,8 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
   }
 });
 
+mountRealmRoutes(app);
+
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám
 // =========================================================================
@@ -7635,6 +7658,8 @@ app.post('/api/ai/mention', requireBackendApiKey, async (req, res) => {
       thinking_level: result?.thinking_level || 'medium',
       model: result?.model || result?.model_used || 'none',
       model_used: result?.model_used || result?.model || 'none',
+      ...(result?.provider_used ? { provider_used: result.provider_used } : {}),
+      ...(result?.context_tokens_est != null ? { context_tokens_est: result.context_tokens_est } : {}),
       used_search: Boolean(result?.used_search),
       reset_performed: Boolean(result?.reset_performed),
       ...(result?.reason ? { reason: result.reason } : {}),
