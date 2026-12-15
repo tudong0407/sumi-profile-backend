@@ -193,6 +193,40 @@ function renderStructuredRosterHtml(roster) {
   </div>${openingHtml}`;
 }
 
+const SAFE_KEY_RE = /[^a-z0-9_]/gi;
+
+function sanitizeClassKey(val, fallback = 'attack') {
+  const cleaned = String(val || '').replace(SAFE_KEY_RE, '').toLowerCase();
+  return cleaned || fallback;
+}
+
+function convertStructuredEventToHtml(ev) {
+  if (!ev || typeof ev !== 'object') return null;
+  const phase = sanitizeClassKey(ev.phase, 'attack');
+  const seqNum = Number.isFinite(Number(ev.seq)) ? Number(ev.seq) : 0;
+  const turnNum = Number.isFinite(Number(ev.turn)) ? Number(ev.turn) : 0;
+  const rawSteps = Array.isArray(ev.subSteps) ? ev.subSteps : [];
+  const subSteps = rawSteps
+    .filter((st) => st && st.text)
+    .map((st) => ({
+      kind: sanitizeClassKey(st.kind, 'pre_attack'),
+      label: escapeHtml(st.label || 'Hiệu Ứng'),
+      textHtml: stripDiscordTagsToHtml(st.text),
+    }));
+  return {
+    seq: seqNum,
+    turn: turnNum,
+    phase,
+    phaseLabel: escapeHtml(ev.phaseLabel || 'Diễn Biến'),
+    actorHtml: ev.actor ? stripDiscordTagsToHtml(ev.actor) : '',
+    targetHtml: ev.target ? stripDiscordTagsToHtml(ev.target) : '',
+    headlineHtml: stripDiscordTagsToHtml(ev.headline || ''),
+    hpTextHtml: ev.hpText ? stripDiscordTagsToHtml(ev.hpText) : '',
+    ko: Boolean(ev.ko),
+    subSteps,
+  };
+}
+
 export function renderInteractiveBattleLogPage({
   battleId,
   title,
@@ -210,6 +244,24 @@ export function renderInteractiveBattleLogPage({
 } = {}) {
   const formattedSnaps = (snapshots || []).map((s) => ({
     ...s,
+    hpBars: Array.isArray(s.hpBars)
+      ? s.hpBars.map((b) => ({
+          ...b,
+          side: b?.side === 'B' ? 'B' : 'A',
+          label: escapeHtml(b?.label ?? ''),
+        }))
+      : [],
+    turnOrder: Array.isArray(s.turnOrder) && s.turnOrder.length > 0
+      ? s.turnOrder.map((u) => ({
+          name: escapeHtml(u?.name ?? ''),
+          petName: escapeHtml(u?.petName ?? ''),
+          side: u?.side === 'B' ? 'B' : 'A',
+          spd: Number.isFinite(Number(u?.spd)) ? Number(u.spd) : 0,
+        }))
+      : null,
+    structuredEvents: Array.isArray(s.structuredEvents) && s.structuredEvents.length > 0
+      ? s.structuredEvents.map(convertStructuredEventToHtml).filter(Boolean)
+      : null,
     eventsHtml: (s.events || []).map((line) => stripDiscordTagsToHtml(line)),
   }));
 
@@ -454,6 +506,209 @@ export function renderInteractiveBattleLogPage({
       border-radius: 6px;
       font-size: 0.92rem;
       word-break: break-word;
+    }
+    .turn-order-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 10px;
+      padding: 7px 10px;
+      background: rgba(15, 23, 42, 0.62);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 10px;
+      font-size: 0.8rem;
+    }
+    .turn-order-title {
+      font-weight: 700;
+      color: #cbd5e1;
+      margin-right: 4px;
+    }
+    .turn-order-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+      background: rgba(236, 72, 153, 0.14);
+      border: 1px solid rgba(236, 72, 153, 0.35);
+      color: #fbcfe8;
+    }
+    .turn-order-chip.side-b {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.35);
+      color: #bae6fd;
+    }
+    .turn-order-spd {
+      font-size: 0.72rem;
+      color: #fde68a;
+    }
+    .chrono-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .chrono-filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chrono-filter-pill {
+      background: rgba(30, 41, 59, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      color: #cbd5e1;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 0.77rem;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .chrono-filter-pill.active {
+      background: rgba(236, 72, 153, 0.28);
+      border-color: #f472b6;
+      color: #ffffff;
+    }
+    .chrono-toggle-btn {
+      background: rgba(30, 41, 59, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      color: #e2e8f0;
+      border-radius: 8px;
+      padding: 4px 10px;
+      font-size: 0.77rem;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .chrono-timeline {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .chrono-step {
+      position: relative;
+      padding: 9px 12px;
+      background: rgba(255, 255, 255, 0.032);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-left: 4px solid #f472b6;
+      border-radius: 10px;
+      word-break: break-word;
+    }
+    .chrono-step.phase-opening { border-left-color: #a855f7; }
+    .chrono-step.phase-domain { border-left-color: #818cf8; }
+    .chrono-step.phase-turn_start { border-left-color: #2dd4bf; }
+    .chrono-step.phase-attack { border-left-color: #f472b6; }
+    .chrono-step.phase-counter { border-left-color: #fb923c; }
+    .chrono-step.phase-extra_strike { border-left-color: #facc15; }
+    .chrono-step.phase-ultimate { border-left-color: #f43f5e; background: rgba(244, 63, 94, 0.06); }
+    .chrono-step.phase-aoe { border-left-color: #e879f9; }
+    .chrono-step.phase-turn_end { border-left-color: #38bdf8; }
+    .chrono-step.phase-lethal { border-left-color: #34d399; background: rgba(16, 185, 129, 0.06); }
+    .chrono-step-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .chrono-step-main {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex: 1 1 280px;
+    }
+    .chrono-seq {
+      font-size: 0.74rem;
+      font-weight: 800;
+      color: #94a3b8;
+      font-variant-numeric: tabular-nums;
+    }
+    .chrono-phase-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      background: rgba(244, 114, 182, 0.18);
+      border: 1px solid rgba(244, 114, 182, 0.42);
+      color: #fbcfe8;
+      white-space: nowrap;
+    }
+    .chrono-phase-badge.badge-opening { background: rgba(168, 85, 247, 0.2); border-color: rgba(168, 85, 247, 0.48); color: #e9d5ff; }
+    .chrono-phase-badge.badge-domain { background: rgba(129, 140, 248, 0.2); border-color: rgba(129, 140, 248, 0.48); color: #c7d2fe; }
+    .chrono-phase-badge.badge-turn_start { background: rgba(45, 212, 191, 0.18); border-color: rgba(45, 212, 191, 0.44); color: #99f6e4; }
+    .chrono-phase-badge.badge-attack { background: rgba(244, 114, 182, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8; }
+    .chrono-phase-badge.badge-counter { background: rgba(251, 146, 60, 0.2); border-color: rgba(251, 146, 60, 0.48); color: #fed7aa; }
+    .chrono-phase-badge.badge-extra_strike { background: rgba(250, 204, 21, 0.18); border-color: rgba(250, 204, 21, 0.45); color: #fef08a; }
+    .chrono-phase-badge.badge-ultimate { background: rgba(244, 63, 94, 0.24); border-color: rgba(244, 63, 94, 0.52); color: #fecdd3; }
+    .chrono-phase-badge.badge-aoe { background: rgba(232, 121, 249, 0.2); border-color: rgba(232, 121, 249, 0.46); color: #f5d0fe; }
+    .chrono-phase-badge.badge-turn_end { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd; }
+    .chrono-phase-badge.badge-lethal { background: rgba(52, 211, 153, 0.22); border-color: rgba(52, 211, 153, 0.5); color: #a7f3d0; }
+    .chrono-headline {
+      font-size: 0.91rem;
+      color: #f8fafc;
+    }
+    .chrono-ko-badge {
+      background: rgba(239, 68, 68, 0.24);
+      border: 1px solid rgba(248, 113, 113, 0.55);
+      color: #fecaca;
+      border-radius: 6px;
+      padding: 1px 6px;
+      font-size: 0.71rem;
+      font-weight: 800;
+    }
+    .chrono-hp-pill {
+      font-size: 0.75rem;
+      color: #cbd5e1;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      border-radius: 999px;
+      padding: 2px 9px;
+      white-space: nowrap;
+    }
+    .chrono-substeps {
+      margin: 7px 0 0 0;
+      padding: 6px 0 0 18px;
+      border-top: 1px dashed rgba(148, 163, 184, 0.2);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 0.83rem;
+      color: #e2e8f0;
+    }
+    .chrono-substep {
+      line-height: 1.45;
+    }
+    .substep-tag {
+      display: inline-block;
+      font-size: 0.71rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 5px;
+      margin-right: 6px;
+      background: rgba(148, 163, 184, 0.16);
+      color: #cbd5e1;
+    }
+    .substep-pre_attack .substep-tag { background: rgba(168, 85, 247, 0.2); color: #e9d5ff; }
+    .substep-on_hit .substep-tag { background: rgba(245, 158, 11, 0.2); color: #fde68a; }
+    .substep-defense .substep-tag { background: rgba(59, 130, 246, 0.2); color: #bfdbfe; }
+    .substep-shield .substep-tag { background: rgba(56, 189, 248, 0.2); color: #bae6fd; }
+    .substep-sustain .substep-tag { background: rgba(16, 185, 129, 0.2); color: #a7f3d0; }
+    .substep-reflect .substep-tag { background: rgba(251, 146, 60, 0.22); color: #fed7aa; }
+    .substep-post_damage .substep-tag { background: rgba(232, 121, 249, 0.2); color: #f5d0fe; }
+    .substep-lethal .substep-tag { background: rgba(52, 211, 153, 0.24); color: #a7f3d0; }
+    .chrono-empty {
+      padding: 10px 12px;
+      color: #94a3b8;
+      font-size: 0.85rem;
+      font-style: italic;
     }
     .winner-box {
       background: rgba(16, 185, 129, 0.12);
@@ -738,6 +993,18 @@ export function renderInteractiveBattleLogPage({
         <span id="turnLogTitle">📜 Diễn Biến Hiệp</span>
         <span id="domainInfo" style="font-size:0.82rem;color:#fbcfe8"></span>
       </div>
+      <div id="turnOrderBar" class="turn-order-bar" style="display:none"></div>
+      <div id="chronoToolbar" class="chrono-toolbar" style="display:none">
+        <div id="chronoFilters" class="chrono-filters">
+          <button type="button" class="chrono-filter-pill active" data-phase="all">Tất cả</button>
+          <button type="button" class="chrono-filter-pill" data-phase="domain">Linh Vực</button>
+          <button type="button" class="chrono-filter-pill" data-phase="turn_start">Đầu Lượt</button>
+          <button type="button" class="chrono-filter-pill" data-phase="attack">Công Kích</button>
+          <button type="button" class="chrono-filter-pill" data-phase="ultimate">Tuyệt Kỹ</button>
+          <button type="button" class="chrono-filter-pill" data-phase="turn_end">Cuối Hiệp</button>
+        </div>
+        <button id="toggleSubstepsBtn" type="button" class="chrono-toggle-btn">Thu gọn bước con</button>
+      </div>
       <div id="turnLogEvents"></div>
     </div>
 
@@ -756,6 +1023,8 @@ export function renderInteractiveBattleLogPage({
     const maxIdx = Math.max(0, snapshots.length - 1);
     let currentIdx = 0;
     let playTimer = null;
+    let activePhaseFilter = 'all';
+    let substepsCollapsed = false;
 
     const imgEl = document.getElementById('turnCanvasImg');
     const selectEl = document.getElementById('turnSelect');
@@ -763,16 +1032,107 @@ export function renderInteractiveBattleLogPage({
     const hpGridEl = document.getElementById('hpGrid');
     const logTitleEl = document.getElementById('turnLogTitle');
     const logEventsEl = document.getElementById('turnLogEvents');
+    const turnOrderBarEl = document.getElementById('turnOrderBar');
+    const chronoToolbarEl = document.getElementById('chronoToolbar');
+    const chronoFiltersEl = document.getElementById('chronoFilters');
+    const toggleSubstepsBtn = document.getElementById('toggleSubstepsBtn');
     const domainInfoEl = document.getElementById('domainInfo');
     const statusEl = document.getElementById('renderStatus');
     const retryBtn = document.getElementById('retryRenderBtn');
 
+    function safeKey(val, fallback) {
+      const s = String(val || '').replace(/[^a-z0-9_]/gi, '').toLowerCase();
+      return s || (fallback || 'attack');
+    }
+
     function turnUrl(turnNum) {
-      return DATA.turnImageTemplate.replace('{turn}', String(turnNum));
+      return String(DATA.turnImageTemplate || '').replace('{turn}', String(turnNum));
     }
 
     function fmtNum(n) {
-      return Number(n || 0).toLocaleString('vi-VN');
+      const num = Number(n);
+      return Number.isFinite(num) ? num.toLocaleString('vi-VN') : '0';
+    }
+
+    function matchesPhaseFilter(evPhase, filter) {
+      if (filter === 'all') return true;
+      if (filter === 'attack') {
+        return evPhase === 'attack' || evPhase === 'counter' || evPhase === 'extra_strike' || evPhase === 'aoe';
+      }
+      if (filter === 'turn_end') {
+        return evPhase === 'turn_end' || evPhase === 'lethal';
+      }
+      return evPhase === filter;
+    }
+
+    function renderTurnOrder(snap) {
+      const order = Array.isArray(snap.turnOrder) ? snap.turnOrder : [];
+      if (!order.length) {
+        turnOrderBarEl.style.display = 'none';
+        turnOrderBarEl.innerHTML = '';
+        return;
+      }
+      turnOrderBarEl.style.display = 'flex';
+      turnOrderBarEl.innerHTML = '<span class="turn-order-title">Thứ tự ra đòn:</span>'
+        + order.map((u, idx) => {
+          const sideCls = u.side === 'B' ? 'side-b' : 'side-a';
+          const label = u.name || u.petName || 'Đấu Thủ';
+          return '<span class="turn-order-chip ' + sideCls + '">#' + (idx + 1) + ' ' + label
+            + '<span class="turn-order-spd">(' + fmtNum(u.spd) + ' SPD)</span></span>';
+        }).join('');
+    }
+
+    function renderChronoEvents(snap) {
+      const structured = Array.isArray(snap.structuredEvents) && snap.structuredEvents.length > 0
+        ? snap.structuredEvents
+        : null;
+      if (!structured) {
+        chronoToolbarEl.style.display = 'none';
+        const evs = Array.isArray(snap.eventsHtml) ? snap.eventsHtml : [];
+        logEventsEl.innerHTML = evs.length
+          ? evs.map((h) => '<div class="log-item">' + h + '</div>').join('')
+          : '<div class="log-item" style="color:#94a3b8">Hiệp này không phát sinh diễn biến thêm.</div>';
+        return;
+      }
+
+      chronoToolbarEl.style.display = 'flex';
+      const filtered = structured.filter((ev) => matchesPhaseFilter(safeKey(ev.phase, 'attack'), activePhaseFilter));
+      if (!filtered.length) {
+        logEventsEl.innerHTML = '<div class="chrono-timeline"><div class="chrono-empty">Không có diễn biến thuộc pha này trong hiệp hiện tại.</div></div>';
+        return;
+      }
+
+      const cardsHtml = filtered.map((ev) => {
+        const pKey = safeKey(ev.phase, 'attack');
+        const seqNum = Number.isFinite(Number(ev.seq)) ? Number(ev.seq) : 0;
+        const koHtml = ev.ko ? '<span class="chrono-ko-badge">HẠ GỤC</span>' : '';
+        const hpHtml = ev.hpTextHtml ? '<span class="chrono-hp-pill">' + ev.hpTextHtml + '</span>' : '';
+        const steps = Array.isArray(ev.subSteps) ? ev.subSteps : [];
+        let subHtml = '';
+        if (!substepsCollapsed && steps.length > 0) {
+          subHtml = '<ol class="chrono-substeps">' + steps.map((st) => {
+            const kKey = safeKey(st.kind, 'pre_attack');
+            return '<li class="chrono-substep substep-' + kKey + '">'
+              + '<span class="substep-tag">' + (st.label || 'Hiệu Ứng') + '</span>'
+              + '<span class="substep-text">' + (st.textHtml || '') + '</span>'
+              + '</li>';
+          }).join('') + '</ol>';
+        }
+        return '<div class="chrono-step phase-' + pKey + '">'
+          + '<div class="chrono-step-head">'
+          + '<div class="chrono-step-main">'
+          + '<span class="chrono-seq">#' + seqNum + '</span>'
+          + '<span class="chrono-phase-badge badge-' + pKey + '">' + (ev.phaseLabel || 'Diễn Biến') + '</span>'
+          + '<span class="chrono-headline">' + (ev.headlineHtml || '') + '</span>'
+          + koHtml
+          + '</div>'
+          + hpHtml
+          + '</div>'
+          + subHtml
+          + '</div>';
+      }).join('');
+
+      logEventsEl.innerHTML = '<div class="chrono-timeline">' + cardsHtml + '</div>';
     }
 
     function buildTurnPicker() {
@@ -830,16 +1190,33 @@ export function renderInteractiveBattleLogPage({
       document.getElementById('btnLast').disabled = currentIdx === maxIdx;
 
       renderHpCards(snap);
+      renderTurnOrder(snap);
 
       logTitleEl.textContent = snap.turn === 0
         ? '🚩 Khai Trận (Hiệp 0 — Trạng Thái Ban Đầu)'
         : ('⚔️ Diễn Biến Độc Lập Của Hiệp ' + snap.turn + ' / ' + DATA.totalTurns);
       domainInfoEl.textContent = snap.domainLabel || '';
 
-      const evs = Array.isArray(snap.eventsHtml) ? snap.eventsHtml : [];
-      logEventsEl.innerHTML = evs.length
-        ? evs.map((h) => '<div class="log-item">' + h + '</div>').join('')
-        : '<div class="log-item" style="color:#94a3b8">Hiệp này không phát sinh diễn biến thêm.</div>';
+      renderChronoEvents(snap);
+    }
+
+    if (chronoFiltersEl) {
+      chronoFiltersEl.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('.chrono-filter-pill') : null;
+        if (!btn) return;
+        activePhaseFilter = btn.getAttribute('data-phase') || 'all';
+        Array.from(chronoFiltersEl.querySelectorAll('.chrono-filter-pill')).forEach((el) => {
+          el.classList.toggle('active', el === btn);
+        });
+        if (snapshots[currentIdx]) renderChronoEvents(snapshots[currentIdx]);
+      });
+    }
+    if (toggleSubstepsBtn) {
+      toggleSubstepsBtn.addEventListener('click', () => {
+        substepsCollapsed = !substepsCollapsed;
+        toggleSubstepsBtn.textContent = substepsCollapsed ? 'Mở rộng bước con' : 'Thu gọn bước con';
+        if (snapshots[currentIdx]) renderChronoEvents(snapshots[currentIdx]);
+      });
     }
 
     function stopAutoPlay() {

@@ -604,15 +604,25 @@ function buildSkillCtx({
       if (exempt && victim && effRaw > Number(actor.atk || 500) * 2.5) {
         effRaw = Math.round(Number(actor.atk || 500) * 2.5);
       }
+      const prevShield = Number(victim?.shield || 0);
       const res = computeGenesisDmg(actor, victim, effRaw, turnNumber, {
         dmgType,
         mode,
         dungeonRules,
         minHp: 0,
       });
-      if (res.hpLoss > 0 && label) {
-        const shNote = res.absorbed > 0 ? ` *(khiên chặn ${res.absorbed.toLocaleString('vi-VN')})*` : '';
-        log(`${label} (-${res.hpLoss.toLocaleString('vi-VN')} HP${shNote})`);
+      if (!fastMode && tags && label) {
+        if (res.immortalBlocked) {
+          log(`${label} (Bất Tử miễn nhiễm)`);
+        } else if (res.hpLoss > 0 && res.absorbed === 0) {
+          const isShieldBypass = dmgType === 'true' || dmgType === 'absolute' || prevShield > 0;
+          const bypassTag = isShieldBypass ? ' • ST chuẩn xuyên khiên' : '';
+          log(`${label} (-${res.hpLoss.toLocaleString('vi-VN')} HP${bypassTag})`);
+        } else if (res.hpLoss > 0 && res.absorbed > 0) {
+          log(`${label} (-${res.hpLoss.toLocaleString('vi-VN')} HP • khiên chặn ${res.absorbed.toLocaleString('vi-VN')})`);
+        } else if (res.hpLoss === 0 && res.absorbed > 0) {
+          log(`${label} (-0 HP • khiên chặn ${res.absorbed.toLocaleString('vi-VN')})`);
+        }
       }
       return res;
     },
