@@ -578,7 +578,7 @@ test('sumi-realm bundle stays 100% self-contained, index.html loads ./src/app.js
   }
 
   const html = fs.readFileSync('sumi-realm/index.html', 'utf8');
-  assert.match(html, /<script\s+type="module"\s+src="\.\/src\/app\.js"><\/script>/);
+  assert.match(html, /<script\s+type="module"\s+src="\.\/src\/app\.js(?:\?v=\w+)?"><\/script>/);
   for (const slotId of [
     'panelSlotCitadel',
     'panelSlotMarch',
@@ -928,11 +928,11 @@ test('Fix Round 1: ARIA kebab-case serialization, live slider max/badges, Pet bu
     assert.equal(app.appState.citadel.level, 3);
     assert.equal(app.appState.economy.pureTl, 92000);
 
-    // 9. Null-citadel #jumpCitadel safety (#5)
-    app.appState.citadel = null;
-    doc.getElementById('jumpCitadel').click();
-    assert.equal(doc.getElementById('realmToast').hidden, false);
-    assert.equal(doc.getElementById('realmToast').textContent.includes('chưa đặt Thành Chính'), true);
+    // 9. Quick-jump buttons removed cleanly (#sfxToggleBtn toggles SFX cleanly)
+    const htmlCheck = fs.readFileSync('sumi-realm/index.html', 'utf8');
+    assert.equal(htmlCheck.includes('id="jumpCitadel"'), false);
+    assert.equal(htmlCheck.includes('id="jumpCapital"'), false);
+    assert.equal(htmlCheck.includes('id="jumpElf"'), false);
 
     // 10. citadel_place refreshes #inspDistance immediately (#8)
     let citPlaceTarget = null;
@@ -1546,6 +1546,53 @@ test('UX Overhaul: sfxEngine headless safety, full-screen drawer toggle, right-c
   assert.equal(sfx.setMuted(false), false);
   assert.equal(sfx.play('citadel_place'), false); // Headless no-op without AudioContext
   sfx.destroy();
+
+  // Suspended AudioContext.resume() schedules playCue once resumed
+  const prevWinSfx = globalThis.window;
+  let resumedPlayedFreqs = [];
+  class MockAudioContext {
+    constructor() {
+      this.state = 'suspended';
+      this.currentTime = 0;
+      this.destination = {};
+    }
+    resume() {
+      this.state = 'running';
+      return Promise.resolve();
+    }
+    createOscillator() {
+      return {
+        type: 'sine',
+        frequency: {
+          setValueAtTime(f) { resumedPlayedFreqs.push(f); },
+          exponentialRampToValueAtTime() {},
+        },
+        connect() {},
+        start() {},
+        stop() {},
+      };
+    }
+    createGain() {
+      return {
+        gain: {
+          setValueAtTime() {},
+          linearRampToValueAtTime() {},
+          exponentialRampToValueAtTime() {},
+        },
+        connect() {},
+      };
+    }
+  }
+  globalThis.window = { AudioContext: MockAudioContext };
+  try {
+    const resumeSfx = createSfxEngine();
+    assert.equal(resumeSfx.play('entity_open'), true);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(resumedPlayedFreqs.length >= 2, true, 'Expected resume().then to schedule entity_open tones');
+    resumeSfx.destroy();
+  } finally {
+    globalThis.window = prevWinSfx;
+  }
 
   const prevWin = globalThis.window;
   const prevDoc = globalThis.document;

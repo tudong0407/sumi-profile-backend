@@ -2597,6 +2597,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
 
   const onContextMenu = (e) => {
     e.preventDefault();
+    e.stopPropagation?.();
     clearLongPressTimer();
     isDragging = false;
     canvas.classList.remove('is-dragging');
@@ -2661,7 +2662,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onWinUp);
-  canvas.addEventListener('contextmenu', onContextMenu);
+  canvas.addEventListener('contextmenu', onContextMenu, { capture: true });
   canvas.addEventListener('wheel', onWheel, { passive: false });
   if (minimapCanvas) minimapCanvas.addEventListener('pointerdown', onMiniDown);
   window.addEventListener('pointermove', onWinMove);
@@ -2803,7 +2804,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onWinUp);
-      canvas.removeEventListener('contextmenu', onContextMenu);
+      canvas.removeEventListener('contextmenu', onContextMenu, { capture: true });
       canvas.removeEventListener('wheel', onWheel);
       if (minimapCanvas) minimapCanvas.removeEventListener('pointerdown', onMiniDown);
       window.removeEventListener('pointermove', onWinMove);

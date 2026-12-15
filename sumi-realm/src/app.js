@@ -20,7 +20,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from './mapEngine.js';
+} from './mapEngine.js?v=283';
 import {
   el,
   formatDurationMs,
@@ -30,7 +30,7 @@ import {
   makeSpriteThumb,
   setChildren,
 } from './panels/panelDom.js';
-import { createSfxEngine } from './sfxEngine.js';
+import { createSfxEngine } from './sfxEngine.js?v=283';
 import {
   apiGet,
   apiPost,
@@ -40,9 +40,9 @@ import {
 } from './authClient.js';
 import { connectRealmHubWs } from './wsClient.js';
 import { mountPetPermadeathModal } from './panels/petPermadeathModal.js';
-import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js';
+import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=283';
 import { mountMarchPanel } from './panels/marchPanel.js';
-import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js';
+import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=283';
 import { mountLabyrinthPanel } from './panels/labyrinthPanel.js';
 import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js';
 
@@ -332,8 +332,15 @@ export async function bootRealmApp(opts = {}) {
   sfxToggleBtn?.addEventListener('click', () => {
     const nextMuted = sfx.toggleMute();
     syncSfxButton();
-    if (!nextMuted) sfx.play('ui_click');
+    if (!nextMuted) sfx.play('entity_open');
   });
+
+  const onStageContextMenuGuard = (e) => {
+    if (e.target === hexCanvas || e.target === mapStageEl) {
+      e.preventDefault();
+    }
+  };
+  mapStageEl?.addEventListener?.('contextmenu', onStageContextMenuGuard);
 
   function playActionSfx(actionType) {
     if (actionType === 'citadel_place') return sfx.play('citadel_place');
@@ -1357,25 +1364,7 @@ export async function bootRealmApp(opts = {}) {
   };
   document.addEventListener?.('keydown', onEscapeKey);
 
-  // Quick Jumps & Zoom (Ruling 12: #jumpCapital -> flyToHex(CAPITAL_Q, CAPITAL_R, 22))
-  document.getElementById('jumpCapital')?.addEventListener('click', () => {
-    sfx.play('ui_click');
-    engine.flyToHex(CAPITAL_Q, CAPITAL_R, 22);
-  });
-  document.getElementById('jumpCitadel')?.addEventListener('click', () => {
-    sfx.play('ui_click');
-    if (!appState.citadel) {
-      const fallback = appState.selectedHex || { q: 296, r: 558 };
-      engine.flyToHex(fallback.q, fallback.r, 22);
-      showToast('Bạn chưa đặt Thành Chính — hãy chọn 1 ô hợp lệ rồi bấm Đặt Thành Chính ngay trên bản đồ', 'gold');
-      return;
-    }
-    engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 22);
-  });
-  document.getElementById('jumpElf')?.addEventListener('click', () => {
-    sfx.play('ui_click');
-    engine.flyToHex(308, 459, 22);
-  });
+  // Zoom Controls
   document.getElementById('zoomInBtn')?.addEventListener('click', () => {
     sfx.play('ui_click');
     engine.zoomBy(1.35);
@@ -1698,6 +1687,7 @@ export async function bootRealmApp(opts = {}) {
       document.removeEventListener?.('pointerdown', onFirstUnlock);
       document.removeEventListener?.('keydown', onFirstUnlock);
       document.removeEventListener?.('keydown', onEscapeKey);
+      mapStageEl?.removeEventListener?.('contextmenu', onStageContextMenuGuard);
       sfx.destroy();
       if (wsCtrl) {
         wsCtrl.close();

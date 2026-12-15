@@ -1,0 +1,11 @@
+/*.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+/styles/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/src/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/manifest.js
+  Cache-Control: public, max-age=0, must-revalidate
