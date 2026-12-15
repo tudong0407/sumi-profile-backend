@@ -550,24 +550,120 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
   const nowMs = Date.now();
   const dateKey = getVnDateKeyFromMs(nowMs);
   const weekKey = getVnMondayWeekKey(nowMs);
-  const pMeta = (player?.meta && typeof player.meta === 'object') ? player.meta : {};
-  const pureTl = Math.max(0, Math.floor(Number(player?.tri_linh || 0)));
-  const nonBridgeableTl = Math.min(pureTl, getPlayerNonBridgeableTl(pMeta));
-  const economy = player ? {
-    tierId: String(player.econ_tier || 'casual').toLowerCase(),
-    pureTl,
-    nonBridgeableTl,
-    bridgeablePureTl: Math.max(0, pureTl - nonBridgeableTl),
-    pvpLootTl: Math.max(0, Math.floor(Number(player.pvp_spoils_tl || 0))),
-    claimedWeekLt: player.weekly_lt_week && player.weekly_lt_week !== weekKey
-      ? 0
-      : Math.max(0, Math.floor(Number(player.weekly_lt_bridged || 0))),
-    depositDailyUsedTl: pMeta.deposit_day_key === dateKey ? Math.max(0, Math.floor(Number(pMeta.deposit_day_tl || 0))) : 0,
-    depositDailyCapTl: DEPOSIT_DAILY_CAP_TL,
-    depositWeeklyUsedTl: pMeta.deposit_week_key === weekKey ? Math.max(0, Math.floor(Number(pMeta.deposit_week_tl || 0))) : 0,
-    depositWeeklyCapTl: DEPOSIT_WEEKLY_CAP_TL,
-    starterGrantClaimed: Boolean(pMeta.starter_grant_v28_claimed),
-  } : null;
+  const weekStartIso = new Date(Date.parse(`${weekKey}T00:00:00+07:00`)).toISOString();
+
+  let economy;
+  if (player) {
+    const pMeta = (player.meta && typeof player.meta === 'object') ? player.meta : {};
+    const pureTl = Math.max(0, Math.floor(Number(player.tri_linh || 0)));
+    const nonBridgeableTl = Math.min(pureTl, getPlayerNonBridgeableTl(pMeta));
+
+    let ledgerGrossTl = 0;
+    let ledgerSpentTl = 0;
+    const weeklyShopPurchases = {};
+    try {
+      const [grossRes, spentRes, shopRes] = await Promise.all([
+        pool.query(
+          `SELECT COALESCE(SUM(tl_delta), 0) AS weekly_gross_tl
+           FROM realm.economy_ledger
+           WHERE player_id = $1
+             AND tl_delta > 0
+             AND is_pvp_spoils = FALSE
+             AND tx_type NOT IN ('starter_grant_tl', 'lt_deposit_to_tl')
+             AND created_at >= $2::timestamptz;`,
+          [player.player_id, weekStartIso],
+        ),
+        pool.query(
+          `SELECT COALESCE(SUM(
+             CASE
+               WHEN tx_type = 'web_shop_purchase' AND (meta ? 'pureSpent')
+                 THEN GREATEST(0, COALESCE((meta->>'pureSpent')::bigint, 0))
+               ELSE ABS(tl_delta)
+             END
+           ), 0) AS weekly_spent_tl
+           FROM realm.economy_ledger
+           WHERE player_id = $1
+             AND tl_delta < 0
+             AND tx_type NOT IN ('bridge_lt', 'bridge_lt_floor_penalty', 'bridge_convert', 'bridge_tri_linh_to_lt', 'pvp_loot_transfer', 'pvp_loot_burn', 'starter_grant_tl', 'lt_deposit_to_tl')
+             AND is_pvp_spoils = FALSE
+             AND created_at >= $2::timestamptz;`,
+          [player.player_id, weekStartIso],
+        ),
+        pool.query(
+          `SELECT meta->>'item_id' AS item_id,
+                  COALESCE(SUM(GREATEST(0, COALESCE((meta->>'qty')::int, 1))), 0) AS bought_qty
+           FROM realm.economy_ledger
+           WHERE player_id = $1
+             AND tx_type = 'web_shop_purchase'
+             AND meta->>'week_key' = $2
+           GROUP BY meta->>'item_id';`,
+          [player.player_id, weekKey],
+        ),
+      ]);
+      ledgerGrossTl = Math.max(0, Math.floor(Number(grossRes?.rows?.[0]?.weekly_gross_tl || 0)));
+      ledgerSpentTl = Math.max(0, Math.floor(Number(spentRes?.rows?.[0]?.weekly_spent_tl || 0)));
+      for (const row of (shopRes?.rows || [])) {
+        if (row?.item_id) {
+          weeklyShopPurchases[String(row.item_id)] = Math.max(0, Math.floor(Number(row.bought_qty || 0)));
+        }
+      }
+    } catch {
+      // Fallback safely to player.meta counters when optional ledger summary query is unavailable
+    }
+
+    const metaGrossValid = !pMeta.weekly_gross_week || pMeta.weekly_gross_week === weekKey;
+    const metaGrossTl = metaGrossValid && pMeta.weekly_gross_tl != null
+      ? Math.max(0, Math.floor(Number(pMeta.weekly_gross_tl)))
+      : 0;
+    const metaSpentValid = !pMeta.weekly_spent_week || pMeta.weekly_spent_week === weekKey;
+    const metaSpentTl = metaSpentValid && pMeta.weekly_spent_tl != null
+      ? Math.max(0, Math.floor(Number(pMeta.weekly_spent_tl)))
+      : 0;
+
+    const activitySealPassed = (
+      Number(pMeta.discord_age_days ?? 0) >= 30
+      && Number(pMeta.bot_age_days ?? 0) >= 14
+      && Number(pMeta.active_days_this_week ?? 0) >= 4
+    );
+
+    economy = {
+      tierId: String(player.econ_tier || 'casual').toLowerCase(),
+      pureTl,
+      nonBridgeableTl,
+      bridgeablePureTl: Math.max(0, pureTl - nonBridgeableTl),
+      pvpLootTl: Math.max(0, Math.floor(Number(player.pvp_spoils_tl || 0))),
+      claimedWeekLt: player.weekly_lt_week && player.weekly_lt_week !== weekKey
+        ? 0
+        : Math.max(0, Math.floor(Number(player.weekly_lt_bridged || 0))),
+      weeklyGrossTl: Math.max(ledgerGrossTl, metaGrossTl),
+      weeklySpentTl: Math.max(ledgerSpentTl, metaSpentTl),
+      activitySealPassed,
+      depositDailyUsedTl: pMeta.deposit_day_key === dateKey ? Math.max(0, Math.floor(Number(pMeta.deposit_day_tl || 0))) : 0,
+      depositDailyCapTl: DEPOSIT_DAILY_CAP_TL,
+      depositWeeklyUsedTl: pMeta.deposit_week_key === weekKey ? Math.max(0, Math.floor(Number(pMeta.deposit_week_tl || 0))) : 0,
+      depositWeeklyCapTl: DEPOSIT_WEEKLY_CAP_TL,
+      starterGrantClaimed: Boolean(pMeta.starter_grant_v28_claimed),
+      weeklyShopPurchases,
+    };
+  } else {
+    economy = {
+      tierId: 'casual',
+      pureTl: 0,
+      nonBridgeableTl: 0,
+      bridgeablePureTl: 0,
+      pvpLootTl: 0,
+      claimedWeekLt: 0,
+      weeklyGrossTl: 0,
+      weeklySpentTl: 0,
+      activitySealPassed: false,
+      depositDailyUsedTl: 0,
+      depositDailyCapTl: DEPOSIT_DAILY_CAP_TL,
+      depositWeeklyUsedTl: 0,
+      depositWeeklyCapTl: DEPOSIT_WEEKLY_CAP_TL,
+      starterGrantClaimed: false,
+      weeklyShopPurchases: {},
+    };
+  }
 
   return {
     ok: true,
@@ -582,7 +678,7 @@ async function fetchDefaultRealmState(auth, nodeRole, pool) {
     season,
     player,
     citadel,
-    ...(economy ? { economy } : {}),
+    economy,
   };
 }
 

@@ -82,7 +82,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
     '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /rank, /exp, /doiqua, /top, /info, /frames, /wiki, /updates, /chinhdo):',
     '• 7 Đại Cảnh Giới từ Lv.1→Lv.100 mở dần 1→5 Slot Role; EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135 EXP/5p.',
     '• /doiqua đổi 1.000 EXP lấy 100 LT. 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds.',
-    '• Wiki https://wiki.thodong.com/ & Web Chiến Lược https://realm.thodong.com (v2.8: Vạn Giới Chinh Đồ /chinhdo, 274 Pet, 526 Pháp Bảo/162 Cứu Cực, 96 Linh Vực, /uocnguyen, /dongphu, /thutrieu; /updates v2.8 +2x Dải Lụa). Fuyumi sở hữu Cửu Vĩ Hồng Hồ.',
+    '• Wiki https://wiki.thodong.com/ & Web Chiến Lược https://realm.thodong.com (v2.8: Vạn Giới Chinh Đồ /chinhdo, 274 Pet, 526 Pháp Bảo/162 Cứu Cực, 96 Linh Vực, /uocnguyen, /dongphu, /thutrieu; /updates v2.8 +25.000 LT + 10.000 Tri Linh Khai Quốc). Fuyumi sở hữu Cửu Vĩ Hồng Hồ.',
   ].join('\n'),
 
   combat: [

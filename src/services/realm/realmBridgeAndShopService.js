@@ -757,14 +757,20 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
   });
 }
 
-function tryResolveOptionalRealmPool(deps = {}) {
+export function tryResolveOptionalRealmPool(deps = {}) {
   if (deps?.pool) return deps.pool;
   const env = deps?.env || process.env;
-  let role;
-  try {
-    role = String(deps?.nodeRole || resolveNodeRole(env) || '').trim().toLowerCase();
-  } catch {
+  if (String(env.NODE_ENV || '').trim().toLowerCase() === 'test' && !deps?.allowInTest) {
     return null;
+  }
+  const explicitNodeRole = String(deps?.nodeRole || env.NODE_ROLE || '').trim().toLowerCase();
+  let role = explicitNodeRole;
+  if (!role) {
+    try {
+      role = String(resolveNodeRole(env) || '').trim().toLowerCase();
+    } catch {
+      return null;
+    }
   }
   if (role !== 'legacy' && role !== 'tuf') return null;
 
@@ -778,7 +784,8 @@ function tryResolveOptionalRealmPool(deps = {}) {
     || /^postgres(?:ql)?:\/\//i.test(String(env.DB_URL_LEGACY || '').trim())
     || /^postgres(?:ql)?:\/\//i.test(String(env.DATABASE_URL || '').trim()),
   );
-  if (!hasExplicitPgEnv) return null;
+  const hasExplicitLocalNodeRole = explicitNodeRole === 'legacy' || explicitNodeRole === 'tuf';
+  if (!hasExplicitPgEnv && !hasExplicitLocalNodeRole) return null;
 
   try {
     resolveRealmPgUrl(role, { env });
@@ -1176,7 +1183,10 @@ export async function depositLinhThachToTriLinh(userId, rawLtAmount, idempotency
       }
 
       const prevPureTl = Math.max(0, Math.floor(Number(state.pureTl ?? state.tri_linh ?? 0) || 0));
-      const prevNonBridgeableTl = Math.max(0, Math.floor(Number(state.nonBridgeableTl ?? 0) || 0));
+      const prevNonBridgeableTl = Math.min(
+        prevPureTl,
+        Math.max(0, Math.floor(Number(state.nonBridgeableTl ?? 0) || 0)),
+      );
       const dailyUsedAfter = dailyUsedTl + tlCredited;
       const weeklyUsedAfter = weeklyUsedTl + tlCredited;
       let newPureTl = prevPureTl + tlCredited;

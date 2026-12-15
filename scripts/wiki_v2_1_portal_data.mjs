@@ -316,7 +316,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
         summary: 'Lộ trình tu hành từ ngày đầu: tự tạo hồ sơ qua Chat/Voice, nhận pet Hóa Thạch Nham Nham Thú, làm /nhiemvu, dùng Bộ 1/2/3 và hỏi đáp @Nhiễm Nhiễm.',
         image_url: safeR2('assets/badges/su_fox_mascot.webp') || safeR2('assets/pets/cuu_vi_hong_ho.webp'),
         steps: [
-          { label: 'Bước 1 — Khởi tạo, /nhiemvu & @Nhiễm Nhiễm', detail: 'Chat hoặc Voice lần đầu để tự tạo hồ sơ Lv.1. Dùng /daily, /nhiemvu và /updates nhận quà mở bản (+2x Dải Lụa Cầu Phúc Miễn Phí khi đủ Lv.15 + Discord >= 30d + hoạt động <= 14d); tag @Nhiễm Nhiễm để hỏi mẹo và tra cứu nhanh.' },
+          { label: 'Bước 1 — Khởi tạo, /nhiemvu & @Nhiễm Nhiễm', detail: 'Chat hoặc Voice lần đầu để tự tạo hồ sơ Lv.1. Dùng /daily, /nhiemvu và /updates nhận quà mở bản (+25.000 LT khi đủ Lv.15 + Discord >= 30d + hoạt động <= 14d, kèm +10.000 Tri Linh Khai Quốc vào Web realm.thodong.com); tag @Nhiễm Nhiễm để hỏi mẹo và tra cứu nhanh.' },
           { label: 'Bước 2 — Quay Trang Bị, Pet & Ước Nguyện', detail: 'Dùng /roll (135/150 LT) hoặc /autoroll (+10% phí, hỗ trợ cả Đài Quay Trấn /quaytran) để tìm Linh Thú, Pháp Bảo và Lãnh Địa; ghé /uocnguyen treo Dải Lụa tích Phúc Duyên & Phúc Lợi 0% PvP.' },
           { label: 'Bước 3 — Lắp Bộ & So Kèo', detail: 'Dùng /inv quản lý Bộ 1 / Bộ 2 / Bộ 3 với nhãn (Đang trang bị: Bộ X) đồng bộ các lệnh, và dùng /testbuild so kèo miễn phí.' },
           { label: 'Bước 4 — Kinh Doanh, Câu Cá & Tiến Hóa', detail: 'Mở quán /quanli từ Lv.5, trồng /farm, câu cá /cauca, luyện đan /luyendan và tiến hóa Chân Thần / Hồn Nguyên tại /tienhoa.' },

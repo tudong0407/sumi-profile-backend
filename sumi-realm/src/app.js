@@ -540,6 +540,7 @@ export async function bootRealmApp(opts = {}) {
           const cost = Math.max(0, Math.floor(Number(payload.costTl || 0)));
           if (appState.economy.pureTl >= cost) {
             appState.economy.pureTl -= cost;
+            appState.economy.nonBridgeableTl = Math.max(0, Math.floor(Number(appState.economy.nonBridgeableTl || 0)) - cost);
             appState.economy.weeklySpentTl += cost;
             message = `Đã thuê ${payload.count} lính đánh thuê (-${cost.toLocaleString('vi-VN')} TL)${guestSuffix}`;
           } else {

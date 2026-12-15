@@ -140,7 +140,7 @@ export function computeProgressiveBridgePreview({
   const safeGrossTl = Math.max(0, Math.floor(Number(weeklyGrossTl) || 0));
   const safeSpentTl = Math.max(0, Math.floor(Number(weeklySpentTl) || 0));
   const requiredFloorTl = Math.floor(safeGrossTl * OPERATING_FLOOR_RATIO);
-  const reservedOperating = Math.max(0, safePureTl - rawReqTl);
+  const reservedOperating = Math.max(0, safePureTl - reqTl);
   const operatingFloorBreach = safeGrossTl > 0 && (safeSpentTl + reservedOperating) < requiredFloorTl;
 
   const breakdown = [];
@@ -254,14 +254,15 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
   function render() {
     if (destroyed) return;
     const econ = state.economy || {};
-    const pureTl = Math.max(0, Math.floor(Number(econ.pureTl ?? 85000)));
+    const isAuth = state.authenticated === true;
+    const pureTl = Math.max(0, Math.floor(Number(econ.pureTl ?? (isAuth ? 0 : 85000))));
     const nonBridgeableTl = Math.min(pureTl, Math.max(0, Math.floor(Number(econ.nonBridgeableTl ?? 0))));
-    const pvpLootTl = Math.max(0, Math.floor(Number(econ.pvpLootTl ?? 14000)));
-    const tierId = econ.tierId || 'midgame';
-    const claimedLt = Math.max(0, Math.floor(Number(econ.claimedWeekLt ?? 18000)));
-    const weeklyGrossTl = Math.max(0, Math.floor(Number(econ.weeklyGrossTl ?? 120000)));
-    const weeklySpentTl = Math.max(0, Math.floor(Number(econ.weeklySpentTl ?? 62000)));
-    const activitySealPassed = econ.activitySealPassed !== false;
+    const pvpLootTl = Math.max(0, Math.floor(Number(econ.pvpLootTl ?? (isAuth ? 0 : 14000))));
+    const tierId = econ.tierId || (isAuth ? 'casual' : 'midgame');
+    const claimedLt = Math.max(0, Math.floor(Number(econ.claimedWeekLt ?? (isAuth ? 0 : 18000))));
+    const weeklyGrossTl = Math.max(0, Math.floor(Number(econ.weeklyGrossTl ?? (isAuth ? 0 : 120000))));
+    const weeklySpentTl = Math.max(0, Math.floor(Number(econ.weeklySpentTl ?? (isAuth ? 0 : 62000))));
+    const activitySealPassed = isAuth ? econ.activitySealPassed === true : econ.activitySealPassed !== false;
     const depositDailyUsedTl = Math.max(0, Math.floor(Number(econ.depositDailyUsedTl ?? 0)));
     const depositWeeklyUsedTl = Math.max(0, Math.floor(Number(econ.depositWeeklyUsedTl ?? 0)));
     const weeklyPurchases = econ.weeklyShopPurchases || {};
@@ -494,6 +495,7 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
       max: String(Math.max(100, preview.bridgeablePureTl)),
       step: '500',
       value: String(tlRequested),
+      disabled: preview.bridgeablePureTl <= 0,
       ariaLabel: 'Số Tri Linh sạch muốn quy đổi sang Linh Thạch',
       onInput: (ev) => {
         tlRequested = Math.max(0, Math.min(preview.bridgeablePureTl, Math.floor(Number(ev.target.value) || 0)));

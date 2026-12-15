@@ -327,6 +327,10 @@ async function grantInventoryItemIgnoreCap(userId, itemId, itemCategory, deltaQt
 async function maybeGrantV28RealmStarterTl(cleanId, targetVersion, now, options = {}) {
   if (options?.grantStarterTl === false) return 0;
   if (compareVersionTuple(targetVersion, '2.8') < 0) return 0;
+  // In offline unit-test mode (!supabase), only touch Realm PG when explicitly injected by the caller
+  if (!supabase && !options?.realmPool && !options?.realmTx && typeof options?.grantRealmStarterFn !== 'function') {
+    return 0;
+  }
   try {
     const fn = typeof options?.grantRealmStarterFn === 'function'
       ? options.grantRealmStarterFn

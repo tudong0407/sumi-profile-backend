@@ -210,7 +210,7 @@ export function buildCommandsCatalog() {
       name: '/updates',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/updates',
-      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.8 — Cổng Chiến Lược Web Vạn Giới Chinh Đồ realm.thodong.com, lệnh /chinhdo, bản đồ 900×900 20 vùng, 5 Pet Sinh Tử, Mê Cung Slime & Kinh Tế Tri Linh), lật 4 trang chi tiết, chọn lại lịch sử từ v1.1 đến v2.8 và nhận quà +2x Dải Lụa Cầu Phúc Miễn Phí.',
+      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.8 — Cổng Chiến Lược Web Vạn Giới Chinh Đồ realm.thodong.com, lệnh /chinhdo, bản đồ 900×900 20 vùng, 5 Pet Sinh Tử, Mê Cung Slime & Kinh Tế Tri Linh), lật 4 trang chi tiết, chọn lại lịch sử từ v1.1 đến v2.8 và nhận quà +25.000 LT + 10.000 Tri Linh Khai Quốc.',
       guide: '/guides/#changelogs',
       kpi: {
         cooldown: 'Không khóa',
@@ -220,7 +220,7 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Xác Nhận & Nhận +2x Dải Lụa Cầu Phúc Miễn Phí', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.8 (+2x Dải Lụa Cầu Phúc Miễn Phí — 0 LT) nếu đủ điều kiện và mở khóa Update Ack Gate cho toàn bộ lệnh gameplay.' },
+        { label: 'Xác Nhận & Nhận +25.000 LT + 10k Tri Linh', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.8 (+25.000 LT nếu đủ điều kiện chống clone + 10.000 Tri Linh Khai Quốc tự cấp vào Web realm.thodong.com) và mở khóa Update Ack Gate cho toàn bộ lệnh gameplay.' },
         { label: 'Trang 1/4 .. Trang 4/4', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.8 chia 4 phần.' },
         { label: 'Mở Web Wiki SuMi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhanh https://wiki.thodong.com/ trên trình duyệt.' },
         { label: 'Xem lại lịch sử các phiên bản (v2.8 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.8.' },
@@ -232,12 +232,12 @@ export function buildCommandsCatalog() {
       },
       pitfalls: [
         'Khi ra bản mới (v2.8), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.8 trước 1 lần.',
-        'Nếu tài khoản chưa đủ Lv.15, Discord < 30 ngày hoặc nghỉ > 14 ngày trước mốc phát hành, hệ thống chỉ bỏ qua gói quà +2x Dải Lụa nhưng vẫn mở khóa chơi bình thường.',
+        'Nếu tài khoản chưa đủ Lv.15, Discord < 30 ngày hoặc nghỉ > 14 ngày trước mốc phát hành, hệ thống chỉ bỏ qua phần +25.000 LT Discord nhưng vẫn tự cấp +10.000 Tri Linh Khai Quốc và mở khóa chơi bình thường.',
       ],
       related: ['chinhdo', 'wiki', 'uocnguyen', 'profile', 'daily', 'tournament'],
       quick_steps: [
         'Gõ /updates để đọc 4 trang tóm tắt tính năng mới nhất của Ver 2.8.',
-        'Bấm nút Xác Nhận & Nhận +2x Dải Lụa Cầu Phúc Miễn Phí để mở khóa lệnh và lĩnh quà.',
+        'Bấm nút Xác Nhận & Nhận +25.000 LT + 10k Tri Linh để mở khóa lệnh và lĩnh quà.',
         'Dùng menu chọn phiên bản nếu muốn xem lại lịch sử cập nhật cũ (v1.1–v2.8).',
       ],
     },

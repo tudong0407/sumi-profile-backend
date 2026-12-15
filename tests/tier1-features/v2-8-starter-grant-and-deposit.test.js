@@ -19,6 +19,7 @@ import {
   purchaseWebShopItem,
   consumeNonBridgeableTlFromMeta,
   getPlayerNonBridgeableTl,
+  tryResolveOptionalRealmPool,
 } from '../../src/services/realm/realmBridgeAndShopService.js';
 import { placeCitadel } from '../../src/services/realm/realmCitadelService.js';
 import { signTradeCityAllianceOrContract } from '../../src/services/realm/realmTradeService.js';
@@ -374,6 +375,24 @@ function createRealmPgMock({
           }
           return { rows: [{ deposit_daily_tl: daySum, deposit_weekly_tl: weekSum }] };
         }
+        if (/GROUP BY meta->>'item_id'/i.test(sql)) {
+          const [pId, wKey] = params;
+          const byItem = new Map();
+          for (const row of ledger.values()) {
+            if (
+              row.player_id === pId
+              && row.tx_type === 'web_shop_purchase'
+              && row.meta?.week_key === wKey
+              && row.meta?.item_id
+            ) {
+              const id = String(row.meta.item_id);
+              byItem.set(id, (byItem.get(id) || 0) + Number(row.meta.qty || 1));
+            }
+          }
+          return {
+            rows: Array.from(byItem.entries()).map(([item_id, bought_qty]) => ({ item_id, bought_qty })),
+          };
+        }
         if (/meta->>'item_id'/i.test(sql)) {
           const [pId, itemId, wKey] = params;
           let bought = 0;
@@ -448,7 +467,7 @@ async function createTestServer(app) {
 }
 
 describe('SuMi Ver 2.8 — Task 13 Starter Grant (+10k TL, 20+20 Troops), Non-Bridgeable Lock & 1-Way LT Deposit', () => {
-  it('1. Catalog & Changelog expose starter constants cleanly with ack_reward_lt === 0', () => {
+  it('1. Catalog & Changelog expose starter constants cleanly with ack_reward_lt === 25000 + 10k starter TL', () => {
     assert.equal(REALM_CONSTANTS.STARTER_GRANT_TL, 10000);
     assert.equal(REALM_CONSTANTS.STARTER_WORKERS_COUNT, 20);
     assert.equal(REALM_CONSTANTS.STARTER_INFANTRY_COUNT, 20);
@@ -858,6 +877,132 @@ describe('SuMi Ver 2.8 — Task 13 Starter Grant (+10k TL, 20+20 Troops), Non-Br
     });
     assert.equal(brPrev.bridgeablePureTl, 20000);
     assert.equal(brPrev.nonBridgeableTl, 10000);
+    assert.equal(brPrev.operatingFloorBreach, false, 'Clamped reqTl must not trigger false operating floor breach');
     assert.ok(brPrev.ltOut > 0);
+  });
+
+  it('6. Review Fix Verification: zeroed economy for new user, populated weekly metrics, Realm DB failure isolation, anti-clone ineligible +10k TL, and NODE_ROLE loopback pool resolution', async () => {
+    const EDGE_SECRET = 'task13-review-fix-secret';
+    const uidNew = '900000000000280201';
+    const uidActive = '900000000000280202';
+    const db = createRealmPgMock();
+
+    // Seed active player with earned TL + shop purchase + activity seal
+    await grantStarterTriLinhForV28(uidActive, { pool: db.pool, seasonId: 'season_1' });
+    const activeP = db.players.get(`season_1:${uidActive}`);
+    activeP.tri_linh += 12000;
+    activeP.meta.discord_age_days = 90;
+    activeP.meta.bot_age_days = 45;
+    activeP.meta.active_days_this_week = 5;
+    db.ledger.set('rev-trade-1', {
+      ledger_id: 'rev-trade-1',
+      season_id: 'season_1',
+      player_id: activeP.player_id,
+      tx_type: 'trade_sell',
+      tl_delta: 12000,
+      lt_delta: 0,
+      is_pvp_spoils: false,
+      meta: {},
+      created_at: new Date().toISOString(),
+    });
+    await purchaseWebShopItem(uidActive, 'enchant_stone', 'rev-shop-1', {
+      pool: db.pool,
+      grantPublicItem: async () => ({ ok: true }),
+    });
+
+    const app = express();
+    app.use(express.json());
+    mountRealmRoutes(app, {
+      env: { NODE_ROLE: 'legacy', EDGE_AUTH_SECRET: EDGE_SECRET },
+      pool: db.pool,
+    });
+    const srv = await createTestServer(app);
+    try {
+      // (a) Brand-new user (player === null) gets explicit zeroed economy (never guest demo fallback!)
+      const resNew = await srv.fetch('/api/realm/state', {
+        method: 'GET',
+        headers: makeEdgeHmacHeaders(EDGE_SECRET, uidNew),
+      });
+      assert.equal(resNew.status, 200);
+      const jNew = await resNew.json();
+      assert.equal(jNew.player, null);
+      assert.ok(jNew.economy && typeof jNew.economy === 'object');
+      assert.equal(jNew.economy.pureTl, 0);
+      assert.equal(jNew.economy.weeklyGrossTl, 0);
+      assert.equal(jNew.economy.weeklySpentTl, 0);
+      assert.equal(jNew.economy.activitySealPassed, false);
+      assert.deepEqual(jNew.economy.weeklyShopPurchases, {});
+
+      // (b) Existing player gets live weeklyGrossTl, weeklySpentTl, activitySealPassed, weeklyShopPurchases
+      const resAct = await srv.fetch('/api/realm/state', {
+        method: 'GET',
+        headers: makeEdgeHmacHeaders(EDGE_SECRET, uidActive),
+      });
+      assert.equal(resAct.status, 200);
+      const jAct = await resAct.json();
+      assert.equal(jAct.economy.weeklyGrossTl, 12000);
+      assert.equal(jAct.economy.weeklySpentTl, 1400);
+      assert.equal(jAct.economy.activitySealPassed, true);
+      assert.equal(jAct.economy.weeklyShopPurchases.enchant_stone, 1);
+    } finally {
+      await srv.close();
+    }
+
+    // (c) Realm DB error during acknowledgeUpdate MUST NOT block +25.000 LT Discord reward
+    const uidFail = '900000000000280203';
+    const uidLowLv = '900000000000280204';
+    const now = new Date('2026-12-15T10:00:00+07:00');
+    __resetUpdateGateTestStore({
+      [uidFail]: {
+        level: 40,
+        linh_thach: 10000,
+        red_gold_crystals: 0,
+        last_seen_update_version: '2.7',
+        updated_at: now.toISOString(),
+        last_active: now.toISOString(),
+      },
+      [uidLowLv]: {
+        level: 5,
+        linh_thach: 500,
+        red_gold_crystals: 0,
+        last_seen_update_version: '2.7',
+        updated_at: now.toISOString(),
+        last_active: now.toISOString(),
+      },
+    });
+    try {
+      const ackErr = await acknowledgeUpdate(uidFail, {
+        version: '2.8',
+        now,
+        grantRealmStarterFn: async () => {
+          throw new Error('SIMULATED_REALM_PG_OFFLINE');
+        },
+      });
+      assert.equal(ackErr.success, true);
+      assert.equal(ackErr.granted_lt, 25000);
+      assert.equal(ackErr.linh_thach, 35000);
+      assert.equal(ackErr.granted_realm_starter_tl, 0);
+
+      // (d) Anti-clone ineligible user (Lv < 15) gets granted_lt: 0 but still receives +10.000 starter TL
+      const ackLow = await acknowledgeUpdate(uidLowLv, {
+        version: '2.8',
+        now,
+        realmPool: db.pool,
+      });
+      assert.equal(ackLow.success, true);
+      assert.equal(ackLow.gift_eligible, false);
+      assert.equal(ackLow.granted_lt, 0);
+      assert.equal(ackLow.granted_realm_starter_tl, 10000);
+      assert.equal(db.players.get(`season_1:${uidLowLv}`)?.tri_linh, 10000);
+    } finally {
+      __resetUpdateGateTestStore(null);
+    }
+
+    // (e) tryResolveOptionalRealmPool accepts explicit NODE_ROLE=tuf/legacy (without PG_URL_*), rejects unset/test/supa
+    assert.equal(tryResolveOptionalRealmPool({ env: { NODE_ENV: 'test', NODE_ROLE: 'tuf' } }), null);
+    assert.equal(tryResolveOptionalRealmPool({ env: { NODE_ROLE: 'supa' } }), null);
+    assert.equal(tryResolveOptionalRealmPool({ env: {} }), null);
+    const resolvedPool = tryResolveOptionalRealmPool({ env: { NODE_ROLE: 'tuf' } });
+    assert.ok(resolvedPool && typeof resolvedPool.connect === 'function');
   });
 });
