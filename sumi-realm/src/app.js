@@ -20,7 +20,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from './mapEngine.js?v=285';
+} from './mapEngine.js?v=286';
 import {
   el,
   formatDurationMs,
@@ -30,7 +30,7 @@ import {
   makeSpriteThumb,
   setChildren,
 } from './panels/panelDom.js';
-import { createSfxEngine } from './sfxEngine.js?v=285';
+import { createSfxEngine } from './sfxEngine.js?v=286';
 import {
   apiGet,
   apiPost,
@@ -40,11 +40,11 @@ import {
 } from './authClient.js';
 import { connectRealmHubWs } from './wsClient.js';
 import { mountPetPermadeathModal } from './panels/petPermadeathModal.js';
-import { mountDispatchModal } from './panels/dispatchModal.js?v=285';
-import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=285';
-import { mountMarchPanel } from './panels/marchPanel.js?v=285';
-import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=285';
-import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=285';
+import { mountDispatchModal } from './panels/dispatchModal.js?v=286';
+import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=286';
+import { mountMarchPanel } from './panels/marchPanel.js?v=286';
+import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=286';
+import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=286';
 import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js';
 
 const SEASON_VI_LABELS = Object.freeze({
@@ -2123,11 +2123,6 @@ export async function bootRealmApp(opts = {}) {
         clearInterval(liveClockTimer);
         liveClockTimer = null;
       }
-      if (liveTickTimer !== null) {
-        clearInterval(liveTickTimer);
-        liveTickTimer = null;
-      }
-      dispatchModal.destroy();
       shellApi.ws = null;
       authPill?.classList.remove('is-authed');
       if (authLabel) {

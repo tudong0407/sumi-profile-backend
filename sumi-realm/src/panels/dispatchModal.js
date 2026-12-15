@@ -5,12 +5,12 @@
  * or Regional Trade Caravan missions.
  */
 
-import { BIOMES_DATA, RAW_ID_TO_CODEX_ID, hexDistance } from '../mapEngine.js';
+import { BIOMES_DATA, RAW_ID_TO_CODEX_ID, hexDistance } from '../mapEngine.js?v=286';
 import {
   MAX_WAGONS,
   UNITS_DATA,
   computeMarchPreview,
-} from './marchPanel.js';
+} from './marchPanel.js?v=286';
 import {
   el,
   formatViNumber,
