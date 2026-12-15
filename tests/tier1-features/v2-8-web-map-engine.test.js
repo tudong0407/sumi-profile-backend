@@ -24,6 +24,7 @@ import {
   RAW_ID_TO_CODEX_ID,
   resolveRealmSpriteUrl,
   resolveTopDownTileSpriteUrl,
+  computeLiveMarchWorldPosition,
   createHexMapEngine,
 } from '../../sumi-realm/src/mapEngine.js';
 
@@ -1608,4 +1609,26 @@ test('UX Overhaul: OVERVIEW_RES >= 400, ethereal mist over real tile art, crisp 
     globalThis.document = prevDoc;
     globalThis.Image = prevImg;
   }
+});
+
+test('v2.8 Real-Time Movement: computeLiveMarchWorldPosition smoothly interpolates mid-flight and handles static fallback', () => {
+  const startMs = Date.UTC(2026, 11, 15, 16, 0, 0);
+  const endMs = startMs + 10 * 60_000;
+  const march = {
+    from: { q: 200, r: 500 },
+    to: { q: 210, r: 500 },
+    startedAt: new Date(startMs).toISOString(),
+    etaAt: new Date(endMs).toISOString(),
+  };
+  const mid = computeLiveMarchWorldPosition(march, startMs + 5 * 60_000, 900);
+  assert.equal(mid.hasLiveWindow, true);
+  assert.equal(Math.abs(mid.progress - 0.5) < 0.001, true);
+  assert.equal(mid.remainingMs, 5 * 60_000);
+  assert.equal(mid.q >= 204 && mid.q <= 206, true);
+  assert.equal(mid.r, 500);
+
+  const staticFallback = computeLiveMarchWorldPosition({ q: 296, r: 558 }, startMs, 900);
+  assert.equal(staticFallback.hasLiveWindow, false);
+  assert.equal(staticFallback.q, 296);
+  assert.equal(staticFallback.r, 558);
 });

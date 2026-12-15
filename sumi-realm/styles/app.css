@@ -2324,10 +2324,10 @@
 .dispatch-modal-card {
   width: min(660px, calc(100vw - 24px));
   max-height: calc(100vh - 36px);
-  overflow-y: auto;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .dispatch-mission-box {
@@ -2375,6 +2375,9 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  overflow-y: auto;
+  max-height: min(330px, 38vh);
+  padding-right: 4px;
 }
 
 @media (max-width: 600px) {

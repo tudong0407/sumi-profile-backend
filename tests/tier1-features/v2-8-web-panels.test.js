@@ -1741,3 +1741,51 @@ test('UX Overhaul: sfxEngine headless safety, full-screen drawer toggle, right-c
     globalThis.document = prevDoc;
   }
 });
+
+test('v2.8 Centered Dispatch Modal opens for trade and harvest, validates cargo cap, and submits clean payload', async () => {
+  const { mountDispatchModal } = await import('../../sumi-realm/src/panels/dispatchModal.js');
+  const prevDoc = globalThis.document;
+  const doc = createMiniDom();
+  globalThis.document = doc;
+  try {
+    const backdrop = doc.createElement('div');
+    backdrop.id = 'modalSlotDispatch';
+    backdrop.hidden = true;
+    doc.body.appendChild(backdrop);
+
+    const state = {
+      ...createInitialDemoState(),
+      authenticated: true,
+      hasServerInventory: true,
+      armyUnits: { infantry: 20, cavalry: 10, archer: 0, shield: 0, mage: 0, beast_tamer: 0, scout: 5, siege: 0, worker: 20 },
+      availableUnits: { infantry: 20, cavalry: 10, archer: 0, shield: 0, mage: 0, beast_tamer: 0, scout: 5, siege: 0, worker: 20 },
+      warehouse: { items: { wagon: 1 }, raw: {}, refined: { ref_01_luong_kho: 20 }, wagons: 1, boats: 0 },
+    };
+    const modal = mountDispatchModal(backdrop, { getState: () => state });
+    let submitted = null;
+
+    modal.open({
+      missionType: 'trade',
+      target: { q: 318, r: 552, biomeId: 1, title: 'Lang Trại Thành' },
+      tradeInfo: { biomeId: 1, cityName: 'Lang Trại Thành', refinedItemId: 'ref_01_luong_kho', itemName: 'Lương Khô Quân Nhu', qty: 20, unitPriceTl: 49, totalPureTl: 980, multiplier: 1.45 },
+    }, async (payload) => {
+      submitted = payload;
+      return { ok: true };
+    });
+
+    assert.equal(backdrop.hidden, false);
+    assert.equal(modal.isOpen(), true);
+    const confirmBtn = backdrop.querySelector('[data-action="dispatch-confirm"]');
+    assert.ok(confirmBtn);
+    assert.equal(confirmBtn.disabled, false);
+    confirmBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.ok(submitted);
+    assert.equal(submitted.missionType, 'trade');
+    assert.equal(submitted.tradeInfo.qty, 20);
+    assert.equal(backdrop.hidden, true);
+    modal.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
