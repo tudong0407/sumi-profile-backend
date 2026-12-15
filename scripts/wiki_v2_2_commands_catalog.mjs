@@ -2558,6 +2558,41 @@ export function buildCommandsCatalog() {
         'Hoàn tất lượt chơi để nhận thưởng, xả -18% Trọc Khí và +10% LT Động Phủ.',
       ],
     },
+    {
+      id: 'chinhdo',
+      name: '/chinhdo',
+      group: 'Chiến Đấu & Thí Luyện',
+      usage: '/chinhdo',
+      description: 'Mở Cổng Chiến Lược Web Vạn Giới Chinh Đồ (https://realm.thodong.com) & xem tóm tắt Thành Chính Lv.1-8, Mùa giải 4 Chặng (4 ngày/chặng), ngân khố Tri Linh (tri_linh & pvp_spoils_tl), cầu đổi tuần Linh Thạch và cảnh báo Radar Trinh Sát (vận hành riêng trên cụm LEGACY <-> TUF).',
+      guide: '/guides/#van-gioi-chinh-do',
+      kpi: {
+        cooldown: 'Không khóa (DM Radar đẩy tự động mỗi 2 phút)',
+        daily_limit: 'Cầu đổi Tri Linh -> LT tính theo trần tuần (60k / 120k / 180k / 225k LT)',
+        cost_tax: 'Miễn phí xem Hub • Cầu đổi áp Ngưỡng Vận Hành 70% & Ấn Tín Hoạt Động',
+        requirement: 'Đã xác nhận /updates v2.8; đăng nhập Discord OAuth2 trên https://realm.thodong.com',
+      },
+      params: [],
+      components: [
+        { label: 'Mở Bản Đồ Vạn Giới', kind: 'button', style: 'link', permission: 'Mọi người', desc: 'Mở trực tiếp cổng chiến lược 900x900 thời gian thực tại https://realm.thodong.com.' },
+        { label: 'Làm Mới', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Cập nhật ngay cấp Thành Chính, số Tri Linh Sạch, cánh quân đang hành quân và cảnh báo Radar.' },
+      ],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['realm.seasons', 'realm.players', 'realm.citadels', 'realm.marches', 'realm.dm_outbox'],
+        ram_cache: 'SumiRealmHubDO WebSocket thời gian thực + DM Outbox Poller 2 phút (sumirealmalert2m)',
+      },
+      pitfalls: [
+        'Cấm đặt Thành Chính trong vùng Lõi Cấm Base 250x250 quanh Vạn Giới Thiên Đô (kiểm tra cả vành ngoài Lv.8 19 ô) và giữ khoảng cách >= 12 ô với Thành khác.',
+        'Linh Thú tử trận ngoài Mê Cung Slime bị xóa vĩnh viễn khỏi user_pets Discord nhưng bảo toàn 100% Trấn Cứu Cực (Signature) và hoàn 100% Ví Bé LT.',
+        'Chiến lợi phẩm PvP đốt 60%, không đổi sang Linh Thạch và chỉ mua vật phẩm tại Shop Web (tuyệt đối không bán Đạo Tinh, Hồng Mông Tinh, Thần Thạch hay Cứu Cực).',
+      ],
+      related: ['updates', 'pet', 'explorer', 'quanli'],
+      quick_steps: [
+        'Gõ /chinhdo để xem tóm tắt Thành Chính, Mùa giải Chặng 1-4 và ngân khố Tri Linh.',
+        'Bấm [Mở Bản Đồ Vạn Giới] để truy cập https://realm.thodong.com và đăng nhập Discord.',
+        'Đặt Thành Chính ngoài lõi cấm 250x250, khai thác 22->44 Đặc Sản và bật Tháp Canh nhận DM Radar 2 phút.',
+      ],
+    },
 
     // =========================================================================
     // 9. TRỢ LÝ AI & TIỆN ÍCH (1)
@@ -2600,7 +2635,7 @@ export function buildCommandsCatalog() {
   ];
 
   return {
-    version: '2.7',
+    version: '2.8',
     total: commands.length,
     commands,
   };

@@ -1,6 +1,6 @@
 /**
  * src/data/aiKnowledgeBase.js
- * Mini-RAG Knowledge Base (Ver 2.7) & Cold/Slay Curated Custom Emotes
+ * Mini-RAG Knowledge Base (Ver 2.8) & Cold/Slay Curated Custom Emotes
  * cho hệ thống Nhiễm Nhiễm — AI Mention.
  */
 
@@ -79,10 +79,10 @@ export const COLD_SLAY_EMOTES = Object.freeze([
 
 export const AI_KNOWLEDGE_SLICES = Object.freeze({
   core: [
-    '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /rank, /exp, /doiqua, /top, /info, /frames, /wiki, /updates):',
+    '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /rank, /exp, /doiqua, /top, /info, /frames, /wiki, /updates, /chinhdo):',
     '• 7 Đại Cảnh Giới từ Lv.1→Lv.100 mở dần 1→5 Slot Role; EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135 EXP/5p.',
-    '• /doiqua đổi 1.000 EXP lấy 100 LT (tối thiểu Lv.1). 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds.',
-    '• Wiki https://wiki.thodong.com/ (v2.7: 274 Pet gồm Thiên Thần/Angel 5 bé, 526 Pháp Bảo/162 Cứu Cực, 96 Linh Vực, /uocnguyen, /dongphu, /thutrieu, /me/; /updates v2.7 +2x Dải Lụa Cầu Phúc Miễn Phí khi Lv>=15, Discord>=30d, active<=14d). Fuyumi sở hữu Cửu Vĩ Hồng Hồ.',
+    '• /doiqua đổi 1.000 EXP lấy 100 LT. 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds.',
+    '• Wiki https://wiki.thodong.com/ & Web Chiến Lược https://realm.thodong.com (v2.8: Vạn Giới Chinh Đồ /chinhdo, 274 Pet, 526 Pháp Bảo/162 Cứu Cực, 96 Linh Vực, /uocnguyen, /dongphu, /thutrieu; /updates v2.8 +2x Dải Lụa). Fuyumi sở hữu Cửu Vĩ Hồng Hồ.',
   ].join('\n'),
 
   combat: [
@@ -165,6 +165,15 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
     '• 4 Phúc Lợi (max 12h): +10% EXP Chat/Voice, -12% thời gian /explorer, +12% cá Hiếm/Thần Thoại, xả -18% & -12% tốc Trọc Khí. Cây Server 50/50 bật Mưa Hoa Tiên Giới 2h (+12% EXP, -15% Trọc Khí) + [Hái Lộc Linh Thụ] (1/ngày).',
     '• Quầy Phúc Duyên: 3 Danh hiệu (25/60/120đ), Đạo Cảnh (90đ), Khung Hoa Đăng (140đ • +12% EXP & LT), 5 vật phẩm tiện ích 1/tuần.',
   ].join('\n'),
+
+  v28_van_gioi_chinh_do: [
+    '[VẠN GIỚI CHINH ĐỒ — CHIẾN LƯỢC WEB] (/chinhdo & https://realm.thodong.com):',
+    '• Bản đồ lục giác 900×900 (20 Vùng Sinh Thái), Vạn Giới Thiên Đô 169 ô ở trung tâm, Lõi Cấm Base 250×250 (No-Base Core) cấm đặt Thành & vành ngoài Lv.8 tràn vào; giãn cách Thành >= 12 ô. Chỉ chạy trên LEGACY <-> TUF.',
+    '• Chu kỳ 4 Chặng (4 ngày/chặng): C1 Lv.1–3, C2 Lv.4–5 & Mê Cung Slime, C3 Lv.6–7 & 5 Pet Sinh Tử, C4 Lv.8 Đế Đô. Khiên Tân Thủ 5 ngày tự gỡ khi đánh người khác.',
+    '• Hậu cần 3 khoang (Lương/Nước/Hàng), Quan Đạo -35% thời gian, Linh Chu vượt sông/biển (×2 tốc, ×5 tải), Tinh Nhuệ Lv.1–10 (±10%), Radar 120–144 ô + DM cảnh báo 2 phút.',
+    '• 5 Pet Sinh Tử Thật (200–800 quân): tử trận ngoài bản đồ xóa Pet khỏi user_pets Discord nhưng giữ 100% Trấn Cứu Cực (Signature) & hoàn 100% Ví Bé LT. Mê Cung Slime có Vòng Tay Hồi Sinh (0% chết thật, Rương 7d).',
+    '• 22 thô → 44 đặc sản (1.4×–1.7×). Cầu Đổi Tri Linh → LT lũy tiến (1.25→2.50, trần tuần 60k/120k/180k/225k LT), giữ 70% Ngưỡng Vận Hành; PvP loot đốt 60% & chỉ dùng Shop Web (0 bán Đạo Tinh/Hồng Mông/Thần Thạch/Cứu Cực).',
+  ].join('\n'),
 });
 
 function foldForMatch(raw) {
@@ -176,7 +185,7 @@ function foldForMatch(raw) {
     .trim();
 }
 
-const SLICE_MATCH_RULES = Object.freeze({
+export const SLICE_MATCH_RULES = Object.freeze({
   cauca_pond: [
     { kw: 'linh ngu tri', w: 6 },
     { kw: 'ho ca', w: 5 },
@@ -467,6 +476,22 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'thuan phong tam bao', w: 6 },
     { kw: 'ngu thuy dong dieu', w: 6 },
     { kw: 'thanh khi duong than', w: 6 },
+  ],
+  v28_van_gioi_chinh_do: [
+    { kw: 'van gioi chinh do', w: 8 },
+    { kw: 'chinhdo', w: 8 },
+    { kw: 'realm.thodong.com', w: 8 },
+    { kw: 'tri linh', w: 7 },
+    { kw: 'me cung slime', w: 7 },
+    { kw: 'vong tay hoi sinh', w: 7 },
+    { kw: 'auto-retreat', w: 6 },
+    { kw: 'quan dao', w: 6 },
+    { kw: 'van gioi thien do', w: 7 },
+    { kw: 'cam base', w: 6 },
+    { kw: 'no-base core', w: 6 },
+    { kw: 'linh chu', w: 6 },
+    { kw: 'thanh chinh', w: 5 },
+    { kw: 'sinh tu that', w: 6 },
   ],
 });
 

@@ -8,18 +8,44 @@
  * - Strict `LEGACY <-> TUF` only: zero writes or connections to Cloud SUPA, zero Render execution.
  */
 
+import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { resolveNodeRole } from '../../config/supabase.js';
 import { verifySyncToken } from '../autoSyncService.js';
+import { checkUpdateGate } from '../updateGateService.js';
 import { verifyWikiEdgeAuthHeaders } from '../wikiMeService.js';
 import {
   assertNeverSupaTarget,
   getRealmPgPool,
   withRealmTransaction,
 } from './realmDbService.js';
+import {
+  placeCitadel,
+  upgradeCitadel,
+  buildCitadelTileFacility,
+} from './realmCitadelService.js';
+import { createMarch } from './realmMarchService.js';
+import {
+  executeTradeAtRegionalCity,
+  evaluateAutoTradeRule,
+  signTradeCityAllianceOrContract,
+} from './realmTradeService.js';
+import {
+  raidTempestLabyrinth,
+  configureGateTownBoss,
+  settleGateTownRevenue,
+} from './realmLabyrinthService.js';
+import {
+  bridgeTriLinhToLinhThach,
+  purchaseWebShopItem,
+} from './realmBridgeAndShopService.js';
+import {
+  getRealmDiscordHubEmbed,
+  drainRealmDmOutboxBatch,
+} from './realmDiscordHubService.js';
 import { REALM_SYNC_TABLES } from '../../../scripts/migrate_v2_8_realm_schema.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -202,6 +228,211 @@ function requireSyncKeyMiddleware(verifySyncTokenFn, activeEnv) {
   };
 }
 
+function verifyOptionalBackendApiKey(req, activeEnv) {
+  const configured = String(activeEnv?.BACKEND_API_KEY || '').trim();
+  if (!configured) return true;
+  const provided = String(req.headers['x-api-key'] || req.query?.api_key || '').trim();
+  const a = Buffer.from(configured, 'utf8');
+  const b = Buffer.from(provided, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Verifies Cloudflare Edge `x-sumi-wiki-*` HMAC headers AND strict LEGACY<->TUF runtime isolation.
+ * Returns `{ ok: true, auth, nodeRole }` or writes the HTTP error response and returns `{ ok: false }`.
+ */
+export function requireRealmEdgeUser(req, res, activeEnv, deps = {}) {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+
+  const edgeSecret = resolveEdgeSecret(activeEnv, deps);
+  const edgeAuth = verifyRealmEdgeAuth(req.headers, edgeSecret);
+  if (!edgeAuth.ok) {
+    if (edgeAuth.error === 'SECRET_NOT_CONFIGURED') {
+      res.status(503).json({
+        ok: false,
+        error: 'AUTH_SECRET_NOT_CONFIGURED',
+        message: 'Thiếu cấu hình EDGE_AUTH_SECRET / ROUTER_ADMIN_SECRET.',
+      });
+      return { ok: false };
+    }
+    res.status(401).json({
+      ok: false,
+      error: 'UNAUTHORIZED',
+      reason: edgeAuth.error,
+    });
+    return { ok: false };
+  }
+
+  const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 503 });
+  if (!runtimeCheck.ok) {
+    res.status(runtimeCheck.status).json(runtimeCheck.body);
+    return { ok: false };
+  }
+
+  return { ok: true, auth: edgeAuth, nodeRole: runtimeCheck.nodeRole };
+}
+
+const REALM_STATUS_403_CODES = new Set([
+  'STAGE_LOCKED',
+  'FACILITY_STAGE_LOCKED',
+  'STAGE_LOCKED_FOR_DIPLOMACY',
+  'LABYRINTH_STAGE_LOCKED',
+  'PVP_LOOT_CANNOT_BRIDGE_LT',
+  'SUPA_FORBIDDEN_FOR_REALM',
+  'RENDER_FORBIDDEN_FOR_REALM',
+  'BRIDGE_LOCKED_OPERATING_FLOOR_PENALTY',
+  'WEEKLY_BRIDGE_CAP_REACHED',
+  'BANNED_WEB_SHOP_ITEM',
+  'WEB_SHOP_WEEKLY_LIMIT_EXCEEDED',
+  'WEEKLY_SHOP_CAP_REACHED',
+  'CHEST_ON_COOLDOWN',
+  'CAPITAL_HEX_FORBIDDEN',
+  'NEWBIE_SHIELD_ACTIVE',
+]);
+
+const REALM_STATUS_409_CODES = new Set([
+  'TOO_CLOSE_TO_CITADEL',
+  'PLAYER_ALREADY_HAS_CITADEL',
+  'CITADEL_CONCURRENT_UPGRADE_CONFLICT',
+  'FACILITY_SLOT_OCCUPIED',
+  'EXPLORER_PET_BUSY',
+  'PET_BUSY_IN_EXPLORER',
+  'PET_ALREADY_DEPLOYED',
+  'IDEMPOTENCY_KEY_CONFLICT',
+  'SERIALIZATION_FAILURE',
+]);
+
+const REALM_STATUS_400_PREFIXES = [
+  'INVALID_',
+  'MISSING_',
+  'UNKNOWN_',
+  'INSUFFICIENT_',
+  'IN_NO_BASE_CORE',
+  'NO_BASE_CORE_FORBIDDEN',
+  'LV8_SPILLS_INTO_NO_BASE_CORE',
+  'LV8_FOOTPRINT_BLOCKED',
+  'WATER_HEX_FORBIDDEN',
+  'CITADEL_OUT_OF_BOUNDS',
+  'CITADEL_NOT_FOUND',
+  'CITADEL_LEVEL_NOT_INCREASED',
+  'TILE_NOT_IN_CITADEL_FOOTPRINT',
+  'LABYRINTH_NOT_OPEN',
+  'PLAYER_NOT_FOUND',
+  'BRIDGE_AMOUNT_TOO_SMALL',
+  'EXCEEDS_',
+  'SEA_IMPASSABLE',
+  'WATER_IMPASSABLE',
+  'PATH_REQUIRED',
+  'NEGOTIATION_OFFER_NOT_FOUND',
+];
+
+function mapRealmErrorToHttp(err) {
+  if (Number.isInteger(err?.status) && err.status >= 400 && err.status < 600) {
+    return {
+      status: err.status,
+      error: err.code || 'REALM_ACTION_FAILED',
+      message: err.message || 'Thao tác Vạn Giới thất bại.',
+    };
+  }
+  const code = String(err?.code || '').trim();
+  const msg = String(err?.message || 'Thao tác Vạn Giới thất bại.');
+  if (code) {
+    if (REALM_STATUS_403_CODES.has(code)) {
+      return { status: 403, error: code, message: msg };
+    }
+    if (REALM_STATUS_409_CODES.has(code) || /CONFLICT|BUSY|TOO_CLOSE|ALREADY_HAS/i.test(code)) {
+      return { status: 409, error: code, message: msg };
+    }
+    if (REALM_STATUS_400_PREFIXES.some((p) => code.startsWith(p))) {
+      return { status: 400, error: code, message: msg };
+    }
+    if (/STAGE_LOCKED|FORBIDDEN|COOLDOWN/i.test(code)) {
+      return { status: 403, error: code, message: msg };
+    }
+    if (code.startsWith('MISSING_REALM_PG_URL') || /UNAVAILABLE|ECONNREFUSED|TIMEOUT/i.test(code)) {
+      return { status: 503, error: code, message: msg };
+    }
+    return { status: 400, error: code, message: msg };
+  }
+  if (/MISSING_REALM_PG_URL|ECONNREFUSED|ETIMEDOUT/i.test(msg)) {
+    return { status: 503, error: 'REALM_DB_UNAVAILABLE', message: 'Không thể kết nối cơ sở dữ liệu Vạn Giới lúc này.' };
+  }
+  return { status: 500, error: 'REALM_INTERNAL_ERROR', message: msg };
+}
+
+function sendMappedRealmError(res, err) {
+  const mapped = mapRealmErrorToHttp(err);
+  if (mapped.status >= 500) {
+    console.error('[RealmGateway] Route error:', err);
+  }
+  return res.status(mapped.status).json({
+    ok: false,
+    error: mapped.error,
+    message: mapped.message,
+  });
+}
+
+const FACILITY_TYPE_ALIASES = Object.freeze({
+  security: 'security',
+  an_ninh: 'security',
+  bld_05_an_ninh: 'security',
+  trade: 'trade',
+  thuong_mai: 'trade',
+  bld_06_thuong_mai: 'trade',
+  entertainment: 'entertainment',
+  giai_tri: 'entertainment',
+  bld_07_giai_tri: 'entertainment',
+  production: 'production',
+  san_xuat: 'production',
+  bld_08_san_xuat: 'production',
+});
+
+function resolveFacilityType(body = {}) {
+  const raw = String(body.facilityType ?? body.facilityId ?? body.buildingId ?? '').trim();
+  const key = raw.toLowerCase();
+  return Object.hasOwn(FACILITY_TYPE_ALIASES, key) ? FACILITY_TYPE_ALIASES[key] : raw;
+}
+
+function normalizeMarchDispatchPayload(body = {}) {
+  const pathSteps = Array.isArray(body.path) && body.path.length > 0
+    ? body.path
+    : (body.origin && body.target ? [body.origin, body.target] : (body.target ? [body.target] : undefined));
+
+  let units = body.units;
+  if (units && !Array.isArray(units) && typeof units === 'object') {
+    units = Object.entries(units)
+      .map(([unitType, count]) => ({ unitType, count: Math.floor(Number(count) || 0) }))
+      .filter((u) => u.count > 0);
+  }
+
+  return {
+    ...body,
+    ...(pathSteps !== undefined ? { path: pathSteps } : {}),
+    ...(units !== undefined ? { units } : {}),
+    useLinhChu: Boolean(body.useLinhChu ?? body.isRiverBoat),
+    wagonsCount: body.wagonsCount ?? body.cartsCount ?? 0,
+  };
+}
+
+function computeFloorReserveRequiredTl(body = {}) {
+  if (body.floorReserveRequiredTl != null && Number.isFinite(Number(body.floorReserveRequiredTl))) {
+    return Math.max(0, Math.floor(Number(body.floorReserveRequiredTl)));
+  }
+  const weeklyGrossTl = Math.max(0, Number(body.weeklyGrossTl ?? 0) || 0);
+  const weeklySpentTl = Math.max(0, Number(body.weeklySpentTl ?? 0) || 0);
+  return Math.max(0, Math.floor(weeklyGrossTl * 0.70) - weeklySpentTl);
+}
+
+function resolveIdempotencyKey(req) {
+  return String(
+    req.headers['x-idempotency-key']
+    || req.body?.idempotencyKey
+    || req.body?.idempotency_key
+    || '',
+  ).trim();
+}
+
 async function fetchDefaultRealmState(auth, nodeRole, pool) {
   const seasonRes = await pool.query(
     `SELECT season_id, name, seed, grid_size, capital_q, capital_r, capital_radius, no_base_half,
@@ -275,33 +506,55 @@ export function mountRealmRoutes(app, deps = {}) {
     return next();
   });
 
+  const services = {
+    placeCitadel,
+    upgradeCitadel,
+    buildCitadelTileFacility,
+    createMarch,
+    executeTradeAtRegionalCity,
+    evaluateAutoTradeRule,
+    signTradeCityAllianceOrContract,
+    raidTempestLabyrinth,
+    configureGateTownBoss,
+    settleGateTownRevenue,
+    bridgeTriLinhToLinhThach,
+    purchaseWebShopItem,
+    ...(deps.services || {}),
+  };
+
+  async function runRealmTx(nodeRole, activeEnv, fn, useMockService = false) {
+    if (deps.tx) {
+      return fn(deps.tx);
+    }
+    if (typeof deps.withRealmTransaction === 'function') {
+      return deps.withRealmTransaction(fn, { nodeRole, env: activeEnv });
+    }
+    if (useMockService && !deps.pool) {
+      return fn({});
+    }
+    const pool = deps.pool || getPoolFn(nodeRole, { env: activeEnv });
+    return withRealmTransaction(fn, { pool });
+  }
+
+  function registerAuthenticatedPost(routePath, handler) {
+    app.post(routePath, async (req, res) => {
+      const activeEnv = getActiveEnv();
+      const gate = requireRealmEdgeUser(req, res, activeEnv, deps);
+      if (!gate.ok) return undefined;
+      try {
+        const result = await handler(req, gate, activeEnv);
+        return res.status(200).json(result && typeof result === 'object' ? result : { ok: true });
+      } catch (err) {
+        return sendMappedRealmError(res, err);
+      }
+    });
+  }
+
   app.get(['/api/realm/state', '/api/realm/me'], async (req, res) => {
     const activeEnv = getActiveEnv();
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-
-    const edgeSecret = resolveEdgeSecret(activeEnv, deps);
-    const edgeAuth = verifyRealmEdgeAuth(req.headers, edgeSecret);
-    if (!edgeAuth.ok) {
-      if (edgeAuth.error === 'SECRET_NOT_CONFIGURED') {
-        return res.status(503).json({
-          ok: false,
-          error: 'AUTH_SECRET_NOT_CONFIGURED',
-          message: 'Thiếu cấu hình EDGE_AUTH_SECRET / ROUTER_ADMIN_SECRET.',
-        });
-      }
-      return res.status(401).json({
-        ok: false,
-        error: 'UNAUTHORIZED',
-        reason: edgeAuth.error,
-      });
-    }
-
-    const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 503 });
-    if (!runtimeCheck.ok) {
-      return res.status(runtimeCheck.status).json(runtimeCheck.body);
-    }
-    const nodeRole = runtimeCheck.nodeRole;
+    const gate = requireRealmEdgeUser(req, res, activeEnv, deps);
+    if (!gate.ok) return undefined;
+    const { auth: edgeAuth, nodeRole } = gate;
 
     try {
       if (typeof deps.getRealmState === 'function') {
@@ -319,6 +572,335 @@ export function mountRealmRoutes(app, deps = {}) {
         error: 'REALM_DB_UNAVAILABLE',
         message: 'Không thể kết nối cơ sở dữ liệu Vạn Giới lúc này.',
       });
+    }
+  });
+
+  // 11 Web Gameplay Routes (Ruling 11 — strict Edge HMAC + LEGACY<->TUF isolation)
+  registerAuthenticatedPost('/api/realm/citadel/place', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const useMock = Boolean(deps.services?.placeCitadel);
+    return runRealmTx(
+      gate.nodeRole,
+      activeEnv,
+      (tx) => services.placeCitadel(tx, gate.auth.userId, body.q, body.r, {
+        seasonId: body.seasonId,
+        nowMs: body.nowMs,
+        seasonSeed: body.seasonSeed,
+      }),
+      useMock,
+    );
+  });
+
+  registerAuthenticatedPost('/api/realm/citadel/upgrade', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const useMock = Boolean(deps.services?.upgradeCitadel);
+    return runRealmTx(
+      gate.nodeRole,
+      activeEnv,
+      (tx) => services.upgradeCitadel(tx, gate.auth.userId, {
+        targetLevel: body.targetLevel,
+        seasonId: body.seasonId,
+        seasonStage: body.seasonStage,
+      }),
+      useMock,
+    );
+  });
+
+  registerAuthenticatedPost('/api/realm/citadel/facility', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const facilityType = resolveFacilityType(body);
+    const useMock = Boolean(deps.services?.buildCitadelTileFacility);
+    return runRealmTx(
+      gate.nodeRole,
+      activeEnv,
+      (tx) => services.buildCitadelTileFacility(
+        tx,
+        gate.auth.userId,
+        body.q,
+        body.r,
+        facilityType,
+        body.slotIndex,
+        {
+          seasonId: body.seasonId,
+          seasonStage: body.seasonStage,
+        },
+      ),
+      useMock,
+    );
+  });
+
+  registerAuthenticatedPost('/api/realm/marches/dispatch', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const normalizedParams = normalizeMarchDispatchPayload(body);
+    const useMock = Boolean(deps.services?.createMarch);
+    return runRealmTx(
+      gate.nodeRole,
+      activeEnv,
+      (tx) => services.createMarch(tx, gate.auth.userId, normalizedParams),
+      useMock,
+    );
+  });
+
+  registerAuthenticatedPost('/api/realm/trade/sell', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const idempotencyKey = resolveIdempotencyKey(req);
+    const useMock = Boolean(deps.services?.executeTradeAtRegionalCity);
+    return runRealmTx(
+      gate.nodeRole,
+      activeEnv,
+      (tx) => services.executeTradeAtRegionalCity(
+        tx,
+        gate.auth.userId,
+        body.biomeId,
+        body.refinedItemId,
+        body.qty,
+        {
+          idempotencyKey: idempotencyKey || undefined,
+          seasonId: body.seasonId,
+          deductInventory: body.deductInventory,
+          requireInventory: body.requireInventory,
+        },
+      ),
+      useMock,
+    );
+  });
+
+  registerAuthenticatedPost('/api/realm/trade/auto-rule', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const listing = {
+      biomeId: body.biomeId,
+      minMult: body.minMult ?? body.min_mult,
+      maxMult: body.maxMult ?? body.max_mult,
+      basePriceTl: body.basePriceTl ?? body.base_price_tl ?? body.unit_price_tl,
+    };
+    const probeMult = body.offerPriceMult ?? body.offer_price_mult ?? listing.minMult ?? listing.maxMult ?? 1.4;
+    const evaluation = services.evaluateAutoTradeRule(listing, probeMult);
+    const useMock = Boolean(deps.services && !deps.pool);
+    await runRealmTx(
+      gate.nodeRole,
+      activeEnv,
+      async (tx) => {
+        if (typeof tx?.query !== 'function' || body.biomeId == null) return;
+        const pRes = await tx.query(
+          `SELECT player_id, meta FROM realm.players WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1 FOR UPDATE;`,
+          [gate.auth.userId],
+        );
+        const pRow = pRes?.rows?.[0];
+        if (!pRow) return;
+        const nextMeta = { ...(pRow.meta || {}) };
+        const rules = { ...(nextMeta.auto_trade_rules || {}) };
+        rules[String(body.biomeId)] = {
+          biomeId: body.biomeId,
+          minMult: listing.minMult,
+          maxMult: listing.maxMult,
+          updatedAt: new Date().toISOString(),
+        };
+        nextMeta.auto_trade_rules = rules;
+        await tx.query(
+          `UPDATE realm.players SET meta = $1::jsonb, updated_at = now() WHERE player_id = $2;`,
+          [JSON.stringify(nextMeta), pRow.player_id],
+        );
+      },
+      useMock || true,
+    );
+    return {
+      ok: true,
+      userId: gate.auth.userId,
+      rule: {
+        biomeId: body.biomeId ?? null,
+        minMult: listing.minMult ?? null,
+        maxMult: listing.maxMult ?? null,
+      },
+      evaluation,
+    };
+  });
+
+  registerAuthenticatedPost('/api/realm/trade/alliance', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const useMock = Boolean(deps.services?.signTradeCityAllianceOrContract);
+    return runRealmTx(
+      gate.nodeRole,
+      activeEnv,
+      (tx) => services.signTradeCityAllianceOrContract(
+        tx,
+        gate.auth.userId,
+        body.biomeId,
+        body.contractType,
+        body,
+      ),
+      useMock,
+    );
+  });
+
+  registerAuthenticatedPost('/api/realm/labyrinth/raid', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const useMock = Boolean(deps.services?.raidTempestLabyrinth);
+    return runRealmTx(
+      gate.nodeRole,
+      activeEnv,
+      (tx) => services.raidTempestLabyrinth(tx, gate.auth.userId, body, body.nowMs ?? Date.now(), {
+        seasonId: body.seasonId,
+        presetId: body.presetId,
+      }),
+      useMock,
+    );
+  });
+
+  registerAuthenticatedPost('/api/realm/labyrinth/gate-town', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const op = String(body.action || body.mode || 'configure').trim().toLowerCase();
+    const isSettle = op === 'settle';
+    const useMock = isSettle
+      ? Boolean(deps.services?.settleGateTownRevenue)
+      : Boolean(deps.services?.configureGateTownBoss);
+    return runRealmTx(
+      gate.nodeRole,
+      activeEnv,
+      (tx) => (isSettle
+        ? services.settleGateTownRevenue(tx, gate.auth.userId, body.nowMs ?? Date.now(), body)
+        : services.configureGateTownBoss(tx, gate.auth.userId, body.petId, body.entranceFeeTl, body)),
+      useMock,
+    );
+  });
+
+  registerAuthenticatedPost('/api/realm/bridge/convert', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const idempotencyKey = resolveIdempotencyKey(req);
+    const tlAmount = body.tlAmount ?? body.rawTlAmount;
+    const floorReserveRequiredTl = computeFloorReserveRequiredTl(body);
+    const hasCustomService = Boolean(deps.services?.bridgeTriLinhToLinhThach);
+    const pool = deps.pool || (!hasCustomService ? getPoolFn(gate.nodeRole, { env: activeEnv }) : null);
+    return services.bridgeTriLinhToLinhThach(gate.auth.userId, tlAmount, idempotencyKey, {
+      ...(pool ? { pool } : {}),
+      ...(body.usePvpLoot !== undefined ? { usePvpLoot: body.usePvpLoot } : {}),
+      ...(body.source !== undefined ? { source: body.source } : {}),
+      weeklyGrossTl: body.weeklyGrossTl ?? 0,
+      weeklySpentTl: body.weeklySpentTl ?? 0,
+      floorReserveRequiredTl,
+      seasonId: body.seasonId,
+    });
+  });
+
+  registerAuthenticatedPost('/api/realm/shop/buy', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const idempotencyKey = resolveIdempotencyKey(req);
+    const hasCustomService = Boolean(deps.services?.purchaseWebShopItem);
+    const pool = deps.pool || (!hasCustomService ? getPoolFn(gate.nodeRole, { env: activeEnv }) : null);
+    return services.purchaseWebShopItem(gate.auth.userId, body.itemId, idempotencyKey, {
+      ...(pool ? { pool } : {}),
+      qty: body.qty ?? 1,
+      seasonId: body.seasonId,
+      preferPureTlFirst: body.preferPureTlFirst,
+    });
+  });
+
+  // Discord `/chinhdo` Hub Endpoint (supports GET /:userId + POST body + `?bg=1` BotGhost envelope)
+  async function handleDiscordHubRequest(req, res) {
+    const activeEnv = getActiveEnv();
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+
+    const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 503 });
+    if (!runtimeCheck.ok) {
+      return res.status(runtimeCheck.status).json(runtimeCheck.body);
+    }
+
+    if (!verifyOptionalBackendApiKey(req, activeEnv)) {
+      return res.status(401).json({
+        ok: false,
+        success: false,
+        error: 'UNAUTHORIZED',
+        message: 'Thiếu hoặc sai khóa xác thực x-api-key.',
+      });
+    }
+
+    const userId = String(req.params?.userId || req.body?.userId || req.body?.user_id || req.query?.userId || '').trim();
+    if (!/^\d{17,20}$/.test(userId)) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'INVALID_USER_ID',
+        message: 'Discord User ID phải là chuỗi số 17–20 chữ số.',
+      });
+    }
+
+    const isBotGhost = String(req.query?.bg || '') === '1';
+    try {
+      const checkGateFn = typeof deps.checkUpdateGate === 'function'
+        ? deps.checkUpdateGate
+        : (!deps.getRealmDiscordHubEmbed && deps.skipUpdateGate !== true ? checkUpdateGate : null);
+      if (isBotGhost && deps.skipUpdateGate !== true && checkGateFn) {
+        const ackGate = await checkGateFn(userId);
+        if (ackGate?.blocked) {
+          const p = ackGate.payload || {};
+          return res.status(200).json({
+            ok: true,
+            success: true,
+            needs_update_ack: 'true',
+            update_title: p.update_title || p.title || '',
+            update_description: p.update_description || p.description || '',
+            portalUrl: REALM_PORTAL_URL,
+            userId,
+          });
+        }
+      }
+
+      const pool = deps.pool || (!deps.getRealmDiscordHubEmbed ? getPoolFn(runtimeCheck.nodeRole, { env: activeEnv }) : null);
+      const hubFn = deps.getRealmDiscordHubEmbed || getRealmDiscordHubEmbed;
+      const hub = await hubFn(userId, { pool, nodeRole: runtimeCheck.nodeRole, env: activeEnv });
+      const embed = hub?.embed || {};
+
+      return res.status(200).json({
+        ok: true,
+        success: true,
+        needs_update_ack: 'false',
+        userId,
+        portalUrl: hub?.portalUrl || REALM_PORTAL_URL,
+        title: embed.title || 'Vạn Giới Chinh Đồ',
+        description: embed.description || '',
+        color: embed.color || '#0ea5e9',
+        footer: embed.footer || '',
+        summary: hub?.summary || null,
+        embed,
+      });
+    } catch (err) {
+      return sendMappedRealmError(res, err);
+    }
+  }
+
+  app.get('/api/realm/discord/hub/:userId', handleDiscordHubRequest);
+  app.post('/api/realm/discord/hub', handleDiscordHubRequest);
+
+  // BotGhost 2m Radar & Permadeath DM Poller
+  app.post('/api/realm/discord/dm-poll', (req, res, next) => {
+    const activeEnv = getActiveEnv();
+    return requireSyncKeyMiddleware(verifySyncTokenFn, activeEnv)(req, res, next);
+  }, async (req, res) => {
+    const activeEnv = getActiveEnv();
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+
+    const runtimeCheck = validateRealmNodeRuntime(activeEnv, { renderStatus: 503 });
+    if (!runtimeCheck.ok) {
+      return res.status(runtimeCheck.status).json(runtimeCheck.body);
+    }
+
+    const limit = req.body?.limit ?? req.query?.limit ?? 10;
+    try {
+      const pool = deps.pool || (!deps.drainRealmDmOutboxBatch ? getPoolFn(runtimeCheck.nodeRole, { env: activeEnv }) : null);
+      const drainFn = deps.drainRealmDmOutboxBatch || drainRealmDmOutboxBatch;
+      const batch = await drainFn({ limit, pool, nodeRole: runtimeCheck.nodeRole, env: activeEnv });
+      const deliveries = Array.isArray(batch?.deliveries) ? batch.deliveries : [];
+      return res.status(200).json({
+        ok: true,
+        success: true,
+        ...batch,
+        deliveries,
+        count: deliveries.length,
+        deliveries_count: deliveries.length,
+      });
+    } catch (err) {
+      return sendMappedRealmError(res, err);
     }
   });
 

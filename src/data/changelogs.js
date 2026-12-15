@@ -5,10 +5,80 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '2.7';
+export const LATEST_VERSION = '2.8';
 export const CURRENT_UPDATE_VERSION = LATEST_VERSION;
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Đại Cập Nhật Ver 2.8 — « Vạn Giới Chinh Đồ (realm.thodong.com), /chinhdo & Kinh Tế Tri Linh »:
+ */
+export const V28_CHANGELOG = {
+  version: '2.8',
+  title: 'ĐẠI CẬP NHẬT v2.8 — « VẠN GIỚI CHINH ĐỒ (realm.thodong.com) & /chinhdo »',
+  released_at: '2026-12-15',
+  color: '#0ea5e9',
+  is_big_update: true,
+  ack_reward_lt: 0,
+  ack_reward_bundle: {
+    linh_thach: 0,
+    red_gold_crystals: 0,
+    items: [
+      {
+        item_id: 'wish_silk_ribbon',
+        item_category: 'consumable',
+        quantity: 2,
+        ignore_cap: true,
+        label: 'Dải Lụa Cầu Phúc Miễn Phí',
+      },
+    ],
+  },
+  ack_reward_summary: '+2× Dải Lụa Cầu Phúc Miễn Phí',
+  summary:
+    'Khai mở Cổng Chiến Lược Web Vạn Giới Chinh Đồ (https://realm.thodong.com) & lệnh Discord /chinhdo: bản đồ lục giác 900×900 (20 vùng), Đế Đô 169 ô, lõi cấm 250×250, chu kỳ 4 Chặng 4 ngày, Khiên Tân Thủ 5 ngày, hậu cần 3 khoang & Radar DM 2 phút, 5 Pet Sinh Tử Thật, Mê Cung Slime (Vòng Tay Hồi Sinh), 22→44 Đặc Sản, Cầu Đổi Tri Linh → LT lũy tiến & Shop Web!',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/3 — Cổng Chiến Lược Web realm.thodong.com, /chinhdo & Bản Đồ Lục Giác 900×900',
+      sections: [
+        {
+          heading: `${em('explorer_world_map_v14', em('su_realm_star'))} 1. Cổng Chiến Lược Web realm.thodong.com & Lệnh /chinhdo`,
+          bullets: [
+            '**Bản Đồ Lục Giác `900×900` (`20` Vùng Sinh Thái) & Đế Đô `169` Ô:** Đóng quân, xây công trình & điều hành chiến trường thời gian thực tại **https://realm.thodong.com** hoặc xem nhanh qua **`/chinhdo`** trên Discord *(vận hành độc lập trên cụm **LEGACY <-> TUF**)*.\n\u00A0\u00A0↳ **Lõi Cấm `250×250` (No-Base Core) & Giãn Cách `>= 12` Ô:** Cấm cắm Thành Chính trong vùng lõi trung tâm quanh Vạn Giới Thiên Đô (kiểm tra cả vành ngoài Lv.8 `19` ô) và bắt buộc cách Thành khác tối thiểu `12` ô.',
+            '**Chu Kỳ Mùa Giải `4` Chặng (`4 ngày/chặng`) & Khiên Tân Thủ `5` Ngày:**\n\u00A0\u00A0↳ **Lộ Trình Chặng:** Chặng 1 (Thành Lv.1–3) • Chặng 2 (Lv.4–5 & Mê Cung Slime) • Chặng 3 (Lv.6–7 & `5` Pet Sinh Tử) • Chặng 4 (Lv.8 & Đế Đô). Khiên Tân Thủ `5` ngày tự gỡ sớm nếu chủ động đánh người khác.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/3 — Hậu Cần 3 Khoang, Radar DM 2 Phút, 5 Pet Sinh Tử & Mê Cung Slime',
+      sections: [
+        {
+          heading: `${em('su_crossed_swords', em('su_sparkle'))} 2. Hậu Cần 3 Khoang, Trinh Sát 120–144 Ô & 5 Pet Sinh Tử`,
+          bullets: [
+            '**Hậu Cần `3` Khoang & Hành Quân Chiến Thuật:** Tách riêng khoang **Lương Thực / Nước Sạch / Hàng Thương Mại**, hỗ trợ **Quan Đạo** (`-35%` thời gian đi), **Linh Chu** vượt Sông/Biển (`×2` tốc, `×5` tải), **Huấn Luyện Tinh Nhuệ Lv.1–10** (`±10%`) và bảo hộ lạc rừng khi có Trinh Sát / Pháp Sư.\n\u00A0\u00A0↳ **Radar Trinh Sát `120–144` Ô & DM `2` Phút:** Tháp Canh quét hành quân địch từ xa và đẩy cảnh báo trực tiếp về Discord DM mỗi `2` phút (`sumirealmalert2m`).',
+            '**`5` Pet Sinh Tử Thật & Mê Cung Slime (Vòng Tay Hồi Sinh):** Chặng 3 mở điều `5` Pet (`200–800` quân); tử trận ngoài bản đồ xóa bản thể thật khỏi Discord nhưng **bảo toàn `100%` Trấn Cứu Cực + hoàn `100%` Ví Bé LT**.\n\u00A0\u00A0↳ **Mê Cung Slime (Chặng 2+):** Kích hoạt **Vòng Tay Hồi Sinh** (`0%` chết thật), Rương Lớn hồi chiêu `7` ngày & Thị Trấn Cổng Mê Cung.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 3,
+      subtitle: 'Trang 3/3 — Kinh Tế 22→44 Đặc Sản, Cầu Đổi Tri Linh → LT Lũy Tiến & Shop Web',
+      sections: [
+        {
+          heading: `${em('su_linhthach')} 3. Kinh Tế Thương Mại 44 Đặc Sản, Cầu Đổi Tri Linh → LT & Quà v2.8`,
+          bullets: [
+            '**`22` Nguyên Liệu Thô → `44` Đặc Sản (`1.4×–1.7×` Nhu Cầu Vùng):** Tinh luyện tại Thành Chính, đặt Auto-Trade theo biên độ giá hoặc ký Minh Ước Thành Thị nhận Tri Linh Sạch (`tri_linh`).',
+            '**Cầu Đổi Lũy Tiến `Tri Linh → LT` & Shop Web:** Áp dụng trần tuần theo bậc (`60k / 120k / 180k / 225k LT`, tỉ lệ lũy tiến `1.25 → 2.50`), **Ngưỡng Vận Hành `70%`** và **Ấn Tín Hoạt Động**.\n\u00A0\u00A0↳ **Chiến Lợi Phẩm PvP:** Đốt `60%`, không đổi được sang Linh Thạch và chỉ dùng tại **Shop Web** *(tuyệt đối không bán Đạo Tinh / Hồng Mông / Thần Thạch / Cứu Cực)*.',
+            '**Quà Xác Nhận `/updates` v2.8:** Tặng **`+2× Dải Lụa Cầu Phúc Miễn Phí`** dùng tại `/uocnguyen` *(áp dụng điều kiện chống clone `Lv >= 15 + Discord >= 30d + active <= 14d`)*.',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Đại Cập Nhật Ver 2.7 — « Linh Thụ Ước Nguyện (/uocnguyen), Chủng Tộc Thiên Thần (Angel), 33 Linh Thú & Cân Bằng Kinh Tế 2.7B »:
@@ -998,6 +1068,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V28_CHANGELOG,
   V27_CHANGELOG,
   V26_CHANGELOG,
   V25_CHANGELOG,
@@ -1150,6 +1221,7 @@ export const CHANGELOGS = [
   },
 ];
 
+export const CHANGELOG_LIST = CHANGELOGS;
 export const CHANGELOG_BY_VERSION = Object.fromEntries(CHANGELOGS.map((c) => [c.version, c]));
 
 export function getChangelogByVersion(rawVersion = LATEST_VERSION) {

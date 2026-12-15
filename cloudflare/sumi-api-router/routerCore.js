@@ -933,6 +933,11 @@ const SESSION_TTL_MS = 7 * 86400_000;
 const OAUTH_FETCH_TIMEOUT_MS = 8000;
 const MAX_EDGE_TOKEN_LENGTH = 4096;
 
+export function isRealmDiscordPath(pathname = '') {
+  const lower = String(pathname || '').toLowerCase();
+  return lower === '/api/realm/discord' || lower.startsWith('/api/realm/discord/');
+}
+
 export function isRealmPath(pathname = '') {
   const lower = String(pathname || '').toLowerCase();
   return lower === '/api/realm' || lower.startsWith('/api/realm/');
@@ -1108,6 +1113,7 @@ async function fetchWithTimeoutUsing(fetchImpl, url, init = {}, timeoutMs = OAUT
 export function isBotGhostRouterApiPath(pathname = '') {
   const lower = String(pathname || '').toLowerCase();
   if (!lower.startsWith('/api/')) return false;
+  if (isRealmDiscordPath(lower)) return true;
   if (
     lower === '/api/wiki' || lower.startsWith('/api/wiki/')
     || lower === '/api/auth' || lower.startsWith('/api/auth/')
@@ -1776,6 +1782,8 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   const isWikiMeRoute = isWikiMePath(normPath.lower);
   const isLiveMetaRoute = isLiveMetaPath(normPath.lower);
   const isRealmRoute = isRealmPath(normPath.lower);
+  const isRealmDiscordRoute = isRealmDiscordPath(normPath.lower);
+  const isRealmWebRoute = isRealmRoute && !isRealmDiscordRoute;
   const isRealmWsRoute = normPath.lower === '/api/realm/ws';
   const isWikiCors = isAuthRoute || isWikiMeRoute || isLiveMetaRoute || isRealmRoute;
   const corsAllowMethods = (isAuthRoute || isRealmRoute) ? 'GET, POST, OPTIONS' : 'GET, OPTIONS';
@@ -1843,7 +1851,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     forwardedHeaders = cleanHeaders;
   }
 
-  if (isRealmRoute) {
+  if (isRealmWebRoute) {
     const realmCorsHeaders = applyWikiCorsHeaders(new Headers(), request, {
       allowMethods: isRealmWsRoute ? 'GET, OPTIONS' : 'GET, POST, OPTIONS',
     });
@@ -2216,8 +2224,15 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   if (isRealmRoute && chain.length === 0) {
     const unavailableHeaders = applyWikiCorsHeaders(new Headers(), request, { allowMethods: corsAllowMethods });
     unavailableHeaders.set('Cache-Control', 'no-store');
+    const unavailablePayload = isBotGhostApi
+      ? buildBotGhostSafeRouterErrorPayload({
+          error: 'REALM_HOME_NODES_REQUIRED',
+          mode,
+          pathname: normPath.pathname,
+        })
+      : { ok: false, error: 'REALM_HOME_NODES_REQUIRED', mode };
     return jsonResponse(
-      { ok: false, error: 'REALM_HOME_NODES_REQUIRED', mode },
+      unavailablePayload,
       503,
       unavailableHeaders,
     );
