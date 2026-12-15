@@ -13,6 +13,7 @@ import {
   makeMetricTile,
   makeNoticeBanner,
   makePanelCard,
+  makeSpriteThumb,
   setChildren,
 } from './panelDom.js';
 
@@ -168,11 +169,16 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
 
     const braceletBanner = el(
       'div',
-      { className: 'effect-card effect-card--buff' },
-      el('span', { className: 'effect-tag', text: 'AN TOÀN 0%' }),
-      el('span', {
-        text: 'Vòng Tay Hồi Sinh (Veldora / Rimuru): 0% Chết Thật. Mọi Linh Thú & trang bị bại trận trong Mê Cung đều tự động dịch chuyển an toàn.',
-      }),
+      { className: 'effect-card effect-card--buff bracelet-banner' },
+      makeSpriteThumb('vg_bld_vong_hoi_sinh', 'Vòng Tay Hồi Sinh', { size: 32 }),
+      el(
+        'div',
+        { className: 'bracelet-banner-copy' },
+        el('span', { className: 'effect-tag', text: 'AN TOÀN 0%' }),
+        el('span', {
+          text: 'Vòng Tay Hồi Sinh (Veldora / Rimuru): 0% Chết Thật. Mọi Linh Thú & trang bị bại trận trong Mê Cung đều tự động dịch chuyển an toàn.',
+        }),
+      ),
     );
 
     const stageLockBanner = !access.unlocked
@@ -412,6 +418,7 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
       {
         eyebrow: `MÊ CUNG SLIME TEMPEST • STAGE ${stage}/4`,
         title: 'Bảo Hộ Vòng Tay Hồi Sinh',
+        iconNode: makeSpriteThumb('vg_bld_me_cung_gate', 'Cổng Mê Cung Tempest', { size: 36 }),
         badgeText: access.unlocked ? 'Đang Mở' : 'Khóa (S2)',
         badgeTone: access.unlocked ? 'jade' : 'cinnabar',
       },

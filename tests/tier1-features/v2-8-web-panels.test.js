@@ -52,7 +52,7 @@ import {
   createInitialDemoState,
   bootRealmApp,
 } from '../../sumi-realm/src/app.js';
-import { el as panelEl, setChildren } from '../../sumi-realm/src/panels/panelDom.js';
+import { el as panelEl, makeSpriteThumb, resolveActiveCdnBase, setChildren } from '../../sumi-realm/src/panels/panelDom.js';
 import { getTileData } from '../../sumi-realm/src/mapEngine.js';
 
 import {
@@ -1126,3 +1126,136 @@ function bridgeBreachHasBadge(rootEl) {
     (b) => b.classList.contains('status-tag--cinnabar') && b.textContent.includes('Phạt Sàn 70%'),
   );
 }
+
+test('Task 9 Part B: onerror-safe Codex WebP thumbnails across Inspector & all 6 panels, sample watchtowers/marches & hex-grid dock toggle', async () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const doc = createMiniDom();
+
+  const idsNeeded = [
+    'hexCanvas', 'minimapCanvas', 'teleCoords', 'teleFps', 'teleLod', 'wsStatusPill', 'wsStatusText',
+    'seasonStageBadge', 'realmToast', 'tacticalDock', 'toggleDockBtn', 'closeDockBtn',
+    'jumpCapital', 'jumpCitadel', 'jumpElf', 'zoomInBtn', 'zoomOutBtn', 'zoomOverviewBtn',
+    'fogStateBadge', 'minimapOverlayLabel', 'legendWaterText', 'hexGridBadge', 'toggleRadarBtn', 'radarBadge',
+    'toggleNoBaseBtn', 'noBaseBadge', 'authLoginBtn', 'authLogoutBtn', 'authUserPill', 'authUserLabel',
+    'railViewInspector', 'inspBiomeThumb', 'inspBiome', 'inspCoords', 'inspDifficulty', 'inspFogState', 'inspFaction',
+    'inspTradeCity', 'inspBaseRule', 'inspSoil', 'inspWater', 'inspBuff', 'inspDebuff',
+    'inspRawList', 'inspDemandList', 'inspDistance', 'etaCav', 'etaPet', 'etaScout', 'etaInf', 'etaOther',
+    'panelSlotCitadel', 'panelSlotMarch', 'panelSlotTrade', 'panelSlotLabyrinth', 'panelSlotBridge', 'modalSlotPermadeath',
+  ];
+  for (const id of idsNeeded) {
+    const tag = id.includes('Canvas') ? 'canvas' : (id === 'authLoginBtn' ? 'a' : (id.includes('Btn') ? 'button' : 'div'));
+    const node = doc.createElement(tag);
+    node.id = id;
+    doc.body.appendChild(node);
+  }
+  for (const [k, key] of [['fog', 'on'], ['overlay', 'terrain'], ['time', 'day'], ['season', 'spring'], ['hex-grid', 'raised'], ['hex-grid', 'subtle'], ['hex-grid', 'off']]) {
+    const b = doc.createElement('button');
+    b.setAttribute(`data-${k}`, key);
+    if (k === 'hex-grid' && key === 'raised') b.classList.add('is-active');
+    doc.body.appendChild(b);
+  }
+  for (const tabKey of ['inspector', 'citadel', 'march', 'trade', 'labyrinth', 'bridge']) {
+    const t = doc.createElement('button');
+    t.setAttribute('data-rail-tab', tabKey);
+    doc.body.appendChild(t);
+    const l = doc.createElement('button');
+    l.setAttribute('data-rail-target', tabKey);
+    doc.body.appendChild(l);
+  }
+
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 1440,
+    devicePixelRatio: 1,
+    location: { origin: 'https://realm.thodong.com', pathname: '/', search: '' },
+    addEventListener() {},
+    removeEventListener() {},
+    matchMedia: () => ({ matches: false }),
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+  };
+
+  try {
+    // 1. makeSpriteThumb onerror safety & CDN base resolution
+    assert.equal(resolveActiveCdnBase(), 'https://cdn.thodong.com');
+    const thumb = makeSpriteThumb('vg_unit_ky_binh', 'Kỵ Binh', { size: 26 });
+    assert.ok(thumb);
+    assert.equal(thumb.classList.contains('sprite-thumb'), true);
+    const thumbImg = thumb.querySelector('img');
+    assert.ok(thumbImg);
+    assert.equal(thumbImg.getAttribute('src'), 'https://cdn.thodong.com/assets/realm/units/vg_unit_ky_binh.webp');
+    assert.equal(thumbImg.getAttribute('alt'), 'Kỵ Binh');
+    assert.equal(thumbImg.getAttribute('width'), '26');
+    thumbImg.dispatchEvent({ type: 'error' });
+    assert.equal(thumbImg.hidden, true);
+    assert.equal(thumb.classList.contains('is-fallback'), true);
+    assert.equal(makeSpriteThumb('unknown_id', 'x'), null);
+
+    // 2. Demo state ships with 2 sample watchtowers & 2 sample active marches (cavalry + wagon)
+    const demo = createInitialDemoState();
+    assert.equal(demo.watchtowers.length, 2);
+    assert.equal(demo.marches.length, 2);
+    assert.deepEqual(demo.marches.map((m) => m.leadUnit).sort(), ['cavalry', 'wagon']);
+
+    const app = await bootRealmApp({ skipAutoNetwork: true });
+
+    // 3. Dock hex grid toggle updates engine state & badge
+    const gridBtns = doc.querySelectorAll('[data-hex-grid]');
+    const subtleBtn = gridBtns.find((b) => b.getAttribute('data-hex-grid') === 'subtle');
+    const offBtn = gridBtns.find((b) => b.getAttribute('data-hex-grid') === 'off');
+    subtleBtn.click();
+    assert.equal(app.engine.getState().hexGridStyle, 'subtle');
+    assert.equal(doc.getElementById('hexGridBadge').textContent, 'MẢNH');
+    offBtn.click();
+    assert.equal(app.engine.getState().hexGridStyle, 'off');
+    assert.equal(doc.getElementById('hexGridBadge').textContent, 'TẮT');
+
+    // 4. Inspector Biome + Raw Resource thumbnails
+    const inspBiomeImgs = doc.getElementById('inspBiomeThumb').querySelectorAll('img');
+    assert.equal(inspBiomeImgs.length, 1);
+    assert.match(inspBiomeImgs[0].getAttribute('src'), /\/assets\/realm\/biomes\/vg_biome_[a-z0-9_]+\.webp$/);
+    const inspRawImgs = doc.getElementById('inspRawList').querySelectorAll('img');
+    assert.equal(inspRawImgs.length >= 2, true);
+    assert.equal(inspRawImgs.every((im) => /\/assets\/realm\/resources_raw\/vg_raw_[a-z0-9_]+\.webp$/.test(im.getAttribute('src'))), true);
+
+    // 5. All 5 Gameplay Panels render authentic Codex WebP thumbnails
+    const imgsIn = (slotId) => doc.getElementById(slotId).querySelectorAll('img').map((im) => im.getAttribute('src'));
+
+    const citImgs = imgsIn('panelSlotCitadel');
+    assert.equal(citImgs.some((s) => s.endsWith('/vg_bld_thanh_lv4.webp')), true, 'Citadel Lv.3 header thumbnail');
+    assert.equal(citImgs.some((s) => s.endsWith('/vg_bld_tuong_thanh.webp')), true, 'Occupied facility thumbnail');
+
+    const marchImgs = imgsIn('panelSlotMarch');
+    assert.equal(marchImgs.some((s) => s.endsWith('/vg_unit_bo_binh.webp')), true, 'Infantry thumbnail');
+    assert.equal(marchImgs.some((s) => s.endsWith('/vg_unit_ky_binh.webp')), true, 'Cavalry thumbnail');
+    assert.equal(marchImgs.some((s) => s.endsWith('/vg_unit_xe_tho.webp')), true, 'Wagon thumbnail');
+    assert.equal(marchImgs.some((s) => s.endsWith('/vg_unit_linh_chu.webp')), true, 'Linh Chu thumbnail');
+
+    const tradeImgs = imgsIn('panelSlotTrade');
+    assert.equal(tradeImgs.some((s) => s.endsWith('/vg_bld_thanh_thuong.webp')), true, 'Trade city thumbnail');
+    assert.equal(tradeImgs.some((s) => s.endsWith('/vg_ref_01_luong_kho.webp')), true, 'Refined good thumbnail');
+
+    const labImgs = imgsIn('panelSlotLabyrinth');
+    assert.equal(labImgs.some((s) => s.endsWith('/vg_bld_me_cung_gate.webp')), true, 'Tempest Gate thumbnail');
+    assert.equal(labImgs.some((s) => s.endsWith('/vg_bld_vong_hoi_sinh.webp')), true, 'Vòng Tay Hồi Sinh thumbnail');
+
+    const bridgeImgs = imgsIn('panelSlotBridge');
+    assert.equal(bridgeImgs.some((s) => s.endsWith('/vg_ref_44_tri_linh.webp')), true, 'Tri Linh coin crest thumbnail');
+
+    // Every image in Inspector & Panels has non-empty src + alt & zero literal "null" text
+    for (const slotId of ['inspBiomeThumb', 'inspRawList', 'panelSlotCitadel', 'panelSlotMarch', 'panelSlotTrade', 'panelSlotLabyrinth', 'panelSlotBridge']) {
+      const slotNode = doc.getElementById(slotId);
+      assert.equal(slotNode.textContent.includes('null'), false, `Zero literal "null" in #${slotId}`);
+      for (const im of slotNode.querySelectorAll('img')) {
+        assert.ok(im.getAttribute('src'), `Non-empty img src in #${slotId}`);
+        assert.ok(im.getAttribute('alt'), `Non-empty img alt in #${slotId}`);
+      }
+    }
+
+    app.destroy();
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  }
+});

@@ -22,6 +22,7 @@ import {
   makeMetricTile,
   makeNoticeBanner,
   makePanelCard,
+  makeSpriteThumb,
 } from './panelDom.js';
 
 export const CITADEL_STAGE_CAP = Object.freeze({
@@ -32,18 +33,18 @@ export const CITADEL_STAGE_CAP = Object.freeze({
 });
 
 export const CIVIC_FACILITIES = Object.freeze([
-  { id: 'an_ninh', buildingId: 'bld_05_an_ninh', role: 'security', name: 'Nha Môn An Ninh', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 420, maxLevel: 10, effect: '-6 Bất An / cấp; giữ sĩ khí phòng thủ' },
-  { id: 'thuong_mai', buildingId: 'bld_06_thuong_mai', role: 'trade', name: 'Thương Hội Chợ Phiên', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 480, maxLevel: 10, effect: '+2,5% giá bán đặc sản / cấp' },
-  { id: 'giai_tri', buildingId: 'bld_07_giai_tri', role: 'entertainment', name: 'Tửu Lâu & Nhạc Đường', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 450, maxLevel: 10, effect: '-5 Bất An / cấp; tăng dân tâm' },
-  { id: 'san_xuat', buildingId: 'bld_08_san_xuat', role: 'production', name: 'Công Phường Chế Tác', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 520, maxLevel: 10, effect: '+12% tốc tinh luyện (+2 Bất An / cấp)' },
-  { id: 'tuong_thanh', buildingId: 'bld_09_tuong_thanh', role: 'defense', name: 'Trường Thành & Pháo Đài', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 650, maxLevel: 10, effect: '+8% DEF thành & cửa cổng tự động' },
-  { id: 'thap_trinh_sat', buildingId: 'bld_10_thap_trinh_sat', role: 'defense', name: 'Tháp Canh Trinh Sát', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 550, maxLevel: 10, effect: '+10 ô tầm nhìn mở sương mù' },
-  { id: 'benh_vien', buildingId: 'bld_11_benh_vien', role: 'logistics', name: 'Y Quán Hồi Thương Binh', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 600, maxLevel: 10, effect: 'Hồi phục thương binh sau thủ thành' },
-  { id: 'kho_ham_bang', buildingId: 'bld_12_kho_ham_bang', role: 'logistics', name: 'Kho Hầm Băng Bảo Quản', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 480, maxLevel: 10, effect: 'Giảm 50% hư hỏng lương thực & đặc sản' },
-  { id: 'gieng_nuoc', buildingId: 'bld_13_gieng_nuoc', role: 'well', name: 'Giếng Mạch Ngầm', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 350, maxLevel: 10, effect: '+15 (+5/cấp) nước sạch/giờ ổn định' },
-  { id: 'ben_song', buildingId: 'bld_14_ben_song', role: 'logistics', name: 'Bến Sông & Đóng Thuyền', sub: 'Hậu Cần', unlockStage: 2, baseCostTl: 750, maxLevel: 10, effect: 'Chế tạo Linh Chu (×2 tốc, ×5 tải)' },
-  { id: 'trai_luyen_binh', buildingId: 'bld_17_trai_luyen_binh', role: 'military', name: 'Giáo Trường Tinh Nhuệ', sub: 'Quân Sự', unlockStage: 3, baseCostTl: 1400, maxLevel: 10, effect: 'Mở Huấn Luyện Tinh Nhuệ Lv.1–10 (±10%)' },
-  { id: 'lo_tinh_luyen', buildingId: 'bld_18_lo_tinh_luyen', role: 'refining', name: 'Lò Tinh Luyện & Rèn Ngọc', sub: 'Sản Xuất', unlockStage: 1, baseCostTl: 700, maxLevel: 10, effect: 'Tinh chế 22 thô → 44 đặc sản thương mại' },
+  { id: 'an_ninh', buildingId: 'bld_05_an_ninh', codexId: 'vg_bld_an_ninh', role: 'security', name: 'Nha Môn An Ninh', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 420, maxLevel: 10, effect: '-6 Bất An / cấp; giữ sĩ khí phòng thủ' },
+  { id: 'thuong_mai', buildingId: 'bld_06_thuong_mai', codexId: 'vg_bld_thuong_mai', role: 'trade', name: 'Thương Hội Chợ Phiên', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 480, maxLevel: 10, effect: '+2,5% giá bán đặc sản / cấp' },
+  { id: 'giai_tri', buildingId: 'bld_07_giai_tri', codexId: 'vg_bld_giai_tri', role: 'entertainment', name: 'Tửu Lâu & Nhạc Đường', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 450, maxLevel: 10, effect: '-5 Bất An / cấp; tăng dân tâm' },
+  { id: 'san_xuat', buildingId: 'bld_08_san_xuat', codexId: 'vg_bld_san_xuat', role: 'production', name: 'Công Phường Chế Tác', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 520, maxLevel: 10, effect: '+12% tốc tinh luyện (+2 Bất An / cấp)' },
+  { id: 'tuong_thanh', buildingId: 'bld_09_tuong_thanh', codexId: 'vg_bld_tuong_thanh', role: 'defense', name: 'Trường Thành & Pháo Đài', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 650, maxLevel: 10, effect: '+8% DEF thành & cửa cổng tự động' },
+  { id: 'thap_trinh_sat', buildingId: 'bld_10_thap_trinh_sat', codexId: 'vg_bld_thap_trinh_sat', role: 'defense', name: 'Tháp Canh Trinh Sát', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 550, maxLevel: 10, effect: '+10 ô tầm nhìn mở sương mù' },
+  { id: 'benh_vien', buildingId: 'bld_11_benh_vien', codexId: 'vg_bld_benh_vien', role: 'logistics', name: 'Y Quán Hồi Thương Binh', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 600, maxLevel: 10, effect: 'Hồi phục thương binh sau thủ thành' },
+  { id: 'kho_ham_bang', buildingId: 'bld_12_kho_ham_bang', codexId: 'vg_bld_kho_bang', role: 'logistics', name: 'Kho Hầm Băng Bảo Quản', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 480, maxLevel: 10, effect: 'Giảm 50% hư hỏng lương thực & đặc sản' },
+  { id: 'gieng_nuoc', buildingId: 'bld_13_gieng_nuoc', codexId: 'vg_bld_gieng_nuoc', role: 'well', name: 'Giếng Mạch Ngầm', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 350, maxLevel: 10, effect: '+15 (+5/cấp) nước sạch/giờ ổn định' },
+  { id: 'ben_song', buildingId: 'bld_14_ben_song', codexId: 'vg_bld_ben_song', role: 'logistics', name: 'Bến Sông & Đóng Thuyền', sub: 'Hậu Cần', unlockStage: 2, baseCostTl: 750, maxLevel: 10, effect: 'Chế tạo Linh Chu (×2 tốc, ×5 tải)' },
+  { id: 'trai_luyen_binh', buildingId: 'bld_17_trai_luyen_binh', codexId: 'vg_bld_trai_tinh_nhue', role: 'military', name: 'Giáo Trường Tinh Nhuệ', sub: 'Quân Sự', unlockStage: 3, baseCostTl: 1400, maxLevel: 10, effect: 'Mở Huấn Luyện Tinh Nhuệ Lv.1–10 (±10%)' },
+  { id: 'lo_tinh_luyen', buildingId: 'bld_18_lo_tinh_luyen', codexId: 'vg_bld_lo_tinh_luyen', role: 'refining', name: 'Lò Tinh Luyện & Rèn Ngọc', sub: 'Sản Xuất', unlockStage: 1, baseCostTl: 700, maxLevel: 10, effect: 'Tinh chế 22 thô → 44 đặc sản thương mại' },
 ].map((f) => Object.freeze(f)));
 
 function isFiniteNumericInput(v) {
@@ -387,10 +388,12 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
       : selectedTile;
     const civic = computeCivicSummary(citadel, allFacilities, citadelCenterTile);
 
+    const citCodexId = citLv >= 6 ? 'vg_bld_thanh_lv8' : citLv >= 3 ? 'vg_bld_thanh_lv4' : 'vg_bld_thanh_lv1';
     const stageCard = makePanelCard(
       {
         eyebrow: `STAGE ${stage} / 4 • GIỚI HẠN THÀNH LV.${stageMaxLv}`,
         title: `${citadel.name || 'Thành Chính'} Lv.${citLv}`,
+        iconNode: makeSpriteThumb(citCodexId, `${citadel.name || 'Thành Chính'} Lv.${citLv}`, { size: 44 }),
         badgeText: shieldRemainingMs > 0 ? `Khiên Tân Thủ: ${formatDurationMs(shieldRemainingMs)}` : 'Hết Khiên Tân Thủ',
         badgeTone: shieldRemainingMs > 0 ? 'jade' : 'neutral',
       },
@@ -469,6 +472,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     const slotButtons = [0, 1, 2, 3].map((idx) => {
       const occ = tileSlots.find((s) => Number(s.slotIndex ?? s.slot_index) === idx);
       const fac = occ ? resolveFacility(occ.facilityId || occ.buildingId || occ.building_id) : null;
+      const slotThumb = fac?.codexId ? makeSpriteThumb(fac.codexId, fac.name, { size: 26 }) : null;
       return el(
         'button',
         {
@@ -480,9 +484,18 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
             render();
           },
         },
-        el('span', { className: 'slot-btn-idx tnum', text: `Ô ${idx + 1}` }),
+        el(
+          'div',
+          { className: 'slot-btn-head' },
+          slotThumb,
+          el(
+            'div',
+            { className: 'slot-btn-meta-col' },
+            el('span', { className: 'slot-btn-idx tnum', text: `Ô ${idx + 1}` }),
+            el('span', { className: 'slot-btn-sub tnum', text: occ ? `Lv.${occ.level || 1}` : 'Chưa xây' }),
+          ),
+        ),
         el('strong', { className: 'slot-btn-name', text: fac ? fac.name : 'Trống' }),
-        el('span', { className: 'slot-btn-sub tnum', text: occ ? `Lv.${occ.level || 1}` : 'Chưa xây' }),
       );
     });
 
@@ -529,7 +542,14 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
         { className: 'field-group' },
         el('label', { className: 'field-label', for: 'citadelFacilitySelect', text: 'Chọn Công Trình (Mở theo Stage 1–3)' }),
         facSelect,
-        selectedFac ? el('p', { className: 'ctrl-hint', text: selectedFac.effect }) : null,
+        selectedFac
+          ? el(
+              'div',
+              { className: 'selected-good-preview' },
+              makeSpriteThumb(selectedFac.codexId, selectedFac.name, { size: 28 }),
+              el('p', { className: 'ctrl-hint', text: selectedFac.effect }),
+            )
+          : null,
       ),
       !buildCheck.valid ? makeNoticeBanner(buildCheck.reason, 'danger') : null,
       el(

@@ -11,6 +11,7 @@ import {
   makeMetricTile,
   makeNoticeBanner,
   makePanelCard,
+  makeSpriteThumb,
   setChildren,
   setStatusBadge,
 } from './panelDom.js';
@@ -328,6 +329,7 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
       {
         eyebrow: 'CẦU NỐI LŨY TIẾN • 4 BẬC CHỐNG LẠM PHÁT',
         title: 'Quy Đổi Tri Linh → Linh Thạch',
+        iconNode: makeSpriteThumb('vg_ref_44_tri_linh', 'Đồng Tiền Tri Linh', { size: 36 }),
         badgeNode: bridgeBadge,
       },
       el('div', { className: 'slider-block' },

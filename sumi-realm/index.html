@@ -121,6 +121,19 @@
               </div>
             </div>
 
+            <!-- Sculpted Hex Border Style -->
+            <div class="ctrl-block">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">Lưới Ô Lục Giác</span>
+                <span class="status-tag status-tag--gold" id="hexGridBadge">NỔI</span>
+              </div>
+              <div class="seg-group seg-group--3" role="group" aria-label="Kiểu viền ô lục giác">
+                <button type="button" class="seg-btn is-active" data-hex-grid="raised">Nổi</button>
+                <button type="button" class="seg-btn" data-hex-grid="subtle">Mảnh</button>
+                <button type="button" class="seg-btn" data-hex-grid="off">Tắt</button>
+              </div>
+            </div>
+
             <!-- Tactical Rings & Boundaries -->
             <div class="ctrl-block">
               <div class="ctrl-label-row">
@@ -225,11 +238,14 @@
         <!-- HEX INSPECTOR VIEW -->
         <div class="rail-view" id="railViewInspector" role="tabpanel" aria-labelledby="railTabInspector">
           <div class="inspector-head">
-            <div>
-              <span class="eyebrow">TRA CỨU Ô LỤC GIÁC</span>
-              <div class="inspector-coord-row">
-                <h2 class="inspector-biome" id="inspBiome">Thanh Thảo Bình Nguyên</h2>
-                <span class="coord-badge tnum" id="inspCoords">(296, 558)</span>
+            <div class="inspector-head-main">
+              <span class="sprite-thumb-slot" id="inspBiomeThumb"></span>
+              <div>
+                <span class="eyebrow">TRA CỨU Ô LỤC GIÁC</span>
+                <div class="inspector-coord-row">
+                  <h2 class="inspector-biome" id="inspBiome">Thanh Thảo Bình Nguyên</h2>
+                  <span class="coord-badge tnum" id="inspCoords">(296, 558)</span>
+                </div>
               </div>
             </div>
             <span class="diff-pill diff-pill--low" id="inspDifficulty">Thấp</span>

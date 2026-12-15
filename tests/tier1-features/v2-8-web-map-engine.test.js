@@ -21,6 +21,8 @@ import {
   computeBiomeId,
   getTileData,
   computeVisibleHexWindow,
+  RAW_ID_TO_CODEX_ID,
+  resolveRealmSpriteUrl,
   resolveTopDownTileSpriteUrl,
   createHexMapEngine,
 } from '../../sumi-realm/src/mapEngine.js';
@@ -1017,6 +1019,200 @@ test('Fix Round 2 (#3): wsClient flushes CONNECTING subscribe BEFORE open status
       cb2(performance.now() + 32);
     }
     assert.equal(fillsSeen.includes('rgba(12, 15, 24, 0.44)'), true, 'Trade overlay Fog 0 should dim with 0.44 alpha');
+
+    engine.destroy();
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.Image = prevImg;
+  }
+});
+
+test('Task 9 Part B: real Codex sprites (Capital, Citadel, Trade City, Mine, Watchtower, Army) + raised hex border toggle', () => {
+  assert.equal(resolveRealmSpriteUrl(''), null);
+  assert.equal(resolveRealmSpriteUrl('unknown_prefix_item'), null);
+  assert.equal(
+    resolveRealmSpriteUrl('vg_capital_thien_do', 'https://cdn.thodong.com/'),
+    'https://cdn.thodong.com/assets/realm/biomes/vg_capital_thien_do.webp',
+  );
+  assert.equal(RAW_ID_TO_CODEX_ID.raw_16_khoang_tho_linh_thach, 'vg_raw_16_khoang_linh_thach');
+
+  // Headless mode exposes hexGridStyle & setHexGridStyle
+  const headless = createHexMapEngine(null, null);
+  assert.equal(headless.getState().hexGridStyle, 'raised');
+  headless.setHexGridStyle('subtle');
+  assert.equal(headless.getState().hexGridStyle, 'subtle');
+  headless.setHexGridStyle('off');
+  assert.equal(headless.getState().hexGridStyle, 'off');
+  headless.setHexGridStyle('invalid_mode');
+  assert.equal(headless.getState().hexGridStyle, 'raised');
+  headless.destroy();
+
+  // index.html exposes 3-mode hex grid toggle + #inspBiomeThumb slot
+  const html = fs.readFileSync('sumi-realm/index.html', 'utf8');
+  assert.equal(html.includes('data-hex-grid="raised"'), true);
+  assert.equal(html.includes('data-hex-grid="subtle"'), true);
+  assert.equal(html.includes('data-hex-grid="off"'), true);
+  assert.equal(html.includes('id="hexGridBadge"'), true);
+  assert.equal(html.includes('id="inspBiomeThumb"'), true);
+
+  // Canvas2D check: raised/subtle/off borders + Codex sprites rendered with contact shadows
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevImg = globalThis.Image;
+
+  const strokesSeen = [];
+  const drawnUrls = [];
+  let rafCb = null;
+
+  function makeCtx() {
+    return {
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      lineDashOffset: 0,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      imageSmoothingEnabled: true,
+      setTransform() {},
+      save() {},
+      restore() {},
+      translate() {},
+      scale() {},
+      clip() {},
+      clearRect() {},
+      fillRect() {},
+      strokeRect() {},
+      createRadialGradient() {
+        return { addColorStop() {} };
+      },
+      createImageData(w, h) {
+        return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+      },
+      putImageData() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      quadraticCurveTo() {},
+      arc() {},
+      fill() {},
+      stroke() {
+        strokesSeen.push(String(this.strokeStyle));
+      },
+      setLineDash() {},
+      measureText(txt) { return { width: String(txt || '').length * 6 }; },
+      fillText() {},
+      drawImage(img) {
+        if (img instanceof MockCodexImage && img.src) {
+          drawnUrls.push(img.src);
+        }
+      },
+    };
+  }
+  function makeCanvas(w, h) {
+    const c2d = makeCtx();
+    return {
+      width: w,
+      height: h,
+      clientWidth: w,
+      clientHeight: h,
+      classList: { add() {}, remove() {} },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: w, height: h }),
+      getContext: () => c2d,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+  }
+  class MockCodexImage {
+    constructor() {
+      this.listeners = new Map();
+      this.complete = false;
+      this.naturalWidth = 0;
+      this._src = '';
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    set src(val) {
+      this._src = val;
+      this.complete = true;
+      this.naturalWidth = 256;
+      for (const fn of this.listeners.get('load') || []) fn({});
+    }
+    get src() { return this._src; }
+  }
+
+  globalThis.window = {
+    devicePixelRatio: 1,
+    matchMedia: () => ({ matches: false }),
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame(fn) { rafCb = fn; return 1; },
+    cancelAnimationFrame() { rafCb = null; },
+  };
+  globalThis.document = { createElement: () => makeCanvas(200, 200) };
+  globalThis.Image = MockCodexImage;
+
+  try {
+    const mainCanvas = makeCanvas(1092, 836);
+    const engine = createHexMapEngine(mainCanvas, makeCanvas(160, 160), {
+      initialCenter: { q: 306, r: 555 },
+      initialHexSize: 22,
+      fogEnabled: false,
+      reducedMotion: true,
+      showDemoCitadel: false,
+    });
+
+    engine.setWorldState({
+      myCitadel: { center_q: 296, center_r: 558, level: 3, ownerLabel: 'Thanh Thảo Thành' },
+      watchtowers: [{ q: 292, r: 555 }],
+      marches: [
+        { from: { q: 296, r: 558 }, to: { q: 308, r: 550 }, q: 302, r: 554, leadUnit: 'cavalry' },
+        { from: { q: 296, r: 558 }, to: { q: 318, r: 552 }, q: 306, r: 554, leadUnit: 'wagon' },
+      ],
+    });
+
+    // Frame 1 registers sprite Images; Frame 2 draws cached ready sprites
+    engine.start();
+    if (rafCb) { const cb = rafCb; rafCb = null; cb(performance.now() + 16); }
+    engine.setHexGridStyle('raised');
+    if (rafCb) { const cb2 = rafCb; rafCb = null; cb2(performance.now() + 32); }
+
+    assert.equal(strokesSeen.includes('rgba(8, 10, 14, 0.48)'), true, 'Raised mode outer crevice stroke');
+    assert.equal(strokesSeen.includes('rgba(255, 248, 226, 0.17)'), true, 'Raised mode inner highlight bevel');
+    assert.equal(drawnUrls.some((u) => u.endsWith('/vg_bld_thanh_lv4.webp')), true, 'Citadel Lv.4 sprite');
+    assert.equal(drawnUrls.some((u) => u.endsWith('/vg_bld_thanh_thuong.webp')), true, 'Regional city Lang Trại (318, 552) sprite');
+    assert.equal(drawnUrls.some((u) => u.endsWith('/vg_bld_thap_trinh_sat.webp')), true, 'Watchtower sprite');
+    assert.equal(drawnUrls.some((u) => u.endsWith('/vg_unit_ky_binh.webp')), true, 'Cavalry march sprite');
+    assert.equal(drawnUrls.some((u) => u.endsWith('/vg_unit_xe_tho.webp')), true, 'Wagon march sprite');
+    assert.equal(drawnUrls.some((u) => /\/vg_raw_[a-z0-9_]+\.webp$/.test(u)), true, 'Mine resource sprite');
+
+    // Subtle mode check
+    strokesSeen.length = 0;
+    engine.setHexGridStyle('subtle');
+    if (rafCb) { const cb3 = rafCb; rafCb = null; cb3(performance.now() + 48); }
+    assert.equal(strokesSeen.includes('rgba(10, 12, 16, 0.28)'), true, 'Subtle mode border stroke');
+    assert.equal(strokesSeen.includes('rgba(255, 248, 226, 0.17)'), false, 'Subtle mode omits bevel');
+
+    // Off mode omits tile borders while keeping selected hex highlight #F5D77A
+    strokesSeen.length = 0;
+    engine.setHexGridStyle('off');
+    if (rafCb) { const cb4 = rafCb; rafCb = null; cb4(performance.now() + 64); }
+    assert.equal(strokesSeen.includes('rgba(8, 10, 14, 0.48)'), false, 'Off mode omits outer border');
+    assert.equal(strokesSeen.includes('rgba(10, 12, 16, 0.28)'), false, 'Off mode omits subtle border');
+    assert.equal(strokesSeen.includes('#F5D77A'), true, 'Off mode keeps selected hex outline');
+
+    // Imperial Capital (450, 450) renders vg_capital_thien_do sprite
+    drawnUrls.length = 0;
+    engine.flyToHex(450, 450, 22);
+    if (rafCb) { const cb5 = rafCb; rafCb = null; cb5(performance.now() + 80); }
+    if (rafCb) { const cb6 = rafCb; rafCb = null; cb6(performance.now() + 96); }
+    assert.equal(drawnUrls.some((u) => u.endsWith('/vg_capital_thien_do.webp')), true, 'Imperial Capital sprite');
 
     engine.destroy();
   } finally {

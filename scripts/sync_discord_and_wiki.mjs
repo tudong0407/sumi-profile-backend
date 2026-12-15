@@ -113,6 +113,53 @@ function isAssetOrCdnUrl(urlStr) {
   return false;
 }
 
+const REALM_ASSETS_DIR = path.join(ROOT, 'assets', 'realm');
+const REALM_IMAGE_EXTS = new Set(['.webp', '.png']);
+const V2_REALM_KEY_RE = /^v2\/[a-f0-9]{8,64}\/(.+)$/i;
+
+function walkRealmAssetImages(dir, out = []) {
+  if (!dir || !fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const abs = path.join(dir, ent.name);
+    if (ent.isDirectory()) walkRealmAssetImages(abs, out);
+    else if (REALM_IMAGE_EXTS.has(path.extname(ent.name).toLowerCase())) out.push(abs);
+  }
+  return out;
+}
+
+export function verifyRealmAssetsManifestParity(
+  r2Manifest = {},
+  realmAssetsDir = REALM_ASSETS_DIR,
+) {
+  if (!realmAssetsDir || !fs.existsSync(realmAssetsDir)) {
+    return { ok: true, checked: 0, missing: [], invalid: [] };
+  }
+  const files = walkRealmAssetImages(realmAssetsDir).sort();
+  const missing = [];
+  const invalid = [];
+
+  for (const absPath of files) {
+    const subRel = path.relative(realmAssetsDir, absPath).replace(/\\/g, '/');
+    const relPath = `assets/realm/${subRel}`;
+    if (!Object.hasOwn(r2Manifest || {}, relPath) || !r2Manifest[relPath]) {
+      missing.push(relPath);
+      continue;
+    }
+    const val = String(r2Manifest[relPath]).trim();
+    const match = val.match(V2_REALM_KEY_RE);
+    if (!match || match[1] !== relPath) {
+      invalid.push(relPath);
+    }
+  }
+
+  return {
+    ok: missing.length === 0 && invalid.length === 0,
+    checked: files.length,
+    missing,
+    invalid,
+  };
+}
+
 export function verifyWikiManifestParity(r2Manifest = {}, wikiDataDir = WIKI_DATA_DIR) {
   const mismatches = [];
   if (!fs.existsSync(wikiDataDir)) {
@@ -327,6 +374,16 @@ async function main() {
     process.exit(1);
   }
   console.log(JSON.stringify({ step: 'parity_verified', ok: true, filesChecked: fs.readdirSync(WIKI_DATA_DIR).filter((f) => f.endsWith('.json')).length }));
+
+  const realmParity = verifyRealmAssetsManifestParity(nextManifest, REALM_ASSETS_DIR);
+  if (!realmParity.ok) {
+    console.error('[REALM PARITY CHECK FAILED]', {
+      missing: realmParity.missing.slice(0, 10),
+      invalid: realmParity.invalid.slice(0, 10),
+    });
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ step: 'realm_parity_verified', ok: true, checked: realmParity.checked }));
 
   if (!dryRun && !skipPages) {
     runWrangler(['pages', 'deploy', 'sumi-wiki', '--project-name', PAGES_PROJECT]);

@@ -12,6 +12,7 @@ import {
   makeMetricTile,
   makeNoticeBanner,
   makePanelCard,
+  makeSpriteThumb,
   setChildren,
   setStatusBadge,
 } from './panelDom.js';
@@ -27,15 +28,15 @@ export const MAX_ELITE_TRAIN_LV = 10;
 export const MAX_WAGONS = 3;
 
 export const UNITS_DATA = Object.freeze([
-  { id: 'infantry', name: 'Bộ Binh Trường Thương', role: 'combat', basePaceMin: 3.0, atk: 100, def: 100, hp: 100, carry: 25, foodPerHour: 2, costTl: 45, unlockStage: 1 },
-  { id: 'cavalry', name: 'Kỵ Binh Xung Kích', role: 'combat', basePaceMin: 2.0, atk: 130, def: 85, hp: 110, carry: 30, foodPerHour: 4, costTl: 75, unlockStage: 1 },
-  { id: 'archer', name: 'Xạ Binh Liên Nỏ', role: 'combat', basePaceMin: 3.0, atk: 125, def: 65, hp: 85, carry: 18, foodPerHour: 2, costTl: 55, unlockStage: 1 },
-  { id: 'shield', name: 'Trọng Giáp Thuẫn Binh', role: 'combat', basePaceMin: 5.0, atk: 70, def: 165, hp: 150, carry: 20, foodPerHour: 3, costTl: 65, unlockStage: 1 },
-  { id: 'mage', name: 'Linh Trận Pháp Sư', role: 'combat', basePaceMin: 5.0, atk: 150, def: 60, hp: 80, carry: 15, foodPerHour: 3, costTl: 90, unlockStage: 2 },
-  { id: 'beast_tamer', name: 'Ngự Thú Thuần Thú Sư', role: 'combat', basePaceMin: 5.0, atk: 115, def: 95, hp: 105, carry: 22, foodPerHour: 3, costTl: 85, unlockStage: 2 },
-  { id: 'scout', name: 'Trinh Sát & Ám Sát', role: 'combat', basePaceMin: 2.5, atk: 90, def: 60, hp: 75, carry: 15, foodPerHour: 1, costTl: 50, unlockStage: 1 },
-  { id: 'siege', name: 'Linh Pháo & Công Thành', role: 'combat', basePaceMin: 5.0, atk: 185, def: 55, hp: 120, carry: 40, foodPerHour: 4, costTl: 130, unlockStage: 3 },
-  { id: 'worker', name: 'Dân Công Khai Khoáng', role: 'logistics', basePaceMin: 5.0, atk: 0, def: 0, hp: 65, carry: 60, foodPerHour: 2.5, waterPerHour: 2.5, costTl: 30, unlockStage: 1 },
+  { id: 'infantry', codexId: 'vg_unit_bo_binh', name: 'Bộ Binh Trường Thương', role: 'combat', basePaceMin: 3.0, atk: 100, def: 100, hp: 100, carry: 25, foodPerHour: 2, costTl: 45, unlockStage: 1 },
+  { id: 'cavalry', codexId: 'vg_unit_ky_binh', name: 'Kỵ Binh Xung Kích', role: 'combat', basePaceMin: 2.0, atk: 130, def: 85, hp: 110, carry: 30, foodPerHour: 4, costTl: 75, unlockStage: 1 },
+  { id: 'archer', codexId: 'vg_unit_xa_binh', name: 'Xạ Binh Liên Nỏ', role: 'combat', basePaceMin: 3.0, atk: 125, def: 65, hp: 85, carry: 18, foodPerHour: 2, costTl: 55, unlockStage: 1 },
+  { id: 'shield', codexId: 'vg_unit_thuan_binh', name: 'Trọng Giáp Thuẫn Binh', role: 'combat', basePaceMin: 5.0, atk: 70, def: 165, hp: 150, carry: 20, foodPerHour: 3, costTl: 65, unlockStage: 1 },
+  { id: 'mage', codexId: 'vg_unit_phap_su', name: 'Linh Trận Pháp Sư', role: 'combat', basePaceMin: 5.0, atk: 150, def: 60, hp: 80, carry: 15, foodPerHour: 3, costTl: 90, unlockStage: 2 },
+  { id: 'beast_tamer', codexId: 'vg_unit_thuan_thu', name: 'Ngự Thú Thuần Thú Sư', role: 'combat', basePaceMin: 5.0, atk: 115, def: 95, hp: 105, carry: 22, foodPerHour: 3, costTl: 85, unlockStage: 2 },
+  { id: 'scout', codexId: 'vg_unit_trinh_sat', name: 'Trinh Sát & Ám Sát', role: 'combat', basePaceMin: 2.5, atk: 90, def: 60, hp: 75, carry: 15, foodPerHour: 1, costTl: 50, unlockStage: 1 },
+  { id: 'siege', codexId: 'vg_unit_cong_thanh', name: 'Linh Pháo & Công Thành', role: 'combat', basePaceMin: 5.0, atk: 185, def: 55, hp: 120, carry: 40, foodPerHour: 4, costTl: 130, unlockStage: 3 },
+  { id: 'worker', codexId: 'vg_unit_dan_cong', name: 'Dân Công Khai Khoáng', role: 'logistics', basePaceMin: 5.0, atk: 0, def: 0, hp: 65, carry: 60, foodPerHour: 2.5, waterPerHour: 2.5, costTl: 30, unlockStage: 1 },
 ].map((u) => Object.freeze(u)));
 
 const UNIT_MAP = Object.freeze(Object.fromEntries(UNITS_DATA.map((u) => [u.id, u])));
@@ -311,6 +312,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       return el(
         'div',
         { className: `unit-row${!unlocked ? ' is-locked' : ''}` },
+        makeSpriteThumb(u.codexId, u.name, { size: 26 }),
         el(
           'div',
           { className: 'unit-row-info' },
@@ -499,7 +501,12 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         render();
       },
     },
-    el('span', { text: 'Dùng Linh Chu Đường Thủy (×2 Tốc, ×5 Tải)' }),
+    el(
+      'span',
+      { className: 'inline-thumb-label' },
+      makeSpriteThumb('vg_unit_linh_chu', 'Linh Chu Đường Thủy', { size: 24 }),
+      el('span', { text: 'Dùng Linh Chu Đường Thủy (×2 Tốc, ×5 Tải)' }),
+    ),
     el('span', { className: `status-tag${isRiverBoat ? ' status-tag--jade' : ''}`, text: isRiverBoat ? 'BẬT' : 'TẮT' }));
 
     const foodCargoReadout = el('strong', {
@@ -556,7 +563,17 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         ? el(
             'div',
             { className: 'slider-block' },
-            el('div', { className: 'slider-head tnum' }, wagonLabel, wagonReadout),
+            el(
+              'div',
+              { className: 'slider-head tnum' },
+              el(
+                'span',
+                { className: 'inline-thumb-label' },
+                makeSpriteThumb('vg_unit_xe_tho', 'Xe Thồ Hậu Cần', { size: 22 }),
+                wagonLabel,
+              ),
+              wagonReadout,
+            ),
             wagonSlider,
           )
         : null,

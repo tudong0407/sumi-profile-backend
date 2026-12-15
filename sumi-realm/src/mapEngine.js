@@ -100,6 +100,62 @@ export const RAW_RESOURCE_NAMES = Object.freeze({
   raw_22_hu_khong_hong_mong_tho: 'Hư Không & Hồng Mông Thô',
 });
 
+export const RAW_ID_TO_CODEX_ID = Object.freeze({
+  raw_01_lua_gao: 'vg_raw_01_lua_gao',
+  raw_02_ngo_lua_mach: 'vg_raw_02_ngo_mach',
+  raw_03_gia_suc: 'vg_raw_03_gia_suc',
+  raw_04_gia_cam: 'vg_raw_04_gia_cam',
+  raw_05_rau_xanh: 'vg_raw_05_rau_xanh',
+  raw_06_ca_thuy_san: 'vg_raw_06_ca_thuy_san',
+  raw_07_linh_nhan_qua: 'vg_raw_07_linh_nhan_qua',
+  raw_08_thao_duoc_co: 'vg_raw_08_thao_duoc_co',
+  raw_09_doc_thao_nam_den: 'vg_raw_09_doc_thao_nam',
+  raw_10_hoa_tien_tra_mang: 'vg_raw_10_hoa_tra_mang',
+  raw_11_quang_sat_dong: 'vg_raw_11_quang_sat_dong',
+  raw_12_da_tang_tho: 'vg_raw_12_da_tang_tho',
+  raw_13_go_cung_tram: 'vg_raw_13_go_cung_tram',
+  raw_14_than_da_tho: 'vg_raw_14_than_da_tho',
+  raw_15_muoi_trang_tho: 'vg_raw_15_muoi_trang_tho',
+  raw_16_khoang_tho_linh_thach: 'vg_raw_16_khoang_linh_thach',
+  raw_17_bang_tinh_tho: 'vg_raw_17_bang_tinh_tho',
+  raw_18_hoa_tinh_tho: 'vg_raw_18_hoa_tinh_tho',
+  raw_19_loi_phach_tho: 'vg_raw_19_loi_phach_tho',
+  raw_20_vang_ngoc_trai_tho: 'vg_raw_20_vang_ngoc_trai_tho',
+  raw_21_quang_minh_huyet_tinh_tho: 'vg_raw_21_quang_huyet_tho',
+  raw_22_hu_khong_hong_mong_tho: 'vg_raw_22_nguyen_khoang',
+});
+
+const CODEX_PREFIX_FOLDER = Object.freeze([
+  ['vg_tile_', 'tiles'],
+  ['vg_biome_', 'biomes'],
+  ['vg_capital_', 'biomes'],
+  ['vg_bld_', 'buildings'],
+  ['vg_unit_', 'units'],
+  ['vg_mark_', 'markers'],
+  ['vg_raw_', 'resources_raw'],
+  ['vg_ref_', 'resources_refined'],
+  ['vg_npc_', 'enemies'],
+  ['vg_mob_', 'enemies'],
+  ['vg_boss_', 'enemies'],
+  ['vg_season_', 'seasons'],
+  ['vg_hud_', 'hud'],
+  ['vg_fx_', 'fx'],
+]);
+
+const UNIT_SPRITE_BY_LEAD = Object.freeze({
+  cavalry: 'vg_unit_ky_binh',
+  infantry: 'vg_unit_bo_binh',
+  archer: 'vg_unit_xa_binh',
+  shield: 'vg_unit_thuan_binh',
+  mage: 'vg_unit_phap_su',
+  beast_tamer: 'vg_unit_thuan_thu',
+  scout: 'vg_unit_trinh_sat',
+  siege: 'vg_unit_cong_thanh',
+  worker: 'vg_unit_dan_cong',
+  wagon: 'vg_unit_xe_tho',
+  boat: 'vg_unit_linh_chu',
+});
+
 export const TOP_DOWN_TILE_FILES = Object.freeze({
   1: 'vg_tile_01_dong_bang.webp',
   2: 'vg_tile_02_cao_nguyen.webp',
@@ -669,6 +725,24 @@ export function getTileData(q, r, seasonSeed = DEFAULT_WORLD_SEED, cfg = {}) {
 }
 
 /**
+ * Maps any Ver 2.8 Codex ID (`vg_*`) across all 11 canonical asset folders to its CDN/R2 WebP URL.
+ */
+export function resolveRealmSpriteUrl(
+  codexId,
+  cdnBase = DEFAULT_CDN_BASE,
+  manifestMap = null,
+) {
+  const cleanId = String(codexId || '').trim().replace(/\.webp$/i, '');
+  if (!cleanId) return null;
+  const hit = CODEX_PREFIX_FOLDER.find(([prefix]) => cleanId.startsWith(prefix));
+  if (!hit) return null;
+  const cleanBase = String(cdnBase || DEFAULT_CDN_BASE).trim().replace(/\/+$/, '');
+  const relPath = `assets/realm/${hit[1]}/${cleanId}.webp`;
+  const mapped = manifestMap && typeof manifestMap === 'object' ? manifestMap[relPath] : null;
+  return `${cleanBase}/${mapped || relPath}`;
+}
+
+/**
  * Maps Biome 1..20 to Top-Down seamless hex tile sprite WebP URLs on cdn.thodong.com.
  */
 export function resolveTopDownTileSpriteUrl(
@@ -882,6 +956,12 @@ function normalizeOverlayMode(mode) {
   return 'terrain';
 }
 
+function normalizeHexGridStyle(style) {
+  const s = String(style || 'raised').trim().toLowerCase();
+  if (s === 'subtle' || s === 'off') return s;
+  return 'raised';
+}
+
 /**
  * Instantiates the 60 FPS Canvas2D + Minimap Hex Map Engine.
  * Guards DOM/Canvas references cleanly so Node imports remain headless-safe.
@@ -910,6 +990,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     season: opts.season || 'spring',
     timeOfDay: opts.timeOfDay || 'day',
     overlay: normalizeOverlayMode(opts.overlay || 'terrain'),
+    hexGridStyle: normalizeHexGridStyle(opts.initialHexGridStyle || 'raised'),
     fogEnabled: opts.fogEnabled !== false,
     radarOverlay: Boolean(opts.radarOverlay),
     noBaseBoundaryVisible: opts.noBaseBoundaryVisible !== false,
@@ -977,11 +1058,15 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         if (nextState.timeOfDay) engineState.timeOfDay = nextState.timeOfDay;
         if (nextState.myCitadel !== undefined) engineState.myCitadel = nextState.myCitadel;
         if (Array.isArray(nextState.citadels)) engineState.citadels = nextState.citadels;
+        if (Array.isArray(nextState.watchtowers)) engineState.watchtowers = nextState.watchtowers;
         if (Array.isArray(nextState.marches)) engineState.marches = nextState.marches;
         rebuildCitadelCache();
       },
       setOverlay(mode) {
         engineState.overlay = normalizeOverlayMode(mode);
+      },
+      setHexGridStyle(mode) {
+        engineState.hexGridStyle = normalizeHexGridStyle(mode);
       },
       setFogEnabled(enabled) {
         engineState.fogEnabled = Boolean(enabled);
@@ -1025,6 +1110,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       getState() {
         return {
           overlay: engineState.overlay,
+          hexGridStyle: engineState.hexGridStyle,
           fogEnabled: engineState.fogEnabled,
           radarOverlay: engineState.radarOverlay,
           noBaseBoundaryVisible: engineState.noBaseBoundaryVisible,
@@ -1061,6 +1147,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   }
 
   const spriteCache = new Map();
+  const codexSpriteCache = new Map();
   const useTileSprites = opts.useTileSprites !== false && typeof Image !== 'undefined';
 
   function getOrLoadTileSprite(biomeId) {
@@ -1084,6 +1171,74 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     });
     img.src = url;
     return null;
+  }
+
+  function getOrLoadSprite(codexId) {
+    if (!useTileSprites || !codexId) return null;
+    const key = String(codexId).trim();
+    if (!key) return null;
+    const cached = codexSpriteCache.get(key);
+    if (cached) {
+      return cached.status === 'ready' ? cached.img : null;
+    }
+    const url = resolveRealmSpriteUrl(key, opts.cdnBase || DEFAULT_CDN_BASE, opts.manifestMap);
+    if (!url) return null;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const entry = { status: 'loading', img };
+    codexSpriteCache.set(key, entry);
+    img.addEventListener('load', () => {
+      entry.status = 'ready';
+      markDirty();
+    });
+    img.addEventListener('error', () => {
+      entry.status = 'error';
+    });
+    img.src = url;
+    return null;
+  }
+
+  function drawGroundedSprite(targetCtx, img, cx, cy, size, sprOpts = {}) {
+    if (!img || !Number.isFinite(size) || size <= 0) return false;
+    const shadowAlpha = sprOpts.shadowAlpha ?? 0.50;
+    const shadowY = cy + size * 0.24;
+    const shadowRx = size * (sprOpts.shadowRadiusX ?? 0.34);
+    const shadowRy = size * (sprOpts.shadowRadiusY ?? 0.14);
+
+    targetCtx.save();
+    if (typeof targetCtx.createRadialGradient === 'function') {
+      if (typeof targetCtx.translate === 'function' && typeof targetCtx.scale === 'function') {
+        targetCtx.translate(cx, shadowY);
+        targetCtx.scale(1, shadowRy / Math.max(1, shadowRx));
+        const grad = targetCtx.createRadialGradient(0, 0, shadowRx * 0.12, 0, 0, shadowRx);
+        grad.addColorStop(0, `rgba(6, 8, 12, ${shadowAlpha})`);
+        grad.addColorStop(0.65, `rgba(6, 8, 12, ${(shadowAlpha * 0.45).toFixed(2)})`);
+        grad.addColorStop(1, 'rgba(6, 8, 12, 0)');
+        targetCtx.fillStyle = grad;
+        targetCtx.beginPath();
+        targetCtx.arc(0, 0, shadowRx, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.restore();
+        targetCtx.save();
+      } else {
+        const grad = targetCtx.createRadialGradient(cx, shadowY, shadowRx * 0.12, cx, shadowY, shadowRx);
+        grad.addColorStop(0, `rgba(6, 8, 12, ${shadowAlpha})`);
+        grad.addColorStop(1, 'rgba(6, 8, 12, 0)');
+        targetCtx.fillStyle = grad;
+        targetCtx.beginPath();
+        targetCtx.arc(cx, shadowY, shadowRx, 0, Math.PI * 2);
+        targetCtx.fill();
+      }
+    } else {
+      targetCtx.fillStyle = `rgba(6, 8, 12, ${shadowAlpha})`;
+      targetCtx.beginPath();
+      targetCtx.arc(cx, shadowY, shadowRx * 0.65, 0, Math.PI * 2);
+      targetCtx.fill();
+    }
+    targetCtx.imageSmoothingEnabled = true;
+    targetCtx.drawImage(img, cx - size * 0.5, cy - size * 0.5 - size * 0.06, size, size);
+    targetCtx.restore();
+    return true;
   }
 
   function getFogLevel(q, r) {
@@ -1492,6 +1647,21 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       ctx.arc(gx, gy, Math.max(2.5, Math.min(5, sz * 0.22)), 0, Math.PI * 2);
       ctx.fill();
     }
+
+    if (sz >= 6) {
+      const capSprSize = Math.min(260, sz * 6.2);
+      const capSprite = getOrLoadSprite('vg_capital_thien_do');
+      ctx.strokeStyle = 'rgba(235, 195, 116, 0.55)';
+      ctx.fillStyle = 'rgba(217, 168, 78, 0.12)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(capS.x, capS.y, capSprSize * 0.36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (capSprite) {
+        drawGroundedSprite(ctx, capSprite, capS.x, capS.y, capSprSize, { shadowAlpha: 0.52 });
+      }
+    }
     ctx.restore();
   }
 
@@ -1500,6 +1670,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     ctx.font = '600 11px "Be Vietnam Pro", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    const sz = engineState.hexSize;
 
     for (let i = 0; i <= 20; i += 1) {
       const b = BIOMES_RAW[i];
@@ -1509,16 +1680,58 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       const s = worldToScreen(w.x, w.y);
       if (s.x < -120 || s.x > canvasW + 120 || s.y < -60 || s.y > canvasH + 60) continue;
 
-      ctx.fillStyle = i === 0 ? '#FFF2B8' : '#D9A84E';
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, i === 0 ? Math.max(5.5, engineState.hexSize * 0.34) : Math.max(3.5, engineState.hexSize * 0.26), 0, Math.PI * 2);
-      ctx.fill();
+      let spriteDrawn = false;
+      if (i > 0 && sz >= 10) {
+        const citySprite = getOrLoadSprite('vg_bld_thanh_thuong');
+        ctx.fillStyle = 'rgba(217, 168, 78, 0.18)';
+        ctx.strokeStyle = '#EBC374';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, Math.max(5, sz * 0.44), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (citySprite) {
+          spriteDrawn = drawGroundedSprite(ctx, citySprite, s.x, s.y, sz * 2.1);
+        } else {
+          // Crisp vector octagon fallback when sprite is still loading
+          const octR = Math.max(4.5, sz * 0.36);
+          ctx.fillStyle = '#D9A84E';
+          ctx.beginPath();
+          for (let k = 0; k < 8; k += 1) {
+            const ang = (Math.PI / 4) * k + Math.PI / 8;
+            const ox = s.x + octR * Math.cos(ang);
+            const oy = s.y + octR * Math.sin(ang);
+            if (k === 0) ctx.moveTo(ox, oy);
+            else ctx.lineTo(ox, oy);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (i === 0 && sz < 6) {
+        ctx.fillStyle = '#FFF2B8';
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, Math.max(5.5, sz * 0.34), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (i > 0) {
+        ctx.fillStyle = '#D9A84E';
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, Math.max(3.5, sz * 0.26), 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       const label = i === 0
         ? (isMacro ? 'VẠN GIỚI THIÊN ĐÔ (169 Ô)' : b.city)
         : (isMacro ? b.name : `${b.city}${engineState.overlay === 'trade' ? ' (1.5×)' : ''}`);
       const tw = ctx.measureText(label).width + 12;
-      const ly = s.y + (isMacro ? 14 : Math.max(12, engineState.hexSize * 0.68));
+      const ly = s.y + (
+        isMacro
+          ? 14
+          : i === 0 && sz >= 6
+            ? Math.max(18, sz * 1.15)
+            : spriteDrawn || sz >= 10
+              ? Math.max(16, sz * 0.88)
+              : Math.max(12, sz * 0.68)
+      );
       ctx.fillStyle = 'rgba(14, 14, 20, 0.86)';
       ctx.fillRect(s.x - tw * 0.5, ly - 9, tw, 18);
       ctx.fillStyle = i === 0 ? '#F5D77A' : '#EBC374';
@@ -1585,28 +1798,36 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         continue;
       }
 
+      const sprSize = sz >= 10 ? sz * (lv >= 6 ? 3.2 : lv >= 3 ? 2.8 : 2.35) : 0;
+
       if (sz >= 8) {
         const footprint = computeCitadelHexes(cq, cr, lv);
         for (let i = 0; i < footprint.length; i += 1) {
           const fw = hexToWorldPixel(footprint[i].q, footprint[i].r, 1);
           const fs = worldToScreen(fw.x, fw.y);
           traceHex(ctx, fs.x, fs.y, sz * 0.94);
-          ctx.fillStyle = cit.isMine ? (i === 0 ? '#78571C' : '#4A3A1E') : (i === 0 ? '#5C2228' : '#3B1E24');
+          ctx.fillStyle = cit.isMine
+            ? (i === 0 ? 'rgba(120, 87, 28, 0.42)' : 'rgba(74, 58, 30, 0.34)')
+            : (i === 0 ? 'rgba(92, 34, 40, 0.44)' : 'rgba(59, 30, 36, 0.34)');
           ctx.fill();
           ctx.strokeStyle = cit.isMine ? (i === 0 ? '#FFF0B8' : '#D9A84E') : '#E05252';
           ctx.lineWidth = i === 0 ? 2.2 : 1.5;
           ctx.stroke();
+        }
 
-          if (i === 0 && sz >= 12) {
-            ctx.fillStyle = cit.isMine ? '#F5D77A' : '#FCA5A5';
-            ctx.beginPath();
-            ctx.moveTo(fs.x, fs.y - sz * 0.46);
-            ctx.lineTo(fs.x + sz * 0.4, fs.y);
-            ctx.lineTo(fs.x, fs.y + sz * 0.46);
-            ctx.lineTo(fs.x - sz * 0.4, fs.y);
-            ctx.closePath();
-            ctx.fill();
-          }
+        const citCodexId = lv >= 6 ? 'vg_bld_thanh_lv8' : lv >= 3 ? 'vg_bld_thanh_lv4' : 'vg_bld_thanh_lv1';
+        const citSprite = sz >= 10 ? getOrLoadSprite(citCodexId) : null;
+        if (citSprite) {
+          drawGroundedSprite(ctx, citSprite, cs.x, cs.y, sprSize, { shadowAlpha: 0.54 });
+        } else if (sz >= 12) {
+          ctx.fillStyle = cit.isMine ? '#F5D77A' : '#FCA5A5';
+          ctx.beginPath();
+          ctx.moveTo(cs.x, cs.y - sz * 0.46);
+          ctx.lineTo(cs.x + sz * 0.4, cs.y);
+          ctx.lineTo(cs.x, cs.y + sz * 0.46);
+          ctx.lineTo(cs.x - sz * 0.4, cs.y);
+          ctx.closePath();
+          ctx.fill();
         }
       } else {
         ctx.fillStyle = cit.isMine ? '#2EB886' : '#E05252';
@@ -1623,15 +1844,16 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         ctx.font = '700 11px "Be Vietnam Pro", sans-serif';
         const label = `${cit.ownerLabel || (cit.isMine ? 'Thành Chính' : 'Thành Địch')} Lv.${lv} (${lvData.hexes} Ô)`;
         const tw = ctx.measureText(label).width + 12;
+        const labelY = cs.y - Math.max(sz * 1.75, sprSize * 0.54);
         ctx.fillStyle = 'rgba(12, 12, 16, 0.88)';
-        ctx.fillRect(cs.x - tw * 0.5, cs.y - sz * 1.7 - 9, tw, 18);
+        ctx.fillRect(cs.x - tw * 0.5, labelY - 9, tw, 18);
         ctx.strokeStyle = cit.isMine ? 'rgba(217, 168, 78, 0.65)' : 'rgba(224, 82, 82, 0.65)';
         ctx.lineWidth = 1;
-        ctx.strokeRect(cs.x - tw * 0.5, cs.y - sz * 1.7 - 9, tw, 18);
+        ctx.strokeRect(cs.x - tw * 0.5, labelY - 9, tw, 18);
         ctx.fillStyle = cit.isMine ? '#F5D77A' : '#FCA5A5';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label, cs.x, cs.y - sz * 1.7);
+        ctx.fillText(label, cs.x, labelY);
         ctx.restore();
       }
     }
@@ -1639,20 +1861,35 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     for (const wt of engineState.watchtowers) {
       const w = hexToWorldPixel(wt.q, wt.r, 1);
       const s = worldToScreen(w.x, w.y);
-      if (s.x < -30 || s.x > canvasW + 30 || s.y < -30 || s.y > canvasH + 30) continue;
-      ctx.fillStyle = '#2EB886';
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, Math.max(4, sz * 0.25), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#EEEEEE';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
+      if (s.x < -36 || s.x > canvasW + 36 || s.y < -36 || s.y > canvasH + 36) continue;
+      const wtSprite = sz >= 12 ? getOrLoadSprite('vg_bld_thap_trinh_sat') : null;
+      if (wtSprite) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(46, 184, 134, 0.14)';
+        ctx.strokeStyle = 'rgba(46, 184, 134, 0.72)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, sz * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+        drawGroundedSprite(ctx, wtSprite, s.x, s.y, sz * 1.65);
+      } else {
+        ctx.fillStyle = '#2EB886';
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, Math.max(4, sz * 0.25), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#EEEEEE';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
     }
   }
 
   function drawActiveMarches() {
     if (!engineState.marches || engineState.marches.length === 0) return;
     ctx.save();
+    const sz = engineState.hexSize;
     const dashOffset = reducedMotion ? 0 : -((simClock * 24) % 20);
     for (const m of engineState.marches) {
       const fromQ = finiteIntOr(m.from?.q ?? m.from_q, -1);
@@ -1684,14 +1921,28 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       const cr = finiteIntOr(m.r ?? m.current_r ?? fromR, -1);
       if (cq >= 0 && cr >= 0) {
         const ms = worldToScreen(hexToWorldPixel(cq, cr, 1).x, hexToWorldPixel(cq, cr, 1).y);
-        if (ms.x >= -24 && ms.x <= canvasW + 24 && ms.y >= -24 && ms.y <= canvasH + 24) {
-          ctx.fillStyle = m.isHostile ? '#E05252' : '#2EB886';
-          ctx.beginPath();
-          ctx.arc(ms.x, ms.y, 6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#0C0C0E';
-          ctx.lineWidth = 1.8;
-          ctx.stroke();
+        if (ms.x >= -36 && ms.x <= canvasW + 36 && ms.y >= -36 && ms.y <= canvasH + 36) {
+          const leadKey = String(m.leadUnit || (m.isRiverBoat ? 'boat' : 'infantry')).trim().toLowerCase();
+          const unitCodexId = UNIT_SPRITE_BY_LEAD[leadKey] || 'vg_unit_bo_binh';
+          const unitSprite = sz >= 12 ? getOrLoadSprite(unitCodexId) : null;
+          if (unitSprite) {
+            ctx.fillStyle = m.isHostile ? 'rgba(224, 82, 82, 0.18)' : 'rgba(46, 184, 134, 0.18)';
+            ctx.strokeStyle = m.isHostile ? '#E05252' : '#2EB886';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(ms.x, ms.y, sz * 0.44, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            drawGroundedSprite(ctx, unitSprite, ms.x, ms.y, sz * 1.65);
+          } else {
+            ctx.fillStyle = m.isHostile ? '#E05252' : '#2EB886';
+            ctx.beginPath();
+            ctx.arc(ms.x, ms.y, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#0C0C0E';
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+          }
         }
       }
     }
@@ -1740,9 +1991,11 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         if (fog === 0 && !isTradeOverlay) {
           ctx.fillStyle = '#111520';
           ctx.fill();
-          ctx.strokeStyle = 'rgba(160, 185, 215, 0.09)';
-          ctx.lineWidth = 1;
-          ctx.stroke();
+          if (engineState.hexGridStyle !== 'off') {
+            ctx.strokeStyle = 'rgba(160, 185, 215, 0.09)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
           if (sz >= 13 && step === 1) {
             drawTerrainGlyph(ctx, sp.x, sp.y, sz, tile.biomeId, tile.water, true, isWinter);
           }
@@ -1798,20 +2051,45 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
           ctx.fill();
         }
 
-        ctx.strokeStyle = fog === 2 ? 'rgba(255, 255, 255, 0.11)' : 'rgba(255, 255, 255, 0.05)';
-        ctx.lineWidth = sz >= 16 ? 1 : 0.65;
-        ctx.stroke();
+        if (engineState.hexGridStyle === 'raised') {
+          ctx.strokeStyle = fog === 2 ? 'rgba(8, 10, 14, 0.48)' : 'rgba(8, 10, 14, 0.28)';
+          ctx.lineWidth = sz >= 16 ? 1.45 : 1.0;
+          ctx.stroke();
+          if (sz >= 16 && step === 1 && fog === 2) {
+            traceHex(ctx, sp.x, sp.y, Math.max(2, drawRad - 1.35));
+            ctx.strokeStyle = 'rgba(255, 248, 226, 0.17)';
+            ctx.lineWidth = 0.85;
+            ctx.stroke();
+          }
+        } else if (engineState.hexGridStyle === 'subtle') {
+          ctx.strokeStyle = fog === 2 ? 'rgba(10, 12, 16, 0.28)' : 'rgba(10, 12, 16, 0.16)';
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+        }
 
         if (win.lod === 0 && !citadelOccupiedMap.has(`${sampleQ},${sampleR}`)) {
-          if (tile.hasMine && (fog === 2 || isTradeOverlay)) {
-            ctx.fillStyle = tile.isRareMine ? '#EBC374' : '#A6B5C9';
+          if (tile.hasMine && step === 1 && (fog === 2 || isTradeOverlay)) {
+            const rawCodexId = RAW_ID_TO_CODEX_ID[biome.rawIds[0]] || 'vg_raw_16_khoang_linh_thach';
+            const mineSprite = getOrLoadSprite(rawCodexId);
+            ctx.fillStyle = tile.isRareMine ? 'rgba(235, 195, 116, 0.22)' : 'rgba(166, 181, 201, 0.16)';
+            ctx.strokeStyle = tile.isRareMine ? '#EBC374' : '#A6B5C9';
+            ctx.lineWidth = 1.3;
             ctx.beginPath();
-            ctx.moveTo(sp.x, sp.y - sz * 0.28);
-            ctx.lineTo(sp.x + sz * 0.24, sp.y);
-            ctx.lineTo(sp.x, sp.y + sz * 0.28);
-            ctx.lineTo(sp.x - sz * 0.24, sp.y);
-            ctx.closePath();
+            ctx.arc(sp.x, sp.y, sz * 0.34, 0, Math.PI * 2);
             ctx.fill();
+            ctx.stroke();
+            if (mineSprite) {
+              drawGroundedSprite(ctx, mineSprite, sp.x, sp.y, sz * 1.42);
+            } else {
+              ctx.fillStyle = tile.isRareMine ? '#EBC374' : '#A6B5C9';
+              ctx.beginPath();
+              ctx.moveTo(sp.x, sp.y - sz * 0.28);
+              ctx.lineTo(sp.x + sz * 0.24, sp.y);
+              ctx.lineTo(sp.x, sp.y + sz * 0.28);
+              ctx.lineTo(sp.x - sz * 0.24, sp.y);
+              ctx.closePath();
+              ctx.fill();
+            }
           } else if (!sprite && step === 1 && (tile.variant > 0.35 || tile.water || tile.biomeId === 0)) {
             drawTerrainGlyph(ctx, sp.x, sp.y, sz, tile.biomeId, tile.water, false, isWinter);
           }
@@ -1891,6 +2169,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   }
 
   function renderFrame() {
+    dirty = false;
     if (overviewDirty) rebuildOverviewTexture();
 
     ctx.fillStyle = '#0C0C0E';
@@ -1917,7 +2196,6 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     }
 
     renderMinimap();
-    dirty = false;
 
     if (typeof opts.onTelemetry === 'function') {
       const centerHex = worldPixelToHex(engineState.camX, engineState.camY, 1, worldSize);
@@ -1977,7 +2255,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       renderFrame();
     }
 
-    if (animating) {
+    if ((animating || dirty) && rafId === null && running && !destroyed) {
       rafId = window.requestAnimationFrame(frame);
     }
   }
@@ -2152,6 +2430,10 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       engineState.overlay = normalizeOverlayMode(mode);
       markDirty({ overview: true });
     },
+    setHexGridStyle(mode) {
+      engineState.hexGridStyle = normalizeHexGridStyle(mode);
+      markDirty();
+    },
     setFogEnabled(enabled) {
       engineState.fogEnabled = Boolean(enabled);
       markDirty({ overview: true });
@@ -2215,6 +2497,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     getState() {
       return {
         overlay: engineState.overlay,
+        hexGridStyle: engineState.hexGridStyle,
         fogEnabled: engineState.fogEnabled,
         radarOverlay: engineState.radarOverlay,
         noBaseBoundaryVisible: engineState.noBaseBoundaryVisible,

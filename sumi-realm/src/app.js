@@ -12,12 +12,14 @@ import {
   CAPITAL_R,
   CITADEL_LEVELS,
   DEFAULT_CDN_BASE,
+  RAW_ID_TO_CODEX_ID,
   RAW_RESOURCE_NAMES,
   createHexMapEngine,
   getTileData,
   hexDistance,
   isInsideNoBaseCore,
 } from './mapEngine.js';
+import { makeSpriteThumb, setChildren } from './panels/panelDom.js';
 import {
   apiGet,
   apiPost,
@@ -71,6 +73,10 @@ export function createInitialDemoState() {
       { q: initCoord.q, r: initCoord.r, slotIndex: 1, facilityId: 'gieng_nuoc', level: 2 },
       { q: initCoord.q, r: initCoord.r, slotIndex: 2, facilityId: 'an_ninh', level: 1 },
     ],
+    watchtowers: [
+      { q: 292, r: 555, label: 'Tháp Canh Tây' },
+      { q: 301, r: 554, label: 'Tháp Canh Bắc' },
+    ],
     selectedHex: { ...initCoord },
     selectedTile: {
       ...initTile,
@@ -78,7 +84,26 @@ export function createInitialDemoState() {
       fog: 2,
       inNoBaseCore: isInsideNoBaseCore(initCoord.q, initCoord.r),
     },
-    marches: [],
+    marches: [
+      {
+        march_id: 'demo_march_cav',
+        from: { q: 296, r: 558 },
+        to: { q: 308, r: 550 },
+        q: 302,
+        r: 554,
+        leadUnit: 'cavalry',
+        isHostile: false,
+      },
+      {
+        march_id: 'demo_march_wagon',
+        from: { q: 296, r: 558 },
+        to: { q: 318, r: 552 },
+        q: 309,
+        r: 555,
+        leadUnit: 'wagon',
+        isHostile: false,
+      },
+    ],
     pets: [
       {
         pet_id: 101,
@@ -233,6 +258,11 @@ export async function bootRealmApp(opts = {}) {
     setTxt('inspBiome', biome.name);
     setTxt('inspCoords', `(${tileInfo.q}, ${tileInfo.r})`);
 
+    const biomeThumbSlot = document.getElementById('inspBiomeThumb');
+    if (biomeThumbSlot) {
+      setChildren(biomeThumbSlot, makeSpriteThumb(biome.codexId, biome.name, { size: 40 }));
+    }
+
     const diffEl = document.getElementById('inspDifficulty');
     if (diffEl) {
       diffEl.textContent = biome.diff;
@@ -279,7 +309,13 @@ export async function bootRealmApp(opts = {}) {
         for (const id of biome.rawIds) {
           const chip = document.createElement('span');
           chip.className = 'res-chip';
-          chip.textContent = RAW_RESOURCE_NAMES[id] || id;
+          const label = RAW_RESOURCE_NAMES[id] || id;
+          const rawCodexId = RAW_ID_TO_CODEX_ID[id];
+          const thumb = rawCodexId ? makeSpriteThumb(rawCodexId, label, { size: 18, className: 'sprite-thumb--chip' }) : null;
+          if (thumb) chip.appendChild(thumb);
+          const lbl = document.createElement('span');
+          lbl.textContent = label;
+          chip.appendChild(lbl);
           rawChips.push(chip);
         }
       }
@@ -539,6 +575,7 @@ export async function bootRealmApp(opts = {}) {
       timeOfDay: appState.timeOfDay,
       myCitadel: appState.citadel ? { ...appState.citadel, ownerLabel: appState.citadel.name || 'Thành Chính' } : null,
       citadels: appState.otherCitadels || [],
+      watchtowers: appState.watchtowers || [],
       marches: appState.marches || [],
     });
   }
@@ -634,6 +671,17 @@ export async function bootRealmApp(opts = {}) {
       const miniLbl = document.getElementById('minimapOverlayLabel');
       if (miniLbl) miniLbl.textContent = overlayLabels[mode] || 'Địa Hình';
       engine.setOverlay(mode);
+    });
+  });
+
+  const hexGridLabels = { raised: 'NỔI', subtle: 'MẢNH', off: 'TẮT' };
+  document.querySelectorAll('[data-hex-grid]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.hexGrid || 'raised';
+      document.querySelectorAll('[data-hex-grid]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      const badge = document.getElementById('hexGridBadge');
+      if (badge) badge.textContent = hexGridLabels[mode] || 'NỔI';
+      engine.setHexGridStyle(mode);
     });
   });
 

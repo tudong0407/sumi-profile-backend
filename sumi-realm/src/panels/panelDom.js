@@ -1,8 +1,20 @@
 /**
  * sumi-realm/src/panels/panelDom.js
- * Shared safe DOM & formatting primitives for Task 8 gameplay panels.
+ * Shared safe DOM & formatting primitives for Task 8/9 gameplay panels.
  * Strictly zero innerHTML interpolation, zero top-level DOM access, zero external imports.
  */
+
+import { DEFAULT_CDN_BASE, resolveRealmSpriteUrl } from '../mapEngine.js';
+
+/**
+ * Resolves the active CDN origin (`window.__SUMI_REALM_CDN_BASE__` or `https://cdn.thodong.com`).
+ */
+export function resolveActiveCdnBase() {
+  if (typeof window !== 'undefined' && window.__SUMI_REALM_CDN_BASE__) {
+    return String(window.__SUMI_REALM_CDN_BASE__).trim().replace(/\/+$/, '');
+  }
+  return DEFAULT_CDN_BASE;
+}
 
 /**
  * Formats integer / decimal numbers cleanly with Vietnamese grouping.
@@ -127,19 +139,59 @@ export function setStatusBadge(badgeEl, text, tone = 'neutral') {
 }
 
 /**
- * Builds a hairline panel section card with optional eyebrow and header pill.
+ * Builds an onerror-safe framed Codex WebP thumbnail (`<span class="sprite-thumb"><img ...></span>`).
  */
-export function makePanelCard({ eyebrow = '', title = '', badgeText = '', badgeTone = 'neutral', badgeNode = null, className = '' } = {}, ...bodyNodes) {
-  const headLeft = el(
+export function makeSpriteThumb(codexId, altText = '', opts = {}) {
+  const size = Math.max(14, Math.min(96, Math.round(Number(opts?.size) || 32)));
+  const src = resolveRealmSpriteUrl(
+    codexId,
+    opts?.cdnBase || resolveActiveCdnBase(),
+    opts?.manifestMap || null,
+  );
+  if (!src) return null;
+
+  const extraClass = opts?.className ? ` ${String(opts.className).trim()}` : '';
+  let wrap = null;
+  const img = el('img', {
+    src,
+    alt: String(altText || codexId || 'Biểu tượng Vạn Giới'),
+    width: String(size),
+    height: String(size),
+    loading: 'lazy',
+    decoding: 'async',
+    onError: () => {
+      img.hidden = true;
+      wrap?.classList?.add('is-fallback');
+    },
+  });
+  wrap = el(
+    'span',
+    {
+      className: `sprite-thumb${extraClass}`,
+      style: `--thumb-size: ${size}px`,
+    },
+    img,
+  );
+  return wrap;
+}
+
+/**
+ * Builds a hairline panel section card with optional eyebrow, thumbnail, and header pill.
+ */
+export function makePanelCard({ eyebrow = '', title = '', badgeText = '', badgeTone = 'neutral', badgeNode = null, iconNode = null, className = '' } = {}, ...bodyNodes) {
+  const headCopy = el(
     'div',
     { className: 'panel-card-head-copy' },
     eyebrow ? el('span', { className: 'eyebrow', text: eyebrow }) : null,
     title ? el('h3', { className: 'panel-card-title', text: title }) : null,
   );
+  const headLeft = iconNode
+    ? el('div', { className: 'panel-card-head-main' }, iconNode, headCopy)
+    : headCopy;
   const badge = badgeNode || (badgeText
     ? el('span', { className: `status-tag${badgeTone !== 'neutral' ? ` status-tag--${badgeTone}` : ''} tnum`, text: badgeText })
     : null);
-  const header = (eyebrow || title || badge)
+  const header = (eyebrow || title || badge || iconNode)
     ? el('div', { className: 'panel-card-head' }, headLeft, badge)
     : null;
   return el('section', { className: `panel-card hairline-ring${className ? ` ${className}` : ''}` }, header, ...bodyNodes);
