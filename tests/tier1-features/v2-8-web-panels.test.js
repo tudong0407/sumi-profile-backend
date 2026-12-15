@@ -562,6 +562,7 @@ function createMiniDom() {
 test('sumi-realm bundle stays 100% self-contained, index.html loads ./src/app.js, and headless DOM smoke mounts cleanly', async () => {
   const panelFiles = [
     'sumi-realm/src/panels/petPermadeathModal.js',
+    'sumi-realm/src/panels/dispatchModal.js',
     'sumi-realm/src/panels/citadelPanel.js',
     'sumi-realm/src/panels/marchPanel.js',
     'sumi-realm/src/panels/tradeDiplomacyPanel.js',
@@ -586,6 +587,7 @@ test('sumi-realm bundle stays 100% self-contained, index.html loads ./src/app.js
     'panelSlotLabyrinth',
     'panelSlotBridge',
     'modalSlotPermadeath',
+    'modalSlotDispatch',
     'seasonStageBadge',
     'realmToast',
   ]) {
@@ -1732,7 +1734,7 @@ test('UX Overhaul: sfxEngine headless safety, full-screen drawer toggle, right-c
     assert.equal(doc.getElementById('panelSlotTrade').hidden, false);
     assert.equal(doc.getElementById('tradeCitySelect').value, '1');
     assert.ok(doc.getElementById('panelSlotTrade').querySelector('[data-action="goods-refine"]'));
-    assert.ok(doc.getElementById('panelSlotTrade').querySelector('[data-action="trade-send-caravan"]'));
+    assert.ok(doc.getElementById('panelSlotTrade').querySelector('[data-action="trade-dispatch"]'));
   } finally {
     try { app?.destroy?.(); } catch {}
     globalThis.window = prevWin;

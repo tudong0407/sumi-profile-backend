@@ -408,7 +408,11 @@ export async function createMarch(tx, userId, params = {}, nowMs = Date.now()) {
     avgWaterMult,
   };
 
+  const extraCargoMeta = (params.extraCargoMeta && typeof params.extraCargoMeta === 'object')
+    ? params.extraCargoMeta
+    : {};
   const cargoJson = {
+    ...extraCargoMeta,
     foodDaysLeft: logistics.foodDaysCapacity,
     waterDaysLeft: logistics.waterDaysCapacity,
     goodsList: rawGoodsList.map((g) => ({ ...g })),
@@ -562,16 +566,37 @@ function consumeEdibleCargoForStarvation(goodsList, neededFoodDays, initialUnits
 }
 
 function resolveCurrentMarchCoordinates(marchRow, resolvedPath, progress) {
-  if (progress >= 1 && marchRow.to_q !== undefined && marchRow.to_r !== undefined) {
+  const clamped = Math.max(0, Math.min(1, Number(progress) || 0));
+  if (clamped >= 1 && marchRow.to_q !== undefined && marchRow.to_r !== undefined) {
     return { cur_q: Math.trunc(Number(marchRow.to_q)), cur_r: Math.trunc(Number(marchRow.to_r)) };
   }
-  if (Array.isArray(resolvedPath) && resolvedPath.length > 0) {
-    const idx = Math.min(
-      resolvedPath.length - 1,
-      Math.max(0, Math.floor(progress * (resolvedPath.length - 1))),
-    );
-    const step = resolvedPath[idx];
-    if (step) return { cur_q: Math.trunc(Number(step.q)), cur_r: Math.trunc(Number(step.r)) };
+  if (clamped <= 0 && marchRow.from_q !== undefined && marchRow.from_r !== undefined) {
+    return { cur_q: Math.trunc(Number(marchRow.from_q)), cur_r: Math.trunc(Number(marchRow.from_r)) };
+  }
+  if (Array.isArray(resolvedPath) && resolvedPath.length >= 2) {
+    const scaled = clamped * (resolvedPath.length - 1);
+    const idx0 = Math.min(resolvedPath.length - 1, Math.max(0, Math.floor(scaled)));
+    const idx1 = Math.min(resolvedPath.length - 1, idx0 + 1);
+    const p0 = resolvedPath[idx0];
+    const p1 = resolvedPath[idx1];
+    if (p0 && p1) {
+      const t = scaled - idx0;
+      return {
+        cur_q: Math.round(Number(p0.q) + (Number(p1.q) - Number(p0.q)) * t),
+        cur_r: Math.round(Number(p0.r) + (Number(p1.r) - Number(p0.r)) * t),
+      };
+    }
+  } else if (Array.isArray(resolvedPath) && resolvedPath.length === 1 && resolvedPath[0]) {
+    return { cur_q: Math.trunc(Number(resolvedPath[0].q)), cur_r: Math.trunc(Number(resolvedPath[0].r)) };
+  }
+  if (
+    marchRow.from_q !== undefined && marchRow.from_r !== undefined
+    && marchRow.to_q !== undefined && marchRow.to_r !== undefined
+  ) {
+    return {
+      cur_q: Math.round(Number(marchRow.from_q) + (Number(marchRow.to_q) - Number(marchRow.from_q)) * clamped),
+      cur_r: Math.round(Number(marchRow.from_r) + (Number(marchRow.to_r) - Number(marchRow.from_r)) * clamped),
+    };
   }
   return {
     cur_q: Math.trunc(Number(marchRow.cur_q ?? marchRow.from_q ?? 0) || 0),
@@ -759,7 +784,9 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
   if (survivingUnits === 0) status = 'starved_wiped';
   else if (arrived) status = 'arrived';
   else if (needsWheelDelay) status = 'repairing';
-  else status = row.status === 'retreating' ? 'retreating' : 'marching';
+  else status = row.status === 'retreating'
+    ? 'retreating'
+    : (row.status === 'returning' ? 'returning' : 'marching');
 
   const etaIso = new Date(etaMs).toISOString();
   const lastSettledAtIso = new Date(drainUntilMs).toISOString();

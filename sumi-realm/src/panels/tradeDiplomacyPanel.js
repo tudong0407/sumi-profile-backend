@@ -246,6 +246,25 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
   let notice = null;
   let destroyed = false;
 
+  function formatCountdownShort(untilIso) {
+    const ms = untilIso ? Date.parse(untilIso) - Date.now() : 0;
+    const sec = Math.max(0, Math.ceil(ms / 1000));
+    if (sec <= 0) return 'Hoàn tất...';
+    if (sec < 60) return `${sec}s`;
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    if (m < 60) return `${m}p ${String(s).padStart(2, '0')}s`;
+    const h = Math.floor(m / 60);
+    return `${h}g ${String(m % 60).padStart(2, '0')}p`;
+  }
+
+  function computeProgressPct(startIso, endIso) {
+    const s = startIso ? Date.parse(startIso) : 0;
+    const e = endIso ? Date.parse(endIso) : 0;
+    if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return 100;
+    return Math.max(0, Math.min(100, Math.round(((Date.now() - s) / (e - s)) * 100)));
+  }
+
   function formatShortEta(minutes) {
     const mins = Math.max(0, Math.round(Number(minutes) || 0));
     if (mins <= 0) return '0p';
@@ -329,17 +348,54 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
     });
 
     const canRefineNow = ownedRawForRecipe >= refineQty;
+    const estRefineSec = Math.max(15, (activeRefineGood.tier >= 4 ? 75 : activeRefineGood.tier === 3 ? 45 : activeRefineGood.tier === 2 ? 25 : 15) * refineQty);
+    const estRefineLabel = estRefineSec < 60 ? `${estRefineSec}s` : `${Math.floor(estRefineSec / 60)}p ${String(estRefineSec % 60).padStart(2, '0')}s`;
+    const refineQueue = Array.isArray(state.refineQueue) ? state.refineQueue : [];
+    const refineQueueBlock = refineQueue.length > 0
+      ? el(
+          'div',
+          { className: 'queue-list' },
+          ...refineQueue.map((job) => {
+            const pct = computeProgressPct(job.startedAt, job.readyAt);
+            return el(
+              'div',
+              { className: 'queue-row' },
+              el(
+                'div',
+                { className: 'queue-row-head' },
+                el('strong', { className: 'queue-row-title', text: `Đang luyện +${job.qty} ${job.itemName || job.refinedItemId}` }),
+                el('span', {
+                  className: 'queue-countdown tnum',
+                  dataset: { countdownUntil: job.readyAt || '' },
+                  text: formatCountdownShort(job.readyAt),
+                }),
+              ),
+              el(
+                'div',
+                { className: 'queue-progress-track' },
+                el('div', {
+                  className: 'queue-progress-fill queue-progress-fill--jade',
+                  dataset: { progressStart: job.startedAt || '', progressEnd: job.readyAt || '' },
+                  style: `width:${pct}%`,
+                }),
+              ),
+            );
+          }),
+        )
+      : null;
+
     const refineCard = makePanelCard(
       {
         eyebrow: 'BƯỚC 1–2 • KHO THÀNH & LÒ TINH LUYỆN',
         title: 'Kho Hàng & Tinh Luyện Đặc Sản',
         iconNode: makeSpriteThumb('vg_bld_lo_tinh_luyen', 'Lò Tinh Luyện', { size: 32 }),
-        badgeText: `${rawEntries.length + refEntries.length} Loại`,
-        badgeTone: warehousePills.length > 0 ? 'jade' : 'neutral',
+        badgeText: refineQueue.length > 0 ? `Lò: ${refineQueue.length}/5` : `${rawEntries.length + refEntries.length} Loại`,
+        badgeTone: warehousePills.length > 0 || refineQueue.length > 0 ? 'jade' : 'neutral',
       },
       warehousePills.length > 0
         ? el('div', { className: 'warehouse-pill-list' }, ...warehousePills)
-        : makeNoticeBanner('Kho Thành đang trống — hãy bấm vào biểu tượng Mỏ Tài Nguyên gần Thành để Dân Công khai thác nguyên liệu thô trước!', 'gold'),
+        : makeNoticeBanner('Kho Thành đang trống — hãy bấm vào biểu tượng Mỏ Tài Nguyên gần Thành để cử Dân Công khai thác nguyên liệu thô trước!', 'gold'),
+      refineQueueBlock,
       el('div', { className: 'field-group' },
         el('label', { className: 'field-label', for: 'refineItemSelect', text: 'Công Thức Tinh Luyện (1 Thô → 1 Đặc Sản)' }),
         refineSelect,
@@ -362,7 +418,7 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
           disabled: !canRefineNow,
           dataset: { action: 'goods-refine' },
           text: canRefineNow
-            ? `Tinh Luyện +${refineQty} ${activeRefineGood.name}`
+            ? `Tinh Luyện +${refineQty} ${activeRefineGood.name} (${estRefineLabel})`
             : `Thiếu ${RAW_RESOURCE_NAMES[activeRefineGood.rawId] || 'Nguyên Liệu Thô'} (${ownedRawForRecipe}/${refineQty})`,
           onClick: async () => {
             if (!canRefineNow) return;
@@ -498,32 +554,38 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
           type: 'button',
           className: 'panel-btn panel-btn--gold',
           disabled: lacksGoodsLive,
-          dataset: { action: 'trade-sell' },
+          dataset: { action: 'trade-dispatch' },
           text: lacksGoodsLive
             ? `Chưa Đủ Hàng (${ownedSelectedGood}/${sellQty})`
-            : `Bán Tại ${quote.cityName} (+${formatViNumber(quote.totalPureTl)} TL)`,
+            : `Cử Đoàn Thương Bán (+${formatViNumber(quote.totalPureTl)} TL • Đi ${caravanEtaLabel})`,
           onClick: async () => {
             if (lacksGoodsLive) return;
-            if (typeof ctx.onAction === 'function') {
-              const res = await ctx.onAction('trade_sell', {
-                biomeId: selectedBiomeId,
-                refinedItemId: selectedItemId,
-                qty: sellQty,
-                totalPureTl: quote.totalPureTl,
+            if (typeof ctx.openDispatchModal === 'function') {
+              ctx.openDispatchModal({
+                missionType: 'trade',
+                target: {
+                  q: destBiome.cx,
+                  r: destBiome.cy,
+                  biomeId: selectedBiomeId,
+                  title: quote.cityName,
+                },
+                tradeInfo: {
+                  biomeId: selectedBiomeId,
+                  cityName: quote.cityName,
+                  refinedItemId: selectedItemId,
+                  itemName: selectedGood.name,
+                  qty: sellQty,
+                  unitPriceTl: quote.unitPriceTl,
+                  totalPureTl: quote.totalPureTl,
+                  multiplier: quote.multiplier,
+                },
               });
+              return;
+            }
+            if (typeof ctx.onAction === 'function') {
+              const res = await ctx.onAction('trade_send_caravan', { biomeId: selectedBiomeId });
               if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
               render();
-            }
-          },
-        }),
-        el('button', {
-          type: 'button',
-          className: 'panel-btn panel-btn--ghost panel-btn--sm',
-          dataset: { action: 'trade-send-caravan' },
-          text: `Cử Đoàn Thương (${cityDist} Ô • ${caravanEtaLabel})`,
-          onClick: async () => {
-            if (typeof ctx.onAction === 'function') {
-              await ctx.onAction('trade_send_caravan', { biomeId: selectedBiomeId });
             }
           },
         }),

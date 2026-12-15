@@ -20,7 +20,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from './mapEngine.js?v=284';
+} from './mapEngine.js?v=285';
 import {
   el,
   formatDurationMs,
@@ -30,7 +30,7 @@ import {
   makeSpriteThumb,
   setChildren,
 } from './panels/panelDom.js';
-import { createSfxEngine } from './sfxEngine.js?v=284';
+import { createSfxEngine } from './sfxEngine.js?v=285';
 import {
   apiGet,
   apiPost,
@@ -40,10 +40,11 @@ import {
 } from './authClient.js';
 import { connectRealmHubWs } from './wsClient.js';
 import { mountPetPermadeathModal } from './panels/petPermadeathModal.js';
-import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=284';
-import { mountMarchPanel } from './panels/marchPanel.js?v=284';
-import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=284';
-import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=284';
+import { mountDispatchModal } from './panels/dispatchModal.js?v=285';
+import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=285';
+import { mountMarchPanel } from './panels/marchPanel.js?v=285';
+import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=285';
+import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=285';
 import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js';
 
 const SEASON_VI_LABELS = Object.freeze({
@@ -879,13 +880,19 @@ export async function bootRealmApp(opts = {}) {
             className: mini ? 'entity-mini-btn entity-mini-btn--gold' : 'panel-btn panel-btn--gold',
             dataset: { action: 'popover-attack-march' },
             text: mini ? 'Công Thành' : 'Xuất Quân Tới Đây',
-            onClick: () => openTabFromPopover('march'),
+            onClick: () => openDispatchModal({
+              missionType: 'attack',
+              target: { q: citCell.centerQ, r: citCell.centerR, biomeId: tileInfo.biomeId, title: `Thành của ${ownerName}` },
+            }),
           }),
           el('button', {
             type: 'button',
             className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
             text: 'Trinh Sát',
-            onClick: () => openTabFromPopover('march'),
+            onClick: () => openDispatchModal({
+              missionType: 'scout',
+              target: { q: citCell.centerQ, r: citCell.centerR, biomeId: tileInfo.biomeId, title: `Trinh sát ${ownerName}` },
+            }),
           }),
           el('button', {
             type: 'button',
@@ -938,7 +945,10 @@ export async function bootRealmApp(opts = {}) {
             className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
             dataset: { action: 'popover-open-march' },
             text: 'Điều Quân',
-            onClick: () => openTabFromPopover('march'),
+            onClick: () => openDispatchModal({
+              missionType: 'march',
+              target: { q: regCity.q, r: regCity.r, biomeId: regCity.biomeId, title: regCity.name },
+            }),
           }),
           el('button', {
             type: 'button',
@@ -1006,22 +1016,41 @@ export async function bootRealmApp(opts = {}) {
     if (marchCell) {
       const fromTxt = marchCell.from ? `(${marchCell.from.q}, ${marchCell.from.r})` : '?';
       const toTxt = marchCell.to ? `(${marchCell.to.q}, ${marchCell.to.r})` : '?';
+      const isRet = marchCell.status === 'returning';
+      const remMs = marchCell.etaAt ? Math.max(0, Date.parse(marchCell.etaAt) - Date.now()) : 0;
       applyEntityView({
-        eyebrow: 'ĐOÀN QUÂN HÀNH QUÂN',
-        title: `Đội Hình ${marchCell.leadUnit || 'Quân Đoàn'}`,
-        badgeText: marchCell.status === 'retreating' ? 'Đang Rút' : 'Đang Tiến',
-        badgeTone: marchCell.isHostile ? 'cinnabar' : 'azure',
+        eyebrow: marchCell.missionType === 'trade'
+          ? 'ĐOÀN THƯƠNG GIAO DỊCH'
+          : (marchCell.missionType === 'harvest' ? 'ĐOÀN DÂN CÔNG KHAI THÁC' : 'ĐOÀN QUÂN HÀNH QUÂN'),
+        title: marchCell.tradeOrder?.cityName
+          ? `Đoàn Thương → ${marchCell.tradeOrder.cityName}`
+          : (marchCell.harvestTarget?.rawName
+            ? `Dân Công • ${marchCell.harvestTarget.rawName}`
+            : `Đội Hình ${marchCell.totalUnits || ''} Quân`.trim()),
+        badgeText: isRet ? 'Đang Về Thành' : (marchCell.status === 'retreating' ? 'Đang Rút' : 'Đang Tiến'),
+        badgeTone: isRet || marchCell.missionType === 'trade' ? 'gold' : (marchCell.isHostile ? 'cinnabar' : 'jade'),
         screenX: sx,
         screenY: sy,
         sub: `Tuyến: ${fromTxt} → ${toTxt}`,
         stats: [
           ['Vị Trí', `(${tileInfo.q}, ${tileInfo.r})`],
-          ['Khoảng Cách', `${dist} ô`],
+          ['Còn Lại', remMs > 0 ? formatDurationMs(remMs) : 'Đang nhập...'],
         ],
         makeActions: (mini) => [
+          !isRet && marchCell.march_id
+            ? el('button', {
+                type: 'button',
+                className: mini ? 'entity-mini-btn entity-mini-btn--gold' : 'panel-btn panel-btn--gold',
+                text: 'Thu Hồi',
+                onClick: async () => {
+                  closeEntityPopover();
+                  await handlePanelAction('march_recall', { marchId: marchCell.march_id });
+                },
+              })
+            : null,
           el('button', {
             type: 'button',
-            className: mini ? 'entity-mini-btn entity-mini-btn--gold' : 'panel-btn panel-btn--gold',
+            className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
             text: 'Xem Quân',
             onClick: () => openTabFromPopover('march'),
           }),
@@ -1031,7 +1060,7 @@ export async function bootRealmApp(opts = {}) {
             text: 'Soi Ô',
             onClick: () => openTabFromPopover('inspector'),
           }),
-        ],
+        ].filter(Boolean),
       });
       return;
     }
@@ -1041,15 +1070,18 @@ export async function bootRealmApp(opts = {}) {
       const rawName = RAW_RESOURCE_NAMES[rawId] || rawId;
       const rawCodexId = RAW_ID_TO_CODEX_ID[rawId] || biome.codexId;
       const ownedWorkers = Math.max(0, Math.floor(Number(appState.armyUnits?.worker || 0)));
+      const freeWorkers = appState.authenticated && appState.availableUnits?.worker != null
+        ? Math.max(0, Math.floor(Number(appState.availableUnits.worker)))
+        : ownedWorkers;
       const ownedRawQty = Math.max(0, Math.floor(Number(appState.warehouse?.raw?.[rawId] ?? appState.warehouse?.items?.[rawId] ?? 0)));
-      const canHarvestHere = Boolean(appState.citadel) && dist <= 24 && ownedWorkers > 0;
+      const canHarvestHere = Boolean(appState.citadel) && dist <= 24 && freeWorkers > 0;
       const harvestBtnLabel = !appState.citadel
         ? 'Đặt Thành Trước'
         : dist > 24
           ? `Quá Xa (${dist} > 24 Ô)`
-          : ownedWorkers <= 0
-            ? 'Cần Dân Công'
-            : `Khai Thác (${ownedWorkers} Dân Công)`;
+          : freeWorkers <= 0
+            ? 'Hết Dân Công Rảnh'
+            : `Cử Dân Công (${freeWorkers})`;
 
       applyEntityView({
         eyebrow: `${tileInfo.isRareMine ? 'MỎ HIẾM CỔ ĐẠI' : 'MỎ TÀI NGUYÊN'} • (${tileInfo.q}, ${tileInfo.r})`,
@@ -1059,9 +1091,9 @@ export async function bootRealmApp(opts = {}) {
         codexId: rawCodexId,
         screenX: sx,
         screenY: sy,
-        sub: `${biome.name} • Cách ${dist} ô • EST Dân Công ${eta.workerLabel} | Bộ ${eta.infLabel}`,
+        sub: `${biome.name} • Cách ${dist} ô • Khứ hồi: Đi ${eta.workerLabel} • Về ${eta.workerLabel}`,
         stats: [
-          ['Dân Công Sẵn Có', `${formatViNumber(ownedWorkers)} người`, ownedWorkers > 0 ? 'jade' : 'danger'],
+          ['Dân Công Rảnh', `${formatViNumber(freeWorkers)} / ${formatViNumber(ownedWorkers)}`, freeWorkers > 0 ? 'jade' : 'danger'],
           ['Kho Đang Có', `${formatViNumber(ownedRawQty)} thô`, 'gold'],
         ],
         makeActions: (mini) => [
@@ -1071,15 +1103,12 @@ export async function bootRealmApp(opts = {}) {
             disabled: !canHarvestHere,
             dataset: { action: 'mine-harvest-quick' },
             text: mini ? (canHarvestHere ? 'Khai Thác' : harvestBtnLabel) : harvestBtnLabel,
-            onClick: async () => {
+            onClick: () => {
               if (!canHarvestHere) return;
-              closeEntityPopover();
-              await handlePanelAction('mine_harvest', {
-                q: tileInfo.q,
-                r: tileInfo.r,
-                workersCount: ownedWorkers,
-                rawId,
-                rawName,
+              openDispatchModal({
+                missionType: 'harvest',
+                target: { q: tileInfo.q, r: tileInfo.r, biomeId: tileInfo.biomeId, title: `Mỏ ${rawName} (${tileInfo.q}, ${tileInfo.r})` },
+                harvestInfo: { rawId, rawName, isRareMine: Boolean(tileInfo.isRareMine) },
               });
             },
           }),
@@ -1095,7 +1124,10 @@ export async function bootRealmApp(opts = {}) {
             className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
             dataset: { action: 'mine-open-march' },
             text: 'Cử Quân',
-            onClick: () => openTabFromPopover('march'),
+            onClick: () => openDispatchModal({
+              missionType: 'march',
+              target: { q: tileInfo.q, r: tileInfo.r, biomeId: tileInfo.biomeId, title: `${biome.name} (${tileInfo.q}, ${tileInfo.r})` },
+            }),
           }),
           el('button', {
             type: 'button',
@@ -1129,14 +1161,20 @@ export async function bootRealmApp(opts = {}) {
             className: mini ? 'entity-mini-btn entity-mini-btn--gold' : 'panel-btn panel-btn--gold',
             dataset: { action: 'context-march-here' },
             text: 'Hành Quân',
-            onClick: () => openTabFromPopover('march'),
+            onClick: () => openDispatchModal({
+              missionType: 'march',
+              target: { q: tileInfo.q, r: tileInfo.r, biomeId: tileInfo.biomeId, title: `${biome.name} (${tileInfo.q}, ${tileInfo.r})` },
+            }),
           }),
           el('button', {
             type: 'button',
             className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
             dataset: { action: 'context-scout-here' },
             text: 'Trinh Sát',
-            onClick: () => openTabFromPopover('march'),
+            onClick: () => openDispatchModal({
+              missionType: 'scout',
+              target: { q: tileInfo.q, r: tileInfo.r, biomeId: tileInfo.biomeId, title: `Trinh sát (${tileInfo.q}, ${tileInfo.r})` },
+            }),
           }),
           el('button', {
             type: 'button',
@@ -1179,10 +1217,70 @@ export async function bootRealmApp(opts = {}) {
   const permadeathModal = mountPetPermadeathModal(modalBackdrop);
   const openPetPermadeathModal = (petContext, onConfirm) => permadeathModal.open(petContext, onConfirm);
 
+  const dispatchBackdrop = document.getElementById('modalSlotDispatch');
+  const dispatchModal = mountDispatchModal(dispatchBackdrop, { getState: () => appState });
+  const openDispatchModal = (request) => {
+    sfx.play('entity_open');
+    closeEntityPopover();
+    dispatchModal.open(request, async (dispatchPayload) => {
+      if (dispatchPayload.missionType === 'harvest') {
+        return handlePanelAction('mine_harvest', {
+          q: dispatchPayload.target.q,
+          r: dispatchPayload.target.r,
+          workersCount: dispatchPayload.units?.worker || 1,
+          units: dispatchPayload.units,
+          wagonsCount: dispatchPayload.wagonsCount || 0,
+          rawId: dispatchPayload.harvestInfo?.rawId,
+          rawName: dispatchPayload.harvestInfo?.rawName,
+          etaMinutes: dispatchPayload.etaMinutes,
+        });
+      }
+      if (dispatchPayload.missionType === 'trade') {
+        return handlePanelAction('trade_dispatch', {
+          biomeId: dispatchPayload.tradeInfo?.biomeId,
+          refinedItemId: dispatchPayload.tradeInfo?.refinedItemId,
+          itemName: dispatchPayload.tradeInfo?.itemName,
+          cityName: dispatchPayload.tradeInfo?.cityName,
+          qty: dispatchPayload.tradeInfo?.qty,
+          totalPureTl: dispatchPayload.tradeInfo?.totalPureTl,
+          units: dispatchPayload.units,
+          wagonsCount: dispatchPayload.wagonsCount || 0,
+          isRiverBoat: Boolean(dispatchPayload.isRiverBoat),
+          useLinhChu: Boolean(dispatchPayload.useLinhChu),
+          origin: dispatchPayload.origin,
+          target: dispatchPayload.target,
+          etaMinutes: dispatchPayload.etaMinutes,
+        });
+      }
+      return handlePanelAction('march_dispatch', {
+        marchType: dispatchPayload.missionType || 'march',
+        origin: dispatchPayload.origin,
+        target: dispatchPayload.target,
+        units: dispatchPayload.units,
+        wagonsCount: dispatchPayload.wagonsCount || 0,
+        isRiverBoat: Boolean(dispatchPayload.isRiverBoat),
+        useLinhChu: Boolean(dispatchPayload.useLinhChu),
+        etaMinutes: dispatchPayload.etaMinutes,
+      });
+    });
+  };
+
   async function handlePanelAction(actionType, payload = {}) {
     const guestSuffix = appState.authenticated
       ? ''
       : ' (Chế độ mô phỏng — Đăng nhập Discord để lưu thật)';
+
+    if (actionType === 'march_focus') {
+      const livePos = engine.getMarchLiveCoords?.(payload.marchId);
+      const found = (appState.marches || []).find((m) => String(m.march_id) === String(payload.marchId));
+      const fq = livePos?.q ?? found?.q ?? found?.from?.q;
+      const fr = livePos?.r ?? found?.r ?? found?.from?.r;
+      if (Number.isFinite(fq) && Number.isFinite(fr)) {
+        sfx.play('ui_click');
+        engine.flyToHex(fq, fr, 22);
+      }
+      return { ok: true };
+    }
 
     if (appState.authenticated) {
       const idemKey = payload.idempotencyKey || makeClientIdemKey(actionType);
@@ -1191,10 +1289,12 @@ export async function bootRealmApp(opts = {}) {
         citadel_upgrade: '/api/realm/citadel/upgrade',
         citadel_facility: '/api/realm/citadel/facility',
         march_dispatch: '/api/realm/marches/dispatch',
+        march_recall: '/api/realm/marches/recall',
         pet_deploy: '/api/realm/marches/dispatch',
         army_recruit: '/api/realm/army/recruit',
         mine_harvest: '/api/realm/mine/harvest',
         goods_refine: '/api/realm/refine',
+        trade_dispatch: '/api/realm/trade/dispatch',
         trade_sell: '/api/realm/trade/sell',
         trade_auto_rule: '/api/realm/trade/auto-rule',
         trade_alliance: '/api/realm/trade/alliance',
@@ -1311,16 +1411,65 @@ export async function bootRealmApp(opts = {}) {
       case 'march_dispatch': {
         const isRiverBoat = Boolean(payload.isRiverBoat);
         const leadUnit = deriveLeadUnit(payload);
+        const nowMs = Date.now();
+        const durMs = Math.max(15_000, Math.round(Number(payload.etaMinutes || 1) * 60_000));
+        const totalU = Object.values(payload.units || {}).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0);
         appState.marches.push({
+          march_id: `demo_${nowMs}`,
+          missionType: payload.marchType || 'march',
+          status: 'marching',
           from: payload.origin,
           to: payload.target,
           q: payload.origin.q,
           r: payload.origin.r,
+          startedAt: new Date(nowMs).toISOString(),
+          etaAt: new Date(nowMs + durMs).toISOString(),
           leadUnit,
+          totalUnits: totalU,
           isRiverBoat,
           isHostile: false,
         });
         message = `Đã xuất quân hướng (${payload.target.q}, ${payload.target.r})${guestSuffix}`;
+        break;
+      }
+      case 'march_recall': {
+        const m = (appState.marches || []).find((x) => String(x.march_id) === String(payload.marchId));
+        if (m) {
+          m.status = 'returning';
+          const tmp = m.from;
+          m.from = { q: m.q, r: m.r };
+          m.to = tmp || { q: appState.citadel.center_q, r: appState.citadel.center_r };
+          m.startedAt = new Date().toISOString();
+          m.etaAt = new Date(Date.now() + 15_000).toISOString();
+        }
+        message = `Đã ra lệnh Thu Hồi đoàn quân về Thành Chính${guestSuffix}`;
+        break;
+      }
+      case 'trade_dispatch': {
+        const nowMs = Date.now();
+        const durMs = Math.max(20_000, Math.round(Number(payload.etaMinutes || 1) * 60_000));
+        const totalU = Object.values(payload.units || {}).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0);
+        appState.marches.push({
+          march_id: `demo_trade_${nowMs}`,
+          missionType: 'trade',
+          status: 'marching',
+          from: payload.origin || { q: appState.citadel.center_q, r: appState.citadel.center_r },
+          to: payload.target,
+          q: payload.origin?.q ?? appState.citadel.center_q,
+          r: payload.origin?.r ?? appState.citadel.center_r,
+          startedAt: new Date(nowMs).toISOString(),
+          etaAt: new Date(nowMs + durMs).toISOString(),
+          leadUnit: payload.wagonsCount > 0 ? 'wagon' : deriveLeadUnit(payload),
+          totalUnits: totalU,
+          tradeOrder: {
+            cityName: payload.cityName || 'Thành Thương',
+            itemName: payload.itemName || payload.refinedItemId,
+            qty: payload.qty,
+            expectedPureTl: payload.totalPureTl,
+          },
+          isHostile: false,
+        });
+        message = `Đã cử Đoàn Thương chở ${payload.qty} ${payload.itemName || 'đặc sản'} tới ${payload.cityName || 'Thành Thương'}${guestSuffix}`;
         break;
       }
       case 'pet_deploy': {
@@ -1514,6 +1663,7 @@ export async function bootRealmApp(opts = {}) {
     state: appState,
     onAction: handlePanelAction,
     openPetPermadeathModal,
+    openDispatchModal,
   };
 
   tradePanel = mountTradeDiplomacyPanel(document.getElementById('panelSlotTrade'), panelCtx);
@@ -1624,7 +1774,10 @@ export async function bootRealmApp(opts = {}) {
 
   const onEscapeKey = (e) => {
     if (e.key !== 'Escape') return;
-    if (entityPopoverEl && !entityPopoverEl.hidden) {
+    if (dispatchModal.isOpen()) {
+      sfx.play('ui_click');
+      dispatchModal.close();
+    } else if (entityPopoverEl && !entityPopoverEl.hidden) {
       sfx.play('ui_click');
       closeEntityPopover();
     } else if (drawerOpen) {
@@ -1704,6 +1857,18 @@ export async function bootRealmApp(opts = {}) {
     appState.armyUnits = (src.armyUnits && typeof src.armyUnits === 'object')
       ? { ...src.armyUnits }
       : { infantry: 0, cavalry: 0, archer: 0, shield: 0, mage: 0, beast_tamer: 0, scout: 0, siege: 0, worker: 0 };
+    appState.busyUnits = (src.busyUnits && typeof src.busyUnits === 'object') ? { ...src.busyUnits } : {};
+    appState.availableUnits = (src.availableUnits && typeof src.availableUnits === 'object')
+      ? { ...src.availableUnits }
+      : { ...appState.armyUnits };
+    appState.busyWagons = Math.max(0, Math.floor(Number(src.busyWagons || 0)));
+    appState.busyBoats = Math.max(0, Math.floor(Number(src.busyBoats || 0)));
+    appState.recruitQueue = Array.isArray(src.recruitQueue) ? src.recruitQueue : [];
+    appState.refineQueue = Array.isArray(src.refineQueue) ? src.refineQueue : [];
+    if (Array.isArray(src.recentEvents) && src.recentEvents.length > 0) {
+      sfx.play('trade_ok');
+      showToast(src.recentEvents[0], 'jade');
+    }
     appState.armyTotalCount = Math.max(0, Math.floor(Number(src.armyTotalCount || 0)));
     appState.foodStock = Math.max(0, Math.floor(Number(src.foodStock ?? src.citadel?.food_stock ?? 0)));
     appState.waterStock = Math.max(0, Math.floor(Number(src.waterStock ?? src.citadel?.water_stock ?? 0)));
@@ -1832,7 +1997,60 @@ export async function bootRealmApp(opts = {}) {
     appState,
     activateRailTab,
     openPetPermadeathModal,
+    openDispatchModal,
   };
+
+  let liveTickTimer = null;
+  let lastAutoSettlePullMs = 0;
+  let autoSettleInFlight = false;
+
+  function tickLiveCountdowns() {
+    const nowMs = Date.now();
+    document.querySelectorAll?.('[data-countdown-until]')?.forEach?.((node) => {
+      const until = node.dataset?.countdownUntil;
+      if (!until) return;
+      const remMs = Math.max(0, Date.parse(until) - nowMs);
+      const sec = Math.ceil(remMs / 1000);
+      if (sec <= 0) node.textContent = 'Hoàn tất...';
+      else if (sec < 60) node.textContent = `${sec}s`;
+      else if (sec < 3600) node.textContent = `${Math.floor(sec / 60)}p ${String(sec % 60).padStart(2, '0')}s`;
+      else node.textContent = `${Math.floor(sec / 3600)}g ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}p`;
+    });
+    document.querySelectorAll?.('[data-progress-start][data-progress-end]')?.forEach?.((bar) => {
+      const s = Date.parse(bar.dataset?.progressStart || '');
+      const e = Date.parse(bar.dataset?.progressEnd || '');
+      if (Number.isFinite(s) && Number.isFinite(e) && e > s && bar.style) {
+        const pct = Math.max(0, Math.min(100, Math.round(((nowMs - s) / (e - s)) * 100)));
+        bar.style.width = `${pct}%`;
+      }
+    });
+
+    if (!appState.authenticated || autoSettleInFlight || nowMs - lastAutoSettlePullMs < 3500) return;
+    const anyDue = (appState.marches || []).some((m) => m?.etaAt && Date.parse(m.etaAt) <= nowMs)
+      || (appState.recruitQueue || []).some((j) => j?.readyAt && Date.parse(j.readyAt) <= nowMs)
+      || (appState.refineQueue || []).some((j) => j?.readyAt && Date.parse(j.readyAt) <= nowMs);
+    if (anyDue) {
+      autoSettleInFlight = true;
+      lastAutoSettlePullMs = nowMs;
+      apiGet('/api/realm/state', { fetchImpl: opts.fetchImpl })
+        .then((fresh) => {
+          if (fresh && typeof fresh === 'object') {
+            hydrateLiveRealmState(fresh);
+            syncEngineFromState();
+            refreshAllPanels();
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          autoSettleInFlight = false;
+        });
+    }
+  }
+
+  if (typeof setInterval === 'function' && !opts.skipAutoNetwork) {
+    liveTickTimer = setInterval(tickLiveCountdowns, 1000);
+    if (typeof liveTickTimer?.unref === 'function') liveTickTimer.unref();
+  }
 
   if (typeof window !== 'undefined') {
     window.__SUMI_REALM_APP_MOUNTED__ = true;
@@ -1905,6 +2123,11 @@ export async function bootRealmApp(opts = {}) {
         clearInterval(liveClockTimer);
         liveClockTimer = null;
       }
+      if (liveTickTimer !== null) {
+        clearInterval(liveTickTimer);
+        liveTickTimer = null;
+      }
+      dispatchModal.destroy();
       shellApi.ws = null;
       authPill?.classList.remove('is-authed');
       if (authLabel) {
@@ -1975,6 +2198,11 @@ export async function bootRealmApp(opts = {}) {
         clearInterval(liveClockTimer);
         liveClockTimer = null;
       }
+      if (liveTickTimer !== null) {
+        clearInterval(liveTickTimer);
+        liveTickTimer = null;
+      }
+      dispatchModal.destroy();
       document.removeEventListener?.('pointerdown', onFirstUnlock);
       document.removeEventListener?.('keydown', onFirstUnlock);
       document.removeEventListener?.('keydown', onEscapeKey);

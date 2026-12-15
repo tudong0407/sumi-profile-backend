@@ -41,6 +41,47 @@ export const UNITS_DATA = Object.freeze([
 
 const UNIT_MAP = Object.freeze(Object.fromEntries(UNITS_DATA.map((u) => [u.id, u])));
 
+const RECRUIT_SEC_PER_UNIT = Object.freeze({
+  worker: 15,
+  infantry: 20,
+  archer: 20,
+  scout: 20,
+  shield: 25,
+  cavalry: 30,
+  mage: 40,
+  beast_tamer: 40,
+  siege: 60,
+  wagon: 180,
+  boat: 360,
+});
+
+function formatCountdownShort(untilIso) {
+  const ms = untilIso ? Date.parse(untilIso) - Date.now() : 0;
+  const sec = Math.max(0, Math.ceil(ms / 1000));
+  if (sec <= 0) return 'Hoàn tất...';
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  if (m < 60) return `${m}p ${String(s).padStart(2, '0')}s`;
+  const h = Math.floor(m / 60);
+  return `${h}g ${String(m % 60).padStart(2, '0')}p`;
+}
+
+function formatSecShort(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return r > 0 ? `${m}p${String(r).padStart(2, '0')}` : `${m}p`;
+}
+
+function computeProgressPct(startIso, endIso) {
+  const s = startIso ? Date.parse(startIso) : 0;
+  const e = endIso ? Date.parse(endIso) : 0;
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return 100;
+  return Math.max(0, Math.min(100, Math.round(((Date.now() - s) / (e - s)) * 100)));
+}
+
 function clampInt(val, min, max) {
   const num = Number(val);
   if (!Number.isFinite(num)) return min;
@@ -342,7 +383,11 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       const unlocked = stage >= u.unlockStage;
       const val = draftUnits[u.id] || 0;
       const ownedQty = Math.max(0, Math.floor(Number(ownedUnits[u.id] ?? (isLive ? 0 : 80))));
-      const inputMax = isLive ? Math.max(ownedQty, val) : 800;
+      const freeQty = isLive && state.availableUnits && state.availableUnits[u.id] != null
+        ? Math.max(0, Math.floor(Number(state.availableUnits[u.id])))
+        : ownedQty;
+      const inputMax = isLive ? Math.max(freeQty, val) : 800;
+      const train10Label = formatSecShort((RECRUIT_SEC_PER_UNIT[u.id] || 20) * 10);
       const numInput = el('input', {
         type: 'number',
         className: 'panel-input panel-input--compact tnum',
@@ -353,7 +398,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         disabled: !unlocked,
         ariaLabel: `Số lượng ${u.name}`,
         onChange: (ev) => {
-          draftUnits[u.id] = clampInt(ev.target.value, 0, isLive ? Math.max(ownedQty, 0) : 800);
+          draftUnits[u.id] = clampInt(ev.target.value, 0, isLive ? Math.max(freeQty, 0) : 800);
           render();
         },
       });
@@ -362,8 +407,8 @@ export function mountMarchPanel(containerEl, ctx = {}) {
             type: 'button',
             className: 'mini-recruit-btn tnum',
             dataset: { action: 'army-recruit', unitType: u.id },
-            title: `Chiêu mộ +10 ${u.name} (${formatViNumber(u.costTl * 10)} Tri Linh)`,
-            text: `+10 (${formatViNumber(u.costTl * 10)})`,
+            title: `Chiêu mộ +10 ${u.name} (${formatViNumber(u.costTl * 10)} Tri Linh • Huấn luyện ${train10Label})`,
+            text: `+10 (${formatViNumber(u.costTl * 10)} • ${train10Label})`,
             onClick: async () => {
               if (typeof ctx.onAction === 'function') {
                 const res = await ctx.onAction('army_recruit', {
@@ -395,8 +440,8 @@ export function mountMarchPanel(containerEl, ctx = {}) {
           'div',
           { className: 'unit-row-controls' },
           el('span', {
-            className: `unit-owned-pill tnum${ownedQty > 0 ? ' is-ready' : ' is-empty'}`,
-            text: `Có: ${ownedQty}`,
+            className: `unit-owned-pill tnum${freeQty > 0 ? ' is-ready' : ' is-empty'}`,
+            text: freeQty < ownedQty ? `Rảnh: ${freeQty}/${ownedQty}` : `Có: ${ownedQty}`,
           }),
           recruitBtn,
           numInput,
@@ -811,12 +856,158 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       },
       !preview.petSquadronUnlocked
         ? makeNoticeBanner('Điều 5 Linh Thú độc lập mở khóa tại Stage 3 (Ngày 9+). Mọi xuất trận đều qua Khế Ước Sinh Tử 2 bước.', 'gold')
-        : makeNoticeBanner('Cảnh báo: Pet tử trận ngoài Mê Cung Slime sẽ XÓA VĨNH VIỄN khỏi user_pets Discord (chỉ giữ Cứu Cực + Ví Bé).', 'danger'),
+        : makeNoticeBanner('Cảnh báo: Pet tử trận ngoài Cổ Tháp Mê Cung sẽ XÓA VĨNH VIỄN khỏi user_pets Discord (chỉ giữ Cứu Cực + Ví Bé).', 'danger'),
       el('div', { className: 'pet-list' }, ...petRows),
     );
 
+    const activeMarches = Array.isArray(state.marches) ? state.marches : [];
+    const activeMarchesCard = activeMarches.length > 0
+      ? makePanelCard(
+          {
+            eyebrow: 'ĐANG HÀNH QUÂN THỜI GIAN THỰC',
+            title: 'Đoàn Quân & Đoàn Thương',
+            badgeText: `${activeMarches.length} Đoàn`,
+            badgeTone: 'jade',
+          },
+          el(
+            'div',
+            { className: 'queue-list' },
+            ...activeMarches.map((m) => {
+              const isRet = m.status === 'returning';
+              const mType = m.missionType || 'march';
+              const tagLabel = isRet
+                ? 'Đang Về Thành'
+                : (mType === 'harvest' ? 'Khai Thác' : (mType === 'trade' ? 'Đoàn Thương' : 'Hành Quân'));
+              const tagTone = isRet || mType === 'trade' ? 'gold' : 'jade';
+              const fromTxt = m.from ? `(${m.from.q},${m.from.r})` : '?';
+              const toTxt = m.to ? `(${m.to.q},${m.to.r})` : '?';
+              const detailTxt = isRet && m.harvestedCargo?.qty
+                ? `Chở +${m.harvestedCargo.qty} ${m.harvestedCargo.rawName || 'nguyên liệu'} về Thành`
+                : (isRet && m.tradeReturn?.earnedPureTl != null
+                  ? `Áp tải +${formatViNumber(m.tradeReturn.earnedPureTl)} TL từ ${m.tradeReturn.cityName}`
+                  : (mType === 'trade' && m.tradeOrder
+                    ? `Chở ${m.tradeOrder.qty} ${m.tradeOrder.itemName} → ${m.tradeOrder.cityName}`
+                    : (mType === 'harvest' && m.harvestTarget
+                      ? `${m.harvestTarget.workers} Dân Công → Mỏ ${m.harvestTarget.rawName}`
+                      : `${m.totalUnits || 0} Quân • ${fromTxt} → ${toTxt}`)));
+              const pct = computeProgressPct(m.startedAt, m.etaAt);
+              return el(
+                'div',
+                { className: 'queue-row march-live-row' },
+                el(
+                  'div',
+                  { className: 'queue-row-head' },
+                  el('span', { className: `status-tag status-tag--${tagTone}`, text: tagLabel }),
+                  el('strong', { className: 'queue-row-title', text: detailTxt }),
+                  el('span', {
+                    className: 'queue-countdown tnum',
+                    dataset: { countdownUntil: m.etaAt || '' },
+                    text: formatCountdownShort(m.etaAt),
+                  }),
+                ),
+                el(
+                  'div',
+                  { className: 'queue-progress-track' },
+                  el('div', {
+                    className: `queue-progress-fill queue-progress-fill--${tagTone}`,
+                    dataset: { progressStart: m.startedAt || '', progressEnd: m.etaAt || '' },
+                    style: `width:${pct}%`,
+                  }),
+                ),
+                el(
+                  'div',
+                  { className: 'queue-row-actions' },
+                  el('button', {
+                    type: 'button',
+                    className: 'entity-mini-btn entity-mini-btn--gold',
+                    dataset: { action: 'march-focus', marchId: String(m.march_id || '') },
+                    text: 'Theo Dõi',
+                    onClick: () => ctx.onAction?.('march_focus', { marchId: m.march_id }),
+                  }),
+                  !isRet && m.march_id
+                    ? el('button', {
+                        type: 'button',
+                        className: 'entity-mini-btn',
+                        dataset: { action: 'march-recall', marchId: String(m.march_id) },
+                        text: 'Thu Hồi',
+                        onClick: async () => {
+                          const res = await ctx.onAction?.('march_recall', { marchId: m.march_id });
+                          if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                          render();
+                        },
+                      })
+                    : null,
+                ),
+              );
+            }),
+          ),
+        )
+      : null;
+
+    const recruitQueue = Array.isArray(state.recruitQueue) ? state.recruitQueue : [];
+    const recruitQueueCard = recruitQueue.length > 0
+      ? makePanelCard(
+          {
+            eyebrow: 'DOANH TRẠI & XƯỞNG ĐÓNG XE',
+            title: 'Hàng Đợi Huấn Luyện',
+            badgeText: `${recruitQueue.length}/5`,
+            badgeTone: 'azure',
+          },
+          el(
+            'div',
+            { className: 'queue-list' },
+            ...recruitQueue.map((job) => {
+              const pct = computeProgressPct(job.startedAt, job.readyAt);
+              return el(
+                'div',
+                { className: 'queue-row' },
+                el(
+                  'div',
+                  { className: 'queue-row-head' },
+                  el('strong', { className: 'queue-row-title', text: `+${job.qty} ${job.label || job.unitType}` }),
+                  el('span', {
+                    className: 'queue-countdown tnum',
+                    dataset: { countdownUntil: job.readyAt || '' },
+                    text: formatCountdownShort(job.readyAt),
+                  }),
+                ),
+                el(
+                  'div',
+                  { className: 'queue-progress-track' },
+                  el('div', {
+                    className: 'queue-progress-fill queue-progress-fill--azure',
+                    dataset: { progressStart: job.startedAt || '', progressEnd: job.readyAt || '' },
+                    style: `width:${pct}%`,
+                  }),
+                ),
+              );
+            }),
+          ),
+        )
+      : null;
+
+    const quickModalRow = typeof ctx.openDispatchModal === 'function'
+      ? el(
+          'div',
+          { className: 'panel-btn-row' },
+          el('button', {
+            type: 'button',
+            className: 'panel-btn panel-btn--gold',
+            dataset: { action: 'open-dispatch-modal' },
+            text: `Mở Bảng Chọn Binh & Xuất Quân (${target.q}, ${target.r})`,
+            onClick: () => ctx.openDispatchModal({
+              missionType: 'march',
+              target: { q: target.q, r: target.r, biomeId: targetBiomeId, title: `${targetBiome.name} (${target.q}, ${target.r})` },
+            }),
+          }),
+        )
+      : null;
+
     const nodes = [];
     if (notice) nodes.push(makeNoticeBanner(notice.message, notice.tone));
+    if (quickModalRow) nodes.push(quickModalRow);
+    if (activeMarchesCard) nodes.push(activeMarchesCard);
+    if (recruitQueueCard) nodes.push(recruitQueueCard);
     nodes.push(composerCard, logisticsCard, petsCard);
     containerEl.replaceChildren(el('div', { className: 'panel-stack' }, ...nodes));
   }

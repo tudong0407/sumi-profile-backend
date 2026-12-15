@@ -966,6 +966,56 @@ function normalizeHexGridStyle(style) {
  * Instantiates the 60 FPS Canvas2D + Minimap Hex Map Engine.
  * Guards DOM/Canvas references cleanly so Node imports remain headless-safe.
  */
+export function computeLiveMarchWorldPosition(m, nowMs = Date.now(), worldSize = WORLD_SIZE_DEFAULT) {
+  if (!m || typeof m !== 'object') {
+    return { wx: 0, wy: 0, q: -1, r: -1, progress: 0, remainingMs: 0, hasLiveWindow: false };
+  }
+  const fromQ = Number.isFinite(Number(m.from?.q ?? m.from_q)) ? Math.trunc(Number(m.from?.q ?? m.from_q)) : -1;
+  const fromR = Number.isFinite(Number(m.from?.r ?? m.from_r)) ? Math.trunc(Number(m.from?.r ?? m.from_r)) : -1;
+  const toQ = Number.isFinite(Number(m.to?.q ?? m.to_q)) ? Math.trunc(Number(m.to?.q ?? m.to_q)) : -1;
+  const toR = Number.isFinite(Number(m.to?.r ?? m.to_r)) ? Math.trunc(Number(m.to?.r ?? m.to_r)) : -1;
+  const startedMs = m.startedAt ? Date.parse(m.startedAt) : (m.started_at ? Date.parse(m.started_at) : 0);
+  const etaMs = m.etaAt ? Date.parse(m.etaAt) : (m.eta_at ? Date.parse(m.eta_at) : 0);
+
+  if (fromQ >= 0 && fromR >= 0 && toQ >= 0 && toR >= 0 && Number.isFinite(startedMs) && Number.isFinite(etaMs) && etaMs > startedMs) {
+    const progress = Math.max(0, Math.min(1, (nowMs - startedMs) / (etaMs - startedMs)));
+    const fw = hexToWorldPixel(fromQ, fromR, 1);
+    const tw = hexToWorldPixel(toQ, toR, 1);
+    const wx = fw.x + (tw.x - fw.x) * progress;
+    const wy = fw.y + (tw.y - fw.y) * progress;
+    const hex = worldPixelToHex(wx, wy, 1, worldSize);
+    return {
+      wx,
+      wy,
+      q: hex.q,
+      r: hex.r,
+      progress,
+      remainingMs: Math.max(0, etaMs - nowMs),
+      hasLiveWindow: true,
+    };
+  }
+
+  const fallbackQ = Number.isFinite(Number(m.q ?? m.current_q ?? fromQ)) ? Math.trunc(Number(m.q ?? m.current_q ?? fromQ)) : -1;
+  const fallbackR = Number.isFinite(Number(m.r ?? m.current_r ?? fromR)) ? Math.trunc(Number(m.r ?? m.current_r ?? fromR)) : -1;
+  if (fallbackQ >= 0 && fallbackR >= 0) {
+    const pw = hexToWorldPixel(fallbackQ, fallbackR, 1);
+    return { wx: pw.x, wy: pw.y, q: fallbackQ, r: fallbackR, progress: 0, remainingMs: 0, hasLiveWindow: false };
+  }
+  return { wx: 0, wy: 0, q: -1, r: -1, progress: 0, remainingMs: 0, hasLiveWindow: false };
+}
+
+function formatMarchCountdownBadge(remainingMs) {
+  const sec = Math.max(0, Math.ceil(Number(remainingMs || 0) / 1000));
+  if (sec <= 0) return 'Đang nhập...';
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  if (m < 60) return `${m}p ${String(s).padStart(2, '0')}s`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  return `${h}g ${String(remM).padStart(2, '0')}p`;
+}
+
 export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   const hasDom = typeof window !== 'undefined' && typeof document !== 'undefined' && Boolean(canvas);
   const worldSize = Math.max(WORLD_SIZE_DEFAULT, finiteIntOr(opts.worldSize, WORLD_SIZE_DEFAULT));
@@ -1123,7 +1173,13 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
           viewportHeight: 0,
         };
       },
-      getState() {
+      getMarchLiveCoords(marchId) {
+      const m = engineState.marches.find((x) => x && String(x.march_id) === String(marchId));
+      if (!m) return null;
+      const live = computeLiveMarchWorldPosition(m, Date.now(), worldSize);
+      return live.q >= 0 ? { q: live.q, r: live.r, progress: live.progress, remainingMs: live.remainingMs } : null;
+    },
+    getState() {
         return {
           overlay: engineState.overlay,
           hexGridStyle: engineState.hexGridStyle,
@@ -1424,10 +1480,10 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       if (Math.hypot(q - wt.q, r - wt.r) <= 10 - nightPenalty) return 2;
     }
 
+    const fogNowMs = Date.now();
     for (const m of engineState.marches) {
-      const mq = finiteIntOr(m.q ?? m.current_q ?? m.from?.q, -999);
-      const mr = finiteIntOr(m.r ?? m.current_r ?? m.from?.r, -999);
-      if (mq >= 0 && Math.hypot(q - mq, r - mr) <= 7 - nightPenalty) return 2;
+      const live = computeLiveMarchWorldPosition(m, fogNowMs, worldSize);
+      if (live.q >= 0 && Math.hypot(q - live.q, r - live.r) <= 7 - nightPenalty) return 2;
     }
 
     if (Math.hypot(q - worldCfg.CAPITAL_Q, r - worldCfg.CAPITAL_R) <= 15) return 2;
@@ -2097,58 +2153,116 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     if (!engineState.marches || engineState.marches.length === 0) return;
     ctx.save();
     const sz = engineState.hexSize;
+    const nowMs = Date.now();
     const dashOffset = reducedMotion ? 0 : -((simClock * 24) % 20);
     for (const m of engineState.marches) {
       const fromQ = finiteIntOr(m.from?.q ?? m.from_q, -1);
       const fromR = finiteIntOr(m.from?.r ?? m.from_r, -1);
       const toQ = finiteIntOr(m.to?.q ?? m.to_q, -1);
       const toR = finiteIntOr(m.to?.r ?? m.to_r, -1);
+      const live = computeLiveMarchWorldPosition(m, nowMs, worldSize);
+      const isTradeOrReturn = m.missionType === 'trade' || m.status === 'returning';
+      const strokeHex = m.isHostile ? '#E05252' : (isTradeOrReturn ? '#E6B84C' : '#2EB886');
+      const strokeSoft = m.isHostile
+        ? 'rgba(224, 82, 82, 0.35)'
+        : (isTradeOrReturn ? 'rgba(230, 184, 76, 0.38)' : 'rgba(46, 184, 134, 0.35)');
+      const strokeBright = m.isHostile
+        ? 'rgba(224, 82, 82, 0.90)'
+        : (isTradeOrReturn ? 'rgba(230, 184, 76, 0.92)' : 'rgba(46, 184, 134, 0.90)');
+      const ringFill = m.isHostile
+        ? 'rgba(224, 82, 82, 0.20)'
+        : (isTradeOrReturn ? 'rgba(230, 184, 76, 0.20)' : 'rgba(46, 184, 134, 0.20)');
+
       if (fromQ >= 0 && toQ >= 0) {
-        const fs = worldToScreen(hexToWorldPixel(fromQ, fromR, 1).x, hexToWorldPixel(fromQ, fromR, 1).y);
-        const ts = worldToScreen(hexToWorldPixel(toQ, toR, 1).x, hexToWorldPixel(toQ, toR, 1).y);
+        const fw = hexToWorldPixel(fromQ, fromR, 1);
+        const tw = hexToWorldPixel(toQ, toR, 1);
+        const fs = worldToScreen(fw.x, fw.y);
+        const ts = worldToScreen(tw.x, tw.y);
+        const cs = live.q >= 0 ? worldToScreen(live.wx, live.wy) : fs;
         if (
           Math.max(fs.x, ts.x) >= -24
           && Math.min(fs.x, ts.x) <= canvasW + 24
           && Math.max(fs.y, ts.y) >= -24
           && Math.min(fs.y, ts.y) <= canvasH + 24
         ) {
-          ctx.strokeStyle = m.isHostile ? 'rgba(224, 82, 82, 0.85)' : 'rgba(46, 184, 134, 0.85)';
+          if (live.hasLiveWindow && live.progress > 0.01) {
+            ctx.strokeStyle = strokeSoft;
+            ctx.lineWidth = 2.0;
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.moveTo(fs.x, fs.y);
+            ctx.lineTo(cs.x, cs.y);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = strokeBright;
           ctx.lineWidth = 2.2;
           ctx.setLineDash([6, 4]);
           ctx.lineDashOffset = dashOffset;
           ctx.beginPath();
-          ctx.moveTo(fs.x, fs.y);
+          ctx.moveTo(cs.x, cs.y);
           ctx.lineTo(ts.x, ts.y);
           ctx.stroke();
           ctx.setLineDash([]);
           ctx.lineDashOffset = 0;
         }
       }
-      const cq = finiteIntOr(m.q ?? m.current_q ?? fromQ, -1);
-      const cr = finiteIntOr(m.r ?? m.current_r ?? fromR, -1);
-      if (cq >= 0 && cr >= 0) {
-        const ms = worldToScreen(hexToWorldPixel(cq, cr, 1).x, hexToWorldPixel(cq, cr, 1).y);
-        if (ms.x >= -36 && ms.x <= canvasW + 36 && ms.y >= -36 && ms.y <= canvasH + 36) {
+
+      if (live.q >= 0 && live.r >= 0) {
+        const ms = worldToScreen(live.wx, live.wy);
+        if (ms.x >= -48 && ms.x <= canvasW + 48 && ms.y >= -48 && ms.y <= canvasH + 48) {
+          const bobY = (!reducedMotion && live.hasLiveWindow && live.progress < 1)
+            ? Math.sin(simClock * 6.5) * 1.4
+            : 0;
+          const drawY = ms.y + bobY;
           const leadKey = String(m.leadUnit || (m.isRiverBoat ? 'boat' : 'infantry')).trim().toLowerCase();
           const unitCodexId = UNIT_SPRITE_BY_LEAD[leadKey] || 'vg_unit_bo_binh';
           const unitSprite = sz >= 12 ? getOrLoadSprite(unitCodexId) : null;
           if (unitSprite) {
-            ctx.fillStyle = m.isHostile ? 'rgba(224, 82, 82, 0.18)' : 'rgba(46, 184, 134, 0.18)';
-            ctx.strokeStyle = m.isHostile ? '#E05252' : '#2EB886';
-            ctx.lineWidth = 1.5;
+            ctx.fillStyle = ringFill;
+            ctx.strokeStyle = strokeHex;
+            ctx.lineWidth = 1.6;
             ctx.beginPath();
-            ctx.arc(ms.x, ms.y, sz * 0.44, 0, Math.PI * 2);
+            ctx.arc(ms.x, drawY, sz * 0.46, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
-            drawGroundedSprite(ctx, unitSprite, ms.x, ms.y, sz * 1.65);
+            drawGroundedSprite(ctx, unitSprite, ms.x, drawY, sz * 1.65);
           } else {
-            ctx.fillStyle = m.isHostile ? '#E05252' : '#2EB886';
+            ctx.fillStyle = strokeHex;
             ctx.beginPath();
-            ctx.arc(ms.x, ms.y, 6, 0, Math.PI * 2);
+            ctx.arc(ms.x, drawY, 6, 0, Math.PI * 2);
             ctx.fill();
             ctx.strokeStyle = '#0C0C0E';
             ctx.lineWidth = 1.8;
             ctx.stroke();
+          }
+
+          if (sz >= 10 && live.hasLiveWindow) {
+            const etaTxt = formatMarchCountdownBadge(live.remainingMs);
+            let tagPrefix = `${Math.max(1, Number(m.totalUnits || 0)) || ''} Quân`.trim();
+            if (m.status === 'returning') {
+              if (m.harvestedCargo?.qty) tagPrefix = `Chở +${m.harvestedCargo.qty} về Thành`;
+              else if (m.tradeReturn?.earnedPureTl) tagPrefix = `Áp tải +${m.tradeReturn.earnedPureTl.toLocaleString('vi-VN')} TL`;
+              else tagPrefix = 'Đang về Thành';
+            } else if (m.missionType === 'harvest') {
+              tagPrefix = `${m.harvestTarget?.workers || m.totalUnits || ''} Dân Công → Mỏ`.trim();
+            } else if (m.missionType === 'trade') {
+              tagPrefix = `Đoàn Thương → ${m.tradeOrder?.cityName || 'Thành'}`;
+            }
+            const pillText = `${tagPrefix} • ${etaTxt}`;
+            ctx.save();
+            ctx.font = '600 10.5px "Be Vietnam Pro", sans-serif';
+            const pw = ctx.measureText(pillText).width + 12;
+            const py = drawY - Math.max(22, sz * 1.08);
+            ctx.fillStyle = 'rgba(12, 12, 16, 0.90)';
+            ctx.fillRect(ms.x - pw * 0.5, py - 9, pw, 17);
+            ctx.strokeStyle = strokeBright;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(ms.x - pw * 0.5, py - 9, pw, 17);
+            ctx.fillStyle = isTradeOrReturn ? '#F5D77A' : (m.isHostile ? '#FCA5A5' : '#8CF0C5');
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(pillText, ms.x, py);
+            ctx.restore();
           }
         }
       }
@@ -2640,11 +2754,11 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   }
 
   function findMarchAtHex(q, r) {
+    const nowMs = Date.now();
     for (const m of engineState.marches) {
       if (!m) continue;
-      const mq = finiteIntOr(m.q ?? m.current_q ?? m.from?.q, -999);
-      const mr = finiteIntOr(m.r ?? m.current_r ?? m.from?.r, -999);
-      if (mq >= 0 && mr >= 0 && hexDistance(q, r, mq, mr) <= 1) {
+      const live = computeLiveMarchWorldPosition(m, nowMs, worldSize);
+      if (live.q >= 0 && live.r >= 0 && hexDistance(q, r, live.q, live.r) <= 1) {
         return m;
       }
     }
@@ -2938,6 +3052,12 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         viewportWidth: canvasW,
         viewportHeight: canvasH,
       };
+    },
+    getMarchLiveCoords(marchId) {
+      const m = engineState.marches.find((x) => x && String(x.march_id) === String(marchId));
+      if (!m) return null;
+      const live = computeLiveMarchWorldPosition(m, Date.now(), worldSize);
+      return live.q >= 0 ? { q: live.q, r: live.r, progress: live.progress, remainingMs: live.remainingMs } : null;
     },
     getState() {
       return {
