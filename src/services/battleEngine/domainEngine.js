@@ -328,7 +328,13 @@ function armDaoApIfEligible(winnerSide, brokenEnemySide) {
   return true;
 }
 
-function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBaseScale = 1.0, { isExclusiveFuyumi = false } = {}) {
+export function combineModifierMaps(
+  baseMap = {},
+  extraMap = {},
+  scale = 1.0,
+  daoApBaseScale = 1.0,
+  { isExclusiveFuyumi = false, isV30PlusDomain = false, isCuuCucDomain = false } = {},
+) {
   const out = {};
   if (scale <= 0) return out;
   const addEntry = (k, val, mult) => {
@@ -343,9 +349,15 @@ function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBase
   for (const [k, v] of Object.entries(baseMap || {})) addEntry(k, v, scale * daoApBaseScale);
   for (const [k, v] of Object.entries(extraMap || {})) addEntry(k, v, scale);
 
-  // An toàn biên độ thực chiến (Ver 2.6 Parity; giữ 0.60 cho Linh Vực Độc Quyền Fuyumi)
-  if (out.defPiercePct) out.defPiercePct = Math.min(isExclusiveFuyumi ? 0.60 : 0.45, out.defPiercePct);
-  if (out.shieldPiercePct) out.shieldPiercePct = Math.min(isExclusiveFuyumi ? 0.60 : 0.40, out.shieldPiercePct);
+  // An toàn biên độ thực chiến (Ver 3.0 tier caps: 0.45/0.40 legacy -> 0.52/0.48 V3.0 -> 0.55/0.52 Cứu Cực -> 0.60/0.60 Fuyumi)
+  const defPierceCap = isExclusiveFuyumi
+    ? 0.60
+    : (isCuuCucDomain ? 0.55 : (isV30PlusDomain ? 0.52 : 0.45));
+  const shieldPierceCap = isExclusiveFuyumi
+    ? 0.60
+    : (isCuuCucDomain ? 0.52 : (isV30PlusDomain ? 0.48 : 0.40));
+  if (out.defPiercePct) out.defPiercePct = Math.min(defPierceCap, out.defPiercePct);
+  if (out.shieldPiercePct) out.shieldPiercePct = Math.min(shieldPierceCap, out.shieldPiercePct);
   if (out.haxProcBonusPct) out.haxProcBonusPct = Math.min(0.55, out.haxProcBonusPct);
   if (out.haxDamageBonusPct) out.haxDamageBonusPct = Math.min(0.50, out.haxDamageBonusPct);
   if (out.dodgeBonusPct) out.dodgeBonusPct = Math.min(0.28, out.dodgeBonusPct);
@@ -391,6 +403,25 @@ export function resolveSideModifiers(mySide, enemySide) {
 
   const enemyStanding = Boolean(enemySide?.hasDomain && enemySide.activated && enemySide.energy > 0);
   const isFuyumi = Boolean(mySide.domain.is_exclusive_fuyumi);
+  const isCuuCucDomain = Boolean(
+    mySide.domain?.is_cuu_cuc_domain
+    || mySide.domain?.is_cuu_cuc
+    || mySide.domain?.rarity_key === 'cuu_cuc'
+    || mySide.sense?.is_cuu_cuc_domain
+    || mySide.sense?.rarity_key === 'cuu_cuc'
+    || mySide.realm?.is_cuu_cuc_domain
+    || mySide.realm?.rarity_key === 'cuu_cuc',
+  );
+  const isV30PlusDomain = Boolean(
+    isCuuCucDomain
+    || mySide.domain?.is_v30_domain
+    || /^domain_v30_/i.test(String(mySide.domain?.domain_id || ''))
+    || mySide.sense?.is_v30_domain
+    || /^sense_v30_/i.test(String(mySide.sense?.sense_id || ''))
+    || mySide.realm?.is_v30_domain
+    || /^realm_v30_/i.test(String(mySide.realm?.realm_id || '')),
+  );
+  const capOpts = { isExclusiveFuyumi: isFuyumi, isV30PlusDomain, isCuuCucDomain };
 
   let buffScale = 1 + Number(mySide.sense?.buff_boost_pct || 0) + Number(mySide.eqBonuses?.buffBonusPct || 0);
   if (enemyStanding && !isFuyumi) {
@@ -428,9 +459,9 @@ export function resolveSideModifiers(mySide, enemySide) {
     daoApTurnsLeft: daoApActive ? mySide.daoApActiveTurns : 0,
     daoApScale: daoApBaseScale,
     isExclusiveFuyumi: isFuyumi,
-    buffs: combineModifierMaps(mySide.domain.buffs, mySide.sense?.extra_buffs, buffScale, 1.0, { isExclusiveFuyumi: isFuyumi }),
+    buffs: combineModifierMaps(mySide.domain.buffs, mySide.sense?.extra_buffs, buffScale, 1.0, capOpts),
     debuffsOnEnemy: debuffScale > 0
-      ? combineModifierMaps(mySide.domain.debuffs, mySide.realm?.extra_debuffs, debuffScale, daoApBaseScale)
+      ? combineModifierMaps(mySide.domain.debuffs, mySide.realm?.extra_debuffs, debuffScale, daoApBaseScale, capOpts)
       : {},
   };
 }

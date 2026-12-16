@@ -108,10 +108,10 @@ function makeUnit(overrides = {}) {
   return { ...base, ...overrides, state: { ...st, ...(overrides.state || {}) } };
 }
 
-test('1. 100% Pet (274), Equipment (526 = 364 + 162 Signature Relics) & Domain (96) IDs are wired in V13/V20/V26/V27 registry or engine code', () => {
+test('1. 100% Pet (274), Equipment (556 = 394 + 162 Signature Relics) & Domain (126) IDs are wired in V13/V20/V26/V27/V30 registry or engine code', () => {
   assert.equal(cat.PET_CATALOG.length, 274, 'Expected 274 pets in PET_CATALOG');
-  assert.equal(cat.EQUIPMENT_CATALOG.length, 526, 'Expected 526 items in EQUIPMENT_CATALOG (364 + 162 Signature Relics)');
-  assert.equal(cat.DOMAIN_CATALOG.length, 96, 'Expected 96 domains in DOMAIN_CATALOG');
+  assert.equal(cat.EQUIPMENT_CATALOG.length, 556, 'Expected 556 items in EQUIPMENT_CATALOG (394 + 162 Signature Relics)');
+  assert.equal(cat.DOMAIN_CATALOG.length, 126, 'Expected 126 domains in DOMAIN_CATALOG');
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 
@@ -461,14 +461,14 @@ test('6. Ver 1.7 Deep Logic, Stacking, Immortality, Ultimate & Battle Log Clarit
   assert.ok(tHtml.html.includes('Skill Ultimate Chân Thần'));
 });
 
-test('7. All 49 Mythic Divine Senses & 49 Mythic Divine Realms have zero duplicate HAX signatures, valid domainEngine keys, balanced ranges & live extra_buffs wiring', () => {
+test('7. All 64 Mythic Divine Senses & 64 Mythic Divine Realms have zero duplicate HAX signatures, valid domainEngine keys, balanced ranges & live extra_buffs wiring', () => {
   const VALID_BUFF_KEYS = new Set(DOMAIN_MODIFIER_KEYS.buffs);
   const VALID_DEBUFF_KEYS = new Set(DOMAIN_MODIFIER_KEYS.debuffs);
   const canonicalSig = (obj) => Object.keys(obj || {}).sort().map((k) => `${k}:${obj[k]}`).join('|');
   const keySetSig = (obj) => Object.keys(obj || {}).sort().join('|');
 
   const mythicSenses = cat.DIVINE_SENSE_CATALOG.filter((s) => s.rarity_key === 'mythic' && !s.is_exclusive_fuyumi);
-  assert.equal(mythicSenses.length, 49, 'Expected 49 public Mythic Senses');
+  assert.equal(mythicSenses.length, 64, 'Expected 64 public Mythic Senses (49 legacy + 15 V3.0)');
   const senseSigs = new Set();
   const senseKeySigs = new Set();
   for (const s of mythicSenses) {
@@ -482,7 +482,17 @@ test('7. All 49 Mythic Divine Senses & 49 Mythic Divine Realms have zero duplica
     const kSig = keySetSig(eb);
     assert.ok(!senseKeySigs.has(kSig), `Duplicate Sense mechanic key-combo ${kSig} on ${s.sense_id}`);
     senseKeySigs.add(kSig);
-    if (s.is_unique) {
+    if (s.is_v30_domain) {
+      if (s.is_unique) {
+        assert.ok(s.bonus_energy >= 6 && s.bonus_energy <= 7, `${s.sense_id} V3.0 unique energy out of range`);
+        assert.ok(s.buff_boost_pct >= 0.23 && s.buff_boost_pct <= 0.26, `${s.sense_id} V3.0 unique boost out of range`);
+        assert.ok(s.clash_resist_chance >= 0.76 && s.clash_resist_chance <= 0.84, `${s.sense_id} V3.0 unique clash out of range`);
+      } else {
+        assert.ok(s.bonus_energy >= 5 && s.bonus_energy <= 6, `${s.sense_id} V3.0 normal energy out of range`);
+        assert.ok(s.buff_boost_pct >= 0.19 && s.buff_boost_pct <= 0.23, `${s.sense_id} V3.0 normal boost out of range`);
+        assert.ok(s.clash_resist_chance >= 0.56 && s.clash_resist_chance <= 0.64, `${s.sense_id} V3.0 normal clash out of range`);
+      }
+    } else if (s.is_unique) {
       assert.ok(s.bonus_energy >= 5 && s.bonus_energy <= 6, `${s.sense_id} unique energy out of range`);
       assert.ok(s.buff_boost_pct >= 0.18 && s.buff_boost_pct <= 0.22, `${s.sense_id} unique boost out of range`);
       assert.ok(s.clash_resist_chance >= 0.64 && s.clash_resist_chance <= 0.72, `${s.sense_id} unique clash out of range`);
@@ -494,7 +504,7 @@ test('7. All 49 Mythic Divine Senses & 49 Mythic Divine Realms have zero duplica
   }
 
   const mythicRealms = cat.DIVINE_REALM_CATALOG.filter((r) => r.rarity_key === 'mythic' && !r.is_exclusive_fuyumi);
-  assert.equal(mythicRealms.length, 49, 'Expected 49 public Mythic Realms');
+  assert.equal(mythicRealms.length, 64, 'Expected 64 public Mythic Realms (49 legacy + 15 V3.0)');
   const realmSigs = new Set();
   const normalRealmKeySigs = new Set();
   const uniqueRealmKeySigs = new Set();
@@ -510,11 +520,19 @@ test('7. All 49 Mythic Divine Senses & 49 Mythic Divine Realms have zero duplica
     if (r.is_unique) {
       assert.ok(!uniqueRealmKeySigs.has(kSig), `Duplicate Unique Realm mechanic key-combo ${kSig} on ${r.realm_id}`);
       uniqueRealmKeySigs.add(kSig);
-      assert.ok(r.debuff_boost_pct >= 0.28 && r.debuff_boost_pct <= 0.30, `${r.realm_id} unique debuff_boost_pct out of range`);
+      if (r.is_v30_domain) {
+        assert.ok(r.debuff_boost_pct >= 0.33 && r.debuff_boost_pct <= 0.36, `${r.realm_id} V3.0 unique debuff_boost_pct out of range`);
+      } else {
+        assert.ok(r.debuff_boost_pct >= 0.28 && r.debuff_boost_pct <= 0.30, `${r.realm_id} unique debuff_boost_pct out of range`);
+      }
     } else {
       assert.ok(!normalRealmKeySigs.has(kSig), `Duplicate Mythic Realm mechanic key-combo ${kSig} on ${r.realm_id}`);
       normalRealmKeySigs.add(kSig);
-      assert.ok(r.debuff_boost_pct >= 0.22 && r.debuff_boost_pct <= 0.27, `${r.realm_id} normal debuff_boost_pct out of range`);
+      if (r.is_v30_domain) {
+        assert.ok(r.debuff_boost_pct >= 0.27 && r.debuff_boost_pct <= 0.32, `${r.realm_id} V3.0 normal debuff_boost_pct out of range`);
+      } else {
+        assert.ok(r.debuff_boost_pct >= 0.22 && r.debuff_boost_pct <= 0.27, `${r.realm_id} normal debuff_boost_pct out of range`);
+      }
     }
   }
 
@@ -808,7 +826,7 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
 
 test('9. Weapon, Gem & Soul Evolution parity (V20_WEAPON_EVOLUTIONS, ALL_SOUL_EVOLUTIONS, ALL_EQUIP_EVOLUTIONS & ALL_EVOLVED_EQUIP_HAX in 1v1 & 3v3)', async () => {
   const evoWeaponIds = Object.keys(cat.V20_WEAPON_EVOLUTIONS);
-  assert.equal(evoWeaponIds.length, 45, 'V20_WEAPON_EVOLUTIONS must contain 45 evolved weapons (30 V2.0 + 5 V2.6 + 10 V2.7)');
+  assert.equal(evoWeaponIds.length, 75, 'V20_WEAPON_EVOLUTIONS must contain 75 evolved weapons (30 V2.0 + 5 V2.6 + 10 V2.7 + 30 V3.0)');
   for (const wid of evoWeaponIds) {
     assert.ok(cat.EQUIPMENT_BY_ID[wid], `Evolved weapon base ${wid} missing from EQUIPMENT_BY_ID`);
     assert.ok(V20_EVOLVED_WEAPON_HAX[wid], `Evolved weapon HAX ${wid} missing from V20_EVOLVED_WEAPON_HAX`);
@@ -823,7 +841,7 @@ test('9. Weapon, Gem & Soul Evolution parity (V20_WEAPON_EVOLUTIONS, ALL_SOUL_EV
     assert.ok(ALL_EVOLVED_EQUIP_HAX[sid], `Evolved soul HAX ${sid} missing from ALL_EVOLVED_EQUIP_HAX`);
   }
   const allEvoIds = Object.keys(cat.ALL_EQUIP_EVOLUTIONS);
-  assert.equal(allEvoIds.length, 114, 'ALL_EQUIP_EVOLUTIONS must contain 114 evolved equipment items (45 weapons + 35 gems + 34 souls)');
+  assert.equal(allEvoIds.length, 144, 'ALL_EQUIP_EVOLUTIONS must contain 144 evolved equipment items (75 weapons + 35 gems + 34 souls)');
   for (const eid of allEvoIds) {
     assert.ok(cat.EQUIPMENT_BY_ID[eid], `Evolved equip base ${eid} missing from EQUIPMENT_BY_ID`);
     assert.ok(ALL_EVOLVED_EQUIP_HAX[eid], `Evolved equip HAX ${eid} missing from ALL_EVOLVED_EQUIP_HAX`);

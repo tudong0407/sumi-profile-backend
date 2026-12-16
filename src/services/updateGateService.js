@@ -39,8 +39,56 @@ export const V27_UPDATE_GIFT_BUNDLE = Object.freeze({
   summary: '+2× Dải Lụa Cầu Phúc Miễn Phí',
 });
 
+export const V30_UPDATE_GIFT_BUNDLE = Object.freeze({
+  linh_thach: 50000,
+  locked_pet_wallet_lt: 0,
+  realm_starter_tl: 0,
+  red_gold_crystals: 0,
+  farm_essence: 0,
+  items: Object.freeze([
+    Object.freeze({
+      item_id: 'tower_reset_card',
+      item_category: 'consumable',
+      quantity: 5,
+      ignore_cap: true,
+      label: 'Thẻ Tẩy Tủy Tháp Thí Luyện',
+    }),
+    Object.freeze({
+      item_id: 'team_tower_reset_card',
+      item_category: 'consumable',
+      quantity: 5,
+      ignore_cap: true,
+      label: 'Thẻ Tẩy Tủy Tam Thú',
+    }),
+    Object.freeze({
+      item_id: 'tournament_reset_card',
+      item_category: 'consumable',
+      quantity: 1,
+      ignore_cap: true,
+      label: 'Thẻ Chiêu Chiến Vạn Giới',
+    }),
+  ]),
+  summary: '+50.000 LT + 5× Thẻ Reset Tháp Đơn + 5× Thẻ Reset Tháp 3 + 1× Thẻ Reset Tournament',
+});
+
 export function resolveUpdateAckBundle(version = LATEST_VERSION) {
   const cleanVer = String(version || LATEST_VERSION).trim().replace(/^v/i, '');
+  if (cleanVer === '3.0') {
+    const fromLog = getUpdateAckBundle(cleanVer);
+    const ids = new Set((Array.isArray(fromLog?.items) ? fromLog.items : []).map((it) => it?.item_id));
+    if (
+      Number(fromLog?.linh_thach || 0) === 50000
+      && ids.has('tower_reset_card')
+      && ids.has('team_tower_reset_card')
+      && ids.has('tournament_reset_card')
+    ) {
+      return fromLog;
+    }
+    return {
+      ...V30_UPDATE_GIFT_BUNDLE,
+      items: V30_UPDATE_GIFT_BUNDLE.items.map((it) => ({ ...it })),
+    };
+  }
   if (cleanVer === '2.7') {
     const fromLog = getUpdateAckBundle(cleanVer);
     const hasRibbon = Array.isArray(fromLog?.items)
@@ -621,11 +669,22 @@ export async function acknowledgeUpdate(userId, options = {}) {
       }
     }
 
-    // Cấp vật phẩm quà tặng — BỎ QUA GIỚI HẠN TRẦN (ví dụ +2 Dải Lụa Cầu Phúc hoặc Thẻ Reset đẩy thẳng vào túi!)
+    // Cấp vật phẩm quà tặng — BỎ QUA GIỚI HẠN TRẦN (ví dụ +5 Thẻ Reset Tháp Đơn, +5 Thẻ Reset Tháp 3, +1 Thẻ Tournament đẩy thẳng vào túi!)
     const grantedItems = [];
-    for (const it of rewardItems) {
-      const nextQty = await grantInventoryItemIgnoreCap(cleanId, it.item_id, it.item_category || 'consumable', it.quantity);
-      grantedItems.push({ item_id: it.item_id, quantity: it.quantity, total_now: nextQty, label: it.label });
+    try {
+      for (const it of rewardItems) {
+        const nextQty = await grantInventoryItemIgnoreCap(cleanId, it.item_id, it.item_category || 'consumable', it.quantity);
+        grantedItems.push({ item_id: it.item_id, item_category: it.item_category || 'consumable', quantity: it.quantity, total_now: nextQty, label: it.label });
+      }
+    } catch (itemGrantErr) {
+      for (const gi of grantedItems) {
+        await adjustInventoryQtyAtomic(cleanId, gi.item_id, gi.item_category || 'consumable', -Math.abs(Number(gi.quantity || 0)), null, { client: supabase }).catch(() => {});
+      }
+      if (rewardLt > 0) {
+        await adjustUserLinhThachAtomic(cleanId, -rewardLt, { client: supabase }).catch(() => {});
+      }
+      await revertCas();
+      throw itemGrantErr;
     }
     setAckCache(cleanId, targetVersion);
     if (grantedItems.length > 0) {

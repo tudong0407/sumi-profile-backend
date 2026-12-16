@@ -118,6 +118,17 @@ import {
   V30_EVOLVED_SOUL_HAX,
 } from './v30SoulEvolutionsCatalog.js';
 import {
+  V30_NEW_WEAPONS,
+  V30_NEW_EQUIPMENT,
+  V30_EQUIP_HAX,
+  V30_WEAPON_EVOLUTIONS,
+  V30_EVOLVED_WEAPON_HAX,
+  V30_DOMAINS,
+  V30_DIVINE_SENSES,
+  V30_DIVINE_REALMS,
+  V30_PLACEHOLDER_EMOJI_FALLBACKS,
+} from './v30ItemsAndDomainsCatalog.js';
+import {
   FUYUMI_LEGACY_TRU_TIEN_IDS,
   SIGNATURE_MAX_REFINE,
   SIGNATURE_OFF_OWNER_STAT_MULT,
@@ -255,6 +266,7 @@ export const ALL_WEAPON_EVOLUTIONS = {
   ...V20_WEAPON_EVOLUTIONS_RAW,
   ...V26_NEW_WEAPON_EVOLUTIONS,
   ...V27_WEAPON_EVOLUTIONS,
+  ...V30_WEAPON_EVOLUTIONS,
 };
 
 export const V20_WEAPON_EVOLUTIONS = ALL_WEAPON_EVOLUTIONS;
@@ -278,6 +290,7 @@ export const V20_EVOLVED_WEAPON_HAX = {
   ...V20_EVOLVED_WEAPON_HAX_RAW,
   ...V26_EVOLVED_NEW_WEAPON_HAX,
   ...V27_EVOLVED_WEAPON_HAX,
+  ...V30_EVOLVED_WEAPON_HAX,
 };
 
 export const ALL_EVOLVED_EQUIP_HAX = {
@@ -354,6 +367,15 @@ export {
   V27_DOMAINS,
   V30_SOUL_EVOLUTIONS,
   V30_EVOLVED_SOUL_HAX,
+  V30_NEW_WEAPONS,
+  V30_NEW_EQUIPMENT,
+  V30_EQUIP_HAX,
+  V30_WEAPON_EVOLUTIONS,
+  V30_EVOLVED_WEAPON_HAX,
+  V30_DOMAINS,
+  V30_DIVINE_SENSES,
+  V30_DIVINE_REALMS,
+  V30_PLACEHOLDER_EMOJI_FALLBACKS,
   FUYUMI_LEGACY_TRU_TIEN_IDS,
   SIGNATURE_MAX_REFINE,
   SIGNATURE_OFF_OWNER_STAT_MULT,
@@ -689,6 +711,7 @@ export const MYTHIC_UNIQUE_ITEM_IDS = new Set([
   ...V20_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
   ...V26_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
   ...V27_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
+  ...V30_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
 ]);
 
 export const MYTHIC_UNIQUE_PET_TYPES = new Set([
@@ -704,18 +727,21 @@ export const MYTHIC_UNIQUE_DOMAIN_IDS = new Set([
   ...V17_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
   ...V20_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
   ...V27_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
+  ...V30_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
 ]);
 
 export const MYTHIC_UNIQUE_SENSE_IDS = new Set([
   ...V13_DIVINE_SENSES.filter((s) => s.is_unique && !s.is_exclusive_fuyumi).map((s) => s.sense_id),
   ...V17_DIVINE_SENSES.filter((s) => s.is_unique && !s.is_exclusive_fuyumi).map((s) => s.sense_id),
   ...V20_DIVINE_SENSES.filter((s) => s.is_unique && !s.is_exclusive_fuyumi).map((s) => s.sense_id),
+  ...V30_DIVINE_SENSES.filter((s) => s.is_unique && !s.is_exclusive_fuyumi).map((s) => s.sense_id),
 ]);
 
 export const MYTHIC_UNIQUE_REALM_IDS = new Set([
   ...V13_DIVINE_REALMS.filter((r) => r.is_unique && !r.is_exclusive_fuyumi).map((r) => r.realm_id),
   ...V17_DIVINE_REALMS.filter((r) => r.is_unique && !r.is_exclusive_fuyumi).map((r) => r.realm_id),
   ...V20_DIVINE_REALMS.filter((r) => r.is_unique && !r.is_exclusive_fuyumi).map((r) => r.realm_id),
+  ...V30_DIVINE_REALMS.filter((r) => r.is_unique && !r.is_exclusive_fuyumi).map((r) => r.realm_id),
 ]);
 
 /**
@@ -807,6 +833,7 @@ export const EQUIPMENT_CATALOG = [
   ...V20_NEW_EQUIPMENT,
   ...V26_NEW_EQUIPMENT,
   ...V27_NEW_EQUIPMENT,
+  ...V30_NEW_EQUIPMENT,
   ...V26_SIGNATURE_RELICS,
 ].map((item) => {
   const isSig = Boolean(item.is_signature);
@@ -1686,7 +1713,7 @@ export const WEEKLY_CONTRACTS_CONFIG = {
 // =========================================================================
 export const DOMAIN_ELEMENTS = V13_DOMAIN_ELEMENTS;
 
-export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS, ...V20_DOMAINS, ...V27_DOMAINS].map((d) => ({
+export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS, ...V20_DOMAINS, ...V27_DOMAINS, ...V30_DOMAINS].map((d) => ({
   ...d,
   entity_kind: 'domain',
   id: d.domain_id,
@@ -1700,7 +1727,7 @@ export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS, ...V20_DOMAINS, .
 
 export const DOMAIN_BY_ID = Object.fromEntries(DOMAIN_CATALOG.map((d) => [d.domain_id, d]));
 
-export const DIVINE_SENSE_CATALOG = [...V13_DIVINE_SENSES, ...V17_DIVINE_SENSES, ...V20_DIVINE_SENSES].map((s) => ({
+export const DIVINE_SENSE_CATALOG = [...V13_DIVINE_SENSES, ...V17_DIVINE_SENSES, ...V20_DIVINE_SENSES, ...V30_DIVINE_SENSES].map((s) => ({
   ...s,
   entity_kind: 'sense',
   id: s.sense_id,
@@ -1714,7 +1741,7 @@ export const DIVINE_SENSE_CATALOG = [...V13_DIVINE_SENSES, ...V17_DIVINE_SENSES,
 
 export const DIVINE_SENSE_BY_ID = Object.fromEntries(DIVINE_SENSE_CATALOG.map((s) => [s.sense_id, s]));
 
-export const DIVINE_REALM_CATALOG = [...V13_DIVINE_REALMS, ...V17_DIVINE_REALMS, ...V20_DIVINE_REALMS].map((r) => ({
+export const DIVINE_REALM_CATALOG = [...V13_DIVINE_REALMS, ...V17_DIVINE_REALMS, ...V20_DIVINE_REALMS, ...V30_DIVINE_REALMS].map((r) => ({
   ...r,
   entity_kind: 'realm',
   id: r.realm_id,

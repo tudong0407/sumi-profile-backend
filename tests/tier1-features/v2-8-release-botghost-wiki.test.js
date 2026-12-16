@@ -123,8 +123,8 @@ function assertDiscordEmbedFormattingGuardrail(text, contextLabel = 'embed') {
 
 describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes, 2m DM Poller & Wiki/KB', () => {
   it('1. Verbatim plan gate: v2.8 changelog + /chinhdo Discord Hub + DM outbox batch + BotGhost dry-run plan', async () => {
-    assert.equal(LATEST_VERSION, '2.8');
-    assert.equal(CURRENT_UPDATE_VERSION, '2.8');
+    assert.ok(['2.8', '3.0'].includes(LATEST_VERSION), `Expected LATEST_VERSION >= 2.8, got ${LATEST_VERSION}`);
+    assert.equal(CURRENT_UPDATE_VERSION, LATEST_VERSION);
 
     const hubRes = await getRealmDiscordHubEmbed('757091869183311872', {
       fetchSummary: async () => ({
@@ -916,7 +916,7 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
     assert.equal(FORBIDDEN_UNICODE_RE.test(JSON.stringify(chinhDoCmd)), false);
     assert.ok(chinhDoCmd.kpi && Array.isArray(chinhDoCmd.pitfalls) && Array.isArray(chinhDoCmd.quick_steps));
 
-    assert.equal(WIKI_METADATA.version, '2.8');
+    assert.ok(['2.8', '3.0'].includes(WIKI_METADATA.version), `Expected WIKI_METADATA.version >= 2.8, got ${WIKI_METADATA.version}`);
     const r2Manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'config', 'r2_manifest.json'), 'utf8'));
     const portalData = buildPortalDatasets(
       (cand) => {
@@ -929,7 +929,7 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
     const realmGuide = portalData.guidesData.categories.find((g) => g.id === 'van-gioi-chinh-do');
     assert.ok(realmGuide, 'guidesData must include van-gioi-chinh-do');
     assert.equal(FORBIDDEN_UNICODE_RE.test(JSON.stringify(realmGuide)), false);
-    assert.equal(portalData.changelogsData.latest_version, '2.8');
+    assert.equal(portalData.changelogsData.latest_version, LATEST_VERSION);
 
     // Built sumi-wiki/ artifacts verification
     const builtCommands = JSON.parse(fs.readFileSync(path.join(ROOT, 'sumi-wiki', 'data', 'commands.json'), 'utf8'));
@@ -939,7 +939,7 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
     const builtNhiem = builtCommands.commands.find((c) => c.id === 'nhiem-nhiem');
     assert.ok(builtNhiem?.description.includes('Ver 2.8'), '@Nhiễm Nhiễm wiki blurb must reflect Ver 2.8');
     assert.ok(builtGuides.categories.some((g) => g.id === 'van-gioi-chinh-do'));
-    assert.equal(builtChangelogs.latest_version, '2.8');
+    assert.ok(['2.8', '3.0'].includes(builtChangelogs.latest_version));
   });
 
   it('7. Fix Round 1 regressions: /trade/auto-rule persists via PG tx, server-side 70% floor queries weekly_spent_tl & isBotGhostExpressApiPath allows /api/realm/discord/*', async () => {

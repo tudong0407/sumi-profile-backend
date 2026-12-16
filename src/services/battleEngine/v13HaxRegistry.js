@@ -7,6 +7,7 @@ import { V20_PET_HAX, V20_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX as V20_EVOLVED_WEAPO
 import { V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX, V26_PET_HAX } from '../../data/v26ExpansionCatalog.js';
 import { V27_EQUIP_HAX, V27_EVOLVED_WEAPON_HAX, V27_EVOLVED_GEM_HAX, V27_EVOLVED_EQUIP_HAX, V27_PET_HAX } from '../../data/v27ExpansionCatalog.js';
 import { V30_EVOLVED_SOUL_HAX } from '../../data/v30SoulEvolutionsCatalog.js';
+import { V30_EQUIP_HAX, V30_EVOLVED_WEAPON_HAX } from '../../data/v30ItemsAndDomainsCatalog.js';
 import {
   V26_SIGNATURE_EQUIP_HAX,
   V26_SIGNATURE_BY_ID,
@@ -29,12 +30,15 @@ export {
   V27_EVOLVED_EQUIP_HAX,
   V27_PET_HAX,
   V30_EVOLVED_SOUL_HAX,
+  V30_EQUIP_HAX,
+  V30_EVOLVED_WEAPON_HAX,
 };
 
 export const V20_EVOLVED_WEAPON_HAX = {
   ...V20_EVOLVED_WEAPON_HAX_RAW,
   ...V26_EVOLVED_NEW_WEAPON_HAX,
   ...V27_EVOLVED_WEAPON_HAX,
+  ...V30_EVOLVED_WEAPON_HAX,
 };
 
 export const ALL_EVOLVED_EQUIP_HAX = {
@@ -254,6 +258,7 @@ export const V13_EQUIP_HAX = {
   ...V20_EQUIP_HAX,
   ...V26_EQUIP_HAX,
   ...V27_EQUIP_HAX,
+  ...V30_EQUIP_HAX,
   ...V26_SIGNATURE_EQUIP_HAX,
 };
 
@@ -373,6 +378,7 @@ export function resolveV13EntryPierceTier(entry, combatant = null) {
       || id.includes('_unique_')
       || id.includes('_v25_u_')
       || id.includes('_v27_u_')
+      || id.includes('_v30_u_')
     ))
     || (isPet && (
       combatant?.pet?.is_unique

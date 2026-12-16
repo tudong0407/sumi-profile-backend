@@ -87,11 +87,11 @@ test('1. Exact 34/34 Unique Chiến Hồn coverage in ALL_SOUL_EVOLUTIONS, ALL_E
   assert.deepEqual(soulEvoIds, catalogUniqueSoulIds, 'ALL_SOUL_EVOLUTIONS must have 0 missing and 0 orphan IDs');
   assert.deepEqual(soulHaxIds, catalogUniqueSoulIds, 'V30_EVOLVED_SOUL_HAX must have exact 34 matching keys');
 
-  // Total ALL_EQUIP_EVOLUTIONS & ALL_EVOLVED_EQUIP_HAX = 45 weapons + 35 gems + 34 souls = 114
-  assert.equal(Object.keys(cat.ALL_WEAPON_EVOLUTIONS).length, 45);
+  // Total ALL_EQUIP_EVOLUTIONS & ALL_EVOLVED_EQUIP_HAX = 75 weapons + 35 gems + 34 souls = 144
+  assert.equal(Object.keys(cat.ALL_WEAPON_EVOLUTIONS).length, 75);
   assert.equal(Object.keys(cat.ALL_GEM_EVOLUTIONS).length, 35);
-  assert.equal(Object.keys(cat.ALL_EQUIP_EVOLUTIONS).length, 114, 'ALL_EQUIP_EVOLUTIONS must contain 114 entries (45W + 35G + 34S)');
-  assert.equal(Object.keys(ALL_EVOLVED_EQUIP_HAX).length, 114, 'ALL_EVOLVED_EQUIP_HAX must contain 114 entries');
+  assert.equal(Object.keys(cat.ALL_EQUIP_EVOLUTIONS).length, 144, 'ALL_EQUIP_EVOLUTIONS must contain 144 entries (75W + 35G + 34S)');
+  assert.equal(Object.keys(ALL_EVOLVED_EQUIP_HAX).length, 144, 'ALL_EVOLVED_EQUIP_HAX must contain 144 entries');
 
   // 1:1 parity against Batch_3_Chien_Hon_Chan_Than_34.json
   assert.equal(fs.existsSync(BATCH3_JSON_PATH), true, `Batch 3 JSON missing at ${BATCH3_JSON_PATH}`);

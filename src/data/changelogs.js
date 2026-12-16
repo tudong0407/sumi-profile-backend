@@ -5,10 +5,98 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '2.8';
+export const LATEST_VERSION = '3.0';
 export const CURRENT_UPDATE_VERSION = LATEST_VERSION;
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Siêu Đại Cập Nhật Ver 3.0 — « Kỷ Nguyên Tiến Hóa Toàn Diện, 90 Bảo Vật Mới, 34 Chiến Hồn Chân Thần & Kinh Tế Đầu Tư Tiên Giới »:
+ */
+export const V30_CHANGELOG = {
+  version: '3.0',
+  title: 'SIÊU ĐẠI CẬP NHẬT v3.0 — « 90 VŨ KHÍ & LINH VỰC +20%, 34 CHIẾN HỒN CHÂN THẦN & KINH TẾ TIÊN GIỚI »',
+  released_at: '2026-12-17',
+  color: '#f59e0b',
+  is_big_update: true,
+  ack_reward_lt: 50000,
+  ack_reward_bundle: {
+    linh_thach: 50000,
+    red_gold_crystals: 0,
+    items: [
+      {
+        item_id: 'tower_reset_card',
+        item_category: 'consumable',
+        quantity: 5,
+        ignore_cap: true,
+        label: 'Thẻ Tẩy Tủy Tháp Thí Luyện',
+      },
+      {
+        item_id: 'team_tower_reset_card',
+        item_category: 'consumable',
+        quantity: 5,
+        ignore_cap: true,
+        label: 'Thẻ Tẩy Tủy Tam Thú',
+      },
+      {
+        item_id: 'tournament_reset_card',
+        item_category: 'consumable',
+        quantity: 1,
+        ignore_cap: true,
+        label: 'Thẻ Chiêu Chiến Vạn Giới',
+      },
+    ],
+  },
+  ack_reward_summary: '+50.000 LT + 5× Thẻ Reset Tháp Đơn + 5× Thẻ Reset Tháp 3 + 1× Thẻ Reset Tournament',
+  summary:
+    'Ra mắt 30 Vũ Khí Độc Nhất thuần Chân Thần (3 × 10 Hệ), 60 Linh Vực/Thần Thức/Thần Cảnh +20% sức mạnh (70% Độc Nhất / 30% Thường), mở khóa ô thứ 3 Tiến Hóa 34/34 Chiến Hồn Chân Thần, chế độ kiếm LT hằng ngày & đầu tư an toàn 100% gốc (/batdiep, /thuongdoan, /tulong) cùng gói quà xác nhận +50.000 LT + 11 Thẻ Reset!',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/3 — 30 Vũ Khí Thuần Chân Thần (3 × 10 Hệ) & 34/34 Chiến Hồn Chân Thần',
+      sections: [
+        {
+          heading: `${em('su_crossed_swords', em('su_sparkle'))} 1. 30 Vũ Khí Độc Nhất Thuần Chân Thần & 34/34 Chiến Hồn Tiến Hóa`,
+          bullets: [
+            '**`30` Vũ Khí Độc Nhất Mới (`3 × 10` Hệ Nguyên Tố):** Phân bổ đều `3` Vũ Khí cho mỗi hệ (`Kim, Mộc, Thủy, Hỏa, Thổ, Quang, Ám, Lôi, Hư Không, Hỗn Độn`), toàn bộ sở hữu dạng tiến hóa **Chân Thần** riêng biệt *(nâng tổng số Pháp Bảo Tiến Hóa Chân Thần lên **`144`** món)*.\n\u00A0\u00A0↳ **Giữ Nguyên Đỉnh Cao Cứu Cực:** Chuyên Vũ **Cứu Cực Dạng 3** vẫn duy trì vị thế vượt trội **`>= +35%`** so với trần Vũ Khí Chân Thần mạnh nhất.',
+            '**Mở Khóa Ô Thứ 3 — `34/34` Chiến Hồn Chân Thần (`/tienhoa` & `/tournament`):** Toàn bộ `34` Chiến Hồn Độc Nhất đều có thể đột phá **Chân Thần** với Khắc Ấn `B+`, `2` Chân Thần Bính Tinh, `1` Chiến Hồn Thần Thoại thường & `20.000 LT` (`100%` thành công).',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/3 — 60 Linh Vực • Thần Thức • Thần Cảnh +20% & Mở Rộng Trần Xuyên Vực',
+      sections: [
+        {
+          heading: `${em('su_realm_star', em('su_sparkle'))} 2. 60 Linh Vực • Thần Thức • Thần Cảnh +20% (Tỉ Lệ 70% Độc Nhất / 30% Thường)`,
+          bullets: [
+            '**`30` Linh Vực (`21` Độc Nhất + `9` Thường • `6 × 5` Hệ Công Khai):** Chia đều cho `Kiếm Vực, Trận Vực, Minh Vực, Huyễn Vực, Thánh Vực` *(không phát hành Hỗn Độn Vực công khai)* với `8` Linh Mạch, **`72%` Xuyên Kháng Vực**, Đạo Áp `1.34×` (Độc Nhất) và `7` Linh Mạch, **`65%` Xuyên Kháng Vực**, Đạo Áp `1.29×` (Thường).\n\u00A0\u00A0↳ **`15` Thần Thức (`11U + 4N`) & `15` Thần Cảnh (`10U + 5N`):** Tổ hợp hiệu ứng độc nhất không trùng lặp, tăng trưởng sức mạnh trung bình **`+20%`** so với chuẩn Ver 2.0/2.6.',
+            '**Mở Rộng Trần Xuyên Giáp / Xuyên Khiên Linh Vực Ver 3.0:** Nâng trần xuyên thực chiến cho nhóm Lãnh Địa Ver 3.0 lên **`52% DEF / 48% Khiên`** *(và **`55% / 52%`** cho Lãnh Địa Cứu Cực)*, giữ nguyên đỉnh **`60% / 60%`** độc quyền Fuyumi.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 3,
+      subtitle: 'Trang 3/3 — Chế Độ Kiếm LT Mới & Gói Quà Xác Nhận Ver 3.0 (+50.000 LT + 11 Thẻ Reset)',
+      sections: [
+        {
+          heading: `${em('su_linhthach', em('su_sparkle'))} 3. Hệ Thống Kiếm LT Mới & An Toàn 100% Gốc`,
+          bullets: [
+            '**Hoạt Động Hằng Ngày & Đầu Tư Chuyên Sâu:** Mở thêm các chế độ kiếm LT hằng ngày và đầu tư bảo toàn `100%` tiền gốc (`/batdiep`, `/thuongdoan` Lv.45+, `/tulong` Lv.75+) cùng cân bằng Chặng Vạn Giới Chinh Đồ.',
+          ],
+        },
+        {
+          heading: `${em('su_gift', em('su_sparkle'))} 4. Quà Xác Nhận Siêu Đại Cập Nhật v3.0`,
+          bullets: [
+            '**Xác Nhận Đọc Bản Cập Nhật v3.0 Nhận Ngay Trọn Gói *(bỏ qua giới hạn trần túi)*:**\n\u00A0\u00A0↳ **`+50.000 Linh Thạch`** • **`+5× Thẻ Tẩy Tủy Tháp Thí Luyện`** *(Tháp Đơn Solo)* • **`+5× Thẻ Tẩy Tủy Tam Thú`** *(Tháp 3)* • **`+1× Thẻ Chiêu Chiến Vạn Giới`** *(Tournament)* *(áp dụng điều kiện chống clone `Lv >= 15 + Discord >= 30d + hoạt động <= 14d`)*.',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Đại Cập Nhật Ver 2.8 — « Vạn Giới Chinh Đồ (realm.thodong.com), /chinhdo & Kinh Tế Tri Linh »:
@@ -1074,6 +1162,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V30_CHANGELOG,
   V28_CHANGELOG,
   V27_CHANGELOG,
   V26_CHANGELOG,
