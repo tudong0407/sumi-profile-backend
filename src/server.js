@@ -7965,7 +7965,9 @@ if (isMain) {
           startDbSyncLoops();
         }
         startRealmLanSyncLoop();
-        startSePayQrBackgroundLoops();
+        if (String(process.env.SEPAY_ENABLE_LOCAL_LOOPS || '').trim() === '1') {
+          startSePayQrBackgroundLoops();
+        }
       }
     }, 250);
     setInterval(() => {

@@ -17,6 +17,10 @@ class_name = "SumiControlDO"
 name = "SUMI_REALM_HUB_DO"
 class_name = "SumiRealmHubDO"
 
+[[durable_objects.bindings]]
+name = "SUMI_SEPAY_QR_DO"
+class_name = "SumiSepayQrDO"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["SumiControlDO"]
@@ -25,5 +29,12 @@ new_sqlite_classes = ["SumiControlDO"]
 tag = "v2"
 new_sqlite_classes = ["SumiRealmHubDO"]
 
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["SumiSepayQrDO"]
+
 [observability]
+enabled = true
+
+[observability.traces]
 enabled = true

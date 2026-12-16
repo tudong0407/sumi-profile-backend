@@ -1,18 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   MODE_CHAINS,
+  SEPAY_DO_SINGLETON_NAME,
+  SEPAY_MAX_WEBHOOK_BYTES,
   resolveRouteChain,
   resolveCurrentRoutingMode,
   handleRouterRequest,
   createInMemoryControlState,
   isEdgeCacheableImageRoute,
+  isHeavyHomeRoute,
   isSepayPath,
   isSepayWebhookPath,
   isBotGhostRouterApiPath,
   buildInternalRouterErrorResponse,
   __resetRoutingModeCacheForTest,
 } from '../../cloudflare/sumi-api-router/routerCore.js';
+import { SumiSepayQrDO } from '../../cloudflare/sumi-api-router/sepayQrDO.js';
 
 test('resolveRouteChain routes both heavy & light traffic locally for TUF/LEGACY/RENDER modes', () => {
   assert.deepEqual(MODE_CHAINS.TUF, ['tuf', 'legacy', 'render']);
@@ -1703,7 +1711,141 @@ test('Split-brain guard: LEGACY mode fails over 530 to tuf first and fences POST
   }
 });
 
-test('C2 + I1: /api/sepay/* routes strictly to home nodes (never render), preserves raw body & auth headers, and returns pure { success: false } on /api/sepay/webhook router errors', async () => {
+function createSepayDoSqliteCtx() {
+  const db = new DatabaseSync(':memory:');
+  let alarmMs = null;
+  const waitUntilPromises = [];
+  let blockConcurrencyCalls = 0;
+
+  const sql = {
+    exec(query, ...params) {
+      const stmt = db.prepare(query);
+      const trimmed = String(query).trim();
+      const returnsRows = /^(?:SELECT|PRAGMA|WITH|EXPLAIN)\b/i.test(trimmed) || /\bRETURNING\b/i.test(trimmed);
+      if (returnsRows) {
+        const rows = stmt.all(...params).map((r) => ({ ...r }));
+        return {
+          toArray: () => rows,
+          one: () => {
+            if (rows.length !== 1) throw new Error(`Expected 1 row, got ${rows.length}`);
+            return rows[0];
+          },
+          [Symbol.iterator]: () => rows[Symbol.iterator](),
+        };
+      }
+      stmt.run(...params);
+      return {
+        toArray: () => [],
+        one: () => {
+          throw new Error('Query returned no rows');
+        },
+        [Symbol.iterator]: () => [][Symbol.iterator](),
+      };
+    },
+  };
+
+  const storage = {
+    sql,
+    transactionSync(fn) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const result = fn();
+        db.exec('COMMIT');
+        return result;
+      } catch (err) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // ignore rollback error
+        }
+        throw err;
+      }
+    },
+    async setAlarm(tsMs) {
+      alarmMs = tsMs;
+    },
+    async getAlarm() {
+      return alarmMs;
+    },
+    async deleteAlarm() {
+      alarmMs = null;
+    },
+  };
+
+  const ctx = {
+    storage,
+    blockConcurrencyWhile(fn) {
+      blockConcurrencyCalls += 1;
+      return Promise.resolve().then(() => fn());
+    },
+    waitUntil(promise) {
+      waitUntilPromises.push(promise);
+    },
+  };
+
+  return {
+    db,
+    ctx,
+    storage,
+    waitUntilPromises,
+    getAlarm: () => alarmMs,
+    getBlockConcurrencyCalls: () => blockConcurrencyCalls,
+    async flushWaitUntil() {
+      while (waitUntilPromises.length > 0) {
+        const pending = waitUntilPromises.splice(0, waitUntilPromises.length);
+        await Promise.allSettled(pending);
+      }
+    },
+  };
+}
+
+function signSepayWebhookHmac(rawBytes, timestampSec, secret) {
+  const buf = Buffer.from(rawBytes);
+  const hex = crypto
+    .createHmac('sha256', secret)
+    .update(`${timestampSec}.`)
+    .update(buf)
+    .digest('hex');
+  return `sha256=${hex}`;
+}
+
+test('CF-2: /api/sepay/* routes natively to SumiSepayQrDO on Cloudflare Edge with fail-closed auth, pure webhook errors, zero upstream hops, and alarm lifecycle', async () => {
+  const TEST_BACKEND_KEY = 'sumi_cf2_backend_api_key_secret';
+  const TEST_ADMIN_SECRET = 'sumi_cf2_router_admin_secret';
+  const TEST_WEBHOOK_SECRET = 'whsec_cf2_router_e2e_secret';
+  const TEST_ACCOUNT = '0987659943';
+  const TEST_BOTGHOST_URL = 'https://api.botghost.com/webhook/1026096141273661450/sepay_sync';
+  const TEST_BOTGHOST_KEY = 'bg_cf2_trigger_key_secret';
+
+  // 1. Static checks: wrangler.toml, worker.js, server.js gate, and zero node:* / cloudflare:workers leaks
+  const wranglerToml = fs.readFileSync(path.resolve('cloudflare/sumi-api-router/wrangler.toml'), 'utf8');
+  assert.match(wranglerToml, /name\s*=\s*"SUMI_SEPAY_QR_DO"/);
+  assert.match(wranglerToml, /class_name\s*=\s*"SumiSepayQrDO"/);
+  assert.match(wranglerToml, /tag\s*=\s*"v3"/);
+  assert.match(wranglerToml, /new_sqlite_classes\s*=\s*\["SumiSepayQrDO"\]/);
+  assert.match(wranglerToml, /\[observability\.traces\]\s*[\r\n]+\s*enabled\s*=\s*true/);
+
+  const workerSrc = fs.readFileSync(path.resolve('cloudflare/sumi-api-router/worker.js'), 'utf8');
+  assert.match(workerSrc, /export\s+class\s+SumiSepayQrDO\s+extends\s+DurableObject/);
+  assert.match(workerSrc, /from\s+'\.\/sepayQrDO\.js'/);
+
+  for (const cfFile of ['sepayQrDO.js', 'routerCore.js', 'sepayQrEdgeEngine.js', 'sepayQrEdgePayloads.js']) {
+    const src = fs.readFileSync(path.resolve('cloudflare/sumi-api-router', cfFile), 'utf8');
+    assert.equal(/from\s+['"]node:/.test(src), false, `${cfFile} must not import node:*`);
+    assert.equal(/from\s+['"]cloudflare:workers['"]/.test(src), false, `${cfFile} must not import cloudflare:workers`);
+  }
+  assert.equal(/from\s+['"]node:/.test(workerSrc), false, 'worker.js must not import node:*');
+
+  const serverSrc = fs.readFileSync(path.resolve('src/server.js'), 'utf8');
+  assert.match(
+    serverSrc,
+    /SEPAY_ENABLE_LOCAL_LOOPS[\s\S]{0,120}startSePayQrBackgroundLoops\(\)/,
+    'src/server.js must gate startSePayQrBackgroundLoops() behind SEPAY_ENABLE_LOCAL_LOOPS === 1',
+  );
+
+  // 2. Path classification & route chain across ALL routing modes
+  assert.equal(SEPAY_DO_SINGLETON_NAME, 'sumi-sepay-v1');
+  assert.equal(SEPAY_MAX_WEBHOOK_BYTES, 256 * 1024);
   assert.equal(isSepayPath('/api/sepay'), true);
   assert.equal(isSepayPath('/api/sepay/webhook'), true);
   assert.equal(isSepayPath('/api/sepay/orders'), true);
@@ -1711,167 +1853,580 @@ test('C2 + I1: /api/sepay/* routes strictly to home nodes (never render), preser
   assert.equal(isSepayWebhookPath('/api/sepay/webhook'), true);
   assert.equal(isSepayWebhookPath('/api/sepay/webhook/extra'), true);
   assert.equal(isSepayWebhookPath('/api/sepay/orders'), false);
+  assert.equal(isHeavyHomeRoute('/api/sepay/orders'), false);
 
-  // I1: /api/sepay/webhook excluded from BotGhost error backfill, while /api/sepay/orders stays BotGhost-compatible
   assert.equal(isBotGhostRouterApiPath('/api/sepay/webhook'), false);
   assert.equal(isBotGhostRouterApiPath('/api/sepay/webhook/test'), false);
   assert.equal(isBotGhostRouterApiPath('/api/sepay/orders'), true);
   assert.equal(isBotGhostRouterApiPath('/api/sepay/discord-jobs/claim'), true);
 
-  // C2: Home-only routing across ALL modes (NEVER includes 'render')
-  for (const sepayPath of ['/api/sepay/webhook', '/api/sepay/orders']) {
-    assert.deepEqual(resolveRouteChain('HYBRID', sepayPath), ['tuf', 'legacy']);
-    assert.deepEqual(resolveRouteChain('GAMING_MODE', sepayPath), ['legacy']);
-    assert.deepEqual(resolveRouteChain('LEGACY_ONLY', sepayPath), ['legacy']);
-    assert.deepEqual(resolveRouteChain('LEGACY', sepayPath), ['legacy', 'tuf']);
-    assert.deepEqual(resolveRouteChain('TUF', sepayPath), ['tuf', 'legacy']);
-    assert.deepEqual(resolveRouteChain('AUTO', sepayPath), ['tuf', 'legacy']);
-    assert.deepEqual(resolveRouteChain('RENDER', sepayPath), []);
-    assert.deepEqual(resolveRouteChain('RENDER_ONLY', sepayPath), []);
+  const allModes = ['HYBRID', 'GAMING_MODE', 'LEGACY_ONLY', 'LEGACY', 'TUF', 'AUTO', 'RENDER', 'RENDER_ONLY'];
+  for (const mode of allModes) {
+    for (const sepayPath of ['/api/sepay/webhook', '/api/sepay/orders']) {
+      assert.deepEqual(
+        resolveRouteChain(mode, sepayPath),
+        ['cloudflare-do'],
+        `Mode ${mode} must route ${sepayPath} strictly to ['cloudflare-do']`,
+      );
+    }
   }
+
+  // 3. Set up real node:sqlite-backed SumiSepayQrDO + DO namespace binding + BotGhost fetch capture
+  let fakeNowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
+  const botghostCalls = [];
+  let botghostNextStatus = 200;
+  const doSqlite = createSepayDoSqliteCtx();
+  const doEnv = {
+    SEPAY_BANK_CODE: 'MBBank',
+    SEPAY_ACCOUNT_NUMBER: TEST_ACCOUNT,
+    SEPAY_ACCOUNT_NAME: 'Lê Văn Kiệt',
+    SEPAY_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
+    SEPAY_WEBHOOK_AUTH_MODE: 'hmac',
+    SEPAY_QR_TTL_MINUTES: '30',
+    SEPAY_BOTGHOST_WEBHOOK_URL: TEST_BOTGHOST_URL,
+    SEPAY_BOTGHOST_WEBHOOK_KEY: TEST_BOTGHOST_KEY,
+    SEPAY_MODE: 'sandbox',
+  };
+  const doInstance = new SumiSepayQrDO(doSqlite.ctx, doEnv, {
+    nowFn: () => fakeNowMs,
+    fetchImpl: async (url, init) => {
+      botghostCalls.push({
+        url: String(url),
+        method: init?.method,
+        headers: init?.headers || {},
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      return new Response(JSON.stringify({ ok: botghostNextStatus < 400 }), {
+        status: botghostNextStatus,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+    logger: { log() {}, info() {}, warn() {}, error() {} },
+  });
+  // Allow blockConcurrencyWhile schema initialization microtask to settle
+  await Promise.resolve();
+  assert.equal(doSqlite.getBlockConcurrencyCalls(), 1, 'DO constructor must initialize schema inside blockConcurrencyWhile');
+
+  const idFromNameCalls = [];
+  const doNamespace = {
+    idFromName(name) {
+      idFromNameCalls.push(name);
+      return { name };
+    },
+    get(_id) {
+      return doInstance;
+    },
+  };
 
   const origFetch = globalThis.fetch;
   __resetRoutingModeCacheForTest();
   const control = createInMemoryControlState();
+  const upstreamFetchCalls = [];
+  globalThis.fetch = async (url, _init) => {
+    upstreamFetchCalls.push(String(url));
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
 
   try {
-    // 1. HYBRID mode: raw-body + X-SePay-Signature + X-SePay-Timestamp + Authorization pass-through & failover tuf -> legacy (NEVER render)
-    await control.setRoutingMode('HYBRID');
-    const env = { CONTROL_STATE: control };
-    const captured = [];
-    const exactRawBody = '{"id":555,"name":"L\\u00ea V\\u0103n Ki\\u1ec7t","transferAmount":100000}';
-    globalThis.fetch = async (url, init) => {
-      const u = String(url);
-      const bodyStr = init?.body ? new TextDecoder().decode(init.body) : '';
-      const hdrs = new Headers(init?.headers || {});
-      captured.push({
-        url: u,
-        body: bodyStr,
-        sig: hdrs.get('X-SePay-Signature'),
-        ts: hdrs.get('X-SePay-Timestamp'),
-        auth: hdrs.get('Authorization'),
-      });
-      if (u.startsWith('https://tuf.thodong.com')) {
-        return new Response('<html>TUF Tunnel Down</html>', { status: 530, headers: { 'Content-Type': 'text/html' } });
-      }
-      return new Response(JSON.stringify({ success: true }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-      });
+    // Even in RENDER_ONLY mode, /api/sepay/* MUST NEVER hit upstream home or Render nodes
+    await control.setRoutingMode('RENDER_ONLY');
+    const routerEnv = {
+      CONTROL_STATE: control,
+      BACKEND_API_KEY: TEST_BACKEND_KEY,
+      ROUTER_ADMIN_SECRET: TEST_ADMIN_SECRET,
+      SUMI_SEPAY_QR_DO: doNamespace,
     };
 
-    const okRes = await handleRouterRequest(
+    // 4. Fail-closed auth checks on internal /api/sepay/* endpoints
+    const missingKeyRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders?bg=1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ so_tien: '50k', channel_id: '111111111111111111' }),
+      }),
+      routerEnv,
+    );
+    assert.equal(missingKeyRes.status, 401, 'Missing x-api-key must return 401 even with ?bg=1');
+    assert.equal(missingKeyRes.headers.get('Cache-Control'), 'no-store');
+
+    const wrongKeyRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders?bg=1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': 'wrong_key' },
+        body: JSON.stringify({ so_tien: '50k', channel_id: '111111111111111111' }),
+      }),
+      routerEnv,
+    );
+    assert.equal(wrongKeyRes.status, 401, 'Wrong x-api-key must return 401 even with ?bg=1');
+
+    const unsetEnvKeyRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders?bg=1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({ so_tien: '50k', channel_id: '111111111111111111' }),
+      }),
+      { ...routerEnv, BACKEND_API_KEY: '' },
+    );
+    assert.equal(unsetEnvKeyRes.status, 401, 'Unset BACKEND_API_KEY must fail-closed with 401');
+
+    // Bearer admin secret must NOT unlock POST /api/sepay/orders
+    const bearerOrdersRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TEST_ADMIN_SECRET}` },
+        body: JSON.stringify({ so_tien: '50k', channel_id: '111111111111111111' }),
+      }),
+      routerEnv,
+    );
+    assert.equal(bearerOrdersRes.status, 401);
+
+    // GET /api/sepay/health rejects unauth, accepts either x-api-key OR Bearer ROUTER_ADMIN_SECRET
+    const healthUnauth = await handleRouterRequest(new Request('https://api.thodong.com/api/sepay/health'), routerEnv);
+    assert.equal(healthUnauth.status, 401);
+
+    const healthBearer = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/health', {
+        headers: { Authorization: `Bearer ${TEST_ADMIN_SECRET}` },
+      }),
+      routerEnv,
+    );
+    assert.equal(healthBearer.status, 200);
+    assert.equal(healthBearer.headers.get('X-Sumi-Active-Node'), 'cloudflare-do');
+    assert.equal(healthBearer.headers.get('Cache-Control'), 'no-store');
+    const healthBearerJson = await healthBearer.json();
+    assert.equal(healthBearerJson.ok, true);
+    assert.equal(healthBearerJson.runtime, 'cloudflare-do');
+    assert.equal(healthBearerJson.pendingOrders, 0);
+
+    // 5. Webhook security & pure { success: false } contract
+    const assertPureWebhookFalse = async (res, expectedStatus) => {
+      assert.equal(res.status, expectedStatus);
+      assert.equal(res.headers.get('Cache-Control'), 'no-store');
+      assert.match(String(res.headers.get('Content-Type') || ''), /application\/json/i);
+      const body = await res.json();
+      assert.deepEqual(body, { success: false });
+      assert.deepEqual(Object.keys(body), ['success']);
+    };
+
+    // 5a. GET /api/sepay/webhook -> 405 { success: false } + Allow: POST
+    const getWhRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/webhook', { method: 'GET' }),
+      routerEnv,
+    );
+    assert.equal(getWhRes.headers.get('Allow'), 'POST');
+    await assertPureWebhookFalse(getWhRes, 405);
+
+    // 5b. Content-Length > 256KB -> 413 { success: false }
+    const clBigRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': String(SEPAY_MAX_WEBHOOK_BYTES + 1) },
+        body: '{}',
+      }),
+      routerEnv,
+    );
+    await assertPureWebhookFalse(clBigRes, 413);
+
+    // 5c. Raw payload > 256KB -> 413 { success: false }
+    const rawBigPayload = 'x'.repeat(SEPAY_MAX_WEBHOOK_BYTES + 16);
+    const rawBigRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: rawBigPayload,
+      }),
+      routerEnv,
+    );
+    await assertPureWebhookFalse(rawBigRes, 413);
+
+    // 5d. Missing DO binding -> 503 pure { success: false } on webhook & BotGhost-safe 503 on /api/sepay/orders
+    const noDoEnv = { CONTROL_STATE: control, BACKEND_API_KEY: TEST_BACKEND_KEY };
+    const noDoWhRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      }),
+      noDoEnv,
+    );
+    await assertPureWebhookFalse(noDoWhRes, 503);
+
+    const noDoOrdRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({ so_tien: '50k', channel_id: '111111111111111111' }),
+      }),
+      noDoEnv,
+    );
+    assert.equal(noDoOrdRes.status, 503);
+    assert.equal(noDoOrdRes.headers.get('Cache-Control'), 'no-store');
+    const noDoOrdJson = await noDoOrdRes.json();
+    assert.equal(noDoOrdJson.ok, false);
+    assert.equal(noDoOrdJson.error, 'SEPAY_DO_UNAVAILABLE');
+    assert.equal(typeof noDoOrdJson.title, 'string');
+
+    // 5e. Non-JSON & thrown DO errors -> pure { success: false } on webhook, BotGhost-safe JSON on orders
+    const badDoEnv = {
+      ...noDoEnv,
+      SEPAY_QR_DO: {
+        async fetch() {
+          return new Response('<html>DO Crash</html>', { status: 502, headers: { 'Content-Type': 'text/html' } });
+        },
+      },
+    };
+    const badDoRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      }),
+      badDoEnv,
+    );
+    await assertPureWebhookFalse(badDoRes, 502);
+
+    const badDoOrdRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({ so_tien: '50k' }),
+      }),
+      badDoEnv,
+    );
+    assert.equal(badDoOrdRes.status, 502);
+    const badDoOrdJson = await badDoOrdRes.json();
+    assert.equal(badDoOrdJson.ok, false);
+    assert.equal(badDoOrdJson.error, 'SEPAY_DO_UNAVAILABLE');
+    assert.equal(typeof badDoOrdJson.title, 'string');
+
+    const throwingDoEnv = {
+      ...noDoEnv,
+      SEPAY_QR_DO: {
+        async fetch() {
+          throw new Error('DO_ISOLATE_RESET');
+        },
+      },
+    };
+    const throwWhRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      }),
+      throwingDoEnv,
+    );
+    await assertPureWebhookFalse(throwWhRes, 503);
+
+    const throwOrdRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({ so_tien: '50k' }),
+      }),
+      throwingDoEnv,
+    );
+    assert.equal(throwOrdRes.status, 503);
+    assert.equal((await throwOrdRes.json()).error, 'SEPAY_DO_UNAVAILABLE');
+
+    // 5f. Invalid HMAC -> 401, signed malformed JSON -> 400, extra webhook subpath -> 404 (all pure { success: false })
+    const badHmacRes = await handleRouterRequest(
       new Request('https://api.thodong.com/api/sepay/webhook', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-SePay-Signature': 'sha256=' + 'a'.repeat(64),
-          'X-SePay-Timestamp': '1797400000',
-          Authorization: 'Apikey test_sepay_key_123',
+          'X-SePay-Timestamp': String(Math.floor(fakeNowMs / 1000)),
+          'X-SePay-Signature': 'sha256=' + '0'.repeat(64),
         },
-        body: exactRawBody,
+        body: JSON.stringify({ id: 9001, transferType: 'in', transferAmount: 50000 }),
       }),
-      env,
+      routerEnv,
     );
-    assert.equal(okRes.status, 200);
-    assert.equal(okRes.headers.get('X-Sumi-Active-Node'), 'legacy');
-    assert.deepEqual(await okRes.json(), { success: true });
-    assert.equal(captured.length, 2);
-    assert.equal(captured[0].url, 'https://tuf.thodong.com/api/sepay/webhook');
-    assert.equal(captured[1].url, 'https://legacy.thodong.com/api/sepay/webhook');
-    assert.equal(captured.some((c) => c.url.includes('onrender.com')), false);
-    for (const hop of captured) {
-      assert.equal(hop.body, exactRawBody, 'Exact raw bytes must be preserved across hops');
-      assert.equal(hop.sig, 'sha256=' + 'a'.repeat(64));
-      assert.equal(hop.ts, '1797400000');
-      assert.equal(hop.auth, 'Apikey test_sepay_key_123');
-    }
+    await assertPureWebhookFalse(badHmacRes, 401);
 
-    // 2. Empty chain (RENDER mode) -> 503 with pure { success: false } on /api/sepay/webhook (and BotGhost-safe 503 on /api/sepay/orders)
-    __resetRoutingModeCacheForTest();
-    await control.setRoutingMode('RENDER');
-    captured.length = 0;
-    const emptyWhRes = await handleRouterRequest(
+    const badJsonBytes = new TextEncoder().encode('{not-valid-json');
+    const badJsonTs = Math.floor(fakeNowMs / 1000);
+    const badJsonWhRes = await handleRouterRequest(
       new Request('https://api.thodong.com/api/sepay/webhook', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: exactRawBody,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-SePay-Timestamp': String(badJsonTs),
+          'X-SePay-Signature': signSepayWebhookHmac(badJsonBytes, badJsonTs, TEST_WEBHOOK_SECRET),
+        },
+        body: badJsonBytes,
       }),
-      env,
+      routerEnv,
     );
-    assert.equal(emptyWhRes.status, 503);
-    assert.equal(emptyWhRes.headers.get('Cache-Control'), 'no-store');
-    const emptyWhBody = await emptyWhRes.json();
-    assert.deepEqual(emptyWhBody, { success: false });
-    assert.deepEqual(Object.keys(emptyWhBody), ['success']);
-    assert.equal(captured.length, 0, 'Must never call Render when chain is empty');
+    await assertPureWebhookFalse(badJsonWhRes, 400);
 
-    const emptyOrdRes = await handleRouterRequest(
-      new Request('https://api.thodong.com/api/sepay/orders', {
+    const extraPathWhRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/webhook/extra', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ so_tien: '10k' }),
+        body: '{}',
       }),
-      env,
+      routerEnv,
     );
-    assert.equal(emptyOrdRes.status, 503);
-    assert.equal(emptyOrdRes.headers.get('Cache-Control'), 'no-store');
-    const emptyOrdBody = await emptyOrdRes.json();
-    assert.equal(emptyOrdBody.ok, false);
-    assert.equal(emptyOrdBody.error, 'SEPAY_HOME_NODES_REQUIRED');
-    assert.equal(typeof emptyOrdBody.title, 'string');
-    assert.equal(captured.length, 0);
+    await assertPureWebhookFalse(extraPathWhRes, 404);
 
-    // 3. Non-JSON upstream HTML error on /api/sepay/webhook -> pure { success: false } with Cache-Control: no-store
-    __resetRoutingModeCacheForTest();
-    await control.setRoutingMode('LEGACY_ONLY');
-    globalThis.fetch = async () =>
-      new Response('<html>502 Bad Gateway</html>', {
-        status: 502,
-        headers: { 'Content-Type': 'text/html' },
-      });
-    const htmlErrRes = await handleRouterRequest(
-      new Request('https://api.thodong.com/api/sepay/webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: exactRawBody,
-      }),
-      env,
-    );
-    assert.equal(htmlErrRes.status, 502);
-    assert.equal(htmlErrRes.headers.get('Cache-Control'), 'no-store');
-    const htmlErrBody = await htmlErrRes.json();
-    assert.deepEqual(htmlErrBody, { success: false });
-    assert.deepEqual(Object.keys(htmlErrBody), ['success']);
-
-    // 4. Upstream timeout / network error on /api/sepay/webhook -> 504 pure { success: false }
-    globalThis.fetch = async () => {
-      throw new Error('ECONNRESET');
-    };
-    const timeoutRes = await handleRouterRequest(
-      new Request('https://api.thodong.com/api/sepay/webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: exactRawBody,
-      }),
-      env,
-    );
-    assert.equal(timeoutRes.status, 504);
-    assert.equal(timeoutRes.headers.get('Cache-Control'), 'no-store');
-    const timeoutBody = await timeoutRes.json();
-    assert.deepEqual(timeoutBody, { success: false });
-    assert.deepEqual(Object.keys(timeoutBody), ['success']);
-
-    // 5. Internal router error on /api/sepay/webhook -> 500 pure { success: false }
+    // 5g. Internal router error on /api/sepay/webhook -> 500 pure { success: false }
     const intErrRes = buildInternalRouterErrorResponse(
       new Request('https://api.thodong.com/api/sepay/webhook', { method: 'POST' }),
       new Error('boom'),
     );
-    assert.equal(intErrRes.status, 500);
-    assert.equal(intErrRes.headers.get('Cache-Control'), 'no-store');
-    const intErrBody = await intErrRes.json();
-    assert.deepEqual(intErrBody, { success: false });
-    assert.deepEqual(Object.keys(intErrBody), ['success']);
+    await assertPureWebhookFalse(intErrRes, 500);
+
+    // 5h. Oversized internal body (> 128KB) -> 413
+    const bigInternalRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({ so_tien: '50k', note: 'a'.repeat(130 * 1024) }),
+      }),
+      routerEnv,
+    );
+    assert.equal(bigInternalRes.status, 413);
+    const bigInternalJson = await bigInternalRes.json();
+    assert.equal(bigInternalJson.ok, false);
+    assert.equal(bigInternalJson.error, 'PAYLOAD_TOO_LARGE');
+
+    // 6. Full HTTP end-to-end roundtrip through handleRouterRequest -> real node:sqlite SumiSepayQrDO
+    // 6a. Validation error: ?bg=1 returns 200 { ok: false }, non-bg returns 400 { ok: false }
+    const badBgRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders?bg=1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({ so_tien: 'invalid_amt', channel_id: '111111111111111111' }),
+      }),
+      routerEnv,
+    );
+    assert.equal(badBgRes.status, 200);
+    assert.equal((await badBgRes.json()).ok, false);
+
+    const badRawRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({ so_tien: 'invalid_amt', channel_id: '111111111111111111' }),
+      }),
+      routerEnv,
+    );
+    assert.equal(badRawRes.status, 400);
+    assert.equal((await badRawRes.json()).ok, false);
+
+    // 6b. POST /api/sepay/orders?bg=1 (shorthand 50k)
+    const createRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders?bg=1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({
+          so_tien: '50k',
+          channel_id: '111111111111111111',
+          guild_id: '1026096141273661450',
+          staff_id: '757091869183311872',
+          staff_name: 'Fuyumi',
+          note: 'Đơn test CF Edge',
+        }),
+      }),
+      routerEnv,
+    );
+    assert.equal(createRes.status, 200);
+    assert.equal(createRes.headers.get('X-Sumi-Active-Node'), 'cloudflare-do');
+    assert.equal(createRes.headers.get('Cache-Control'), 'no-store');
+    const created = await createRes.json();
+    assert.equal(created.ok, true);
+    assert.equal(created.amount, 50_000);
+    assert.equal(created.account_last4, '****9943');
+    assert.match(created.order_code, /^SDCK[0-9]{16}$/);
+    assert.ok(created.qr_url.includes('https://vietqr.app/img'));
+    const orderCode = created.order_code;
+
+    // 6c. PATCH /api/sepay/orders/:code/message?bg=1
+    const bindRes = await handleRouterRequest(
+      new Request(`https://api.thodong.com/api/sepay/orders/${orderCode}/message?bg=1`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({
+          channel_id: '111111111111111111',
+          message_id: '222222222222222222',
+        }),
+      }),
+      routerEnv,
+    );
+    assert.equal(bindRes.status, 200);
+    const bound = await bindRes.json();
+    assert.equal(bound.ok, true);
+    assert.equal(bound.success, true);
+    assert.equal(bound.message_id, '222222222222222222');
+
+    // 6d. Exact raw-byte HMAC-SHA256 signed POST /api/sepay/webhook (50_000)
+    const webhookRawStr = JSON.stringify({
+      id: 99001,
+      gateway: 'MBBank',
+      transactionDate: '2026-12-16 22:05:00',
+      accountNumber: TEST_ACCOUNT,
+      code: orderCode,
+      content: `Chuyển khoản ✨ ${orderCode}`,
+      transferType: 'in',
+      transferAmount: 50_000,
+      referenceCode: 'FT261216CF2',
+    });
+    const webhookRawBytes = new TextEncoder().encode(webhookRawStr);
+    const tsSec = Math.floor(fakeNowMs / 1000);
+    const sig = signSepayWebhookHmac(webhookRawBytes, tsSec, TEST_WEBHOOK_SECRET);
+
+    const whRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-SePay-Timestamp': String(tsSec),
+          'X-SePay-Signature': sig,
+        },
+        body: webhookRawBytes,
+      }),
+      routerEnv,
+    );
+    assert.equal(whRes.status, 200);
+    assert.equal(whRes.headers.get('X-Sumi-Active-Node'), 'cloudflare-do');
+    assert.equal(whRes.headers.get('Cache-Control'), 'no-store');
+    const whBody = await whRes.json();
+    assert.deepEqual(whBody, { success: true });
+    assert.deepEqual(Object.keys(whBody), ['success']);
+    assert.ok(doSqlite.waitUntilPromises.length >= 1, 'Webhook trigger must be scheduled via ctx.waitUntil');
+    await doSqlite.flushWaitUntil();
+
+    assert.equal(botghostCalls.length, 1);
+    assert.equal(botghostCalls[0].url, TEST_BOTGHOST_URL);
+    assert.equal(botghostCalls[0].headers.Authorization, TEST_BOTGHOST_KEY);
+    assert.ok(Array.isArray(botghostCalls[0].body?.variables));
+    assert.equal(
+      botghostCalls[0].body.variables.find((v) => v.name === 'order_code')?.value,
+      orderCode,
+    );
+    assert.equal(
+      botghostCalls[0].body.variables.find((v) => v.name === 'event_type')?.value,
+      'paid',
+    );
+
+    // 6e. POST /api/sepay/discord-jobs/claim?bg=1
+    const claimRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/discord-jobs/claim?bg=1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: '{}',
+      }),
+      routerEnv,
+    );
+    assert.equal(claimRes.status, 200);
+    const claimed = await claimRes.json();
+    assert.equal(claimed.ok, true);
+    assert.equal(claimed.has_job, 'true');
+    assert.equal(claimed.has_edit, 'true');
+    assert.equal(claimed.has_channel_notice, 'true');
+    assert.equal(claimed.has_accounting_log, 'true');
+    assert.equal(claimed.edit_payload_json.includes('vietqr.app'), false, 'Paid edit payload must omit VietQR URL');
+    assert.equal(claimed.edit_payload_json.includes(TEST_ACCOUNT), false, 'Paid edit payload must never leak full account');
+    assert.ok(claimed.edit_payload_json.includes('****9943'));
+
+    // 6f. POST /api/sepay/discord-jobs/:jobId/ack?bg=1
+    const ackRes = await handleRouterRequest(
+      new Request(`https://api.thodong.com/api/sepay/discord-jobs/${encodeURIComponent(claimed.job_id)}/ack?bg=1`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({ ok: 'true' }),
+      }),
+      routerEnv,
+    );
+    assert.equal(ackRes.status, 200);
+    const acked = await ackRes.json();
+    assert.equal(acked.ok, true);
+    assert.equal(acked.status, 'done');
+
+    // 6g. GET /api/sepay/orders/:code -> status 'paid', zero full account leak
+    const statusRes = await handleRouterRequest(
+      new Request(`https://api.thodong.com/api/sepay/orders/${orderCode}`, {
+        method: 'GET',
+        headers: { 'x-api-key': TEST_BACKEND_KEY },
+      }),
+      routerEnv,
+    );
+    assert.equal(statusRes.status, 200);
+    const statusJson = await statusRes.json();
+    assert.equal(statusJson.ok, true);
+    assert.equal(statusJson.status, 'paid');
+    assert.equal(statusJson.amount_due, 0);
+    assert.equal(JSON.stringify(statusJson).includes(TEST_ACCOUNT), false);
+
+    // 6h. GET /api/sepay/health via x-api-key
+    const healthRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/health', {
+        method: 'GET',
+        headers: { 'x-api-key': TEST_BACKEND_KEY },
+      }),
+      routerEnv,
+    );
+    assert.equal(healthRes.status, 200);
+    const healthJson = await healthRes.json();
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.runtime, 'cloudflare-do');
+    assert.equal(healthJson.pendingOrders, 0);
+    assert.equal(healthJson.pendingOutbox, 0);
+    assert.equal(healthJson.mode, 'sandbox');
+
+    // 7. DO alarm() test: create + bind a second order, advance clock > 30m, BotGhost returns 500 -> alarm resolves cleanly
+    const create2Res = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/orders?bg=1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({
+          so_tien: '25k',
+          channel_id: '111111111111111111',
+          staff_id: '757091869183311872',
+        }),
+      }),
+      routerEnv,
+    );
+    const order2 = await create2Res.json();
+    assert.equal(order2.ok, true);
+
+    const bind2Res = await handleRouterRequest(
+      new Request(`https://api.thodong.com/api/sepay/orders/${order2.order_code}/message?bg=1`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+        body: JSON.stringify({
+          channel_id: '111111111111111111',
+          message_id: '333333333333333333',
+        }),
+      }),
+      routerEnv,
+    );
+    assert.equal((await bind2Res.json()).ok, true);
+
+    fakeNowMs += 31 * 60 * 1000;
+    botghostNextStatus = 500;
+    const prevTriggerCount = botghostCalls.length;
+    const alarmResult = await doInstance.alarm();
+    assert.equal(alarmResult.expiredCount, 1);
+    assert.equal(botghostCalls.length, prevTriggerCount + 1, 'alarm() must attempt BotGhost trigger for expired order');
+    assert.equal(
+      botghostCalls[botghostCalls.length - 1].body.variables.find((v) => v.name === 'event_type')?.value,
+      'expired',
+    );
+
+    const status2Res = await handleRouterRequest(
+      new Request(`https://api.thodong.com/api/sepay/orders/${order2.order_code}`, {
+        method: 'GET',
+        headers: { 'x-api-key': TEST_BACKEND_KEY },
+      }),
+      routerEnv,
+    );
+    const status2Json = await status2Res.json();
+    assert.equal(status2Json.status, 'expired');
+
+    // Verify ZERO upstream proxy fetches ever occurred and DO singleton name was always used
+    assert.equal(upstreamFetchCalls.length, 0, 'Must NEVER proxy /api/sepay/* to tuf/legacy/render');
+    assert.ok(idFromNameCalls.length > 0 && idFromNameCalls.every((n) => n === SEPAY_DO_SINGLETON_NAME));
   } finally {
     __resetRoutingModeCacheForTest();
     globalThis.fetch = origFetch;

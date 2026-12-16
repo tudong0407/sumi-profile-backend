@@ -78,9 +78,12 @@ const HEAVY_HOME_PREFIXES = [
   '/api/tienhoa/',
   '/api/ai/',
   '/api/realm/',
-  '/api/sepay/',
   '/assets/',
 ];
+
+export const SEPAY_DO_SINGLETON_NAME = 'sumi-sepay-v1';
+export const SEPAY_MAX_WEBHOOK_BYTES = 256 * 1024;
+export const SEPAY_MAX_INTERNAL_BODY_BYTES = 128 * 1024;
 
 export const AI_HOP_TIMEOUT_MS = 45_000;
 
@@ -279,7 +282,10 @@ export function isHeavyHomeRoute(pathname = '') {
 }
 
 export function resolveRouteChain(mode, pathname = '') {
-  if (isRealmPath(pathname) || isSepayPath(pathname)) {
+  if (isSepayPath(pathname)) {
+    return ['cloudflare-do'];
+  }
+  if (isRealmPath(pathname)) {
     return buildHomeOnlyChain(mode);
   }
   const normalized = String(mode || 'HYBRID').toUpperCase();
@@ -780,17 +786,11 @@ function getControlClient(env) {
   return createInMemoryControlState();
 }
 
-async function verifyBearerSecret(request, expectedSecret) {
-  const cleanExpected = String(expectedSecret || '').trim();
-  if (!cleanExpected) return false;
-  const auth = String(request.headers.get('Authorization') || '').trim();
-  const match = /^Bearer\s+(.+)$/i.exec(auth);
-  if (!match) return false;
-  const provided = match[1].trim();
+async function constantTimeSha256Equal(a, b) {
   const encoder = new TextEncoder();
   const [hashA, hashB] = await Promise.all([
-    crypto.subtle.digest('SHA-256', encoder.encode(provided)),
-    crypto.subtle.digest('SHA-256', encoder.encode(cleanExpected)),
+    crypto.subtle.digest('SHA-256', encoder.encode(a)),
+    crypto.subtle.digest('SHA-256', encoder.encode(b)),
   ]);
   if (typeof crypto.subtle.timingSafeEqual === 'function') {
     return crypto.subtle.timingSafeEqual(hashA, hashB);
@@ -802,6 +802,25 @@ async function verifyBearerSecret(request, expectedSecret) {
     diff |= bytesA[i] ^ bytesB[i];
   }
   return diff === 0;
+}
+
+async function verifyBearerSecret(request, expectedSecret) {
+  const cleanExpected = String(expectedSecret || '').trim();
+  if (!cleanExpected) return false;
+  const auth = String(request.headers.get('Authorization') || '').trim();
+  const match = /^Bearer\s+(.+)$/i.exec(auth);
+  if (!match) return false;
+  const provided = match[1].trim();
+  if (!provided) return false;
+  return constantTimeSha256Equal(provided, cleanExpected);
+}
+
+export async function verifyBackendApiKeyHeader(request, expectedKey) {
+  const cleanExpected = String(expectedKey || '').trim();
+  if (!cleanExpected) return false;
+  const provided = String(request?.headers?.get?.('x-api-key') || '').trim();
+  if (!provided) return false;
+  return constantTimeSha256Equal(provided, cleanExpected);
 }
 
 function classifyHttpWarnReason(status, networkOrTimeout = false, isDb = false) {
@@ -1238,7 +1257,8 @@ export function buildInternalRouterErrorResponse(request, _err = null) {
     applyWikiCorsHeaders(headers, request, { allowMethods });
     headers.set('Cache-Control', 'no-store');
   }
-  if (norm.ok && isSepayWebhookPath(norm.lower)) {
+  const isSepayWebhookError = norm.ok ? isSepayWebhookPath(norm.lower) : isSepayWebhookPath(rawPath);
+  if (isSepayWebhookError) {
     headers.set('Cache-Control', 'no-store');
     return new Response(JSON.stringify({ success: false }), {
       status: 500,
@@ -1794,10 +1814,34 @@ function getRealmHubStub(env, hubKey = 'global') {
   return null;
 }
 
+function getSepayQrStub(env) {
+  if (env?.SUMI_SEPAY_QR_DO && typeof env.SUMI_SEPAY_QR_DO.idFromName === 'function') {
+    const id = env.SUMI_SEPAY_QR_DO.idFromName(SEPAY_DO_SINGLETON_NAME);
+    return env.SUMI_SEPAY_QR_DO.get(id);
+  }
+  if (env?.SEPAY_QR_DO && typeof env.SEPAY_QR_DO.fetch === 'function') {
+    return env.SEPAY_QR_DO;
+  }
+  return null;
+}
+
+function parseContentLengthExceeds(request, maxBytes) {
+  const raw = request?.headers?.get?.('content-length');
+  if (raw === null || raw === undefined || String(raw).trim() === '') return false;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > maxBytes;
+}
+
 export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   const url = new URL(request.url);
   const normPath = normalizeRouterPathname(url.pathname);
   if (!normPath.ok) {
+    if (isSepayWebhookPath(url.pathname)) {
+      return jsonResponse({ success: false }, 400, {
+        'Cache-Control': 'no-store',
+        'X-Sumi-Active-Node': 'cloudflare-do',
+      });
+    }
     return jsonResponse({ ok: false, error: 'INVALID_PATH' }, 400, { 'Cache-Control': 'no-store' });
   }
 
@@ -1832,6 +1876,173 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   }
 
   let forwardedHeaders = stripIncomingWikiHeaders(request.headers);
+
+  // Native Cloudflare Durable Object routing for 100% of /api/sepay/* (ZERO home/Render proxy hops)
+  if (isSepayRoute) {
+    const sepayBaseHeaders = {
+      'Cache-Control': 'no-store',
+      'X-Sumi-Active-Node': 'cloudflare-do',
+    };
+    const safeSepayPath = encodeURI(normPath.pathname).replace(/\?/g, '%3F').replace(/#/g, '%23');
+
+    if (isSepayWebhookRoute) {
+      if (request.method !== 'POST') {
+        return jsonResponse({ success: false }, 405, {
+          ...sepayBaseHeaders,
+          Allow: 'POST',
+        });
+      }
+      if (parseContentLengthExceeds(request, SEPAY_MAX_WEBHOOK_BYTES)) {
+        return jsonResponse({ success: false }, 413, sepayBaseHeaders);
+      }
+      let rawBuf;
+      try {
+        rawBuf = await request.arrayBuffer();
+      } catch {
+        return jsonResponse({ success: false }, 400, sepayBaseHeaders);
+      }
+      if (rawBuf.byteLength > SEPAY_MAX_WEBHOOK_BYTES) {
+        return jsonResponse({ success: false }, 413, sepayBaseHeaders);
+      }
+      const stub = getSepayQrStub(env);
+      if (!stub) {
+        return jsonResponse({ success: false }, 503, sepayBaseHeaders);
+      }
+      const doHeaders = new Headers(forwardedHeaders);
+      doHeaders.delete('host');
+      doHeaders.delete('content-length');
+      try {
+        const doRes = await stub.fetch(
+          new Request(`https://do.internal${safeSepayPath}${url.search}`, {
+            method: 'POST',
+            headers: doHeaders,
+            body: rawBuf,
+          }),
+        );
+        const contentType = String(doRes.headers.get('content-type') || '').toLowerCase();
+        if (!contentType.includes('application/json')) {
+          await doRes.body?.cancel?.().catch(() => {});
+          return jsonResponse(
+            { success: false },
+            doRes.status >= 400 ? doRes.status : 500,
+            sepayBaseHeaders,
+          );
+        }
+        const outHeaders = new Headers(doRes.headers);
+        outHeaders.set('Cache-Control', 'no-store');
+        outHeaders.set('X-Sumi-Active-Node', 'cloudflare-do');
+        return new Response(doRes.body, { status: doRes.status, headers: outHeaders });
+      } catch {
+        return jsonResponse({ success: false }, 503, sepayBaseHeaders);
+      }
+    }
+
+    // Internal /api/sepay/* endpoints: strictly fail-closed x-api-key (or Bearer ROUTER_ADMIN_SECRET on GET /api/sepay/health)
+    const hasValidApiKey = await verifyBackendApiKeyHeader(request, env?.BACKEND_API_KEY);
+    const isSepayHealthGet = request.method === 'GET' && normPath.lower === '/api/sepay/health';
+    const hasValidAdminBearer = isSepayHealthGet
+      ? await verifyBearerSecret(request, env?.ROUTER_ADMIN_SECRET)
+      : false;
+    if (!hasValidApiKey && !hasValidAdminBearer) {
+      return jsonResponse(
+        {
+          ok: false,
+          success: false,
+          error: 'Unauthorized',
+          message: 'Thiếu hoặc sai khóa xác thực x-api-key.',
+        },
+        401,
+        sepayBaseHeaders,
+      );
+    }
+
+    const stub = getSepayQrStub(env);
+    if (!stub) {
+      return jsonResponse(
+        buildBotGhostSafeRouterErrorPayload({
+          error: 'SEPAY_DO_UNAVAILABLE',
+          mode: 'CLOUDFLARE_DO',
+          node: 'cloudflare-do',
+          pathname: normPath.pathname,
+        }),
+        503,
+        sepayBaseHeaders,
+      );
+    }
+
+    let internalBodyBuf = null;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+      if (parseContentLengthExceeds(request, SEPAY_MAX_INTERNAL_BODY_BYTES)) {
+        return jsonResponse(
+          { ok: false, success: false, error: 'PAYLOAD_TOO_LARGE' },
+          413,
+          sepayBaseHeaders,
+        );
+      }
+      try {
+        internalBodyBuf = await request.arrayBuffer();
+      } catch {
+        return jsonResponse(
+          { ok: false, success: false, error: 'INVALID_JSON_BODY' },
+          400,
+          sepayBaseHeaders,
+        );
+      }
+      if (internalBodyBuf.byteLength > SEPAY_MAX_INTERNAL_BODY_BYTES) {
+        return jsonResponse(
+          { ok: false, success: false, error: 'PAYLOAD_TOO_LARGE' },
+          413,
+          sepayBaseHeaders,
+        );
+      }
+    }
+
+    const doHeaders = new Headers(forwardedHeaders);
+    doHeaders.delete('host');
+    doHeaders.delete('content-length');
+    doHeaders.delete('x-api-key');
+    doHeaders.delete('authorization');
+    doHeaders.delete('cookie');
+
+    try {
+      const doInit = { method: request.method, headers: doHeaders };
+      if (internalBodyBuf !== null) {
+        doInit.body = internalBodyBuf;
+      }
+      const doRes = await stub.fetch(
+        new Request(`https://do.internal${safeSepayPath}${url.search}`, doInit),
+      );
+      const contentType = String(doRes.headers.get('content-type') || '').toLowerCase();
+      if (doRes.status >= 400 && !contentType.includes('application/json')) {
+        await doRes.body?.cancel?.().catch(() => {});
+        return jsonResponse(
+          buildBotGhostSafeRouterErrorPayload({
+            error: 'SEPAY_DO_UNAVAILABLE',
+            mode: 'CLOUDFLARE_DO',
+            node: 'cloudflare-do',
+            pathname: normPath.pathname,
+          }),
+          doRes.status,
+          sepayBaseHeaders,
+        );
+      }
+      const outHeaders = new Headers(doRes.headers);
+      outHeaders.set('Cache-Control', 'no-store');
+      outHeaders.set('X-Sumi-Active-Node', 'cloudflare-do');
+      return new Response(doRes.body, { status: doRes.status, headers: outHeaders });
+    } catch {
+      return jsonResponse(
+        buildBotGhostSafeRouterErrorPayload({
+          error: 'SEPAY_DO_UNAVAILABLE',
+          mode: 'CLOUDFLARE_DO',
+          node: 'cloudflare-do',
+          pathname: normPath.pathname,
+        }),
+        503,
+        sepayBaseHeaders,
+      );
+    }
+  }
 
   if (isWikiMeRoute) {
     const corsHeaders = applyWikiCorsHeaders(new Headers(), request, { allowMethods: 'GET, OPTIONS' });
@@ -2263,25 +2474,6 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     );
   }
 
-  if (isSepayRoute && chain.length === 0) {
-    const unavailableHeaders = new Headers({ 'Cache-Control': 'no-store' });
-    if (isSepayWebhookRoute) {
-      return jsonResponse({ success: false }, 503, unavailableHeaders);
-    }
-    const unavailablePayload = isBotGhostApi
-      ? buildBotGhostSafeRouterErrorPayload({
-          error: 'SEPAY_HOME_NODES_REQUIRED',
-          mode,
-          pathname: normPath.pathname,
-        })
-      : { ok: false, error: 'SEPAY_HOME_NODES_REQUIRED', mode };
-    return jsonResponse(
-      unavailablePayload,
-      503,
-      unavailableHeaders,
-    );
-  }
-
   for (let i = 0; i < chain.length; i += 1) {
     const nodeKey = chain[i];
     const targetUrl = `${NODES[nodeKey]}${safeNormPath}${url.search}`;
@@ -2338,19 +2530,6 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         }
       }
       const contentType = String(res.headers.get('content-type') || '').toLowerCase();
-      if (
-        isSepayWebhookRoute
-        && res.status >= 400
-        && !contentType.includes('application/json')
-      ) {
-        await res.body?.cancel?.().catch(() => {});
-        const cleanErrHeaders = new Headers({
-          'X-Sumi-Active-Node': nodeKey,
-          'X-Sumi-Routing-Mode': mode,
-          'Cache-Control': 'no-store',
-        });
-        return jsonResponse({ success: false }, res.status, cleanErrHeaders);
-      }
       if (
         isBotGhostApi
         && !isEdgeCacheableImageRoute(normPath.lower)
@@ -2455,10 +2634,6 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
           applyWikiCorsHeaders(errHeaders, request, { allowMethods: corsAllowMethods });
           if (isWikiMeRoute || isRealmRoute) errHeaders.set('Cache-Control', 'no-store');
         }
-        if (isSepayWebhookRoute) {
-          errHeaders.set('Cache-Control', 'no-store');
-          return jsonResponse({ success: false }, 504, errHeaders);
-        }
         if (isBotGhostApi) {
           errHeaders.set('Cache-Control', 'no-store');
         }
@@ -2479,10 +2654,6 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   if (isWikiMeRoute || isLiveMetaRoute || isRealmRoute) {
     applyWikiCorsHeaders(gwHeaders, request, { allowMethods: corsAllowMethods });
     if (isWikiMeRoute || isRealmRoute) gwHeaders.set('Cache-Control', 'no-store');
-  }
-  if (isSepayWebhookRoute) {
-    gwHeaders.set('Cache-Control', 'no-store');
-    return jsonResponse({ success: false }, 502, gwHeaders);
   }
   if (isBotGhostApi) {
     gwHeaders.set('Cache-Control', 'no-store');

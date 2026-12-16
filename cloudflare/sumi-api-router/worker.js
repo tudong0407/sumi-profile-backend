@@ -8,6 +8,8 @@ import {
   isRealmPath,
   isSepayPath,
   isSepayWebhookPath,
+  SEPAY_DO_SINGLETON_NAME,
+  SEPAY_MAX_WEBHOOK_BYTES,
   buildHomeOnlyChain,
   buildRealmChain,
   isHeavyHomeRoute,
@@ -24,6 +26,9 @@ import {
   SumiRealmHubDO as SumiRealmHubCore,
   createRealmHubEngine,
 } from './realmHubDO.js';
+import {
+  SumiSepayQrDO as SumiSepayQrCore,
+} from './sepayQrDO.js';
 
 export {
   NODES,
@@ -34,6 +39,8 @@ export {
   isRealmPath,
   isSepayPath,
   isSepayWebhookPath,
+  SEPAY_DO_SINGLETON_NAME,
+  SEPAY_MAX_WEBHOOK_BYTES,
   buildHomeOnlyChain,
   buildRealmChain,
   isHeavyHomeRoute,
@@ -43,6 +50,7 @@ export {
   createControlStateEngine,
   createInMemoryControlState,
   createRealmHubEngine,
+  SumiSepayQrCore,
   probeDbSource,
   handleRouterRequest,
   buildInternalRouterErrorResponse,
@@ -177,6 +185,25 @@ export class SumiRealmHubDO extends DurableObject {
 
   async broadcastRealmEvent(channelKey, payload) {
     return this.core.broadcastRealmEvent(channelKey, payload);
+  }
+}
+
+export class SumiSepayQrDO extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.core = new SumiSepayQrCore(ctx, env);
+  }
+
+  async fetch(request) {
+    return this.core.fetch(request);
+  }
+
+  async alarm() {
+    return this.core.alarm();
+  }
+
+  async getHealthStats() {
+    return this.core.getHealthStats();
   }
 }
 
