@@ -6,7 +6,7 @@
  *  - Creates `public.sepay_webhook_events` (Idempotent SePay webhook audit log & verdicts)
  *  - Creates `public.sepay_discord_outbox` (Transactional Discord edit/notice/accounting outbox queue)
  *  - Creates 5 performance indexes for expiry sweeps, channel history, order audit, and outbox retries
- *  - Grants PostgREST role privileges (`anon`, `authenticated`, `service_role`)
+ *  - Enables RLS and restricts PostgREST access (revokes `PUBLIC`, `anon`, `authenticated`; grants `postgres`, `service_role`)
  *  - Installs `trg_sumi_sync_capture` sync triggers on all 3 new tables when `fn_sumi_capture_sync_change()` exists
  *
  * Usage:
@@ -126,21 +126,29 @@ $$;`);
     `CREATE INDEX IF NOT EXISTS idx_sepay_discord_outbox_order_code
   ON public.sepay_discord_outbox (order_code, created_at DESC);`,
 
-    // 5. Idempotent PostgREST role grants (`anon`, `authenticated`, `service_role`) + default privileges
+    // 5. Enable RLS & restrict PostgREST access (server-only via `postgres` / `service_role`)
+    `ALTER TABLE public.sepay_qr_orders ENABLE ROW LEVEL SECURITY;`,
+
+    `ALTER TABLE public.sepay_webhook_events ENABLE ROW LEVEL SECURITY;`,
+
+    `ALTER TABLE public.sepay_discord_outbox ENABLE ROW LEVEL SECURITY;`,
+
+    `REVOKE ALL ON TABLE public.sepay_qr_orders, public.sepay_webhook_events, public.sepay_discord_outbox FROM PUBLIC;`,
+
     `DO $$
-DECLARE
-  v_role TEXT;
 BEGIN
-  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role) THEN
-      EXECUTE format(
-        'GRANT ALL ON TABLE public.sepay_qr_orders, public.sepay_webhook_events, public.sepay_discord_outbox TO %I',
-        v_role
-      );
-      EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO %I', v_role);
-      EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO %I', v_role);
-    END IF;
-  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    EXECUTE 'REVOKE ALL ON TABLE public.sepay_qr_orders, public.sepay_webhook_events, public.sepay_discord_outbox FROM anon';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    EXECUTE 'REVOKE ALL ON TABLE public.sepay_qr_orders, public.sepay_webhook_events, public.sepay_discord_outbox FROM authenticated';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres') THEN
+    EXECUTE 'GRANT ALL ON TABLE public.sepay_qr_orders, public.sepay_webhook_events, public.sepay_discord_outbox TO postgres';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    EXECUTE 'GRANT ALL ON TABLE public.sepay_qr_orders, public.sepay_webhook_events, public.sepay_discord_outbox TO service_role';
+  END IF;
 END
 $$;`,
 

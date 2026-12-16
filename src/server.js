@@ -553,13 +553,18 @@ app.use(express.json({
 app.use(express.urlencoded({ extended: true }));
 app.use((err, req, res, next) => {
   if (!err) return next();
+  const normPathLower = normalizeExpressPathnameLower(req.path);
+  if (normPathLower === '/api/sepay/webhook' || normPathLower.startsWith('/api/sepay/webhook/')) {
+    const rawStatus = Number(err.status || err.statusCode || 400);
+    const status = Number.isInteger(rawStatus) && rawStatus >= 400
+      ? (rawStatus >= 500 ? 500 : rawStatus)
+      : 400;
+    res.set('Cache-Control', 'no-store');
+    return res.status(status).json({ success: false });
+  }
   const isMalformedJson = err.type === 'entity.parse.failed'
     || (err instanceof SyntaxError && (err.status === 400 || err.statusCode === 400));
   if (isMalformedJson) {
-    if (normalizeExpressPathnameLower(req.path) === '/api/sepay/webhook') {
-      res.set('Cache-Control', 'no-store');
-      return res.status(400).json({ success: false });
-    }
     const basePayload = {
       ok: false,
       success: false,

@@ -30,10 +30,14 @@ export const MODE_CHAINS = {
   RENDER_ONLY: ['render'],
 };
 
-export function buildRealmChain(mode = 'HYBRID') {
+export function buildHomeOnlyChain(mode = 'HYBRID') {
   const normalized = String(mode || 'HYBRID').toUpperCase();
   const baseChain = MODE_CHAINS[normalized] || MODE_CHAINS.HYBRID;
   return baseChain.filter((node) => node !== 'render');
+}
+
+export function buildRealmChain(mode = 'HYBRID') {
+  return buildHomeOnlyChain(mode);
 }
 
 export const DB_SOURCE_CHAINS = {
@@ -74,6 +78,7 @@ const HEAVY_HOME_PREFIXES = [
   '/api/tienhoa/',
   '/api/ai/',
   '/api/realm/',
+  '/api/sepay/',
   '/assets/',
 ];
 
@@ -274,8 +279,8 @@ export function isHeavyHomeRoute(pathname = '') {
 }
 
 export function resolveRouteChain(mode, pathname = '') {
-  if (isRealmPath(pathname)) {
-    return buildRealmChain(mode);
+  if (isRealmPath(pathname) || isSepayPath(pathname)) {
+    return buildHomeOnlyChain(mode);
   }
   const normalized = String(mode || 'HYBRID').toUpperCase();
   if (normalized === 'TUF' || normalized === 'LEGACY' || normalized === 'RENDER') {
@@ -943,6 +948,16 @@ export function isRealmPath(pathname = '') {
   return lower === '/api/realm' || lower.startsWith('/api/realm/');
 }
 
+export function isSepayPath(pathname = '') {
+  const lower = String(pathname || '').toLowerCase();
+  return lower === '/api/sepay' || lower.startsWith('/api/sepay/');
+}
+
+export function isSepayWebhookPath(pathname = '') {
+  const lower = String(pathname || '').toLowerCase();
+  return lower === '/api/sepay/webhook' || lower.startsWith('/api/sepay/webhook/');
+}
+
 export function normalizeRouterPathname(rawPathname = '/') {
   let decoded;
   try {
@@ -1114,6 +1129,7 @@ export function isBotGhostRouterApiPath(pathname = '') {
   const lower = String(pathname || '').toLowerCase();
   if (!lower.startsWith('/api/')) return false;
   if (isRealmDiscordPath(lower)) return true;
+  if (isSepayWebhookPath(lower)) return false;
   if (
     lower === '/api/wiki' || lower.startsWith('/api/wiki/')
     || lower === '/api/auth' || lower.startsWith('/api/auth/')
@@ -1221,6 +1237,13 @@ export function buildInternalRouterErrorResponse(request, _err = null) {
       : 'GET, OPTIONS';
     applyWikiCorsHeaders(headers, request, { allowMethods });
     headers.set('Cache-Control', 'no-store');
+  }
+  if (norm.ok && isSepayWebhookPath(norm.lower)) {
+    headers.set('Cache-Control', 'no-store');
+    return new Response(JSON.stringify({ success: false }), {
+      status: 500,
+      headers,
+    });
   }
   const isBotGhostPath = norm.ok && isBotGhostRouterApiPath(norm.lower);
   if (isBotGhostPath) {
@@ -1782,6 +1805,8 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   const isWikiMeRoute = isWikiMePath(normPath.lower);
   const isLiveMetaRoute = isLiveMetaPath(normPath.lower);
   const isRealmRoute = isRealmPath(normPath.lower);
+  const isSepayRoute = isSepayPath(normPath.lower);
+  const isSepayWebhookRoute = isSepayWebhookPath(normPath.lower);
   const isRealmDiscordRoute = isRealmDiscordPath(normPath.lower);
   const isRealmWebRoute = isRealmRoute && !isRealmDiscordRoute;
   const isRealmWsRoute = normPath.lower === '/api/realm/ws';
@@ -2238,6 +2263,25 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     );
   }
 
+  if (isSepayRoute && chain.length === 0) {
+    const unavailableHeaders = new Headers({ 'Cache-Control': 'no-store' });
+    if (isSepayWebhookRoute) {
+      return jsonResponse({ success: false }, 503, unavailableHeaders);
+    }
+    const unavailablePayload = isBotGhostApi
+      ? buildBotGhostSafeRouterErrorPayload({
+          error: 'SEPAY_HOME_NODES_REQUIRED',
+          mode,
+          pathname: normPath.pathname,
+        })
+      : { ok: false, error: 'SEPAY_HOME_NODES_REQUIRED', mode };
+    return jsonResponse(
+      unavailablePayload,
+      503,
+      unavailableHeaders,
+    );
+  }
+
   for (let i = 0; i < chain.length; i += 1) {
     const nodeKey = chain[i];
     const targetUrl = `${NODES[nodeKey]}${safeNormPath}${url.search}`;
@@ -2294,6 +2338,19 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         }
       }
       const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+      if (
+        isSepayWebhookRoute
+        && res.status >= 400
+        && !contentType.includes('application/json')
+      ) {
+        await res.body?.cancel?.().catch(() => {});
+        const cleanErrHeaders = new Headers({
+          'X-Sumi-Active-Node': nodeKey,
+          'X-Sumi-Routing-Mode': mode,
+          'Cache-Control': 'no-store',
+        });
+        return jsonResponse({ success: false }, res.status, cleanErrHeaders);
+      }
       if (
         isBotGhostApi
         && !isEdgeCacheableImageRoute(normPath.lower)
@@ -2398,6 +2455,10 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
           applyWikiCorsHeaders(errHeaders, request, { allowMethods: corsAllowMethods });
           if (isWikiMeRoute || isRealmRoute) errHeaders.set('Cache-Control', 'no-store');
         }
+        if (isSepayWebhookRoute) {
+          errHeaders.set('Cache-Control', 'no-store');
+          return jsonResponse({ success: false }, 504, errHeaders);
+        }
         if (isBotGhostApi) {
           errHeaders.set('Cache-Control', 'no-store');
         }
@@ -2418,6 +2479,10 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   if (isWikiMeRoute || isLiveMetaRoute || isRealmRoute) {
     applyWikiCorsHeaders(gwHeaders, request, { allowMethods: corsAllowMethods });
     if (isWikiMeRoute || isRealmRoute) gwHeaders.set('Cache-Control', 'no-store');
+  }
+  if (isSepayWebhookRoute) {
+    gwHeaders.set('Cache-Control', 'no-store');
+    return jsonResponse({ success: false }, 502, gwHeaders);
   }
   if (isBotGhostApi) {
     gwHeaders.set('Cache-Control', 'no-store');

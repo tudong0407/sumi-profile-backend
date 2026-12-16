@@ -31,10 +31,10 @@ test('SEPAY_QR_TABLES defines exact frozen deterministic PKs for 3-node sync', (
   }
 });
 
-test('buildSepayQrMigrationStatements emits idempotent DDL for all 3 tables, constraints, 5 indexes, PostgREST grants, and sync triggers', () => {
+test('buildSepayQrMigrationStatements emits idempotent DDL for all 3 tables, constraints, 5 indexes, RLS + restricted role grants, and sync triggers', () => {
   const statements = buildSepayQrMigrationStatements('tuf');
   assert.ok(Array.isArray(statements));
-  assert.equal(statements.length, 12);
+  assert.equal(statements.length, 16);
 
   const fullSql = statements.join('\n\n');
 
@@ -122,15 +122,41 @@ test('buildSepayQrMigrationStatements emits idempotent DDL for all 3 tables, con
     assert.match(fullSql, idxPattern);
   }
 
-  // 5. PostgREST role grants guarded by pg_roles check
-  const grantSql = statements.find((s) => /GRANT ALL ON TABLE public\.sepay_qr_orders/i.test(s));
-  assert.ok(grantSql, 'Missing PostgREST role grant statement');
-  assert.match(grantSql, /ARRAY\['anon',\s*'authenticated',\s*'service_role'\]/i);
-  assert.match(grantSql, /IF EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = v_role\)/i);
+  // 5. RLS enabled on all 3 tables + REVOKE PUBLIC/anon/authenticated + GRANT postgres/service_role ONLY
+  for (const { tableName } of SEPAY_QR_TABLES) {
+    assert.match(
+      fullSql,
+      new RegExp(`ALTER TABLE public\\.${tableName} ENABLE ROW LEVEL SECURITY;`, 'i'),
+      `Missing RLS enablement for ${tableName}`,
+    );
+  }
   assert.match(
-    grantSql,
-    /GRANT ALL ON TABLE public\.sepay_qr_orders,\s*public\.sepay_webhook_events,\s*public\.sepay_discord_outbox TO %I/i,
+    fullSql,
+    /REVOKE ALL ON TABLE public\.sepay_qr_orders,\s*public\.sepay_webhook_events,\s*public\.sepay_discord_outbox FROM PUBLIC;/i,
   );
+  const roleBlockSql = statements.find(
+    (s) => /SELECT 1 FROM pg_roles WHERE rolname = 'anon'/i.test(s),
+  );
+  assert.ok(roleBlockSql, 'Missing guarded pg_roles privilege block');
+  assert.match(
+    roleBlockSql,
+    /IF EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = 'anon'\)[\s\S]*?REVOKE ALL ON TABLE public\.sepay_qr_orders,\s*public\.sepay_webhook_events,\s*public\.sepay_discord_outbox FROM anon/i,
+  );
+  assert.match(
+    roleBlockSql,
+    /IF EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = 'authenticated'\)[\s\S]*?REVOKE ALL ON TABLE public\.sepay_qr_orders,\s*public\.sepay_webhook_events,\s*public\.sepay_discord_outbox FROM authenticated/i,
+  );
+  assert.match(
+    roleBlockSql,
+    /IF EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = 'postgres'\)[\s\S]*?GRANT ALL ON TABLE public\.sepay_qr_orders,\s*public\.sepay_webhook_events,\s*public\.sepay_discord_outbox TO postgres/i,
+  );
+  assert.match(
+    roleBlockSql,
+    /IF EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = 'service_role'\)[\s\S]*?GRANT ALL ON TABLE public\.sepay_qr_orders,\s*public\.sepay_webhook_events,\s*public\.sepay_discord_outbox TO service_role/i,
+  );
+  assert.equal(/GRANT\s+ALL[\s\S]*?TO\s+(?:anon|authenticated)\b/i.test(fullSql), false, 'Must NEVER grant table privileges to anon or authenticated');
+  assert.equal(/ALTER\s+DEFAULT\s+PRIVILEGES[\s\S]*?TO\s+(?:anon|authenticated)\b/i.test(fullSql), false, 'Must NEVER alter default privileges for anon or authenticated');
+  assert.equal(/ALTER\s+DEFAULT\s+PRIVILEGES/i.test(fullSql), false, 'Must NOT emit ALTER DEFAULT PRIVILEGES in SePay migration');
 
   // 6. Sync triggers trg_sumi_sync_capture on all 3 tables guarded by fn_sumi_capture_sync_change()
   for (const { tableName, pkColumn } of SEPAY_QR_TABLES) {
@@ -183,8 +209,8 @@ test('migrate_sepay_qr CLI parses flags, defaults to dry-run, rejects invalid ta
   assert.equal(dryAll.mode, 'dry-run');
   assert.equal(dryAll.applied, false);
   assert.deepEqual(dryAll.targets, ['tuf', 'legacy', 'supa']);
-  assert.equal(dryAll.statementCount, 12);
-  assert.equal(dryAll.statements.length, 12);
+  assert.equal(dryAll.statementCount, 16);
+  assert.equal(dryAll.statements.length, 16);
   assert.equal(dryAll.syncTriggerReminder.length, 3);
 
   const scriptPath = path.resolve('scripts/migrate_sepay_qr.mjs');
@@ -193,7 +219,7 @@ test('migrate_sepay_qr CLI parses flags, defaults to dry-run, rejects invalid ta
     encoding: 'utf8',
     timeout: 15_000,
   });
-  assert.match(stdout, /\[migrate_sepay_qr\] Mode: DRY-RUN \| Target: tuf \| Statements: 12/);
+  assert.match(stdout, /\[migrate_sepay_qr\] Mode: DRY-RUN \| Target: tuf \| Statements: 16/);
   assert.match(stdout, /CREATE TABLE IF NOT EXISTS public\.sepay_qr_orders/i);
   assert.match(stdout, /CREATE TABLE IF NOT EXISTS public\.sepay_webhook_events/i);
   assert.match(stdout, /CREATE TABLE IF NOT EXISTS public\.sepay_discord_outbox/i);
@@ -211,6 +237,8 @@ test('migrate_v2_2_sync_triggers registers SEPAY_QR_SYNC_TABLES and SEPAY_QR_SUP
   assert.equal(typeof SEPAY_QR_SUPPLEMENTAL_SQL, 'string');
 
   const parsed = parseSchemaMetaFromSql(SEPAY_QR_SUPPLEMENTAL_SQL);
+  const parsedFromMigration = parseSchemaMetaFromSql(buildSepayQrMigrationStatements().slice(0, 3).join('\n'));
+  assert.deepEqual(parsedFromMigration, parsed, 'SEPAY_QR_SUPPLEMENTAL_SQL must match buildSepayQrMigrationStatements() CREATE TABLE DDL');
   assert.deepEqual(parsed.tables, [
     'sepay_discord_outbox',
     'sepay_qr_orders',

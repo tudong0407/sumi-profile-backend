@@ -806,7 +806,7 @@ describe('Task 3 - SePay QR Express Routes, RawBody HMAC, Admin Env Sync & .env.
 
     // Valid sync -> 200, writes temp .env, hot-applies process.env, NEVER echoes secret values
     const secretSentinel = 'whsec_ultra#secret_never_echo_42';
-    const longWebhookUrl = `https://api.botghost.com/webhook/916469360401453067/v9tnaip4tvv6dbqhpx6sm?source=${'a'.repeat(240)}`;
+    const longWebhookUrl = `https://api.botghost.com/webhook/000000000000000000/test_webhook_slug?source=${'a'.repeat(240)}`;
     const okRes = await fetch(`${baseUrl}/api/admin/sync-sepay-env`, {
       method: 'POST',
       headers: {
@@ -982,6 +982,34 @@ describe('Task 3 - SePay QR Express Routes, RawBody HMAC, Admin Env Sync & .env.
     const textBody = await textRes.json();
     assert.deepEqual(Object.keys(textBody), ['success']);
     assert.equal(textBody.success, false);
+
+    // I5: Oversized (>100kb) JSON payload -> HTTP 413 pure JSON {"success": false} with Cache-Control: no-store (zero HTML/stack)
+    const oversizedJson = JSON.stringify({ id: 999999, padding: 'x'.repeat(120 * 1024) });
+    const tooLargeRes = await fetch(`${baseUrl}/api/sepay/webhook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: oversizedJson,
+    });
+    assert.equal(tooLargeRes.status, 413);
+    assert.match(String(tooLargeRes.headers.get('cache-control') || ''), /no-store/i);
+    assert.match(String(tooLargeRes.headers.get('content-type') || ''), /application\/json/i);
+    const tooLargeText = await tooLargeRes.text();
+    assert.equal(/<html|PayloadTooLargeError|stack/i.test(tooLargeText), false);
+    const tooLargeBody = JSON.parse(tooLargeText);
+    assert.deepEqual(tooLargeBody, { success: false });
+    assert.deepEqual(Object.keys(tooLargeBody), ['success']);
+
+    // I5: Unsupported charset -> HTTP 415 pure JSON {"success": false} with Cache-Control: no-store
+    const badCharsetRes = await fetch(`${baseUrl}/api/sepay/webhook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json; charset=koi8-r' },
+      body: JSON.stringify({ id: 999998 }),
+    });
+    assert.equal(badCharsetRes.status, 415);
+    assert.match(String(badCharsetRes.headers.get('cache-control') || ''), /no-store/i);
+    const badCharsetBody = await badCharsetRes.json();
+    assert.deepEqual(badCharsetBody, { success: false });
+    assert.deepEqual(Object.keys(badCharsetBody), ['success']);
 
     // Missing SEPAY_ACCOUNT_NUMBER -> 500 without bg=1, 200 with bg=1
     setSepayServiceDepsForTest({

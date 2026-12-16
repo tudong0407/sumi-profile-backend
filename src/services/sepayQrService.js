@@ -81,8 +81,21 @@ function timingSafeEqualUtf8(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function digitsOnly(val) {
-  return String(val ?? '').replace(/\D/g, '');
+export function normalizeAccountId(val) {
+  return String(val ?? '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+}
+
+export async function rollbackProcessingEvent(db, sepayTxId) {
+  if (!db || !sepayTxId) return { error: null };
+  try {
+    return await db
+      .from('sepay_webhook_events')
+      .delete()
+      .eq('sepay_tx_id', sepayTxId)
+      .eq('outcome', 'processing');
+  } catch (err) {
+    return { error: err };
+  }
 }
 
 function isUniqueViolationError(err) {
@@ -871,7 +884,7 @@ export async function bindSePayOrderMessage(orderCode, params = {}, deps = {}) {
           transaction_date_utc: updatedOrder.paid_at ?? lastMismatch?.transaction_date_utc ?? nowIso,
         });
 
-        const editJobId = `editbind_${code}_${cleanMessageId}`;
+        const editJobId = `editbind_${editEventType}_${code}_${cleanMessageId}`;
         const accountingChannelId = resolved.config?.accountingChannelId || DEFAULT_ACCOUNTING_CHANNEL_ID;
         const { error: insErr } = await resolved.db
           .from('sepay_discord_outbox')
@@ -1177,16 +1190,17 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
     return finalizeEvent(false, 'outgoing_transfer', normalizedCode);
   }
 
-  // 4b. Expected receiving account verification (checks main account & VA subAccount)
-  const expectedAccDigits = digitsOnly(cfg.accountNumber);
-  if (expectedAccDigits) {
-    const inAccDigits = digitsOnly(incomingAccount);
-    const inSubDigits = digitsOnly(incomingSubAccount);
-    const matchesAccount = (Boolean(inAccDigits) && inAccDigits === expectedAccDigits)
-      || (Boolean(inSubDigits) && inSubDigits === expectedAccDigits);
-    if (!matchesAccount) {
-      return finalizeEvent(false, 'wrong_account', normalizedCode);
-    }
+  // 4b. Expected receiving account verification (checks main account & alphanumeric VA subAccount)
+  const inAccNorm = normalizeAccountId(incomingAccount);
+  const inSubNorm = normalizeAccountId(incomingSubAccount);
+  const matchesExpectedAccount = (expectedNorm) =>
+    Boolean(expectedNorm) && (
+      (Boolean(inAccNorm) && inAccNorm === expectedNorm)
+      || (Boolean(inSubNorm) && inSubNorm === expectedNorm)
+    );
+  const expectedCfgAcc = normalizeAccountId(cfg.accountNumber);
+  if (expectedCfgAcc && !matchesExpectedAccount(expectedCfgAcc)) {
+    return finalizeEvent(false, 'wrong_account', normalizedCode);
   }
 
   // 4c. Strict code match ONLY (NEVER regex-parse content/description)
@@ -1202,7 +1216,7 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
 
   if (orderFindErr) {
     // Transient DB error mid-processing: roll back processing row best-effort so SePay retries
-    await resolved.db.from('sepay_webhook_events').delete().eq('sepay_tx_id', sepayTxId);
+    await rollbackProcessingEvent(resolved.db, sepayTxId);
     safeLogError(
       resolved.logger,
       `[SePay] Order lookup failed sepay_tx_id=${sepayTxId} order_code=${normalizedCode} err=${orderFindErr.code || orderFindErr.message || 'DB_ERROR'}`,
@@ -1212,6 +1226,13 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
 
   if (!order) {
     return finalizeEvent(false, 'unmatched', normalizedCode);
+  }
+
+  // 4c-2. Fail-closed receiving account verification against order.account_number (and cfg.accountNumber)
+  const expectedOrderAcc = normalizeAccountId(order.account_number);
+  const effectiveExpectedAcc = expectedOrderAcc || expectedCfgAcc;
+  if (!effectiveExpectedAcc || !matchesExpectedAccount(effectiveExpectedAcc)) {
+    return finalizeEvent(false, 'wrong_account', order.order_code);
   }
 
   const baseEventMeta = {
@@ -1299,7 +1320,7 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
       .select();
 
     if (lateUpdErr) {
-      await resolved.db.from('sepay_webhook_events').delete().eq('sepay_tx_id', sepayTxId);
+      await rollbackProcessingEvent(resolved.db, sepayTxId);
       safeLogError(
         resolved.logger,
         `[SePay] Late payment update failed sepay_tx_id=${sepayTxId} order_code=${order.order_code} err=${lateUpdErr.code || lateUpdErr.message || 'DB_ERROR'}`,
@@ -1314,7 +1335,7 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
         .eq('order_code', order.order_code)
         .maybeSingle();
       if (reloadErr) {
-        await resolved.db.from('sepay_webhook_events').delete().eq('sepay_tx_id', sepayTxId);
+        await rollbackProcessingEvent(resolved.db, sepayTxId);
         safeLogError(
           resolved.logger,
           `[SePay] Late payment reload failed sepay_tx_id=${sepayTxId} order_code=${order.order_code} err=${reloadErr.code || reloadErr.message || 'DB_ERROR'}`,
@@ -1365,7 +1386,7 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
       .eq('status', 'pending');
 
     if (mmUpdErr) {
-      await resolved.db.from('sepay_webhook_events').delete().eq('sepay_tx_id', sepayTxId);
+      await rollbackProcessingEvent(resolved.db, sepayTxId);
       safeLogError(
         resolved.logger,
         `[SePay] Amount mismatch update failed sepay_tx_id=${sepayTxId} order_code=${order.order_code} err=${mmUpdErr.code || mmUpdErr.message || 'DB_ERROR'}`,
@@ -1398,7 +1419,7 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
     .select();
 
   if (paidUpdErr) {
-    await resolved.db.from('sepay_webhook_events').delete().eq('sepay_tx_id', sepayTxId);
+    await rollbackProcessingEvent(resolved.db, sepayTxId);
     safeLogError(
       resolved.logger,
       `[SePay] Atomic paid update failed sepay_tx_id=${sepayTxId} order_code=${order.order_code} err=${paidUpdErr.code || paidUpdErr.message || 'DB_ERROR'}`,
@@ -1416,14 +1437,32 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
     return finalizeEvent(true, 'paid', order.order_code);
   }
 
-  // Lost parallel race: re-read order to distinguish duplicate_payment vs late expiry race
-  const { data: latestOrder } = await resolved.db
+  // Lost parallel race: re-read order to distinguish crash-recovery, late/expired, vs duplicate_payment
+  const { data: latestOrder, error: latestErr } = await resolved.db
     .from('sepay_qr_orders')
     .select('*')
     .eq('order_code', order.order_code)
     .maybeSingle();
 
-  if (latestOrder?.status === 'expired') {
+  if (latestErr || !latestOrder) {
+    await rollbackProcessingEvent(resolved.db, sepayTxId);
+    safeLogError(
+      resolved.logger,
+      `[SePay] Lost-race order reload failed sepay_tx_id=${sepayTxId} order_code=${order.order_code} err=${latestErr?.code || latestErr?.message || 'ORDER_NOT_FOUND'}`,
+    );
+    return { httpStatus: 500, body: { success: false } };
+  }
+
+  if (latestOrder.status === 'paid' && String(latestOrder.sepay_tx_id || '') === sepayTxId) {
+    await enqueueAndTrigger(latestOrder, 'paid', {
+      includeEdit: true,
+      includeNotice: true,
+      includeAccounting: true,
+    });
+    return finalizeEvent(true, 'paid', order.order_code);
+  }
+
+  if (latestOrder.status === 'expired') {
     const lateMetadata = {
       ...(latestOrder.metadata && typeof latestOrder.metadata === 'object' ? latestOrder.metadata : {}),
       late_payment: {
@@ -1450,7 +1489,7 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
       .select();
 
     if (racedLateErr) {
-      await resolved.db.from('sepay_webhook_events').delete().eq('sepay_tx_id', sepayTxId);
+      await rollbackProcessingEvent(resolved.db, sepayTxId);
       safeLogError(
         resolved.logger,
         `[SePay] Raced late payment update failed sepay_tx_id=${sepayTxId} order_code=${order.order_code} err=${racedLateErr.code || racedLateErr.message || 'DB_ERROR'}`,
@@ -1467,7 +1506,16 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
     return finalizeEvent(false, 'paid_late', order.order_code);
   }
 
-  await enqueueAndTrigger(latestOrder || order, 'duplicate_payment', {
+  if (latestOrder.status === 'paid_late') {
+    await enqueueAndTrigger(latestOrder, 'paid_late', {
+      includeEdit: true,
+      includeNotice: true,
+      includeAccounting: true,
+    });
+    return finalizeEvent(false, 'paid_late', order.order_code);
+  }
+
+  await enqueueAndTrigger(latestOrder, 'duplicate_payment', {
     includeEdit: false,
     includeNotice: false,
     includeAccounting: true,
@@ -1544,7 +1592,7 @@ export async function claimNextDiscordOutboxJob(params = {}, deps = {}) {
       .eq('job_id', requestedJobId)
       .eq('status', 'pending')
       .maybeSingle();
-    if (row) candidates = [row];
+    if (row && isOutboxJobActionable(row)) candidates = [row];
   } else {
     const { data: rows } = await resolved.db
       .from('sepay_discord_outbox')

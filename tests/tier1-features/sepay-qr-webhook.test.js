@@ -23,6 +23,8 @@ import {
   buildVietQrUrl,
   parseVietnamTransactionDate,
   verifySePayWebhookAuth,
+  normalizeAccountId,
+  rollbackProcessingEvent,
   getSepayConfig,
   sanitizeOptionalBotGhostField,
   createSePayQrOrder,
@@ -1725,9 +1727,15 @@ test('Important #2: Unbound expired orders do not insert non-actionable outbox r
     updated_at: new Date(baseMs - 2000).toISOString(),
   });
 
-  // When only non-actionable row exists -> returns has_job: 'false'
+  // When only non-actionable row exists -> both generic and explicit jobId claims return has_job: 'false'
   const emptyClaim = await claimNextDiscordOutboxJob({}, { db: db2, now: () => baseMs });
   assert.equal(emptyClaim.has_job, 'false');
+  const explicitNonActionableClaim = await claimNextDiscordOutboxJob(
+    { jobId: 'job_non_actionable' },
+    { db: db2, now: () => baseMs },
+  );
+  assert.equal(explicitNonActionableClaim.has_job, 'false');
+  assert.equal(db2.tables.sepay_discord_outbox.get('job_non_actionable').status, 'pending');
 
   // Add real actionable job after it -> generic claim skips non-actionable and claims real job
   db2.tables.sepay_discord_outbox.set('job_actionable_paid', {
@@ -1801,11 +1809,11 @@ test('Important #3: bindSePayOrderMessage handles pending duplicate_payment afte
     referenceCode: 'FT-A2',
   });
 
-  // Now bind arrives -> MUST still create editbind_* for paid QR card even though Step 1 patched duplicate_payment!
+  // Now bind arrives -> MUST still create editbind_<eventType>_* for paid QR card even though Step 1 patched duplicate_payment!
   const bindA = await bindSePayOrderMessage(ordA.order_code, { channelId: '111', messageId: 'msg-A' }, deps);
   assert.equal(bindA.ok, true);
   assert.equal(bindA.triggered_edit, true);
-  const editBindJob = db.tables.sepay_discord_outbox.get(`editbind_${ordA.order_code}_msg-A`);
+  const editBindJob = db.tables.sepay_discord_outbox.get(`editbind_paid_${ordA.order_code}_msg-A`);
   assert.ok(editBindJob, 'editbind job must be created for paid QR card');
   assert.equal(editBindJob.event_type, 'paid');
   assert.equal(editBindJob.edit_payload.components[0].accent_color, 0x22c55e);
@@ -1846,7 +1854,7 @@ test('Important #3: bindSePayOrderMessage handles pending duplicate_payment afte
 
   const bindB = await bindSePayOrderMessage(ordB.order_code, { channelId: '111', messageId: 'msg-B' }, deps);
   assert.equal(bindB.triggered_edit, true);
-  const editBindB = db.tables.sepay_discord_outbox.get(`editbind_${ordB.order_code}_msg-B`);
+  const editBindB = db.tables.sepay_discord_outbox.get(`editbind_paid_${ordB.order_code}_msg-B`);
   assert.equal(editBindB.event_type, 'paid');
   assert.equal(editBindB.edit_payload.components[0].accent_color, 0x22c55e, 'Must NOT reuse stale amber amount_mismatch payload');
 });
@@ -1896,6 +1904,327 @@ test('Important #4: ackDiscordOutboxJob never rolls back a done job on late fail
   const lateFailAck = await ackDiscordOutboxJob('job_done_guard', { ok: false, error: 'Late timeout' }, { db, now: () => baseMs + 5000 });
   assert.deepEqual(lateFailAck, { ok: true, job_id: 'job_done_guard', status: 'done' });
   assert.equal(db.tables.sepay_discord_outbox.get('job_done_guard').status, 'done');
+});
+
+// ---------------------------------------------------------------------------
+// 10. Final Review Fix Wave Regression Tests (I2, I3, I4)
+// ---------------------------------------------------------------------------
+test('I2: Fail-closed receiving-account verification against order.account_number and alphanumeric VA normalization', async () => {
+  assert.equal(normalizeAccountId('vqr-123456'), 'VQR123456');
+  assert.equal(normalizeAccountId('  0987 659 943 '), '0987659943');
+  assert.equal(normalizeAccountId(''), '');
+
+  const db = createInMemorySepayDb();
+  const t0 = Date.parse('2026-12-16T15:30:00.000Z');
+  const nowMs = Date.parse('2026-12-16T15:35:00.000Z');
+  const emptyAccConfig = { ...TEST_CONFIG, accountNumber: '' };
+  const makeSigned = (body) => {
+    const rawBody = JSON.stringify(body);
+    return {
+      headers: signSePayPayload(rawBody, TEST_CONFIG.webhookSecret, Math.floor(nowMs / 1000)),
+      rawBody,
+      body,
+    };
+  };
+
+  // Order created with account 0987659943
+  const ord1 = await createSePayQrOrder(
+    { so_tien: '50k', channel_id: '111', staff_id: '757091869183311872' },
+    { db, config: TEST_CONFIG, now: () => t0 },
+  );
+
+  // 1. Empty cfg.accountNumber + mismatched incoming account -> MUST fail closed as wrong_account!
+  const wrongRes = await processSePayWebhook(
+    makeSigned({
+      id: 96001,
+      gateway: 'MBBank',
+      transactionDate: '2026-12-16 22:35:00',
+      accountNumber: '9999999999',
+      code: ord1.order_code,
+      transferType: 'in',
+      transferAmount: 50000,
+    }),
+    { db, config: emptyAccConfig, now: () => nowMs, triggerBotGhost: async () => {} },
+  );
+  assert.equal(wrongRes.httpStatus, 200);
+  assert.deepEqual(wrongRes.body, { success: false });
+  assert.equal(db.tables.sepay_webhook_events.get('96001').outcome, 'wrong_account');
+  assert.equal(db.tables.sepay_qr_orders.get(ord1.order_code).status, 'pending');
+
+  // 2. Empty cfg.accountNumber + matching order.account_number -> succeeds!
+  const matchOrderAccRes = await processSePayWebhook(
+    makeSigned({
+      id: 96002,
+      gateway: 'MBBank',
+      transactionDate: '2026-12-16 22:35:05',
+      accountNumber: '0987659943',
+      code: ord1.order_code,
+      transferType: 'in',
+      transferAmount: 50000,
+    }),
+    { db, config: emptyAccConfig, now: () => nowMs, triggerBotGhost: async () => {} },
+  );
+  assert.equal(matchOrderAccRes.httpStatus, 200);
+  assert.deepEqual(matchOrderAccRes.body, { success: true });
+  assert.equal(db.tables.sepay_qr_orders.get(ord1.order_code).status, 'paid');
+
+  // 3. Both cfg.accountNumber AND order.account_number empty -> MUST fail closed as wrong_account!
+  const ordEmptyAcc = await createSePayQrOrder(
+    { so_tien: '20k', channel_id: '111', staff_id: '757091869183311872' },
+    { db, config: TEST_CONFIG, now: () => t0 },
+  );
+  db.tables.sepay_qr_orders.get(ordEmptyAcc.order_code).account_number = '';
+  const bothEmptyRes = await processSePayWebhook(
+    makeSigned({
+      id: 96003,
+      gateway: 'MBBank',
+      transactionDate: '2026-12-16 22:35:10',
+      accountNumber: '0987659943',
+      code: ordEmptyAcc.order_code,
+      transferType: 'in',
+      transferAmount: 20000,
+    }),
+    { db, config: emptyAccConfig, now: () => nowMs, triggerBotGhost: async () => {} },
+  );
+  assert.equal(bothEmptyRes.httpStatus, 200);
+  assert.deepEqual(bothEmptyRes.body, { success: false });
+  assert.equal(db.tables.sepay_webhook_events.get('96003').outcome, 'wrong_account');
+  assert.equal(db.tables.sepay_qr_orders.get(ordEmptyAcc.order_code).status, 'pending');
+
+  // 4. Alphanumeric VA subAccount (VQR123456): different alpha prefix with same digits MUST reject; matching VA MUST pass!
+  const vaConfig = { ...TEST_CONFIG, accountNumber: 'VQR123456' };
+  const ordVa = await createSePayQrOrder(
+    { so_tien: '100k', channel_id: '111', staff_id: '757091869183311872' },
+    { db, config: vaConfig, now: () => t0 },
+  );
+
+  const wrongAlphaPrefixRes = await processSePayWebhook(
+    makeSigned({
+      id: 96004,
+      gateway: 'MBBank',
+      transactionDate: '2026-12-16 22:35:15',
+      accountNumber: '1111111111',
+      subAccount: 'ABC123456',
+      code: ordVa.order_code,
+      transferType: 'in',
+      transferAmount: 100000,
+    }),
+    { db, config: vaConfig, now: () => nowMs, triggerBotGhost: async () => {} },
+  );
+  assert.equal(wrongAlphaPrefixRes.httpStatus, 200);
+  assert.deepEqual(wrongAlphaPrefixRes.body, { success: false });
+  assert.equal(db.tables.sepay_webhook_events.get('96004').outcome, 'wrong_account');
+  assert.equal(db.tables.sepay_qr_orders.get(ordVa.order_code).status, 'pending');
+
+  const validVaRes = await processSePayWebhook(
+    makeSigned({
+      id: 96005,
+      gateway: 'MBBank',
+      transactionDate: '2026-12-16 22:35:20',
+      accountNumber: '1111111111',
+      subAccount: 'vqr-123456',
+      code: ordVa.order_code,
+      transferType: 'in',
+      transferAmount: 100000,
+    }),
+    { db, config: vaConfig, now: () => nowMs, triggerBotGhost: async () => {} },
+  );
+  assert.equal(validVaRes.httpStatus, 200);
+  assert.deepEqual(validVaRes.body, { success: true });
+  assert.equal(db.tables.sepay_qr_orders.get(ordVa.order_code).status, 'paid');
+});
+
+test('I3: Step 4g lost-race reload handles latestErr -> 500, same-sepay_tx_id crash-recovery -> 200 true, and paid_late race -> paid_late', async () => {
+  const t0 = Date.parse('2026-12-16T15:30:00.000Z');
+  const nowMs = Date.parse('2026-12-16T15:35:00.000Z');
+  const makeSigned = (body) => {
+    const rawBody = JSON.stringify(body);
+    return {
+      headers: signSePayPayload(rawBody, TEST_CONFIG.webhookSecret, Math.floor(nowMs / 1000)),
+      rawBody,
+      body,
+    };
+  };
+
+  // Case 1: Lost race (conditional update returns []) and reload SELECT returns DB error -> rollback processing & return 500
+  let orderSelectCount1 = 0;
+  const dbErr = createInMemorySepayDb({
+    onBeforeExecute: ({ tableName, action }) => {
+      if (tableName === 'sepay_qr_orders' && action === 'update') {
+        return { data: [], error: null }; // Simulate lost parallel race
+      }
+      if (tableName === 'sepay_qr_orders' && action === 'select') {
+        orderSelectCount1 += 1;
+        if (orderSelectCount1 === 2) {
+          return { data: null, error: { code: '08006', message: 'Transient reload failure' } };
+        }
+      }
+      return null;
+    },
+  });
+  const ord1 = await createSePayQrOrder(
+    { so_tien: '100k', channel_id: '111', staff_id: '757091869183311872' },
+    { db: dbErr, config: TEST_CONFIG, now: () => t0 },
+  );
+  const res1 = await processSePayWebhook(
+    makeSigned({
+      id: 97001,
+      gateway: 'MBBank',
+      transactionDate: '2026-12-16 22:35:00',
+      accountNumber: '0987659943',
+      code: ord1.order_code,
+      transferType: 'in',
+      transferAmount: 100000,
+    }),
+    { db: dbErr, config: TEST_CONFIG, now: () => nowMs, triggerBotGhost: async () => {} },
+  );
+  assert.equal(res1.httpStatus, 500);
+  assert.deepEqual(res1.body, { success: false });
+  assert.equal(dbErr.tables.sepay_webhook_events.has('97001'), false, 'Processing row must be rolled back on 4g reload error');
+
+  // Case 2: Lost race because order was ALREADY marked paid by SAME sepay_tx_id (crash recovery parity with 4d) -> 200 { success: true }
+  const dbCrashRec = createInMemorySepayDb({
+    onBeforeExecute: ({ tableName, action, tables }) => {
+      if (tableName === 'sepay_qr_orders' && action === 'update') {
+        const row = tables.sepay_qr_orders.get(ord2.order_code);
+        row.status = 'paid';
+        row.sepay_tx_id = '97002';
+        row.paid_amount = 100000;
+        return { data: [], error: null };
+      }
+      return null;
+    },
+  });
+  const ord2 = await createSePayQrOrder(
+    { so_tien: '100k', channel_id: '111', staff_id: '757091869183311872' },
+    { db: dbCrashRec, config: TEST_CONFIG, now: () => t0 },
+  );
+  const res2 = await processSePayWebhook(
+    makeSigned({
+      id: 97002,
+      gateway: 'MBBank',
+      transactionDate: '2026-12-16 22:35:00',
+      accountNumber: '0987659943',
+      code: ord2.order_code,
+      transferType: 'in',
+      transferAmount: 100000,
+    }),
+    { db: dbCrashRec, config: TEST_CONFIG, now: () => nowMs, triggerBotGhost: async () => {} },
+  );
+  assert.equal(res2.httpStatus, 200);
+  assert.deepEqual(res2.body, { success: true });
+  assert.equal(dbCrashRec.tables.sepay_webhook_events.get('97002').outcome, 'paid');
+  assert.equal(dbCrashRec.tables.sepay_webhook_events.get('97002').verdict_success, true);
+  assert.ok(dbCrashRec.tables.sepay_discord_outbox.has(`paid_${ord2.order_code}_97002`));
+
+  // Case 3: Lost race because another worker moved order to paid_late -> outcome 'paid_late' (NOT duplicate_payment!)
+  const dbLateRace = createInMemorySepayDb({
+    onBeforeExecute: ({ tableName, action, tables }) => {
+      if (tableName === 'sepay_qr_orders' && action === 'update') {
+        const row = tables.sepay_qr_orders.get(ord3.order_code);
+        row.status = 'paid_late';
+        return { data: [], error: null };
+      }
+      return null;
+    },
+  });
+  const ord3 = await createSePayQrOrder(
+    { so_tien: '100k', channel_id: '111', staff_id: '757091869183311872' },
+    { db: dbLateRace, config: TEST_CONFIG, now: () => t0 },
+  );
+  const res3 = await processSePayWebhook(
+    makeSigned({
+      id: 97003,
+      gateway: 'MBBank',
+      transactionDate: '2026-12-16 22:35:00',
+      accountNumber: '0987659943',
+      code: ord3.order_code,
+      transferType: 'in',
+      transferAmount: 100000,
+    }),
+    { db: dbLateRace, config: TEST_CONFIG, now: () => nowMs, triggerBotGhost: async () => {} },
+  );
+  assert.equal(res3.httpStatus, 200);
+  assert.deepEqual(res3.body, { success: false });
+  assert.equal(dbLateRace.tables.sepay_webhook_events.get('97003').outcome, 'paid_late');
+  assert.ok(dbLateRace.tables.sepay_discord_outbox.has(`paid_late_${ord3.order_code}_97003`));
+});
+
+test('I4: rollbackProcessingEvent only deletes outcome="processing" rows and NEVER erases finalized "paid" rows', async () => {
+  const db = createInMemorySepayDb();
+  const nowIso = '2026-12-16T15:35:00.000Z';
+
+  db.tables.sepay_webhook_events.set('tx_finalized_paid', {
+    sepay_tx_id: 'tx_finalized_paid',
+    order_code: 'SDCK2612160000000777',
+    verdict_success: true,
+    outcome: 'paid',
+    created_at: nowIso,
+  });
+  db.tables.sepay_webhook_events.set('tx_in_flight', {
+    sepay_tx_id: 'tx_in_flight',
+    order_code: 'SDCK2612160000000778',
+    verdict_success: false,
+    outcome: 'processing',
+    created_at: nowIso,
+  });
+
+  await rollbackProcessingEvent(db, 'tx_finalized_paid');
+  assert.equal(
+    db.tables.sepay_webhook_events.has('tx_finalized_paid'),
+    true,
+    'Finalized outcome="paid" audit row MUST survive rollbackProcessingEvent',
+  );
+  assert.equal(db.tables.sepay_webhook_events.get('tx_finalized_paid').outcome, 'paid');
+
+  await rollbackProcessingEvent(db, 'tx_in_flight');
+  assert.equal(
+    db.tables.sepay_webhook_events.has('tx_in_flight'),
+    false,
+    'In-flight outcome="processing" row should be deleted on rollback',
+  );
+
+  // End-to-end stalled worker guard inside processSePayWebhook:
+  // If another worker already finalized the event to 'paid' before this stalled worker's order update fails,
+  // rollback MUST NOT erase the finalized 'paid' row!
+  const t0 = Date.parse('2026-12-16T15:30:00.000Z');
+  const nowMs = Date.parse('2026-12-16T15:35:00.000Z');
+  const dbStalled = createInMemorySepayDb({
+    onBeforeExecute: ({ tableName, action, tables }) => {
+      if (tableName === 'sepay_qr_orders' && action === 'update') {
+        const ev = tables.sepay_webhook_events.get('98001');
+        if (ev) {
+          ev.outcome = 'paid';
+          ev.verdict_success = true;
+        }
+        return { data: null, error: { code: '57014', message: 'Stalled worker DB timeout' } };
+      }
+      return null;
+    },
+  });
+  const ord = await createSePayQrOrder(
+    { so_tien: '50k', channel_id: '111', staff_id: '757091869183311872' },
+    { db: dbStalled, config: TEST_CONFIG, now: () => t0 },
+  );
+  const body = {
+    id: 98001,
+    gateway: 'MBBank',
+    transactionDate: '2026-12-16 22:35:00',
+    accountNumber: '0987659943',
+    code: ord.order_code,
+    transferType: 'in',
+    transferAmount: 50000,
+  };
+  const rawBody = JSON.stringify(body);
+  const headers = signSePayPayload(rawBody, TEST_CONFIG.webhookSecret, Math.floor(nowMs / 1000));
+  const stalledRes = await processSePayWebhook(
+    { headers, rawBody, body },
+    { db: dbStalled, config: TEST_CONFIG, now: () => nowMs, triggerBotGhost: async () => {} },
+  );
+  assert.equal(stalledRes.httpStatus, 500);
+  assert.equal(dbStalled.tables.sepay_webhook_events.has('98001'), true);
+  assert.equal(dbStalled.tables.sepay_webhook_events.get('98001').outcome, 'paid');
+  assert.equal(dbStalled.tables.sepay_webhook_events.get('98001').verdict_success, true);
 });
 
 

@@ -16,10 +16,12 @@
  *        `type: 'webhookExecuted'`, `webhookId: 'v9tnaip4tvv6dbqhpx6sm'`, `guild_id: '1026096141273661450'`.
  *      - Claims pending outbox job via `POST /api/sepay/discord-jobs/claim?bg=1` with `{event_job_id}`.
  *      - Executes Discord REST `PATCH` edit -> `Wait 1s` -> verifies `{sp_edit.response.id}` (`^[0-9]+$`).
- *        If edit fails, routes immediately to `sp_ack_fail_api` (`{"ok":false,"error":"DISCORD_EDIT_FAILED"}`)
- *        so the backend outbox retries without sending duplicate channel notices or accounting logs.
+ *        If edit fails, checks `{sp_edit.response.code} == "10008"` (deleted QR message):
+ *        `10008` proceeds to notice/accounting/ack `ok:true` so customer & accounting alerts are never lost;
+ *        transient failures route immediately to `sp_ack_fail_api` (`{"ok":false,"error":"DISCORD_EDIT_FAILED"}`).
  *      - Otherwise continues: `POST` channel notice -> `Wait 1s` -> `POST` accounting log -> `Wait 1s`
- *        -> `POST /api/sepay/discord-jobs/{job_id}/ack?bg=1` (`{"ok":true}`).
+ *        -> verifies `{sp_acct.response.id}` (`^[0-9]+$`); if accounting-only job failed, routes to
+ *        `sp_ack_acct_fail_api` (`{"ok":false,"error":"DISCORD_ACCT_LOG_FAILED"}`), otherwise `sp_ack_api` (`{"ok":true}`).
  *
  * Usage:
  *   node scripts/deploy_sepay_qr_botghost.mjs --offline-dry-run
@@ -442,8 +444,19 @@ export function buildSepayQrSyncWebhookEvent() {
   );
   gb.chain([condEdit.yes, editApi, waitAfterEdit, condEditOk.condId]);
 
-  // If Discord PATCH edit failed -> immediately ack `ok: false` so outbox retries cleanly
-  // (avoids sending duplicate channel notices or accounting logs before edit succeeds!)
+  // If Discord PATCH edit failed: check whether Discord returned 10008 (Unknown Message — Staff deleted QR card).
+  // - 10008 (permanent): proceed to channel notice + accounting log + ack ok:true so notifications are NEVER lost!
+  // - Other errors (transient 5xx/429/network): immediately ack ok:false so backend retries cleanly.
+  const condEditDeleted = gb.cmp(
+    'sp_cond_edit_deleted',
+    '{sp_edit.response.code}',
+    '10008',
+    'equal_to',
+    { ignoreCase: false },
+    { x: -660, y: 1740 },
+  );
+  gb.link(condEditOk.no, condEditDeleted.condId);
+
   const ackFailApi = apiAction(
     gb,
     'sp_ack_fail_api',
@@ -451,10 +464,10 @@ export function buildSepayQrSyncWebhookEvent() {
     'POST',
     `${BACKEND_BASE}/api/sepay/discord-jobs/{sync_job.response.job_id}/ack?bg=1`,
     '{"ok":false,"error":"DISCORD_EDIT_FAILED"}',
-    { x: -720, y: 1740 },
+    { x: -900, y: 2060 },
     { jsonSafeVariables: true, replaceURL: true, failOnError: false },
   );
-  gb.link(condEditOk.no, ackFailApi);
+  gb.link(condEditDeleted.no, ackFailApi);
 
   // Step 3b: Converging Channel Notice (`POST`)
   const condNotice = gb.cmp(
@@ -463,9 +476,10 @@ export function buildSepayQrSyncWebhookEvent() {
     'true',
     'equal_to',
     { ignoreCase: true },
-    { x: 0, y: 1740 },
+    { x: 0, y: 2060 },
   );
   gb.link(condEditOk.yes, condNotice.condId);
+  gb.link(condEditDeleted.yes, condNotice.condId);
   gb.link(condEdit.no, condNotice.condId);
 
   const noticeApi = discordRestAction(
@@ -475,9 +489,9 @@ export function buildSepayQrSyncWebhookEvent() {
     'POST',
     'https://discord.com/api/v10/channels/{sync_job.response.channel_id}/messages',
     '{sync_job.response.channel_notice_payload_json}',
-    { x: -240, y: 2060 },
+    { x: -240, y: 2380 },
   );
-  const waitAfterNotice = waitOneSecond(gb, 'sp_wait_after_notice', { x: -240, y: 2240 });
+  const waitAfterNotice = waitOneSecond(gb, 'sp_wait_after_notice', { x: -240, y: 2560 });
   gb.chain([condNotice.yes, noticeApi, waitAfterNotice]);
 
   // Step 3c: Converging Accounting Log (`POST`)
@@ -487,7 +501,7 @@ export function buildSepayQrSyncWebhookEvent() {
     'true',
     'equal_to',
     { ignoreCase: true },
-    { x: 0, y: 2440 },
+    { x: 0, y: 2760 },
   );
   gb.link(waitAfterNotice, condAcct.condId);
   gb.link(condNotice.no, condAcct.condId);
@@ -499,10 +513,52 @@ export function buildSepayQrSyncWebhookEvent() {
     'POST',
     'https://discord.com/api/v10/channels/{sync_job.response.accounting_channel_id}/messages',
     '{sync_job.response.accounting_payload_json}',
-    { x: -240, y: 2760 },
+    { x: -240, y: 3080 },
   );
-  const waitAfterAcct = waitOneSecond(gb, 'sp_wait_after_acct', { x: -240, y: 2940 });
-  gb.chain([condAcct.yes, acctApi, waitAfterAcct]);
+  const waitAfterAcct = waitOneSecond(gb, 'sp_wait_after_acct', { x: -240, y: 3260 });
+  const condAcctOk = gb.cmp(
+    'sp_cond_acct_ok',
+    '{sp_acct.response.id}',
+    SNOWFLAKE_DIGITS_REGEX,
+    'matches_pattern',
+    { ignoreCase: false },
+    { x: -240, y: 3440 },
+  );
+  gb.chain([condAcct.yes, acctApi, waitAfterAcct, condAcctOk.condId]);
+
+  // If accounting log failed on an accounting-only job (has_edit != true AND has_channel_notice != true),
+  // ack ok:false so backend retries with zero risk of duplicating edits or customer channel pings.
+  const condAcctNoEdit = gb.cmp(
+    'sp_cond_acct_no_edit',
+    '{sync_job.response.has_edit}',
+    'true',
+    'not',
+    { ignoreCase: true },
+    { x: -540, y: 3760 },
+  );
+  gb.link(condAcctOk.no, condAcctNoEdit.condId);
+
+  const condAcctNoNotice = gb.cmp(
+    'sp_cond_acct_no_notice',
+    '{sync_job.response.has_channel_notice}',
+    'true',
+    'not',
+    { ignoreCase: true },
+    { x: -780, y: 4080 },
+  );
+  gb.link(condAcctNoEdit.yes, condAcctNoNotice.condId);
+
+  const ackAcctFailApi = apiAction(
+    gb,
+    'sp_ack_acct_fail_api',
+    'sp_ack_acct_fail',
+    'POST',
+    `${BACKEND_BASE}/api/sepay/discord-jobs/{sync_job.response.job_id}/ack?bg=1`,
+    '{"ok":false,"error":"DISCORD_ACCT_LOG_FAILED"}',
+    { x: -980, y: 4400 },
+    { jsonSafeVariables: true, replaceURL: true, failOnError: false },
+  );
+  gb.link(condAcctNoNotice.yes, ackAcctFailApi);
 
   // Step 3d: Converging Success Ack (`POST /api/sepay/discord-jobs/{job_id}/ack?bg=1`)
   const ackApi = apiAction(
@@ -512,10 +568,12 @@ export function buildSepayQrSyncWebhookEvent() {
     'POST',
     `${BACKEND_BASE}/api/sepay/discord-jobs/{sync_job.response.job_id}/ack?bg=1`,
     '{"ok":true}',
-    { x: 0, y: 3140 },
+    { x: 0, y: 4400 },
     { jsonSafeVariables: true, replaceURL: true, failOnError: false },
   );
-  gb.link(waitAfterAcct, ackApi);
+  gb.link(condAcctOk.yes, ackApi);
+  gb.link(condAcctNoEdit.no, ackApi);
+  gb.link(condAcctNoNotice.no, ackApi);
   gb.link(condAcct.no, ackApi);
 
   const elements = stampValidatedAllNodes(gb.elements());
@@ -683,11 +741,19 @@ export function verifyPostSaveSepayInventory(postInv) {
   const qrRoot = qrEls.find((e) => e.id === 'root');
   const qrRoles = qrRoot?.data?.data?.permissions?.allowed_roles || [];
   const expectedRoleIds = new Set(QR_ALLOWED_ROLES.map((r) => r.id));
-  const actualRoleIds = new Set(qrRoles.map((r) => String(r?.id || '')));
+  const actualRoleIds = new Set(qrRoles.map((r) => String(r?.id || '')).filter(Boolean));
   for (const id of expectedRoleIds) {
     if (!actualRoleIds.has(id)) {
       throw new Error(`Post-save audit failed: /qr missing preserved allowed_role ${id}`);
     }
+  }
+  if (actualRoleIds.size !== expectedRoleIds.size || qrRoles.length !== expectedRoleIds.size) {
+    const extraRoles = qrRoles
+      .map((r) => String(r?.id || r?.name || 'unknown'))
+      .filter((id) => !expectedRoleIds.has(id));
+    throw new Error(
+      `Post-save audit failed: /qr allowed_roles must match exact ${expectedRoleIds.size} roles (got ${qrRoles.length}; unexpected: ${extraRoles.join(', ') || 'duplicate/empty'})`,
+    );
   }
 
   const qrOpts = new Map(
@@ -735,6 +801,17 @@ export function verifyPostSaveSepayInventory(postInv) {
   const ackFailNode = syncEls.find((e) => e.id === 'sp_ack_fail_api');
   if (!ackFailNode || !String(ackFailNode?.data?.data?.request_options?.rawBody || '').includes('"ok":false')) {
     throw new Error('Post-save audit failed: SePay QR Sync missing sp_ack_fail_api retry ack');
+  }
+  const editDeletedYes = syncEls.find((e) => e.id === 'sp_cond_edit_deleted_yes');
+  if (editDeletedYes?.data?.data?.type !== 'equal_to' || String(editDeletedYes?.data?.data?.comparison_value) !== '10008') {
+    throw new Error('Post-save audit failed: SePay QR Sync missing sp_cond_edit_deleted 10008 guard');
+  }
+  const ackAcctFailNode = syncEls.find((e) => e.id === 'sp_ack_acct_fail_api');
+  if (
+    !ackAcctFailNode
+    || !String(ackAcctFailNode?.data?.data?.request_options?.rawBody || '').includes('"DISCORD_ACCT_LOG_FAILED"')
+  ) {
+    throw new Error('Post-save audit failed: SePay QR Sync missing sp_ack_acct_fail_api retry ack');
   }
 
   let webhooksEnabled = null;
@@ -1012,27 +1089,39 @@ export async function applySepayQrViaLiveCDP({
     throw new Error(`SePay BotGhost live plan validation failed: ${plan.validationErrors.join(' | ')}`);
   }
 
-  const webhookModuleState = await enableWebhookModuleFn({
+  let webhookModuleState = await enableWebhookModuleFn({
     id: SEPAY_WEBHOOK_ID,
     name: SEPAY_WEBHOOK_NAME,
   });
 
   const isLiveCdpRun = !deps.deployItemFn;
-  const deployWithRetry = async (item, label) => {
+  const maxAttempts = Number.isInteger(deps.maxAttempts) && deps.maxAttempts >= 1
+    ? deps.maxAttempts
+    : (isLiveCdpRun ? 3 : 1);
+  const retryDelayBaseMs = Number.isFinite(deps.retryDelayMs) && deps.retryDelayMs >= 0
+    ? deps.retryDelayMs
+    : (isLiveCdpRun ? 2500 : 0);
+
+  const deployWithRetry = async (item, label, { ensureWebhookEnabled = false } = {}) => {
     let res = null;
     let lastErr = null;
-    const maxAttempts = isLiveCdpRun ? 3 : 1;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
         await ensureBuilderFn();
+        if (ensureWebhookEnabled || attempt > 1) {
+          webhookModuleState = await enableWebhookModuleFn({
+            id: SEPAY_WEBHOOK_ID,
+            name: SEPAY_WEBHOOK_NAME,
+          });
+        }
         res = await deployItemFn(item);
         if (res?.ok) break;
         lastErr = new Error(`Failed saving ${label}: ${JSON.stringify(res)}`);
       } catch (err) {
         lastErr = err;
       }
-      if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 2500 * attempt));
+      if (attempt < maxAttempts && retryDelayBaseMs > 0) {
+        await new Promise((r) => setTimeout(r, retryDelayBaseMs * attempt));
       }
     }
     if (!res?.ok) throw lastErr || new Error(`Failed saving ${label}: ${JSON.stringify(res)}`);
@@ -1043,7 +1132,9 @@ export async function applySepayQrViaLiveCDP({
   };
 
   const savedQr = await deployWithRetry(plan.qrItem, 'command /qr');
-  const savedSync = await deployWithRetry(plan.syncItem, `event ${SEPAY_SYNC_EVENT_NAME}`);
+  const savedSync = await deployWithRetry(plan.syncItem, `event ${SEPAY_SYNC_EVENT_NAME}`, {
+    ensureWebhookEnabled: true,
+  });
 
   await ensureBuilderFn();
   const postInventory = await scanInventoryFn();

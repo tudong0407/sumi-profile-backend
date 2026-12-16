@@ -117,6 +117,12 @@ function simulateBotGhostFlow(elements, vars = {}) {
           ? baseVal.toLowerCase() === cmpVal.toLowerCase()
           : baseVal === cmpVal;
         if (matched) return child;
+      } else if (cd?.type === 'not') {
+        const cmpVal = String(cd.comparison_value ?? '');
+        const matched = cd.ignoreCase
+          ? baseVal.toLowerCase() !== cmpVal.toLowerCase()
+          : baseVal !== cmpVal;
+        if (matched) return child;
       } else if (cd?.type === 'matches_pattern') {
         const re = new RegExp(String(cd.comparison_value || '').trim(), cd.ignoreCase ? 'i' : '');
         if (re.test(baseVal)) return child;
@@ -431,10 +437,30 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
     assert.equal(w.data.data.unit, 'seconds');
   }
 
-  // Edit verification condition & dual ack nodes (unique names!)
+  // Edit verification, 10008 deleted-message guard, accounting-only retry guard, & ack nodes (unique names!)
   const editOkYes = nodes.get('sp_cond_edit_ok_yes');
   assert.equal(editOkYes.data.data.type, 'matches_pattern');
   assert.equal(editOkYes.data.data.comparison_value, '^[0-9]+$');
+
+  const editDeletedYes = nodes.get('sp_cond_edit_deleted_yes');
+  assert.ok(editDeletedYes);
+  assert.equal(editDeletedYes.data.data.type, 'equal_to');
+  assert.equal(editDeletedYes.data.data.comparison_value, '10008');
+
+  const acctOkYes = nodes.get('sp_cond_acct_ok_yes');
+  assert.ok(acctOkYes);
+  assert.equal(acctOkYes.data.data.type, 'matches_pattern');
+  assert.equal(acctOkYes.data.data.comparison_value, '^[0-9]+$');
+
+  const acctNoEditYes = nodes.get('sp_cond_acct_no_edit_yes');
+  assert.ok(acctNoEditYes);
+  assert.equal(acctNoEditYes.data.data.type, 'not');
+  assert.equal(acctNoEditYes.data.data.comparison_value, 'true');
+
+  const acctNoNoticeYes = nodes.get('sp_cond_acct_no_notice_yes');
+  assert.ok(acctNoNoticeYes);
+  assert.equal(acctNoNoticeYes.data.data.type, 'not');
+  assert.equal(acctNoNoticeYes.data.data.comparison_value, 'true');
 
   const ackOk = nodes.get('sp_ack_api');
   assert.equal(ackOk.data.data.name, 'sp_ack');
@@ -451,14 +477,24 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
     error: 'DISCORD_EDIT_FAILED',
   });
 
-  // Behavioral simulation across all 5 runtime DAG paths
+  const ackAcctFail = nodes.get('sp_ack_acct_fail_api');
+  assert.ok(ackAcctFail);
+  assert.equal(ackAcctFail.data.data.name, 'sp_ack_acct_fail');
+  assert.equal(ackAcctFail.data.data.request_options.url, 'https://api.thodong.com/api/sepay/discord-jobs/{sync_job.response.job_id}/ack?bg=1');
+  assert.equal(ackAcctFail.data.data.request_options.options.jsonSafeVariables, true);
+  assert.deepEqual(JSON.parse(ackAcctFail.data.data.request_options.rawBody), {
+    ok: false,
+    error: 'DISCORD_ACCT_LOG_FAILED',
+  });
+
+  // Behavioral simulation across all runtime DAG paths
   // 1. No pending job
   assert.deepEqual(
     simulateBotGhostFlow(ev.elements, { '{sync_job.response.has_job}': 'false' }),
     ['sp_claim_api'],
   );
 
-  // 2. Full paid job (edit OK + channel notice + accounting log + ack ok:true)
+  // 2. Full paid job (edit OK + channel notice + accounting log OK + ack ok:true)
   assert.deepEqual(
     simulateBotGhostFlow(ev.elements, {
       '{sync_job.response.has_job}': 'true',
@@ -466,6 +502,7 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
       '{sp_edit.response.id}': '1582000000000000099',
       '{sync_job.response.has_channel_notice}': 'true',
       '{sync_job.response.has_accounting_log}': 'true',
+      '{sp_acct.response.id}': '1582000000000000101',
     }),
     [
       'sp_claim_api',
@@ -491,27 +528,96 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
     ['sp_claim_api', 'sp_edit_api', 'sp_wait_after_edit', 'sp_ack_api'],
   );
 
-  // 4. Duplicate payment job (accounting log only, no edit, no notice)
+  // 4. Duplicate payment job (accounting log only OK, no edit, no notice)
   assert.deepEqual(
     simulateBotGhostFlow(ev.elements, {
       '{sync_job.response.has_job}': 'true',
       '{sync_job.response.has_edit}': 'false',
       '{sync_job.response.has_channel_notice}': 'false',
       '{sync_job.response.has_accounting_log}': 'true',
+      '{sp_acct.response.id}': '1582000000000000102',
     }),
     ['sp_claim_api', 'sp_acct_api', 'sp_wait_after_acct', 'sp_ack_api'],
   );
 
-  // 5. Failed Discord edit -> MUST ack ok:false for retry and NOT send notice/accounting or mark done!
+  // 5. Transient Discord edit failure (e.g. 500) -> MUST ack ok:false for retry and NOT send notice/accounting!
   assert.deepEqual(
     simulateBotGhostFlow(ev.elements, {
       '{sync_job.response.has_job}': 'true',
       '{sync_job.response.has_edit}': 'true',
       '{sp_edit.response.id}': '{sp_edit.response.id}',
+      '{sp_edit.response.code}': '500',
       '{sync_job.response.has_channel_notice}': 'true',
       '{sync_job.response.has_accounting_log}': 'true',
     }),
     ['sp_claim_api', 'sp_edit_api', 'sp_wait_after_edit', 'sp_ack_fail_api'],
+  );
+
+  // 6. I7c: Permanent Discord 404 code 10008 (Unknown Message — Staff deleted QR card) -> STILL sends notice + accounting + ack ok:true!
+  assert.deepEqual(
+    simulateBotGhostFlow(ev.elements, {
+      '{sync_job.response.has_job}': 'true',
+      '{sync_job.response.has_edit}': 'true',
+      '{sp_edit.response.id}': '',
+      '{sp_edit.response.code}': '10008',
+      '{sync_job.response.has_channel_notice}': 'true',
+      '{sync_job.response.has_accounting_log}': 'true',
+      '{sp_acct.response.id}': '1582000000000000103',
+    }),
+    [
+      'sp_claim_api',
+      'sp_edit_api',
+      'sp_wait_after_edit',
+      'sp_notice_api',
+      'sp_wait_after_notice',
+      'sp_acct_api',
+      'sp_wait_after_acct',
+      'sp_ack_api',
+    ],
+  );
+
+  // 7. I7c: Accounting-only job (duplicate_payment) fails -> routes to sp_ack_acct_fail_api (ok:false) for clean retry!
+  assert.deepEqual(
+    simulateBotGhostFlow(ev.elements, {
+      '{sync_job.response.has_job}': 'true',
+      '{sync_job.response.has_edit}': 'false',
+      '{sync_job.response.has_channel_notice}': 'false',
+      '{sync_job.response.has_accounting_log}': 'true',
+      '{sp_acct.response.id}': '',
+    }),
+    ['sp_claim_api', 'sp_acct_api', 'sp_wait_after_acct', 'sp_ack_acct_fail_api'],
+  );
+
+  // 8. I7c: Accounting fails AFTER notice/edit already ran -> completes via sp_ack_api (ok:true) so customer pings are NEVER duplicated!
+  assert.deepEqual(
+    simulateBotGhostFlow(ev.elements, {
+      '{sync_job.response.has_job}': 'true',
+      '{sync_job.response.has_edit}': 'false',
+      '{sync_job.response.has_channel_notice}': 'true',
+      '{sync_job.response.has_accounting_log}': 'true',
+      '{sp_acct.response.id}': '',
+    }),
+    ['sp_claim_api', 'sp_notice_api', 'sp_wait_after_notice', 'sp_acct_api', 'sp_wait_after_acct', 'sp_ack_api'],
+  );
+  assert.deepEqual(
+    simulateBotGhostFlow(ev.elements, {
+      '{sync_job.response.has_job}': 'true',
+      '{sync_job.response.has_edit}': 'true',
+      '{sp_edit.response.id}': '1582000000000000099',
+      '{sync_job.response.has_channel_notice}': 'true',
+      '{sync_job.response.has_accounting_log}': 'true',
+      '{sp_acct.response.id}': '',
+    }),
+    [
+      'sp_claim_api',
+      'sp_edit_api',
+      'sp_wait_after_edit',
+      'sp_notice_api',
+      'sp_wait_after_notice',
+      'sp_acct_api',
+      'sp_wait_after_acct',
+      'sp_ack_api',
+    ],
   );
 });
 
@@ -613,6 +719,108 @@ test('applySepayQrViaLiveCDP (mocked DI) backs up first, enables webhooks, deplo
       }),
     /webhooks/i,
   );
+
+  // I7a: Post-save audit rejects stray extra allowed_roles (e.g. @everyone) alongside the 8 expected roles
+  const tamperedQrEls = JSON.parse(LZString.decompressFromBase64(savedStore.slash[0].compressed_tree));
+  const tamperedRoot = tamperedQrEls.find((e) => e.id === 'root');
+  tamperedRoot.data.data.permissions.allowed_roles.push({ id: 'everyone', name: '@everyone' });
+  assert.throws(
+    () =>
+      verifyPostSaveSepayInventory({
+        slash: [{ ...savedStore.slash[0], compressed_tree: LZString.compressToBase64(JSON.stringify(tamperedQrEls)) }],
+        event: savedStore.event,
+        webhooks: { enabled: true, webhooks: [{ id: SEPAY_WEBHOOK_ID, name: SEPAY_WEBHOOK_NAME }] },
+      }),
+    /allowed_roles/i,
+  );
+});
+
+test('I7b: applySepayQrViaLiveCDP re-enables webhook module before saving syncItem and on every retry after reload', async () => {
+  const events = [];
+  let syncAttempts = 0;
+  const savedStore = {
+    slash: [],
+    event: [],
+    custom: [],
+    webhooks: {
+      enabled: false,
+      webhooks: [{ id: SEPAY_WEBHOOK_ID, name: SEPAY_WEBHOOK_NAME }],
+    },
+  };
+
+  const res = await applySepayQrViaLiveCDP({
+    backupOutPath: 'C:\\mock\\sepay_retry_backup.json',
+    deps: {
+      maxAttempts: 3,
+      retryDelayMs: 0,
+      ensureBuilderMountedFn: async () => ({ hasStore: true, hasCb: true }),
+      scanInventoryFn: async () => ({
+        botId: '916469360401453067',
+        last_save: Date.now(),
+        slash: savedStore.slash,
+        event: savedStore.event,
+        custom: savedStore.custom,
+        webhooks: {
+          enabled: savedStore.webhooks.enabled,
+          webhookCount: savedStore.webhooks.webhooks.length,
+          hasSepayWebhook: true,
+          webhooks: savedStore.webhooks.webhooks,
+        },
+      }),
+      writeBackupFn: () => {},
+      enableWebhookModuleFn: async (spec) => {
+        events.push(`enableWebhooks:${spec.id}`);
+        savedStore.webhooks.enabled = true;
+        return { ok: true, enabled: true, hasSepayWebhook: true, webhookCount: 1 };
+      },
+      deployItemFn: async (item) => {
+        events.push(`deploy:${item.kind}:${item.name}`);
+        if (item.kind === 'command') {
+          // Simulate /qr save or page reload dropping webhooks.enabled back to false!
+          savedStore.webhooks.enabled = false;
+          savedStore.slash = [
+            {
+              name: item.name,
+              groupId: item.groupId,
+              enabled: true,
+              compressed_tree: LZString.compressToBase64(JSON.stringify(item.elements)),
+            },
+          ];
+          return { ok: true, kind: item.kind, name: item.name, probText: 'No problems', canSave: true, builderSaveRequired: false, decompressedCount: item.elements.length };
+        }
+        syncAttempts += 1;
+        // Verify webhook module was re-enabled BEFORE this syncItem attempt!
+        assert.equal(savedStore.webhooks.enabled, true, `webhooks.enabled must be true on sync attempt #${syncAttempts}`);
+        if (syncAttempts === 1) {
+          // Simulate attempt 1 failure + page reload resetting webhooks.enabled to false
+          savedStore.webhooks.enabled = false;
+          return { ok: false, error: 'SIMULATED_TRANSIENT_SAVE_ERR' };
+        }
+        savedStore.event = [
+          {
+            name: item.name,
+            groupId: item.groupId,
+            enabled: true,
+            compressed_tree: LZString.compressToBase64(JSON.stringify(item.elements)),
+          },
+        ];
+        return { ok: true, kind: item.kind, name: item.name, probText: 'No problems', canSave: true, builderSaveRequired: false, decompressedCount: item.elements.length };
+      },
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(syncAttempts, 2);
+  assert.equal(res.audit.webhooksEnabled, true);
+  // Expect 3 enableWebhooks calls: (1) initial before /qr, (2) before sync attempt 1, (3) before sync retry attempt 2
+  assert.deepEqual(events, [
+    `enableWebhooks:${SEPAY_WEBHOOK_ID}`,
+    'deploy:command:qr',
+    `enableWebhooks:${SEPAY_WEBHOOK_ID}`,
+    `deploy:event:${SEPAY_SYNC_EVENT_NAME}`,
+    `enableWebhooks:${SEPAY_WEBHOOK_ID}`,
+    `deploy:event:${SEPAY_SYNC_EVENT_NAME}`,
+  ]);
 });
 
 test('runLiveDryRunViaCDP (mocked DI) inspects live /qr + webhooks read-only and CLI rejects conflicting mode flags', async () => {
