@@ -14,7 +14,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from '../mapEngine.js?v=291';
+} from '../mapEngine.js?v=292';
 import {
   el,
   formatDurationMs,
@@ -23,7 +23,7 @@ import {
   makeNoticeBanner,
   makePanelCard,
   makeSpriteThumb,
-} from './panelDom.js?v=291';
+} from './panelDom.js?v=292';
 
 export const CITADEL_STAGE_CAP = Object.freeze({
   1: 3,
@@ -50,22 +50,127 @@ const WATER_LABELS_VI = Object.freeze({
 });
 
 export const CIVIC_FACILITIES = Object.freeze([
-  { id: 'an_ninh', buildingId: 'bld_05_an_ninh', codexId: 'vg_bld_an_ninh', role: 'security', name: 'Nha Môn An Ninh', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 420, maxLevel: 10, effect: '-6 Bất An / cấp; giữ sĩ khí phòng thủ' },
-  { id: 'thuong_mai', buildingId: 'bld_06_thuong_mai', codexId: 'vg_bld_thuong_mai', role: 'trade', name: 'Thương Hội Chợ Phiên', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 480, maxLevel: 10, effect: '+2,5% giá bán đặc sản / cấp' },
-  { id: 'giai_tri', buildingId: 'bld_07_giai_tri', codexId: 'vg_bld_giai_tri', role: 'entertainment', name: 'Tửu Lâu & Nhạc Đường', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 450, maxLevel: 10, effect: '-5 Bất An / cấp; tăng dân tâm' },
-  { id: 'san_xuat', buildingId: 'bld_08_san_xuat', codexId: 'vg_bld_san_xuat', role: 'production', name: 'Công Phường Chế Tác', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 520, maxLevel: 10, effect: '+12% tốc tinh luyện (+2 Bất An / cấp)' },
-  { id: 'tuong_thanh', buildingId: 'bld_09_tuong_thanh', codexId: 'vg_bld_tuong_thanh', role: 'defense', name: 'Trường Thành & Pháo Đài', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 650, maxLevel: 10, effect: '+8% DEF thành & cửa cổng tự động' },
-  { id: 'thap_trinh_sat', buildingId: 'bld_10_thap_trinh_sat', codexId: 'vg_bld_thap_trinh_sat', role: 'defense', name: 'Tháp Canh Trinh Sát', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 550, maxLevel: 10, effect: '+10 ô tầm nhìn mở sương mù' },
-  { id: 'benh_vien', buildingId: 'bld_11_benh_vien', codexId: 'vg_bld_benh_vien', role: 'logistics', name: 'Y Quán Hồi Thương Binh', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 600, maxLevel: 10, effect: 'Hồi phục thương binh sau thủ thành' },
-  { id: 'kho_ham_bang', buildingId: 'bld_12_kho_ham_bang', codexId: 'vg_bld_kho_bang', role: 'logistics', name: 'Kho Hầm Băng Bảo Quản', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 480, maxLevel: 10, effect: 'Giảm 50% hư hỏng lương thực & đặc sản' },
-  { id: 'gieng_nuoc', buildingId: 'bld_13_gieng_nuoc', codexId: 'vg_bld_gieng_nuoc', role: 'well', name: 'Giếng Mạch Ngầm', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 350, maxLevel: 10, effect: '+15 (+5/cấp) nước sạch/giờ ổn định' },
-  { id: 'ben_song', buildingId: 'bld_14_ben_song', codexId: 'vg_bld_ben_song', role: 'logistics', name: 'Bến Sông & Đóng Thuyền', sub: 'Hậu Cần', unlockStage: 2, baseCostTl: 750, maxLevel: 10, effect: 'Chế tạo Linh Chu (×2 tốc, ×5 tải)' },
-  { id: 'trai_luyen_binh', buildingId: 'bld_17_trai_luyen_binh', codexId: 'vg_bld_trai_tinh_nhue', role: 'military', name: 'Giáo Trường Tinh Nhuệ', sub: 'Quân Sự', unlockStage: 3, baseCostTl: 1400, maxLevel: 10, effect: 'Mở Huấn Luyện Tinh Nhuệ Lv.1–10 (±10%)' },
-  { id: 'lo_tinh_luyen', buildingId: 'bld_18_lo_tinh_luyen', codexId: 'vg_bld_lo_tinh_luyen', role: 'refining', name: 'Lò Tinh Luyện & Rèn Ngọc', sub: 'Sản Xuất', unlockStage: 1, baseCostTl: 700, maxLevel: 10, effect: 'Tinh chế 22 thô → 44 đặc sản thương mại' },
-  { id: 'ruong_lua', buildingId: 'agr_01_ruong_lua', codexId: 'vg_bld_ruong_lua', fallbackCodexId: 'vg_raw_01_lua_gao', role: 'farm_grain', name: 'Linh Điền Ruộng Lúa', sub: 'Nông Nghiệp', unlockStage: 1, baseCostTl: 320, maxLevel: 10, effect: '+18 Lương & Lúa Gạo/giờ (Nhóm Tinh Bột • nhân theo Cấp Đất/Nước)' },
-  { id: 'vuon_linh_qua', buildingId: 'agr_02_vuon_linh_qua', codexId: 'vg_bld_vuon_linh_qua', fallbackCodexId: 'vg_raw_07_linh_nhan_qua', role: 'farm_fruit', name: 'Vườn Rau & Linh Quả', sub: 'Nông Nghiệp', unlockStage: 1, baseCostTl: 380, maxLevel: 10, effect: '+14 Rau & Linh Nhân Quả/giờ (Nhóm Rau + Cộng hưởng Linh Quả -15 Bất An)' },
-  { id: 'trai_gia_suc', buildingId: 'agr_03_trai_gia_suc', codexId: 'vg_bld_trai_gia_suc', fallbackCodexId: 'vg_raw_03_gia_suc', role: 'ranch_livestock', name: 'Trại Chăn Nuôi Gia Súc', sub: 'Chăn Nuôi', unlockStage: 1, baseCostTl: 420, maxLevel: 10, effect: '+16 Thịt Gia Súc & Đạm/giờ (Nhóm Đạm • tiêu Nước Sạch)' },
+  { id: 'an_ninh', buildingId: 'bld_05_an_ninh', codexId: 'vg_bld_an_ninh', role: 'security', category: 'civic', name: 'Nha Môn An Ninh', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 420, maxLevel: 10, effect: '-6 Bất An / cấp; giữ sĩ khí phòng thủ' },
+  { id: 'thuong_mai', buildingId: 'bld_06_thuong_mai', codexId: 'vg_bld_thuong_mai', role: 'trade', category: 'civic', name: 'Thương Hội Chợ Phiên', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 480, maxLevel: 10, effect: '+2,5% giá bán đặc sản / cấp' },
+  { id: 'giai_tri', buildingId: 'bld_07_giai_tri', codexId: 'vg_bld_giai_tri', role: 'entertainment', category: 'civic', name: 'Tửu Lâu & Nhạc Đường', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 450, maxLevel: 10, effect: '-5 Bất An / cấp; tăng dân tâm' },
+  { id: 'san_xuat', buildingId: 'bld_08_san_xuat', codexId: 'vg_bld_san_xuat', role: 'production', category: 'civic', name: 'Công Phường Chế Tác', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 520, maxLevel: 10, effect: '+12% tốc tinh luyện (+2 Bất An / cấp)' },
+  { id: 'tuong_thanh', buildingId: 'bld_09_tuong_thanh', codexId: 'vg_bld_tuong_thanh', role: 'defense', category: 'defense', name: 'Trường Thành & Pháo Đài', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 650, maxLevel: 10, effect: '+8% DEF thành & cửa cổng tự động' },
+  { id: 'thap_trinh_sat', buildingId: 'bld_10_thap_trinh_sat', codexId: 'vg_bld_thap_trinh_sat', role: 'defense', category: 'defense', name: 'Tháp Canh Trinh Sát', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 550, maxLevel: 10, effect: '+10 ô tầm nhìn mở sương mù' },
+  { id: 'benh_vien', buildingId: 'bld_11_benh_vien', codexId: 'vg_bld_benh_vien', role: 'logistics', category: 'logistics', name: 'Y Quán Hồi Thương Binh', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 600, maxLevel: 10, effect: 'Hồi phục thương binh sau thủ thành' },
+  { id: 'kho_ham_bang', buildingId: 'bld_12_kho_ham_bang', codexId: 'vg_bld_kho_bang', role: 'logistics', category: 'logistics', name: 'Kho Hầm Băng Bảo Quản', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 480, maxLevel: 10, effect: 'Giảm 50% hư hỏng lương thực & đặc sản' },
+  { id: 'gieng_nuoc', buildingId: 'bld_13_gieng_nuoc', codexId: 'vg_bld_gieng_nuoc', role: 'well', category: 'logistics', name: 'Giếng Mạch Ngầm', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 350, maxLevel: 10, effect: '+15 (+5/cấp) nước sạch/giờ ổn định' },
+  { id: 'ben_song', buildingId: 'bld_14_ben_song', codexId: 'vg_bld_ben_song', role: 'logistics', category: 'logistics', name: 'Bến Sông & Đóng Thuyền', sub: 'Hậu Cần', unlockStage: 2, baseCostTl: 750, maxLevel: 10, effect: 'Chế tạo Linh Chu (×2 tốc, ×5 tải)' },
+  { id: 'trai_luyen_binh', buildingId: 'bld_17_trai_luyen_binh', codexId: 'vg_bld_trai_tinh_nhue', role: 'military', category: 'military', name: 'Giáo Trường Tinh Nhuệ', sub: 'Quân Sự', unlockStage: 3, baseCostTl: 1400, maxLevel: 10, effect: 'Mở Huấn Luyện Tinh Nhuệ Lv.1–10 (±10%)' },
+  { id: 'lo_tinh_luyen', buildingId: 'bld_18_lo_tinh_luyen', codexId: 'vg_bld_lo_tinh_luyen', role: 'refining', category: 'production', name: 'Lò Tinh Luyện & Rèn Ngọc', sub: 'Sản Xuất', unlockStage: 1, baseCostTl: 700, maxLevel: 10, effect: 'Tinh chế 22 thô → 44 đặc sản thương mại' },
+  { id: 'ruong_lua', buildingId: 'agr_01_ruong_lua', codexId: 'vg_bld_ruong_lua', fallbackCodexId: 'vg_raw_01_lua_gao', role: 'farm_grain', category: 'agri', name: 'Linh Điền Ruộng Lúa', sub: 'Nông Nghiệp', unlockStage: 1, baseCostTl: 320, maxLevel: 10, effect: '+18 Lương & Lúa Gạo/giờ (Nhóm Tinh Bột • nhân theo Cấp Đất/Nước)' },
+  { id: 'vuon_linh_qua', buildingId: 'agr_02_vuon_linh_qua', codexId: 'vg_bld_vuon_linh_qua', fallbackCodexId: 'vg_raw_07_linh_nhan_qua', role: 'farm_fruit', category: 'agri', name: 'Vườn Rau & Linh Quả', sub: 'Nông Nghiệp', unlockStage: 1, baseCostTl: 380, maxLevel: 10, effect: '+14 Rau & Linh Nhân Quả/giờ (Nhóm Rau + Cộng hưởng Linh Quả -15 Bất An)' },
+  { id: 'trai_gia_suc', buildingId: 'agr_03_trai_gia_suc', codexId: 'vg_bld_trai_gia_suc', fallbackCodexId: 'vg_raw_03_gia_suc', role: 'ranch_livestock', category: 'agri', name: 'Trại Chăn Nuôi Gia Súc', sub: 'Chăn Nuôi', unlockStage: 1, baseCostTl: 420, maxLevel: 10, effect: '+16 Thịt Gia Súc & Đạm/giờ (Nhóm Đạm • tiêu Nước Sạch)' },
 ].map((f) => Object.freeze(f)));
+
+export const FACILITY_STAGE_META = Object.freeze({
+  1: Object.freeze({ stage: 1, title: 'Stage 1 • Khai Quốc', short: 'Stage 1', days: 'Ngày 1–4' }),
+  2: Object.freeze({ stage: 2, title: 'Stage 2 • Thương Đạo', short: 'Stage 2', days: 'Ngày 5–8' }),
+  3: Object.freeze({ stage: 3, title: 'Stage 3 • Tinh Nhuệ', short: 'Stage 3', days: 'Ngày 9–12' }),
+});
+
+export const FACILITY_CATEGORY_FILTERS = Object.freeze([
+  Object.freeze({ id: 'all', label: 'Tất Cả' }),
+  Object.freeze({ id: 'agri', label: 'Nông & Chăn' }),
+  Object.freeze({ id: 'defense', label: 'Phòng Thủ' }),
+  Object.freeze({ id: 'logistics', label: 'Hậu Cần' }),
+  Object.freeze({ id: 'civic', label: 'Đời Sống' }),
+  Object.freeze({ id: 'production', label: 'Sản Xuất' }),
+  Object.freeze({ id: 'military', label: 'Quân Sự' }),
+]);
+
+function normalizeSearchVi(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Filters, sorts, and groups `CIVIC_FACILITIES` cleanly by Stage (1 -> 2 -> 3).
+ */
+export function filterAndGroupFacilities({
+  stageFilter = 'all',
+  categoryFilter = 'all',
+  searchQuery = '',
+  sortBy = 'stage_asc',
+  currentStage = 1,
+} = {}) {
+  const safeStage = Math.max(1, Math.min(4, Math.floor(Number(currentStage) || 1)));
+  const cleanStageFilter = String(stageFilter || 'all').trim().toLowerCase();
+  const cleanCatFilter = String(categoryFilter || 'all').trim().toLowerCase();
+  const cleanQuery = normalizeSearchVi(searchQuery);
+  const cleanSort = String(sortBy || 'stage_asc').trim().toLowerCase();
+
+  const stageCounts = { all: CIVIC_FACILITIES.length, unlocked: 0, 1: 0, 2: 0, 3: 0 };
+  for (const f of CIVIC_FACILITIES) {
+    if (f.unlockStage <= safeStage) stageCounts.unlocked += 1;
+    if (Object.hasOwn(stageCounts, f.unlockStage)) stageCounts[f.unlockStage] += 1;
+  }
+
+  const stageMatched = CIVIC_FACILITIES.filter((f) => {
+    if (cleanStageFilter === 'unlocked') return f.unlockStage <= safeStage;
+    if (cleanStageFilter === '1' || cleanStageFilter === '2' || cleanStageFilter === '3') {
+      return f.unlockStage === Number(cleanStageFilter);
+    }
+    return true;
+  });
+
+  const categoryCounts = { all: stageMatched.length };
+  for (const cat of FACILITY_CATEGORY_FILTERS) {
+    if (cat.id !== 'all') categoryCounts[cat.id] = 0;
+  }
+  for (const f of stageMatched) {
+    if (Object.hasOwn(categoryCounts, f.category)) categoryCounts[f.category] += 1;
+  }
+
+  const filtered = stageMatched.filter((f) => {
+    if (cleanCatFilter !== 'all' && f.category !== cleanCatFilter) return false;
+    if (cleanQuery) {
+      const hay = normalizeSearchVi(`${f.name} ${f.sub} ${f.effect} stage ${f.unlockStage}`);
+      if (!hay.includes(cleanQuery)) return false;
+    }
+    return true;
+  });
+
+  const cmpWithinStage = (a, b) => {
+    if (cleanSort === 'cost_asc') return a.baseCostTl - b.baseCostTl || a.name.localeCompare(b.name, 'vi');
+    if (cleanSort === 'cost_desc') return b.baseCostTl - a.baseCostTl || a.name.localeCompare(b.name, 'vi');
+    if (cleanSort === 'name_asc') return a.name.localeCompare(b.name, 'vi');
+    return a.baseCostTl - b.baseCostTl || a.name.localeCompare(b.name, 'vi');
+  };
+
+  const groups = [];
+  for (const stNum of [1, 2, 3]) {
+    const stItems = filtered.filter((f) => f.unlockStage === stNum).sort(cmpWithinStage);
+    if (stItems.length === 0) continue;
+    const meta = FACILITY_STAGE_META[stNum] || { stage: stNum, title: `Stage ${stNum}`, short: `Stage ${stNum}`, days: '' };
+    groups.push({
+      stage: stNum,
+      title: meta.title,
+      short: meta.short,
+      days: meta.days,
+      unlocked: stNum <= safeStage,
+      items: stItems,
+    });
+  }
+
+  const items = groups.flatMap((g) => g.items);
+  return {
+    items,
+    groups,
+    stageCounts,
+    categoryCounts,
+    totalCount: CIVIC_FACILITIES.length,
+    matchedCount: items.length,
+  };
+}
 
 function isFiniteNumericInput(v) {
   if (v === null || v === undefined || typeof v === 'boolean') return false;
@@ -442,12 +547,20 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
 
   let state = ctx.state || {};
   let selectedSlotIndex = 0;
-  let selectedFacilityId = CIVIC_FACILITIES[4].id; // tuong_thanh (Stage 1 unlocked)
+  let selectedFacilityId = 'tuong_thanh'; // Stage 1 unlocked default
+  let stageFilter = 'all';
+  let categoryFilter = 'all';
+  let searchQuery = '';
+  let sortBy = 'stage_asc';
   let notice = null;
   let destroyed = false;
 
   function render() {
     if (destroyed) return;
+    const prevActive = typeof document !== 'undefined' ? document.activeElement : null;
+    const restoreSearchFocus = prevActive?.id === 'citadelFacilitySearch';
+    const prevSelStart = restoreSearchFocus ? prevActive.selectionStart : null;
+    const prevSelEnd = restoreSearchFocus ? prevActive.selectionEnd : null;
     const stage = Math.max(1, Math.min(4, Math.floor(Number(state.currentStage || 1))));
     const stageMaxLv = CITADEL_STAGE_CAP[stage] || 3;
     const hasOwnCitadel = Boolean(state.citadel);
@@ -628,24 +741,201 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
       );
     });
 
+    const facResult = filterAndGroupFacilities({
+      stageFilter,
+      categoryFilter,
+      searchQuery,
+      sortBy,
+      currentStage: stage,
+    });
+    if (facResult.items.length > 0 && !facResult.items.some((f) => f.id === selectedFacilityId)) {
+      const preferred = facResult.items.find((f) => f.unlockStage <= stage) || facResult.items[0];
+      selectedFacilityId = preferred.id;
+    }
+    const pureTlAvailable = Math.max(0, Math.floor(Number(state.economy?.pureTl ?? state.player?.tri_linh ?? 0)));
+
+    const stageFilterDefs = [
+      { id: 'all', label: `Tất Cả (${facResult.stageCounts.all})`, locked: false },
+      { id: 'unlocked', label: `Mở Ngay (${facResult.stageCounts.unlocked})`, locked: false },
+      { id: '1', label: `Stage 1 (${facResult.stageCounts[1]})`, locked: false },
+      { id: '2', label: `Stage 2 (${facResult.stageCounts[2]})`, locked: stage < 2 },
+      { id: '3', label: `Stage 3 (${facResult.stageCounts[3]})`, locked: stage < 3 },
+    ];
+    const stageFilterStrip = el(
+      'div',
+      { className: 'fac-filter-strip tnum', role: 'group', ariaLabel: 'Lọc công trình theo Stage' },
+      ...stageFilterDefs.map((sf) => el('button', {
+        type: 'button',
+        className: `fac-filter-pill${stageFilter === sf.id ? ' is-active' : ''}${sf.locked ? ' is-locked' : ''}`,
+        dataset: { action: 'fac-filter-stage', stageFilter: sf.id },
+        ariaPressed: String(stageFilter === sf.id),
+        title: sf.locked ? `Chưa mở khóa (hiện tại Stage ${stage})` : sf.label,
+        text: sf.locked ? `${sf.label} • Khóa` : sf.label,
+        onClick: () => {
+          stageFilter = sf.id;
+          render();
+        },
+      })),
+    );
+
+    const categoryFilterStrip = el(
+      'div',
+      { className: 'fac-filter-strip fac-filter-strip--cat tnum', role: 'group', ariaLabel: 'Lọc công trình theo nhóm chức năng' },
+      ...FACILITY_CATEGORY_FILTERS.map((cat) => {
+        const cnt = Number(facResult.categoryCounts[cat.id] || 0);
+        return el('button', {
+          type: 'button',
+          className: `fac-filter-pill fac-filter-pill--sub${categoryFilter === cat.id ? ' is-active' : ''}${cnt === 0 && cat.id !== 'all' ? ' is-empty' : ''}`,
+          dataset: { action: 'fac-filter-cat', catFilter: cat.id },
+          ariaPressed: String(categoryFilter === cat.id),
+          text: `${cat.label} (${cnt})`,
+          onClick: () => {
+            categoryFilter = cat.id;
+            render();
+          },
+        });
+      }),
+    );
+
+    const searchInput = el('input', {
+      type: 'search',
+      id: 'citadelFacilitySearch',
+      className: 'panel-input fac-search-input',
+      value: searchQuery,
+      placeholder: 'Tìm tên hoặc công dụng...',
+      ariaLabel: 'Tìm công trình theo tên hoặc công dụng',
+      onInput: (ev) => {
+        searchQuery = String(ev.target.value || '');
+        render();
+      },
+    });
+    searchInput.value = searchQuery;
+
+    const sortSelect = el(
+      'select',
+      {
+        id: 'citadelFacilitySort',
+        className: 'panel-select fac-sort-select',
+        ariaLabel: 'Sắp xếp danh sách công trình',
+        onChange: (ev) => {
+          sortBy = String(ev.target.value || 'stage_asc');
+          render();
+        },
+      },
+      el('option', { value: 'stage_asc', selected: sortBy === 'stage_asc' ? 'selected' : null, text: 'Theo Stage' }),
+      el('option', { value: 'cost_asc', selected: sortBy === 'cost_asc' ? 'selected' : null, text: 'Giá TL ↑' }),
+      el('option', { value: 'cost_desc', selected: sortBy === 'cost_desc' ? 'selected' : null, text: 'Giá TL ↓' }),
+      el('option', { value: 'name_asc', selected: sortBy === 'name_asc' ? 'selected' : null, text: 'Tên A → Z' }),
+    );
+    sortSelect.value = sortBy;
+
     const facSelect = el(
       'select',
       {
         className: 'panel-select',
         id: 'citadelFacilitySelect',
-        ariaLabel: 'Chọn công trình xây dựng',
+        ariaLabel: 'Chọn công trình xây dựng theo từng Stage',
         onChange: (ev) => {
           selectedFacilityId = String(ev.target.value);
           render();
         },
       },
-      ...CIVIC_FACILITIES.map((f) => el('option', {
-        value: f.id,
-        selected: f.id === selectedFacilityId ? 'selected' : null,
-        text: `${f.name} (Stage ${f.unlockStage} • ${formatViNumber(f.baseCostTl)} TL)`,
-      })),
+      ...(facResult.groups.length > 0
+        ? facResult.groups.map((grp) => el(
+            'optgroup',
+            {
+              label: `${grp.title} (${grp.items.length} công trình • ${grp.unlocked ? 'Đã Mở' : `Khóa • ${grp.days}`})`,
+            },
+            ...grp.items.map((f) => el('option', {
+              value: f.id,
+              selected: f.id === selectedFacilityId ? 'selected' : null,
+              text: `[${f.sub}] ${f.name} • ${formatViNumber(f.baseCostTl)} TL${grp.unlocked ? '' : ` (Khóa S${f.unlockStage})`}`,
+            })),
+          ))
+        : [el('option', { value: '', disabled: true, text: 'Không có công trình khớp bộ lọc hiện tại' })]),
     );
-    facSelect.value = selectedFacilityId;
+    if (facResult.items.length > 0) {
+      facSelect.value = selectedFacilityId;
+    }
+
+    const facilityCatalogList = facResult.groups.length > 0
+      ? el(
+          'div',
+          { className: 'fac-catalog-list', role: 'listbox', ariaLabel: 'Danh sách công trình phân theo Stage' },
+          ...facResult.groups.map((grp) => el(
+            'div',
+            { className: `fac-stage-group${grp.unlocked ? '' : ' is-locked-group'}`, dataset: { stageGroup: String(grp.stage) } },
+            el(
+              'div',
+              { className: 'fac-stage-head tnum' },
+              el('span', { className: 'fac-stage-head-title', text: `${grp.title} (${grp.items.length})` }),
+              el('span', {
+                className: `status-tag status-tag--${grp.unlocked ? 'jade' : 'cinnabar'}`,
+                text: grp.unlocked ? 'Đã Mở' : `Mở ở Stage ${grp.stage}`,
+              }),
+            ),
+            el(
+              'div',
+              { className: 'fac-stage-items' },
+              ...grp.items.map((f) => {
+                const isSelected = f.id === selectedFacilityId;
+                const isLocked = f.unlockStage > stage;
+                const canAfford = pureTlAvailable >= f.baseCostTl;
+                return el(
+                  'button',
+                  {
+                    type: 'button',
+                    role: 'option',
+                    ariaSelected: String(isSelected),
+                    className: `fac-item-btn${isSelected ? ' is-active' : ''}${isLocked ? ' is-locked' : ''}`,
+                    dataset: { action: 'fac-pick-item', facilityId: f.id, unlockStage: String(f.unlockStage) },
+                    onClick: () => {
+                      selectedFacilityId = f.id;
+                      render();
+                    },
+                  },
+                  makeSpriteThumb(f.codexId, f.name, { size: 24, fallbackCodexId: f.fallbackCodexId }),
+                  el(
+                    'div',
+                    { className: 'fac-item-copy' },
+                    el('span', { className: 'fac-item-name', text: f.name }),
+                    el('span', { className: 'fac-item-sub', text: f.sub }),
+                  ),
+                  el(
+                    'div',
+                    { className: 'fac-item-meta tnum' },
+                    el('span', {
+                      className: `fac-item-cost${canAfford ? '' : ' is-short'}`,
+                      text: `${formatViNumber(f.baseCostTl)} TL`,
+                    }),
+                    el('span', {
+                      className: `fac-stage-chip fac-stage-chip--s${f.unlockStage}${isLocked ? ' is-locked' : ''}`,
+                      text: isLocked ? `Khóa S${f.unlockStage}` : `S${f.unlockStage}`,
+                    }),
+                  ),
+                );
+              }),
+            ),
+          )),
+        )
+      : el(
+          'div',
+          { className: 'fac-empty-state' },
+          el('p', { className: 'ctrl-hint', text: 'Không tìm thấy công trình nào khớp bộ lọc đang chọn.' }),
+          el('button', {
+            type: 'button',
+            className: 'panel-btn panel-btn--ghost panel-btn--sm',
+            dataset: { action: 'fac-filter-reset' },
+            text: 'Đặt Lại Bộ Lọc',
+            onClick: () => {
+              stageFilter = 'all';
+              categoryFilter = 'all';
+              searchQuery = '';
+              sortBy = 'stage_asc';
+              render();
+            },
+          }),
+        );
 
     const buildCheck = validateTileFacilityBuild({
       slotIndex: selectedSlotIndex,
@@ -704,14 +994,31 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
       el(
         'div',
         { className: 'field-group' },
-        el('label', { className: 'field-label', for: 'citadelFacilitySelect', text: 'Chọn Công Trình (Mở theo Stage 1–3)' }),
+        el(
+          'div',
+          { className: 'fac-label-row' },
+          el('label', { className: 'field-label', for: 'citadelFacilitySelect', text: 'Chọn Công Trình (Phân Theo Stage 1–3)' }),
+          el('span', { className: 'fac-match-count tnum', text: `${facResult.matchedCount}/${facResult.totalCount}` }),
+        ),
+        stageFilterStrip,
+        categoryFilterStrip,
+        el('div', { className: 'fac-toolbar-row' }, searchInput, sortSelect),
         facSelect,
+        facilityCatalogList,
         selectedFac
           ? el(
               'div',
               { className: 'selected-good-preview' },
               makeSpriteThumb(selectedFac.codexId, selectedFac.name, { size: 28, fallbackCodexId: selectedFac.fallbackCodexId }),
-              el('p', { className: 'ctrl-hint', text: selectedFac.effect }),
+              el(
+                'div',
+                { className: 'selected-good-copy' },
+                el('strong', {
+                  className: 'selected-good-title tnum',
+                  text: `${selectedFac.name} • Stage ${selectedFac.unlockStage} • ${formatViNumber(selectedFac.baseCostTl)} TL`,
+                }),
+                el('p', { className: 'ctrl-hint', text: selectedFac.effect }),
+              ),
             )
           : null,
       ),
@@ -796,6 +1103,17 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     nodes.push(facilityCard, civicCard);
 
     containerEl.replaceChildren(el('div', { className: 'panel-stack' }, ...nodes));
+    if (restoreSearchFocus) {
+      const nextInput = containerEl.querySelector?.('#citadelFacilitySearch') || document.getElementById?.('citadelFacilitySearch');
+      if (nextInput && typeof nextInput.focus === 'function') {
+        nextInput.focus();
+        if (typeof nextInput.setSelectionRange === 'function' && prevSelStart !== null) {
+          try {
+            nextInput.setSelectionRange(prevSelStart, prevSelEnd ?? prevSelStart);
+          } catch {}
+        }
+      }
+    }
   }
 
   render();

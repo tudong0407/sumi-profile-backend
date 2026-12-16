@@ -21,7 +21,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from './mapEngine.js?v=291';
+} from './mapEngine.js?v=292';
 import {
   el,
   formatDurationMs,
@@ -31,34 +31,34 @@ import {
   makeNoticeBanner,
   makeSpriteThumb,
   setChildren,
-} from './panels/panelDom.js?v=291';
-import { createSfxEngine } from './sfxEngine.js?v=291';
+} from './panels/panelDom.js?v=292';
+import { createSfxEngine } from './sfxEngine.js?v=292';
 import {
   apiGet,
   apiPost,
   buildDiscordLoginUrl,
   fetchRealmSession,
   logoutRealmSession,
-} from './authClient.js?v=291';
-import { connectRealmHubWs } from './wsClient.js?v=291';
-import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=291';
-import { mountDispatchModal } from './panels/dispatchModal.js?v=291';
-import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=291';
+} from './authClient.js?v=292';
+import { connectRealmHubWs } from './wsClient.js?v=292';
+import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=292';
+import { mountDispatchModal } from './panels/dispatchModal.js?v=292';
+import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=292';
 import {
   computeLiveMarchSupplyStatus,
   formatMarchSupplySummaryText,
   formatSurvivalDuration,
   mountMarchPanel,
-} from './panels/marchPanel.js?v=291';
-import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=291';
-import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=291';
-import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=291';
+} from './panels/marchPanel.js?v=292';
+import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=292';
+import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=292';
+import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=292';
 import {
   createSandboxFetchWrapper,
   isSandboxModeEnabled,
   mountSandboxHarness,
   resolveSandboxAgentId,
-} from './panels/sandboxHarness.js?v=291';
+} from './panels/sandboxHarness.js?v=292';
 
 const WATER_LABELS_VI = Object.freeze({
   river: 'Sông',

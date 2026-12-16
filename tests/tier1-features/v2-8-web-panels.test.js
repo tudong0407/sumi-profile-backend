@@ -12,6 +12,7 @@ import {
 import {
   CITADEL_STAGE_CAP,
   CIVIC_FACILITIES,
+  filterAndGroupFacilities,
   formatBasePlacementVerdict,
   validateTileFacilityBuild,
   mountCitadelPanel,
@@ -1785,6 +1786,76 @@ test('v2.8 Centered Dispatch Modal opens for trade and harvest, validates cargo 
     assert.equal(submitted.tradeInfo.qty, 20);
     assert.equal(backdrop.hidden, true);
     modal.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('citadelPanel groups facilities strictly by Stage (1 -> 2 -> 3) with Stage, Category, Search & Sort filters', () => {
+  // 1. Pure filterAndGroupFacilities invariants
+  const allS1 = filterAndGroupFacilities({ currentStage: 1 });
+  assert.deepEqual(allS1.groups.map((g) => g.stage), [1, 2, 3]);
+  assert.equal(allS1.groups[0].items.length, 9);
+  assert.equal(allS1.groups[0].unlocked, true);
+  assert.equal(allS1.groups[1].items.length, 5);
+  assert.equal(allS1.groups[1].unlocked, false);
+  assert.equal(allS1.groups[2].items.length, 1);
+  assert.equal(allS1.groups[2].unlocked, false);
+
+  const unlockedOnly = filterAndGroupFacilities({ stageFilter: 'unlocked', currentStage: 1 });
+  assert.deepEqual(unlockedOnly.groups.map((g) => g.stage), [1]);
+  assert.equal(unlockedOnly.matchedCount, 9);
+
+  const stage2Only = filterAndGroupFacilities({ stageFilter: '2', currentStage: 1 });
+  assert.deepEqual(stage2Only.groups.map((g) => g.stage), [2]);
+  assert.equal(stage2Only.matchedCount, 5);
+  assert.equal(stage2Only.items.every((f) => f.unlockStage === 2), true);
+
+  const agriOnly = filterAndGroupFacilities({ categoryFilter: 'agri', currentStage: 1 });
+  assert.deepEqual(agriOnly.items.map((f) => f.id).sort(), ['ruong_lua', 'trai_gia_suc', 'vuon_linh_qua']);
+
+  const searchDiacriticFree = filterAndGroupFacilities({ searchQuery: 'tinh nhue', currentStage: 1 });
+  assert.deepEqual(searchDiacriticFree.items.map((f) => f.id), ['trai_luyen_binh']);
+
+  const sortedDesc = filterAndGroupFacilities({ stageFilter: '1', sortBy: 'cost_desc', currentStage: 1 });
+  assert.equal(sortedDesc.items[0].baseCostTl >= sortedDesc.items[sortedDesc.items.length - 1].baseCostTl, true);
+  assert.equal(sortedDesc.items[0].id, 'lo_tinh_luyen');
+
+  // 2. Mounted DOM: <optgroup> per Stage + Stage/Cat filter pills + empty reset
+  const prevDoc = globalThis.document;
+  const doc = createMiniDom();
+  globalThis.document = doc;
+  try {
+    const slot = doc.createElement('div');
+    const state = { ...createInitialDemoState(), currentStage: 1 };
+    const ctrl = mountCitadelPanel(slot, { state, onAction: () => ({ ok: true }) });
+
+    const selectEl = slot.querySelector('#citadelFacilitySelect');
+    assert.ok(selectEl);
+    const optgroups = selectEl.querySelectorAll('optgroup');
+    assert.equal(optgroups.length, 3, 'Expected 3 distinct <optgroup> sections for Stage 1, 2, 3');
+    assert.match(optgroups[0].getAttribute('label'), /Stage 1/);
+    assert.match(optgroups[1].getAttribute('label'), /Stage 2/);
+    assert.match(optgroups[2].getAttribute('label'), /Stage 3/);
+
+    // Filter to Stage 2 via pill click
+    const s2Btn = slot.querySelector('[data-stage-filter="2"]');
+    assert.ok(s2Btn);
+    s2Btn.click();
+    const s2Groups = slot.querySelector('#citadelFacilitySelect').querySelectorAll('optgroup');
+    assert.equal(s2Groups.length, 1);
+    assert.match(s2Groups[0].getAttribute('label'), /Stage 2/);
+
+    // Combining Stage 2 + Nông & Chăn yields 0 matches -> shows 1-click Đặt Lại Bộ Lọc
+    const agriBtn = slot.querySelector('[data-cat-filter="agri"]');
+    assert.ok(agriBtn);
+    agriBtn.click();
+    const resetBtn = slot.querySelector('[data-action="fac-filter-reset"]');
+    assert.ok(resetBtn, 'Expected empty-state reset button when no facility matches');
+    resetBtn.click();
+    assert.equal(slot.querySelector('#citadelFacilitySelect').querySelectorAll('optgroup').length, 3);
+
+    ctrl.destroy();
   } finally {
     globalThis.document = prevDoc;
   }

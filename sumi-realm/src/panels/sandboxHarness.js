@@ -7,11 +7,11 @@
  * - Zero-Spoiler Blind Icon Survey Mode (`?blind_icons=1`, masks labels & opens unlabelled sprite audit sheets).
  */
 
-import { BIOMES_DATA, RAW_ID_TO_CODEX_ID } from '../mapEngine.js?v=291';
-import { CIVIC_FACILITIES } from './citadelPanel.js?v=291';
-import { UNITS_DATA } from './marchPanel.js?v=291';
-import { REFINED_GOODS_CATALOG } from './tradeDiplomacyPanel.js?v=291';
-import { el, makeSpriteThumb, setChildren } from './panelDom.js?v=291';
+import { BIOMES_DATA, RAW_ID_TO_CODEX_ID } from '../mapEngine.js?v=292';
+import { CIVIC_FACILITIES } from './citadelPanel.js?v=292';
+import { UNITS_DATA } from './marchPanel.js?v=292';
+import { REFINED_GOODS_CATALOG } from './tradeDiplomacyPanel.js?v=292';
+import { el, makeSpriteThumb, setChildren } from './panelDom.js?v=292';
 
 const SANDBOX_AGENTS = Object.freeze([
   { id: 'ong_1', label: 'Ong 1 • Thương Gia' },
