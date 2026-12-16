@@ -427,6 +427,11 @@ import {
   startRealmLanSyncLoop,
   stopRealmLanSyncLoop,
 } from './services/realm/realmSyncService.js';
+import { mountSepayQrRoutes } from './routes/sepayQrRoutes.js';
+import {
+  startSePayQrBackgroundLoops,
+  stopSePayQrBackgroundLoops,
+} from './services/sepayQrService.js';
 
 dotenv.config();
 
@@ -540,13 +545,21 @@ app.use((req, res, next) => {
   }
   return defaultCorsMiddleware(req, res, next);
 });
-app.use(express.json());
+app.use(express.json({
+  verify: (req, _res, buf) => {
+    req.rawBody = buf;
+  },
+}));
 app.use(express.urlencoded({ extended: true }));
 app.use((err, req, res, next) => {
   if (!err) return next();
   const isMalformedJson = err.type === 'entity.parse.failed'
     || (err instanceof SyntaxError && (err.status === 400 || err.statusCode === 400));
   if (isMalformedJson) {
+    if (normalizeExpressPathnameLower(req.path) === '/api/sepay/webhook') {
+      res.set('Cache-Control', 'no-store');
+      return res.status(400).json({ success: false });
+    }
     const basePayload = {
       ok: false,
       success: false,
@@ -684,6 +697,7 @@ export function isBotGhostExpressApiPath(rawPath = '/') {
     || normLower === '/api/admin' || normLower.startsWith('/api/admin/')
     || normLower === '/api/realm' || normLower.startsWith('/api/realm/')
     || normLower === '/api/quanli/live-meta'
+    || normLower === '/api/sepay/webhook' || normLower.startsWith('/api/sepay/webhook/')
     || normLower === '/_router' || normLower.startsWith('/_router/')
     || normLower === '/health'
   ) {
@@ -6204,6 +6218,7 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
     const v26 = await runScript('migrate_v2_6_expansion.mjs');
     const v26DongPhu = await runScript('migrate_v2_6_dongphu_thutrieu.mjs');
     const v27 = await runScript('migrate_v2_7_mega.mjs');
+    const sepayQr = await runScript('migrate_sepay_qr.mjs');
     const triggers = await runScript('migrate_v2_2_sync_triggers.mjs');
     return res.status(200).json({
       ok: true,
@@ -6212,6 +6227,7 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
       migrateV26: v26.stdout,
       migrateV26DongPhu: v26DongPhu.stdout,
       migrateV27: v27.stdout,
+      migrateSepayQr: sepayQr.stdout,
       syncTriggers: triggers.stdout,
     });
   } catch (err) {
@@ -6227,6 +6243,11 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
 });
 
 mountRealmRoutes(app);
+mountSepayQrRoutes(app, {
+  requireBackendApiKey,
+  verifySyncToken,
+  projectRoot: PROJECT_ROOT,
+});
 
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám
@@ -7939,6 +7960,7 @@ if (isMain) {
           startDbSyncLoops();
         }
         startRealmLanSyncLoop();
+        startSePayQrBackgroundLoops();
       }
     }, 250);
     setInterval(() => {
@@ -7954,6 +7976,7 @@ if (isMain) {
     try { stopBetEpochPrewarmer(); } catch {}
     try { stopDbSyncLoops(); } catch {}
     try { stopRealmLanSyncLoop(); } catch {}
+    try { stopSePayQrBackgroundLoops(); } catch {}
     server.close(() => {
       process.exit(0);
     });
