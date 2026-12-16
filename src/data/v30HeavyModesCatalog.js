@@ -148,8 +148,8 @@ export const THUONGDOAN_ROUTES = Object.freeze([
     name: 'Chu Tước Vân Khung',
     region: 'Nam Viêm -> Chu Tước Thiên Cung',
     description: 'Tầng mây cao rực lửa Nam Viêm, luồng khí biến hóa mạnh nhưng lãi đỉnh cao.',
-    affinityElements: Object.freeze(['hoa', 'loi', 'quang', 'am', 'hon_don']),
-    affinityLabel: 'Hỏa / Lôi / Quang / Ám / Hỗn Độn',
+    affinityElements: Object.freeze(['hoa', 'loi', 'quang', 'am', 'hon_don', 'hu_khong']),
+    affinityLabel: 'Hỏa / Lôi / Quang / Ám / Hỗn Độn / Hư Không',
     spread: 0.10,
     riskLabel: 'Biến Động (±10%)',
     emoji_key: 'su_el_hoa',
@@ -637,7 +637,11 @@ export function resolveHeavyCycleSettlement({
   const synergyActive = mode === 'thuongdoan' && Boolean(hasCaptainSynergy);
   let effectiveEventFactor;
   if (eventResolved) {
-    const baseF = Math.min(1.0, Math.max(HEAVY_UNHANDLED_EVENT_MIN_NET_RATIO, Number(eventFactor) || 1.0));
+    const parsedEventFactor = (eventFactor !== null && eventFactor !== undefined && eventFactor !== '')
+      ? Number(eventFactor)
+      : NaN;
+    const safeRawFactor = Number.isFinite(parsedEventFactor) ? parsedEventFactor : 1.0;
+    const baseF = Math.min(1.0, Math.max(HEAVY_UNHANDLED_EVENT_MIN_NET_RATIO, safeRawFactor));
     effectiveEventFactor = synergyActive && baseF < 1.0
       ? Math.min(1.0, baseF + THUONGDOAN_CAPTAIN_SYNERGY_RECOVERY)
       : baseF;

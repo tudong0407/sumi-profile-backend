@@ -95,6 +95,23 @@ function formatDurationShortVi(ms) {
   return `${Math.max(1, totalSec)}s`;
 }
 
+const SAFE_LEDGER_ERROR_CODES = new Set([
+  'INSUFFICIENT_LT',
+  'USER_NOT_FOUND',
+  'CONCURRENT_BALANCE_MODIFICATION',
+  'DB_UNAVAILABLE',
+]);
+
+function normalizeLedgerSettlementError(res, uid, actionLabel) {
+  const rawErr = String(res?.error || '').trim();
+  const isInsuff = rawErr === 'INSUFFICIENT_LT';
+  if (!isInsuff) {
+    console.error(`[TuLong] LT settlement failed (${actionLabel}):`, uid, rawErr || 'UNKNOWN');
+  }
+  const safeCode = SAFE_LEDGER_ERROR_CODES.has(rawErr) ? rawErr : 'LT_SETTLEMENT_FAILED';
+  return { isInsuff, safeCode };
+}
+
 async function rollbackLinhThachSafe(db, uid, delta, reason, actionLabel) {
   try {
     const rbRes = await adjustUserLinhThachAtomic(uid, delta, { client: db, reason });
@@ -669,11 +686,11 @@ export async function upgradeTulongArray(userId, opts = {}) {
       reason: 'tulong_capex_upgrade',
     });
     if (!debitRes?.ok) {
-      const isInsuff = debitRes?.error === 'INSUFFICIENT_LT';
+      const { isInsuff, safeCode } = normalizeLedgerSettlementError(debitRes, uid, 'upgrade');
       return buildDiscordResult({
         success: false,
         status: isInsuff ? 400 : 500,
-        error: debitRes?.error || 'LT_SETTLEMENT_FAILED',
+        error: safeCode,
         title: `${uiEm('ui_cross')} KHÔNG THỂ KHẤU TRỪ VỐN LẬP TRẬN`,
         description: isInsuff
           ? `• Số dư Linh Thạch không đủ **${charge.toLocaleString('vi-VN')}** ${ltEm}.`
@@ -839,11 +856,11 @@ export async function activateTulongArray(userId, payload = {}, opts = {}) {
       reason: 'tulong_opex',
     });
     if (!debitRes?.ok) {
-      const isInsuff = debitRes?.error === 'INSUFFICIENT_LT';
+      const { isInsuff, safeCode } = normalizeLedgerSettlementError(debitRes, uid, 'activate');
       return buildDiscordResult({
         success: false,
         status: isInsuff ? 400 : 500,
-        error: debitRes?.error || 'LT_SETTLEMENT_FAILED',
+        error: safeCode,
         title: `${uiEm('ui_cross')} LỖI ĐẶT LINH THẠCH MỒI`,
         description: isInsuff
           ? `• Số dư Linh Thạch không đủ **${opex.toLocaleString('vi-VN')}** ${ltEm}.`
@@ -1157,10 +1174,11 @@ export async function harvestTulongArray(userId, opts = {}) {
       reason: 'tulong_harvest',
     });
     if (!creditRes?.ok) {
+      const { safeCode } = normalizeLedgerSettlementError(creditRes, uid, 'harvest');
       return buildDiscordResult({
         success: false,
         status: 500,
-        error: creditRes?.error || 'LT_SETTLEMENT_FAILED',
+        error: safeCode,
         title: `${uiEm('ui_warn')} LỖI THU HOẠCH LINH THẠCH`,
         description: '• Không thể cộng Linh Thạch thu hoạch lúc này. Mẻ tinh thể của bạn vẫn được giữ nguyên để thu lại.',
         color: '#ef4444',

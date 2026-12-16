@@ -44,6 +44,7 @@ import {
   TULONG_ARRAY_TIERS,
   TULONG_VEINS,
   TULONG_EVENTS,
+  checkCaptainRouteSynergy,
   getHeavyUpgradeQuote,
   computeHeavyModeInternalMultiplier,
   resolveHeavyCycleSettlement,
@@ -269,6 +270,9 @@ function createHeavyModesMockSupabase(seed = {}) {
     },
     async rpc(fnName, params) {
       rpcCalls.push({ fnName, params: clone(params) });
+      if (tables.rpcError && (!tables.rpcErrorFn || tables.rpcErrorFn === fnName)) {
+        return { data: null, error: clone(tables.rpcError) };
+      }
       if (fnName === 'rpc_adjust_user_lt') {
         const uid = String(params.p_user_id);
         const delta = Number(params.p_delta);
@@ -359,6 +363,27 @@ test('1. Catalog invariants: Lv.45/Lv.75 locks, 1.250x cap, exact CapEx/OpEx tie
   assert.equal(m4.multiplier, 1.25);
   assert.equal(mOver.multiplier, 1.25);
   assert.equal(mOver.externalRoleLtBonusPct, 0);
+
+  // All 10 SuMi Pet elements (including Hư Không) match at least one trade route
+  const all10PetElements = ['Mộc', 'Thủy', 'Kim', 'Thổ', 'Hỏa', 'Lôi', 'Quang', 'Ám', 'Hỗn Độn', 'Hư Không'];
+  for (const el of all10PetElements) {
+    const matchesAny = THUONGDOAN_ROUTES.some((r) => checkCaptainRouteSynergy(el, r.id));
+    assert.equal(matchesAny, true, `Pet element '${el}' must match at least one /thuongdoan route`);
+  }
+  assert.equal(checkCaptainRouteSynergy('Hư Không', 'chu_tuoc_van_khung'), true);
+
+  // Numeric eventFactor === 0 must clamp to 0.65 (NOT fall back to 1.0 via falsy ||)
+  const zeroFactorRes = resolveHeavyCycleSettlement({
+    mode: 'thuongdoan',
+    tier: 1,
+    opexPaid: 7_500,
+    spread: 0,
+    eventResolved: true,
+    eventFactor: 0,
+    hasCaptainSynergy: false,
+    rng: () => 0.5,
+  });
+  assert.equal(zeroFactorRes.effectiveEventFactor, 0.65);
 });
 
 test('2. Strict user-locked level gates: reject Lv.44 (/thuongdoan) & Lv.74 (/tulong), accept Lv.45 & Lv.75', async () => {
@@ -1225,6 +1250,91 @@ test('8. Express router smoke tests for all 10 /api/v30/{thuongdoan,tulong}/* en
     }
     db._tables.throwOnTable = null;
     db._tables.throwMessage = null;
+
+    // rpc_adjust_user_lt Postgres/TCP failure sanitization across ALL 6 heavy-mode settlement paths
+    const rpcErrPayload = { code: '08006', message: 'connect ECONNREFUSED 127.0.0.1:5435 on rpc_adjust_user_lt' };
+    const assertSanitizedSettlement500 = async (path, body, label) => {
+      const res = await fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.status, 500, `${label}: expected HTTP 500`);
+      const json = await res.json();
+      assert.equal(json.success, false, `${label}: expected success=false`);
+      assert.equal(json.error, 'LT_SETTLEMENT_FAILED', `${label}: expected safe error code LT_SETTLEMENT_FAILED`);
+      for (const field of ['error', 'message', 'description', 'body_text']) {
+        const val = String(json[field] || '');
+        assert.ok(!val.includes('ECONNREFUSED'), `${label} leaked ECONNREFUSED in ${field}`);
+        assert.ok(!val.includes('127.0.0.1'), `${label} leaked host in ${field}`);
+        assert.ok(!val.includes('5435'), `${label} leaked port in ${field}`);
+        assert.ok(!val.includes('rpc_adjust_user_lt'), `${label} leaked RPC name in ${field}`);
+      }
+      assertCleanDiscordPayload(json, label);
+    };
+
+    db._tables.rpcError = rpcErrPayload;
+    db._tables.rpcErrorFn = 'rpc_adjust_user_lt';
+
+    // 1) /thuongdoan upgrade & dispatch
+    await assertSanitizedSettlement500('/api/v30/thuongdoan/upgrade', { userId: uid }, 'HTTP rpcErr thuongdoan/upgrade');
+    await assertSanitizedSettlement500(
+      '/api/v30/thuongdoan/dispatch',
+      { userId: uid, routeId: 'thanh_long_hai_dao', captainPetId: 'pet-cap-1' },
+      'HTTP rpcErr thuongdoan/dispatch',
+    );
+    // 2) /tulong upgrade & activate
+    await assertSanitizedSettlement500('/api/v30/tulong/upgrade', { userId: uid }, 'HTTP rpcErr tulong/upgrade');
+    await assertSanitizedSettlement500(
+      '/api/v30/tulong/activate',
+      { userId: uid, veinId: 'huyen_bang_mach' },
+      'HTTP rpcErr tulong/activate',
+    );
+
+    // 3) Seed ready-to-claim & ready-to-harvest active cycles, then trigger rpc error on claim & harvest
+    const readyPastIso = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    const readyEndsIso = new Date(Date.now() - 60_000).toISOString();
+    const tdClaimRow = db._tables.user_thuongdoan_state.get(uid);
+    tdClaimRow.active_cycle = {
+      cycle_tier: 1,
+      tier_multiplier: 1.0,
+      opex_paid: 7_500,
+      expected_base_net: 6_429,
+      route_id: 'thanh_long_hai_dao',
+      route_spread: 0.04,
+      captain_pet: { pet_id: 'pet-cap-1', pet_name: 'Huyền Vũ Đế', has_route_synergy: true },
+      started_at: readyPastIso,
+      event_spawns_at: readyPastIso,
+      ends_at: readyEndsIso,
+      event_id: 'bao_linh_khi',
+      event_resolved: true,
+      event_factor: 1.0,
+    };
+    db._tables.user_thuongdoan_state.set(uid, tdClaimRow);
+
+    const tlHarvRow = db._tables.user_tulong_state.get(uid);
+    tlHarvRow.active_cycle = {
+      cycle_tier: 1,
+      tier_multiplier: 1.0,
+      opex_paid: 7_300,
+      expected_base_net: 6_429,
+      vein_id: 'huyen_bang_mach',
+      vein_spread: 0.04,
+      pve_protected: true,
+      started_at: readyPastIso,
+      event_spawns_at: readyPastIso,
+      ends_at: readyEndsIso,
+      event_id: 'dia_hoa_xung_mach',
+      event_resolved: true,
+      event_factor: 1.0,
+    };
+    db._tables.user_tulong_state.set(uid, tlHarvRow);
+
+    await assertSanitizedSettlement500('/api/v30/thuongdoan/claim', { userId: uid }, 'HTTP rpcErr thuongdoan/claim');
+    await assertSanitizedSettlement500('/api/v30/tulong/harvest', { userId: uid }, 'HTTP rpcErr tulong/harvest');
+
+    db._tables.rpcError = null;
+    db._tables.rpcErrorFn = null;
   } finally {
     await new Promise((resolve) => server.close(resolve));
     __resetThuongdoanTestStore();

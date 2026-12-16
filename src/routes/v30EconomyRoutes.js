@@ -55,7 +55,8 @@ import {
 import { em, uiEm } from '../config/emojiHelper.js';
 
 const PUBLIC_DB_ERROR_FALLBACK = 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!';
-const INTERNAL_DB_ERR_RE = /(?:violates foreign key|duplicate key value|relation\s+(?:"[^"]+"|[\w.]+)\s+does not exist|column\s+(?:"[^"]+"|[\w.]+)|PGRST\d+|invalid input syntax|syntax error at or near|ReferenceError:)/i;
+const INTERNAL_DB_ERR_RE = /(?:violates foreign key|duplicate key value|relation\s+(?:"[^"]+"|[\w.]+)\s+does not exist|column\s+(?:"[^"]+"|[\w.]+)|PGRST\d+|invalid input syntax|syntax error at or near|ReferenceError:|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|rpc_adjust_user_lt)/i;
+const SAFE_HTTP_5XX_ERROR_CODE_RE = /^[A-Z0-9_]{3,48}$/;
 
 function sanitizeMsg(raw) {
   if (typeof raw !== 'string') return '';
@@ -103,6 +104,11 @@ function sendV30BotGhostJson(req, res, result, defaults = {}) {
   const safeRes = result && typeof result === 'object'
     ? { ...result }
     : { success: false, status: 500, error: 'INTERNAL_ERROR', message: PUBLIC_DB_ERROR_FALLBACK };
+  const rawStatus = Number(safeRes.status || 200);
+  if (rawStatus >= 500 && safeRes.error !== undefined && safeRes.error !== null) {
+    const rawCode = String(safeRes.error).trim();
+    safeRes.error = SAFE_HTTP_5XX_ERROR_CODE_RE.test(rawCode) ? rawCode : 'INTERNAL_ERROR';
+  }
   const isOk = Boolean(safeRes.success);
   const safeTitle = sanitizeMsg(
     safeRes.title || (isOk ? (defaults.ok || `${em('su_realm_star', '*')} THAO TÁC THÀNH CÔNG`) : (defaults.err || `${uiEm('ui_warn')} THAO TÁC CHƯA THÀNH CÔNG`)),
@@ -122,7 +128,6 @@ function sendV30BotGhostJson(req, res, result, defaults = {}) {
     color: safeRes.color || (isOk ? (defaults.okColor || '#6366f1') : '#ef4444'),
   };
 
-  const rawStatus = Number(safeRes.status || 200);
   const isBg = String(req.query?.bg || '').trim() === '1';
   const httpStatus = isBg && rawStatus >= 400 && rawStatus < 500 ? 200 : rawStatus;
   return res.status(httpStatus).json(enriched);
