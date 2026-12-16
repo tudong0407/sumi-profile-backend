@@ -889,7 +889,7 @@ test('Fix Round 1: PG placeCitadel loads realm.seasons (grid_size=1200, seed, ca
   assert.ok(seenSql.some((s) => /FROM realm\.seasons WHERE season_id = \$1/i.test(s.sql)));
 });
 
-test('Fix Round 2: PG FOR UPDATE locks, 4-day auto-stage on current_stage=1, sequential respawn, mine guards & minor polish', async () => {
+test('Fix Round 2: PG FOR UPDATE locks, 3-day auto-stage on current_stage=1, sequential respawn, mine guards & minor polish', async () => {
   // Minor #7 & #8: string food group, float coordinates rejection, buildingLevel=0 well
   assert.equal(evaluateNutritionResonance('grain').groupCount, 1);
   assert.equal(evaluateNutritionResonance('grain').recoveryBonusPct, 0);

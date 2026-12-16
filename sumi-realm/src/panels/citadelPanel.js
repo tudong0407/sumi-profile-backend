@@ -1285,6 +1285,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
         ariaLabel: 'Chọn công trình xây dựng theo từng Stage',
         onChange: (ev) => {
           selectedFacilityId = String(ev.target.value);
+          if (highlightedFacilityId && highlightedFacilityId !== selectedFacilityId) highlightedFacilityId = null;
           render();
         },
       },

@@ -240,14 +240,14 @@ function collectCitadelFacilitiesForReadiness(citadel, explicitFacilities = null
   return list;
 }
 
-function deriveNutritionForReadiness(facilities, inventory = {}, explicit = {}) {
+export function deriveNutritionForReadiness(facilities, inventory = {}, explicit = {}) {
   let hasGrain = false;
   let hasVeg = false;
   let hasProtein = false;
   let hasSpiritFruit = false;
 
   for (const f of facilities || []) {
-    const bId = f?.building_id || f?.buildingId || normalizeBuildingIdForReadiness(f);
+    const bId = normalizeBuildingIdForReadiness(f);
     if (bId === 'agr_01_ruong_lua') hasGrain = true;
     if (bId === 'agr_02_vuon_linh_qua') {
       hasVeg = true;
@@ -294,6 +294,8 @@ function deriveNutritionForReadiness(facilities, inventory = {}, explicit = {}) 
 
   return { foodGroups, hasSpiritFruit: resolvedFruit };
 }
+
+export const deriveCitadelNutritionFromState = deriveNutritionForReadiness;
 
 const CITADEL_STAGE_GATE_BY_LEVEL = Object.freeze({
   1: 1,
@@ -496,6 +498,8 @@ export function getSeasonStageState(seasonStartedAt, nowMs = Date.now()) {
     stage,
     intervalDays,
     startsAt: new Date(startMs).toISOString(),
+    evaluatedAtMs: now,
+    nowMs: now,
     elapsedDays,
     dayOfSeason,
     seasonDays,
@@ -578,6 +582,8 @@ export function buildSeasonStageTimeline(seasonRow = null, nowMs = Date.now()) {
     dayOfSeason,
     seasonDays: REALM_CONSTANTS.SEASON_DAYS,
     startsAt: startMs !== null ? new Date(startMs).toISOString() : null,
+    evaluatedAtMs: now,
+    nowMs: now,
     nextStage,
     nextStageCountdownSec,
     nextStageUnlockAt,
@@ -594,8 +600,18 @@ function resolveStageInfoForReadiness(seasonStageState, nowMs = Date.now()) {
   if (!seasonStageState || typeof seasonStageState !== 'object') {
     return { currentStage: 1, nextStageCountdownSec: 0, nextStageUnlockAt: null, stageUnlockDates: {} };
   }
-  if (seasonStageState.starts_at || seasonStageState.startsAt) {
-    const tl = buildSeasonStageTimeline(seasonStageState, seasonStageState.nowMs ?? nowMs);
+  const hasPreEvaluatedStage = (
+    seasonStageState.nextStageCountdownSec !== undefined
+    || seasonStageState.nextStageInDays !== undefined
+    || Array.isArray(seasonStageState.stages)
+    || seasonStageState.evaluatedAtMs !== undefined
+    || (seasonStageState.stage !== undefined && !seasonStageState.starts_at)
+  );
+  if (!hasPreEvaluatedStage && (seasonStageState.starts_at || seasonStageState.startsAt)) {
+    const tl = buildSeasonStageTimeline(
+      seasonStageState,
+      seasonStageState.nowMs ?? seasonStageState.evaluatedAtMs ?? nowMs,
+    );
     return {
       currentStage: tl.currentStage,
       nextStageCountdownSec: tl.nextStageCountdownSec,
@@ -627,7 +643,15 @@ function resolveStageInfoForReadiness(seasonStageState, nowMs = Date.now()) {
  * Existing Lv.3 Citadels are NEVER downgraded and only check Lv.4 requirements!
  */
 export function evaluateCitadelUpgradeReadiness(playerState = {}, seasonStageState = null, opts = {}) {
-  const now = toMs(opts.nowMs ?? seasonStageState?.nowMs, Date.now());
+  const hasAnchoredNow = (
+    opts.nowMs != null
+    || seasonStageState?.nowMs != null
+    || seasonStageState?.evaluatedAtMs != null
+  );
+  const now = toMs(
+    opts.nowMs ?? seasonStageState?.nowMs ?? seasonStageState?.evaluatedAtMs,
+    Date.now(),
+  );
   const citadel = playerState?.citadel && typeof playerState.citadel === 'object'
     ? playerState.citadel
     : playerState;
@@ -731,12 +755,17 @@ export function evaluateCitadelUpgradeReadiness(playerState = {}, seasonStageSta
   let reqStageUnlockAt = stageInfo.nextStageUnlockAt;
   let reqStageCountdownSec = stageInfo.nextStageCountdownSec;
   if (stageInfo.currentStage < req.minStage) {
-    const specificIso = stageInfo.stageUnlockDates?.[req.minStage] || null;
-    if (specificIso) {
-      const targetMs = Date.parse(specificIso);
-      if (Number.isFinite(targetMs)) {
-        reqStageUnlockAt = specificIso;
-        reqStageCountdownSec = Math.max(0, Math.ceil((targetMs - now) / 1000));
+    if (req.minStage === stageInfo.currentStage + 1 && !hasAnchoredNow && stageInfo.nextStageCountdownSec > 0) {
+      reqStageUnlockAt = stageInfo.nextStageUnlockAt || stageInfo.stageUnlockDates?.[req.minStage] || null;
+      reqStageCountdownSec = stageInfo.nextStageCountdownSec;
+    } else {
+      const specificIso = stageInfo.stageUnlockDates?.[req.minStage] || null;
+      if (specificIso) {
+        const targetMs = Date.parse(specificIso);
+        if (Number.isFinite(targetMs)) {
+          reqStageUnlockAt = specificIso;
+          reqStageCountdownSec = Math.max(0, Math.ceil((targetMs - now) / 1000));
+        }
       }
     }
   }

@@ -28,6 +28,7 @@ import {
   buildCitadelTileFacility,
   getSeasonStageState,
   buildSeasonStageTimeline,
+  deriveCitadelNutritionFromState,
   evaluateCitadelUpgradeReadiness,
   getPlayerShieldState,
   breakNewbieShieldOnPvp,
@@ -1128,28 +1129,6 @@ function computeFarmAndWaterYield(citadel, facilitiesList, seasonName, elapsedHo
     wellLv,
     waterRate,
   };
-}
-
-function deriveCitadelNutritionFromState(facilitiesList, rawInv = {}) {
-  let hasGrain = false;
-  let hasVeg = false;
-  let hasProtein = false;
-  let hasSpiritFruit = false;
-  for (const f of (facilitiesList || [])) {
-    const bid = String(f?.building_id || f?.buildingId || f?.facilityId || '');
-    if (bid === 'agr_01_ruong_lua' || bid === 'ruong_lua') hasGrain = true;
-    if (bid === 'agr_02_vuon_linh_qua' || bid === 'vuon_linh_qua') {
-      hasVeg = true;
-      hasSpiritFruit = true;
-    }
-    if (bid === 'agr_03_trai_gia_suc' || bid === 'trai_gia_suc') hasProtein = true;
-  }
-  if (Number(rawInv.raw_01_lua_gao || 0) > 0 || Number(rawInv.raw_02_ngo_lua_mach || 0) > 0 || Number(rawInv.ref_01_luong_kho || 0) > 0) hasGrain = true;
-  if (Number(rawInv.raw_05_rau_xanh || 0) > 0 || Number(rawInv.raw_07_linh_nhan_qua || 0) > 0 || Number(rawInv.ref_03_khau_phan || 0) > 0) hasVeg = true;
-  if (Number(rawInv.raw_03_gia_suc || 0) > 0 || Number(rawInv.raw_04_gia_cam || 0) > 0 || Number(rawInv.raw_06_ca_thuy_san || 0) > 0 || Number(rawInv.ref_02_thit_muoi || 0) > 0) hasProtein = true;
-  if (Number(rawInv.raw_07_linh_nhan_qua || 0) > 0 || Number(rawInv.ref_14_ruou_linh_qua || 0) > 0) hasSpiritFruit = true;
-  const foodGroups = (hasGrain ? 1 : 0) + (hasVeg ? 1 : 0) + (hasProtein ? 1 : 0);
-  return { foodGroups, hasSpiritFruit };
 }
 
 function resolvePrimaryCombatGroup(unitsMap = {}, trainLv = 0, shieldBonusDef = 0) {

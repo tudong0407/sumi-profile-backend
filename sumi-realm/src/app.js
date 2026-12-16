@@ -583,6 +583,35 @@ export async function bootRealmApp(opts = {}) {
     );
   }
 
+  let renderedStageRoadmapSig = null;
+
+  function computeStageRoadmapSig(timeline, stage) {
+    const stagePart = (timeline?.stages || STAGE_ROADMAP_CLIENT_DEFS)
+      .map((s) => `${s.stage}:${s.stage <= stage ? 1 : 0}:${s.unlockAt || ''}`)
+      .join(',');
+    return `${stage}|${timeline?.startsAt || ''}|${timeline?.nextStageUnlockAt || ''}|${stagePart}`;
+  }
+
+  function formatStageRoadmapSubText(timeline, stage, nowMs) {
+    const nextStage = stage < 4 ? stage + 1 : null;
+    if (nextStage === null) return 'Stage 4/4 • Đã mở toàn bộ tính năng Đế Đô';
+    const nextUnlockMs = timeline.nextStageUnlockAt ? Date.parse(timeline.nextStageUnlockAt) : NaN;
+    const nextSec = Number.isFinite(nextUnlockMs)
+      ? Math.max(0, Math.ceil((nextUnlockMs - nowMs) / 1000))
+      : Math.max(0, Math.floor(Number(timeline.nextStageCountdownSec || 0)));
+    return nextSec > 0
+      ? `Stage ${stage}/4 • Còn ${formatStageCountdownCompact(nextSec)} đến Stage ${nextStage}`
+      : `Stage ${stage}/4 • Sẵn sàng mở Stage ${nextStage}`;
+  }
+
+  function updateStageRoadmapSubInPlace(timeline, stage, nowMs) {
+    if (!stageRoadmapPopoverEl || stageRoadmapPopoverEl.hidden) return;
+    const subNode = stageRoadmapPopoverEl.querySelector?.('.stage-roadmap-sub');
+    if (subNode) {
+      subNode.textContent = formatStageRoadmapSubText(timeline, stage, nowMs);
+    }
+  }
+
   function closeStageRoadmapPopover() {
     if (stageRoadmapPopoverEl) stageRoadmapPopoverEl.hidden = true;
     stageBadgeEl?.setAttribute?.('aria-expanded', 'false');
@@ -592,13 +621,7 @@ export async function bootRealmApp(opts = {}) {
     if (!stageRoadmapPopoverEl) return;
     const timeline = getResolvedStageTimeline(nowMs);
     const stage = Math.max(1, Math.min(4, Math.floor(Number(appState.currentStage || timeline.currentStage || 1))));
-    const nextStage = stage < 4 ? stage + 1 : null;
-    const nextUnlockMs = timeline.nextStageUnlockAt ? Date.parse(timeline.nextStageUnlockAt) : NaN;
-    const nextSec = nextStage !== null
-      ? (Number.isFinite(nextUnlockMs)
-          ? Math.max(0, Math.ceil((nextUnlockMs - nowMs) / 1000))
-          : Math.max(0, Math.floor(Number(timeline.nextStageCountdownSec || 0))))
-      : 0;
+    renderedStageRoadmapSig = computeStageRoadmapSig(timeline, stage);
 
     const closeBtn = el('button', {
       type: 'button',
@@ -663,11 +686,7 @@ export async function bootRealmApp(opts = {}) {
           el('div', { className: 'stage-roadmap-title', text: 'Lộ Trình 4 Stage (3 Ngày / Stage)' }),
           el('div', {
             className: 'stage-roadmap-sub tnum',
-            text: nextStage !== null
-              ? (nextSec > 0
-                  ? `Stage ${stage}/4 • Còn ${formatStageCountdownCompact(nextSec)} đến Stage ${nextStage}`
-                  : `Stage ${stage}/4 • Sẵn sàng mở Stage ${nextStage}`)
-              : 'Stage 4/4 • Đã mở toàn bộ tính năng Đế Đô',
+            text: formatStageRoadmapSubText(timeline, stage, nowMs),
           }),
         ),
         closeBtn,
@@ -676,7 +695,7 @@ export async function bootRealmApp(opts = {}) {
     );
   }
 
-  function syncStageBadge(nowMs = getEffectiveWorldNowMs()) {
+  function syncStageBadge(nowMs = getEffectiveWorldNowMs(), { rebuildPopoverIfChanged = true } = {}) {
     if (!stageBadgeEl) return;
     const timeline = getResolvedStageTimeline(nowMs);
     const stage = Math.max(1, Math.min(4, Math.floor(Number(appState.currentStage || timeline.currentStage || 1))));
@@ -693,7 +712,12 @@ export async function bootRealmApp(opts = {}) {
         : `STAGE ${stage}/4 • S${nextStage}: Sẵn Sàng`;
     }
     if (stageRoadmapPopoverEl && !stageRoadmapPopoverEl.hidden) {
-      renderStageRoadmapPopover(nowMs);
+      const nextSig = computeStageRoadmapSig(timeline, stage);
+      if (rebuildPopoverIfChanged && nextSig !== renderedStageRoadmapSig) {
+        renderStageRoadmapPopover(nowMs);
+      } else {
+        updateStageRoadmapSubInPlace(timeline, stage, nowMs);
+      }
     }
   }
 
@@ -2803,7 +2827,7 @@ export async function bootRealmApp(opts = {}) {
           : `Còn ${formatStageCountdownCompact(remSec)}`;
       }
     });
-    syncStageBadge(nowMs);
+    syncStageBadge(nowMs, { rebuildPopoverIfChanged: false });
 
     if (!appState.authenticated || autoSettleInFlight || nowMs - lastAutoSettlePullMs < 3500) return;
     const anyDue = (appState.marches || []).some((m) => m?.etaAt && Date.parse(m.etaAt) <= nowMs)
@@ -3055,6 +3079,7 @@ export async function bootRealmApp(opts = {}) {
     appState,
     activateRailTab,
     openPetPermadeathModal,
+    tickLiveCountdowns,
     destroy() {
       sandboxCtrl?.destroy?.();
       if (toastTimer !== null) {

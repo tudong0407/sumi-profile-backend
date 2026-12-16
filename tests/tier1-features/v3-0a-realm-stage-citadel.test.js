@@ -618,6 +618,11 @@ test('test_existing_lv3_citadel_retains_level_and_checks_v30a_requirements_only_
   assert.equal(readiness.currentLevel, 3);
   assert.equal(readiness.targetLevel, 4);
   assert.equal(readiness.canUpgrade, false);
+  const stageCheck = readiness.checks.find((c) => c.key === 'stage');
+  assert.equal(stageCheck.current, 1);
+  assert.equal(stageCheck.required, 2);
+  assert.equal(stageCheck.met, false);
+  assert.equal(readiness.nextStageCountdownSec, 42 * 3600);
   assert.equal(readiness.checks.some((c) => c.key === 'facility:bld_18_lo_tinh_luyen'), false, 'Must NOT retroactively require Lv.3 Refinery');
   assert.equal(readiness.checks.some((c) => c.key === 'facility:any_farm_or_well'), false, 'Must NOT retroactively require Lv.2 Farm/Well');
   assert.equal(readiness.checks.some((c) => c.key === 'facility:bld_09_tuong_thanh' && c.met === true), true);
@@ -897,6 +902,23 @@ test('Frontend Phase 3.0A: zero backdrop-filter blur, ?v=295 cache-bust, header 
     assert.equal(popover.textContent.includes('N4–N6'), true);
     assert.equal(popover.textContent.includes('N7–N9'), true);
     assert.equal(popover.textContent.includes('N10+'), true);
+
+    // Fix Round 1 (#2): 1s live ticks update countdown text in-place WITHOUT tearing down popover children!
+    const headNodeBefore = popover.children[0];
+    const listNodeBefore = popover.children[1];
+    const subNodeBefore = popover.querySelector('.stage-roadmap-sub');
+    const s2CountdownBefore = popover.querySelector('[data-stage-countdown-until]');
+    assert.ok(headNodeBefore && listNodeBefore && subNodeBefore && s2CountdownBefore);
+    assert.match(subNodeBefore.textContent, /1ng 20g/);
+    app.appState.worldClock.serverNowMs = nowMs + HOUR_MS; // advance 1 hour -> 1ng 19g
+    app.tickLiveCountdowns();
+    assert.equal(popover.children[0], headNodeBefore, '1s tick must NOT replace popover header DOM node');
+    assert.equal(popover.children[1], listNodeBefore, '1s tick must NOT replace popover list DOM node');
+    assert.equal(popover.querySelector('.stage-roadmap-sub'), subNodeBefore, '1s tick must preserve .stage-roadmap-sub node');
+    assert.match(subNodeBefore.textContent, /1ng 19g/);
+    assert.match(s2CountdownBefore.textContent, /1ng 19g/);
+    assert.match(badge.textContent, /STAGE 1\/4 • S2:\s*1ng 19g/);
+
     badge.click();
     assert.equal(popover.hidden, true);
 
@@ -910,7 +932,12 @@ test('Frontend Phase 3.0A: zero backdrop-filter blur, ?v=295 cache-bust, header 
     assert.ok(jumpBuildingBtn, 'Expected Xem Công Trình Thiếu button');
     assert.equal(jumpBuildingBtn.textContent.includes('Xem Công Trình Thiếu'), true);
     jumpBuildingBtn.click();
-    assert.equal(doc.getElementById('citadelFacilitySelect').value, 'kho_ham_bang');
+    const facSelectEl = doc.getElementById('citadelFacilitySelect');
+    assert.equal(facSelectEl.value, 'kho_ham_bang');
+    assert.ok(citSlot.querySelector('.is-highlighted-missing'), 'Missing building should be highlighted after jump');
+    facSelectEl.value = 'tuong_thanh';
+    facSelectEl.dispatchEvent({ type: 'change' });
+    assert.equal(citSlot.querySelector('.is-highlighted-missing'), null, 'Manual select change should clear highlight');
 
     const jumpRefineBtn = citSlot.querySelector('[data-action="jump-refine-material"]');
     assert.ok(jumpRefineBtn, 'Expected Đi Tinh Luyện Vật Liệu button');
@@ -1025,4 +1052,165 @@ test('PG upgradeCitadel atomically deducts Tri Linh & inventory_json in SQL and 
     ref_20_da_khac_an: 0,
     ref_01_luong_kho: 7,
   });
+});
+
+// ---------------------------------------------------------------------------
+// 7. Fix Round 1 Regressions: Past-Season 2-Arg Stage Guard & /state <-> /upgrade Nutrition Parity
+// ---------------------------------------------------------------------------
+test('Fix Round 1 (#1): 2-arg evaluateCitadelUpgradeReadiness honors pre-evaluated past-season stageState independent of Date.now()', () => {
+  // Season started years ago (2024-01-01); evaluated at +30h (still Stage 1, 42h left until Stage 2)
+  const pastStart = Date.UTC(2024, 0, 1, 0, 0, 0);
+  const evalAt = pastStart + 30 * HOUR_MS;
+  const fullLv4PlayerState = {
+    citadel: {
+      level: 3,
+      inventory_json: {
+        raw_01_lua_gao: 5,
+        raw_05_rau_xanh: 5,
+        raw_03_gia_suc: 5,
+        ref_19_vat_lieu_tuong: 20,
+        ref_21_go_dong_xe: 12,
+        ref_20_da_khac_an: 10,
+      },
+    },
+    player: { tri_linh: 20_000, pvp_spoils_tl: 0 },
+    facilities: [
+      { building_id: 'bld_09_tuong_thanh', building_level: 1 },
+      { building_id: 'bld_12_kho_ham_bang', building_level: 1 },
+      { building_id: 'bld_10_thap_trinh_sat', building_level: 1 },
+    ],
+  };
+
+  // 2-arg call with getSeasonStageState(pastStart, pastStart + 30h) — must NEVER leak wall-clock Date.now()
+  const rFromStage = evaluateCitadelUpgradeReadiness(
+    fullLv4PlayerState,
+    getSeasonStageState(pastStart, evalAt),
+  );
+  assert.equal(rFromStage.canUpgrade, false, 'Lv.3->Lv.4 must stay Stage-locked at +30h even for 2024 start');
+  const stageCheck = rFromStage.checks.find((c) => c.key === 'stage');
+  assert.equal(stageCheck.current, 1);
+  assert.equal(stageCheck.required, 2);
+  assert.equal(stageCheck.met, false);
+  assert.equal(rFromStage.nextStageCountdownSec, 42 * 3600);
+  assert.equal(rFromStage.nextStageUnlockAt, new Date(pastStart + 72 * HOUR_MS).toISOString());
+
+  // 2-arg call with buildSeasonStageTimeline(pastSeasonRow, pastStart + 30h)
+  const rFromTimeline = evaluateCitadelUpgradeReadiness(
+    fullLv4PlayerState,
+    buildSeasonStageTimeline({ starts_at: new Date(pastStart).toISOString(), current_stage: 1 }, evalAt),
+  );
+  assert.equal(rFromTimeline.canUpgrade, false);
+  assert.equal(rFromTimeline.checks.find((c) => c.key === 'stage').current, 1);
+  assert.equal(rFromTimeline.checks.find((c) => c.key === 'stage').met, false);
+  assert.equal(rFromTimeline.nextStageCountdownSec, 42 * 3600);
+});
+
+test('Fix Round 1 (#3): GET /api/realm/state and upgradeCitadel share exact nutrition parity for ref_06_bot_mi_tinh & ref_07_ca_muoi', async () => {
+  const EDGE_SECRET = 'v30a-nutrition-parity-secret';
+  const startMs = Date.UTC(2026, 11, 1, 0, 0, 0);
+  const nowMs = startMs + 72 * HOUR_MS; // Stage 2
+
+  const sharedInv = {
+    ref_06_bot_mi_tinh: 4, // Grain
+    raw_05_rau_xanh: 4,    // Veg
+    ref_07_ca_muoi: 4,     // Protein
+    ref_19_vat_lieu_tuong: 20,
+    ref_21_go_dong_xe: 12,
+    ref_20_da_khac_an: 10,
+  };
+  const sharedFacs = [
+    { q: 296, r: 558, slot_index: 0, building_id: 'bld_09_tuong_thanh', building_level: 1 },
+    { q: 296, r: 558, slot_index: 1, building_id: 'bld_12_kho_ham_bang', building_level: 1 },
+    { q: 296, r: 558, slot_index: 2, building_id: 'bld_10_thap_trinh_sat', building_level: 1 },
+  ];
+
+  const mockPool = {
+    async query(rawSql) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      if (/FROM realm\.seasons/i.test(sql)) {
+        return { rows: [{ season_id: 'season_1', seed: 202628, current_stage: 2, status: 'active', starts_at: new Date(startMs).toISOString() }] };
+      }
+      if (/FROM realm\.players WHERE season_id = \$1 AND user_id = \$2/i.test(sql)) {
+        return { rows: [{ player_id: 'season_1:757091869183311872', season_id: 'season_1', user_id: '757091869183311872', tri_linh: 10_000, pvp_spoils_tl: 0, meta: {} }] };
+      }
+      if (/FROM realm\.citadels WHERE season_id = \$1 AND user_id = \$2/i.test(sql)) {
+        return {
+          rows: [{
+            citadel_id: 'cit_nutr_parity',
+            season_id: 'season_1',
+            player_id: 'season_1:757091869183311872',
+            user_id: '757091869183311872',
+            name: 'Thành Dinh Dưỡng',
+            center_q: 296,
+            center_r: 558,
+            biome_id: 1,
+            level: 3,
+            hp: 1400,
+            max_hp: 1400,
+            def_power: 465,
+            stability: 100,
+            food_stock: 200,
+            water_stock: 200,
+            buildings_json: { last_farm_accrual_at: new Date(nowMs).toISOString() },
+            inventory_json: { ...sharedInv },
+            placed_at: new Date(startMs).toISOString(),
+          }],
+        };
+      }
+      if (/FROM realm\.citadel_tiles WHERE citadel_id = \$1/i.test(sql)) {
+        return { rows: sharedFacs };
+      }
+      return { rows: [] };
+    },
+  };
+
+  const app = express();
+  app.use(express.json());
+  mountRealmRoutes(app, {
+    env: { NODE_ROLE: 'tuf', EDGE_AUTH_SECRET: EDGE_SECRET },
+    pool: mockPool,
+    getNowMs: () => nowMs,
+  });
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const res = await fetch(`${baseUrl}/api/realm/state`, {
+      headers: signEdgeHeaders(EDGE_SECRET, '757091869183311872', { tsMs: Date.now() }),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.citadel.foodGroups, 3, '/api/realm/state must recognize ref_06_bot_mi_tinh (Grain) + ref_07_ca_muoi (Protein)');
+    const nutCheck = data.upgradeReadiness.checks.find((c) => c.key === 'nutrition_groups');
+    assert.equal(nutCheck.current, 3);
+    assert.equal(nutCheck.met, true);
+    assert.equal(data.upgradeReadiness.canUpgrade, true);
+  } finally {
+    server.close();
+  }
+
+  // upgradeCitadel with identical state also succeeds cleanly!
+  const mockTx = {
+    citadel: {
+      citadel_id: 'cit_nutr_parity',
+      season_id: 'season_1',
+      player_id: 'season_1:757091869183311872',
+      user_id: '757091869183311872',
+      center_q: 296,
+      center_r: 558,
+      level: 3,
+      hp: 1400,
+      max_hp: 1400,
+      inventory_json: { ...sharedInv },
+    },
+    player: { player_id: 'season_1:757091869183311872', user_id: '757091869183311872', tri_linh: 10_000, pvp_spoils_tl: 0, meta: {} },
+    facilities: sharedFacs,
+  };
+  const up = await upgradeCitadel(mockTx, '757091869183311872', {
+    targetLevel: 4,
+    seasonStartedAt: startMs,
+    nowMs,
+  });
+  assert.equal(up.level, 4);
 });
