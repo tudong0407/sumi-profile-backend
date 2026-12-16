@@ -488,7 +488,7 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
       ...piece,
       slot,
       enchant_grade: String(piece.enchant_grade || 'B').toUpperCase(),
-      is_evolved: (!isSig && (slot === 'weapon' || slot === 'gem')) ? Boolean(piece.is_evolved) : false,
+      is_evolved: (!isSig && (slot === 'weapon' || slot === 'gem' || slot === 'soul')) ? Boolean(piece.is_evolved) : false,
       ...(isSig
         ? {
             is_signature: true,

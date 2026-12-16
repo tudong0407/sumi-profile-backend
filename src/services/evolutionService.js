@@ -25,6 +25,7 @@ import {
   ALL_PET_EVOLUTIONS,
   ALL_WEAPON_EVOLUTIONS,
   ALL_GEM_EVOLUTIONS,
+  ALL_SOUL_EVOLUTIONS,
   ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   FUYUMI_SUPREME_EVOLUTION,
@@ -516,7 +517,7 @@ export function withEvolutionBotGhostContract(
 function normalizeEvolutionHubTab(rawTab) {
   const t = String(rawTab || '').trim().toLowerCase();
   if (t === 'pet_evo' || t === 'pet' || t === '1') return 'pet_evo';
-  if (t === 'weapon_evo' || t === 'weapon' || t === 'vukhi' || t === '2') return 'weapon_evo';
+  if (t === 'weapon_evo' || t === 'weapon' || t === 'vukhi' || t === 'gem' || t === 'baongoc' || t === 'soul' || t === 'chienhon' || t === 'equip' || t === '2') return 'weapon_evo';
   if (t === 'hon_nguyen' || t === 'hn' || t === '3') return 'hon_nguyen';
   if (t === 'craft' || t === 'ren' || t === '4') return 'craft';
   return 'overview';
@@ -567,6 +568,7 @@ export async function getEvolutionHub(userId, options = {}) {
   const evolvableEquips = items.filter((it) => Boolean(ALL_EQUIP_EVOLUTIONS[it.item_id]));
   const evolvableWeapons = evolvableEquips.filter((it) => (EQUIPMENT_BY_ID[it.item_id]?.item_type || it.slot) === 'weapon');
   const evolvableGems = evolvableEquips.filter((it) => (EQUIPMENT_BY_ID[it.item_id]?.item_type || it.slot) === 'gem');
+  const evolvableSouls = evolvableEquips.filter((it) => (EQUIPMENT_BY_ID[it.item_id]?.item_type || it.slot) === 'soul');
   const honNguyenCandidates = pets.filter((p) => Boolean(ALL_V20_HON_NGUYEN_BY_PET[p.pet_type]));
 
   const totalOwnedPetRows = pets.filter((p) => Number(p.quantity || 1) >= 1).length;
@@ -593,7 +595,8 @@ export async function getEvolutionHub(userId, options = {}) {
   const spareMythicWeapons = items.filter((it) => {
     const meta = EQUIPMENT_BY_ID[it.item_id];
     if (!meta || meta.item_type !== 'weapon' || meta.rarity_key !== 'mythic') return false;
-    if (it.is_unique || meta.is_unique || meta.is_exclusive_fuyumi || MYTHIC_UNIQUE_ITEM_IDS.has(it.item_id)) return false;
+    if (it.is_unique || meta.is_unique || meta.is_exclusive_fuyumi || it.is_signature || meta.is_signature || MYTHIC_UNIQUE_ITEM_IDS.has(it.item_id)) return false;
+    if (it.is_locked || it.locked) return false;
     const qty = Math.max(1, Number(it.quantity || 1));
     const isEq = Boolean(it.equipped_to_pet || it.slot);
     if (isEq && qty <= 1) return false;
@@ -605,7 +608,21 @@ export async function getEvolutionHub(userId, options = {}) {
   const spareMythicGems = items.filter((it) => {
     const meta = EQUIPMENT_BY_ID[it.item_id];
     if (!meta || meta.item_type !== 'gem' || meta.rarity_key !== 'mythic') return false;
-    if (it.is_unique || meta.is_unique || meta.is_exclusive_fuyumi || MYTHIC_UNIQUE_ITEM_IDS.has(it.item_id)) return false;
+    if (it.is_unique || meta.is_unique || meta.is_exclusive_fuyumi || it.is_signature || meta.is_signature || MYTHIC_UNIQUE_ITEM_IDS.has(it.item_id)) return false;
+    if (it.is_locked || it.locked) return false;
+    const qty = Math.max(1, Number(it.quantity || 1));
+    const isEq = Boolean(it.equipped_to_pet || it.slot);
+    if (isEq && qty <= 1) return false;
+    if (loadoutEquipIds?.has(String(it.item_id)) && qty <= 1) return false;
+    if (teamTowerEquipIds?.has(String(it.item_id)) && qty <= 1) return false;
+    if (busyAssets?.isExploring && busyAssets.busyEquipIds?.has(it.item_id) && qty <= 1) return false;
+    return true;
+  });
+  const spareMythicSouls = items.filter((it) => {
+    const meta = EQUIPMENT_BY_ID[it.item_id];
+    if (!meta || meta.item_type !== 'soul' || meta.rarity_key !== 'mythic') return false;
+    if (it.is_unique || meta.is_unique || meta.is_exclusive_fuyumi || it.is_signature || meta.is_signature || MYTHIC_UNIQUE_ITEM_IDS.has(it.item_id)) return false;
+    if (it.is_locked || it.locked) return false;
     const qty = Math.max(1, Number(it.quantity || 1));
     const isEq = Boolean(it.equipped_to_pet || it.slot);
     if (isEq && qty <= 1) return false;
@@ -657,7 +674,7 @@ export async function getEvolutionHub(userId, options = {}) {
     ? evolvableEquips.slice(0, 14).map((it) => {
       const meta = EQUIPMENT_BY_ID[it.item_id] || {};
       const evoDef = ALL_EQUIP_EVOLUTIONS[it.item_id];
-      const slotTag = meta.item_type === 'gem' ? '[Bảo Ngọc]' : '[Vũ Khí]';
+      const slotTag = meta.item_type === 'gem' ? '[Bảo Ngọc]' : (meta.item_type === 'soul' ? '[Chiến Hồn]' : '[Vũ Khí]');
       const grade = String(it.enchant_grade || 'D').toUpperCase();
       const gradeOk = (GRADE_RANK[grade] ?? 0) >= (GRADE_RANK[WEAPON_EVO_MIN_GRADE] ?? 2);
       const stBadge = it.is_evolved
@@ -667,7 +684,7 @@ export async function getEvolutionHub(userId, options = {}) {
           : `*(Cần Khắc Ấn ${WEAPON_EVO_MIN_GRADE}+ — hiện ${grade})*`;
       return `• ${itemEmoji(it.item_id, '', Boolean(it.is_evolved))} \`${it.item_id}\` ${slotTag} **${it.is_evolved ? evoDef.evolved_name : (meta.item_name || it.item_id)}**: ${stBadge}`;
     })
-    : [`• Bạn chưa sở hữu Vũ Khí hoặc Bảo Ngọc Độc Nhất nào trong ${Object.keys(ALL_EQUIP_EVOLUTIONS).length} Pháp Bảo có thể Tiến Hóa Chân Thần.`];
+    : [`• Bạn chưa sở hữu Vũ Khí, Bảo Ngọc hoặc Chiến Hồn Độc Nhất nào trong ${Object.keys(ALL_EQUIP_EVOLUTIONS).length} Pháp Bảo có thể Tiến Hóa Chân Thần.`];
 
   const hnLines = honNguyenCandidates.length > 0
     ? honNguyenCandidates.slice(0, 12).map((p) => {
@@ -711,16 +728,16 @@ export async function getEvolutionHub(userId, options = {}) {
       ...evoLines,
     ];
   } else if (tab === 'weapon_evo') {
-    title = `${em('su_crossed_swords')} TAB 2 — TIẾN HÓA PHÁP BẢO CHÂN THẦN (VŨ KHÍ & BẢO NGỌC)`;
+    title = `${em('su_crossed_swords')} TAB 2 — TIẾN HÓA PHÁP BẢO CHÂN THẦN (VŨ KHÍ, BẢO NGỌC & CHIẾN HỒN)`;
     color = '#8b5cf6';
     bodyLines = [
       ...headerLines,
       '',
       `• **Công thức (100% Thành Công, giữ nguyên Khắc Ấn):**`,
-      `${indent} Vũ Khí/Bảo Ngọc Độc Nhất **Khắc Ấn ${WEAPON_EVO_MIN_GRADE}+** + **\`${WEAPON_EVO_STONE_COST}\` ${em('chan_than_binh_tinh')} Chân Thần Binh Tinh** + **\`1\` Phôi Thần Thoại thường cùng loại chưa mặc** *(Vũ Khí dư: \`${spareMythicWeapons.length}\` • Bảo Ngọc dư: \`${spareMythicGems.length}\`)* + **\`${WEAPON_EVO_LT_COST.toLocaleString('vi-VN')} LT\`**`,
-      `• **Lưu ý:** *Áp dụng cho ${Object.keys(ALL_WEAPON_EVOLUTIONS).length} Vũ Khí Độc Nhất & ${Object.keys(ALL_GEM_EVOLUTIONS).length} Bảo Ngọc Độc Nhất (Chân Thần Binh Tinh rèn tại Tab 4 — Xưởng Rèn Đá).*`,
+      `${indent} Vũ Khí/Bảo Ngọc/Chiến Hồn Độc Nhất **Khắc Ấn ${WEAPON_EVO_MIN_GRADE}+** + **\`${WEAPON_EVO_STONE_COST}\` ${em('chan_than_binh_tinh')} Chân Thần Binh Tinh** + **\`1\` Phôi Thần Thoại thường cùng loại chưa mặc** *(Vũ Khí dư: \`${spareMythicWeapons.length}\` • Bảo Ngọc dư: \`${spareMythicGems.length}\` • Chiến Hồn dư: \`${spareMythicSouls.length}\`)* + **\`${WEAPON_EVO_LT_COST.toLocaleString('vi-VN')} LT\`**`,
+      `• **Lưu ý:** *Áp dụng cho ${Object.keys(ALL_WEAPON_EVOLUTIONS).length} Vũ Khí Độc Nhất, ${Object.keys(ALL_GEM_EVOLUTIONS).length} Bảo Ngọc Độc Nhất & ${Object.keys(ALL_SOUL_EVOLUTIONS).length} Chiến Hồn Độc Nhất (Chân Thần Binh Tinh rèn tại Tab 4 — Xưởng Rèn Đá).*`,
       '',
-      `**Pháp Bảo Độc Nhất có thể Tiến Hóa của bạn (${evolvableEquips.length} — ${evolvableWeapons.length} Vũ Khí • ${evolvableGems.length} Bảo Ngọc):**`,
+      `**Pháp Bảo Độc Nhất có thể Tiến Hóa của bạn (${evolvableEquips.length} — ${evolvableWeapons.length} Vũ Khí • ${evolvableGems.length} Bảo Ngọc • ${evolvableSouls.length} Chiến Hồn):**`,
       ...weaponLines,
     ];
   } else if (tab === 'hon_nguyen') {
@@ -744,7 +761,7 @@ export async function getEvolutionHub(userId, options = {}) {
       '',
       `• **1. ${em('evo_crystal')} Hồng Mông Tiến Hóa Tinh** *(dùng nâng Linh Thú Chân Thần & Hồn Nguyên)*:`,
       `${indent} Công thức: **\`${craftShards}\` Mảnh Hỗn Độn + \`1\` Đồ Thần Thoại thường** *(Pet/Pháp Bảo/Vực)* **+ \`${craftLt.toLocaleString('vi-VN')} LT\`** *(Phôi sẵn sàng: ${readySummary})*`,
-      `• **2. ${em('chan_than_binh_tinh')} Chân Thần Binh Tinh** *(dùng nâng ${Object.keys(ALL_WEAPON_EVOLUTIONS).length} Vũ Khí & ${Object.keys(ALL_GEM_EVOLUTIONS).length} Bảo Ngọc Chân Thần)*:`,
+      `• **2. ${em('chan_than_binh_tinh')} Chân Thần Binh Tinh** *(dùng nâng ${Object.keys(ALL_WEAPON_EVOLUTIONS).length} Vũ Khí, ${Object.keys(ALL_GEM_EVOLUTIONS).length} Bảo Ngọc & ${Object.keys(ALL_SOUL_EVOLUTIONS).length} Chiến Hồn Chân Thần)*:`,
       `${indent} Công thức: **\`${CRAFT_BINH_TINH_SHARDS}\` Mảnh Chân Thần Binh Tinh + \`1\` Vũ Khí Thần Thoại thường chưa mặc + \`${CRAFT_BINH_TINH_LT.toLocaleString('vi-VN')} LT\`** *(Vũ khí phôi dư: \`${spareMythicWeapons.length}\`)*`,
       '',
       '• *Mẹo:* Khi bấm **Rèn Chân Thần Binh Tinh**, bạn có thể **bỏ trống ô phôi** để hệ thống tự chọn Vũ Khí Thần Thoại thường đang dư chưa mặc!',
@@ -756,7 +773,7 @@ export async function getEvolutionHub(userId, options = {}) {
       `**Chọn Tab bên dưới để xem chi tiết & thao tác trực tiếp:**`,
       `• **1. Pet Chân Thần** — Nâng **${uniquePets.length}** Linh Thú Độc Nhất đang có *(cần Lv.${minLevel} • ${minStar}★ • ${crystalsReq} Hồng Mông Tinh)*`,
       `${indent} ${uniquePets.slice(0, 3).map((p) => `${petEmoji(p.pet_type, '', Boolean(p.is_evolved), Boolean(p.is_hon_nguyen))} \`${p.pet_type}\``).join(' • ') || '*Chưa có Pet Độc Nhất*'}`,
-      `• **2. Pháp Bảo Chân Thần** — Nâng **${evolvableEquips.length}** Vũ Khí/Bảo Ngọc Độc Nhất đang có *(${evolvableWeapons.length} Vũ Khí • ${evolvableGems.length} Bảo Ngọc • cần Khắc Ấn ${WEAPON_EVO_MIN_GRADE}+ • ${WEAPON_EVO_STONE_COST} Chân Thần Binh Tinh • 100%)*`,
+      `• **2. Pháp Bảo Chân Thần** — Nâng **${evolvableEquips.length}** Pháp Bảo Độc Nhất đang có *(${evolvableWeapons.length} Vũ Khí • ${evolvableGems.length} Bảo Ngọc • ${evolvableSouls.length} Chiến Hồn • cần Khắc Ấn ${WEAPON_EVO_MIN_GRADE}+ • ${WEAPON_EVO_STONE_COST} Chân Thần Binh Tinh • 100%)*`,
       `• **3. Hồn Nguyên** — Đột phá **${honNguyenCandidates.length}** linh thú *(54 Thú Nhân, Tinh Linh & Thiên Thần)* lên cảnh giới Tối Thượng Hồn Nguyên *(mở Genesis + Khung/Nền)*`,
       `• **4. Xưởng Rèn Đá** — Rèn **Hồng Mông Tinh** *(${readySummary})* hoặc **Chân Thần Binh Tinh** *(${spareMythicWeapons.length} Vũ Khí phôi dư)*`,
       `• **5. Dung Luyện Độc Nhất** — Hợp nhất **20 phôi Thần Thoại thường + 85.000 LT** đúc **1 Linh Thú / Vạn Bảo Độc Nhất** chưa có chủ *(CD 7 ngày)*`,
@@ -780,11 +797,13 @@ export async function getEvolutionHub(userId, options = {}) {
     unique_pets_count: uniquePets.length,
     evolvable_weapons_count: evolvableWeapons.length,
     evolvable_gems_count: evolvableGems.length,
+    evolvable_souls_count: evolvableSouls.length,
     evolvable_equips_count: evolvableEquips.length,
     hon_nguyen_candidates_count: honNguyenCandidates.length,
     sacrifice_candidates_count: totalSacrificeCount,
     spare_mythic_weapons_count: spareMythicWeapons.length,
     spare_mythic_gems_count: spareMythicGems.length,
+    spare_mythic_souls_count: spareMythicSouls.length,
     sacrifice_counts: {
       pets: sacrificePetPool.length,
       items: sacrificeItemPool.length,
@@ -1732,7 +1751,8 @@ function findSpareMythicEquipSacrifice(items, busyAssets, {
     const meta = EQUIPMENT_BY_ID[it.item_id];
     if (!meta || meta.item_type !== targetType) return false;
     if (meta.rarity_key !== 'mythic') return false;
-    if (it.is_unique || meta.is_unique || meta.is_exclusive_fuyumi || MYTHIC_UNIQUE_ITEM_IDS.has(it.item_id)) return false;
+    if (it.is_unique || meta.is_unique || meta.is_exclusive_fuyumi || it.is_signature || meta.is_signature || MYTHIC_UNIQUE_ITEM_IDS.has(it.item_id)) return false;
+    if (it.is_locked || it.locked) return false;
     const qty = Math.max(1, Number(it.quantity || 1));
     const sameRow = excludeRowId !== null && String(it.id ?? it.item_id) === String(excludeRowId);
     if (sameRow && qty <= 1) return false;
@@ -1951,7 +1971,7 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
     const { user, items, inv, loadoutWeaponIds, loadoutEquipIds, teamTowerWeaponIds, teamTowerEquipIds, busyAssets } = await loadEvolutionContext(cleanId, options);
     const target = resolveOwnedWeaponQuery(
       items,
-      [options.itemId, options.item_id, options.weaponId, options.weapon_id, options.gemId, options.gem_id, options.weaponRef, options.weapon_ref],
+      [options.itemId, options.item_id, options.weaponId, options.weapon_id, options.gemId, options.gem_id, options.soulId, options.soul_id, options.weaponRef, options.weapon_ref],
       {
         preferFn: (it) => Boolean(ALL_EQUIP_EVOLUTIONS[it.item_id] && !it.is_evolved),
         fallbackFn: (list) => list.find((it) => ALL_EQUIP_EVOLUTIONS[it.item_id] && !it.is_evolved) || null,
@@ -1968,17 +1988,19 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
 
     const catMeta = EQUIPMENT_BY_ID[target.item_id];
     const evoDef = ALL_EQUIP_EVOLUTIONS[target.item_id];
-    if (!catMeta || !catMeta.is_unique || !evoDef) {
+    if (!catMeta || catMeta.is_signature || target.is_signature || !catMeta.is_unique || !evoDef) {
       return withEvolutionBotGhostContract({
         success: false,
         status: 200,
         error: 'WEAPON_NOT_EVOLVABLE',
-        message: `${itemEmoji(target.item_id)} **${catMeta?.item_name || target.item_id}** không nằm trong ${Object.keys(ALL_EQUIP_EVOLUTIONS).length} Pháp Bảo Độc Nhất (${Object.keys(ALL_WEAPON_EVOLUTIONS).length} Vũ Khí & ${Object.keys(ALL_GEM_EVOLUTIONS).length} Bảo Ngọc) có thể Tiến Hóa Chân Thần!`,
+        message: `${itemEmoji(target.item_id)} **${catMeta?.item_name || target.item_id}** không nằm trong ${Object.keys(ALL_EQUIP_EVOLUTIONS).length} Pháp Bảo Độc Nhất (${Object.keys(ALL_WEAPON_EVOLUTIONS).length} Vũ Khí, ${Object.keys(ALL_GEM_EVOLUTIONS).length} Bảo Ngọc & ${Object.keys(ALL_SOUL_EVOLUTIONS).length} Chiến Hồn) có thể Tiến Hóa Chân Thần!`,
       }, { defaultTitle: errTitle });
     }
 
     const isGemTarget = catMeta.item_type === 'gem';
-    const slotLabelVi = isGemTarget ? 'Bảo Ngọc' : 'Vũ Khí';
+    const isSoulTarget = catMeta.item_type === 'soul';
+    const slotLabelVi = isGemTarget ? 'Bảo Ngọc' : (isSoulTarget ? 'Chiến Hồn' : 'Vũ Khí');
+    const slotTitleVi = isGemTarget ? 'BẢO NGỌC' : (isSoulTarget ? 'CHIẾN HỒN' : 'VŨ KHÍ');
 
     if (target.is_evolved) {
       return withEvolutionBotGhostContract({
@@ -2042,10 +2064,12 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
       return withEvolutionBotGhostContract({
         success: false,
         status: 200,
-        error: isGemTarget ? 'MISSING_SACRIFICE_GEM' : 'MISSING_SACRIFICE_WEAPON',
+        error: isGemTarget ? 'MISSING_SACRIFICE_GEM' : (isSoulTarget ? 'MISSING_SACRIFICE_SOUL' : 'MISSING_SACRIFICE_WEAPON'),
         message: isGemTarget
           ? 'Cần **1 Bảo Ngọc Thần Thoại thường (chưa trang bị)** làm phôi dung hợp!'
-          : 'Cần **1 Pháp Bảo Vũ Khí Thần Thoại thường (chưa trang bị)** làm phôi dung hợp!',
+          : isSoulTarget
+            ? 'Cần **1 Chiến Hồn Thần Thoại thường (chưa trang bị)** làm phôi dung hợp!'
+            : 'Cần **1 Pháp Bảo Vũ Khí Thần Thoại thường (chưa trang bị)** làm phôi dung hợp!',
       }, { defaultTitle: errTitle });
     }
 
@@ -2163,7 +2187,7 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
       linh_thach: nextBal,
       chan_than_binh_tinh_remaining: nextBinhTinh,
       evolved_image_url: evolvedImageUrl,
-      title: `${tierEmoji('evolved_supreme')} TIẾN HÓA ${isGemTarget ? 'BẢO NGỌC' : 'VŨ KHÍ'} CHÂN THẦN THÀNH CÔNG!!`,
+      title: `${tierEmoji('evolved_supreme')} TIẾN HÓA ${slotTitleVi} CHÂN THẦN THÀNH CÔNG!!`,
       description: msg,
       message: msg,
       color: '#fb7185',
@@ -2172,6 +2196,7 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
 }
 
 export const evolveGem = evolveWeapon;
+export const evolveSoul = evolveWeapon;
 export const evolveEquipment = evolveWeapon;
 
 export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {

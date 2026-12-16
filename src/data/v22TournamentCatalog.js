@@ -209,6 +209,12 @@ const EVOLVED_GEM_POOL = Object.freeze(
     .filter((eq) => Boolean(eq) && (eq.item_type || eq.slot) === 'gem' && !isFuyumiExclusiveEntity(eq) && !eq.is_signature),
 );
 
+const EVOLVED_SOUL_POOL = Object.freeze(
+  Object.keys(ALL_EQUIP_EVOLUTIONS)
+    .map((id) => EQUIPMENT_BY_ID[id])
+    .filter((eq) => Boolean(eq) && (eq.item_type || eq.slot) === 'soul' && !isFuyumiExclusiveEntity(eq) && !eq.is_signature),
+);
+
 const PUBLIC_DOMAINS = Object.freeze(
   DOMAIN_CATALOG.filter((d) => !isFuyumiExclusiveEntity(d) && !d.is_hon_nguyen_only),
 );
@@ -1099,6 +1105,7 @@ function buildAscensionCandidates(tierBand, participantState, rng, nextStage = 1
   const petEl = pet.element || 'Kim';
   const curWeapon = participantState?.equipment?.weapon || null;
   const curGem = participantState?.equipment?.gem || null;
+  const curSoul = participantState?.equipment?.soul || null;
   const out = [];
 
   // Hướng A RNG: Early Hồn Nguyên opportunity from Stage 16..24 (NEVER Fuyumi before F25)
@@ -1174,6 +1181,28 @@ function buildAscensionCandidates(tierBand, participantState, rng, nextStage = 1
           subtitle: `Bảo Ngọc Chân Thần • Hệ ${targetGem.element} • Ấn S`,
           description: `${gEvo.hax_skill || 'Chân Thần Bảo Ngọc'}: ${gEvo.hax_description || 'Gia tăng mạnh phòng ngự, HP & HAX hộ thể.'}`,
           effect: { kind: 'ascend_chan_than_gem', gem_id: targetGem.item_id },
+        });
+      }
+    }
+
+    if (nextStage >= 13 && !curSoul?.is_evolved && !EQUIPMENT_BY_ID[curSoul?.item_id]?.is_signature && EVOLVED_SOUL_POOL.length > 0) {
+      const canEvoCurrentSoul = curSoul?.item_id && Boolean(ALL_EQUIP_EVOLUTIONS[curSoul.item_id]);
+      const matchedSoulPool = EVOLVED_SOUL_POOL.filter((s) => s.element === petEl);
+      const targetSoul = canEvoCurrentSoul
+        ? EQUIPMENT_BY_ID[curSoul.item_id]
+        : (pickRngFrom(matchedSoulPool.length > 0 ? matchedSoulPool : EVOLVED_SOUL_POOL, rng) || EVOLVED_SOUL_POOL[0]);
+      const sEvo = targetSoul ? ALL_EQUIP_EVOLUTIONS[targetSoul.item_id] : null;
+      if (targetSoul && sEvo) {
+        out.push({
+          card_id: `${tierBand}_asc_soul_evo:${targetSoul.item_id}`,
+          tier_band: tierBand,
+          category: 'ascension',
+          icon_key: 'tourn_card_ascension',
+          icon_file: TOURNAMENT_CARD_ICONS.ascension,
+          title: `Chiến Hồn Chân Thần: ${sEvo.evolved_name}`,
+          subtitle: `Chiến Hồn Chân Thần • Hệ ${targetSoul.element} • Ấn S`,
+          description: `${sEvo.hax_skill || 'Chân Thần Chiến Hồn'}: ${sEvo.hax_description || 'Gia tăng mạnh công thủ, tốc độ & HAX chiến hồn.'}`,
+          effect: { kind: 'ascend_chan_than_soul', soul_id: targetSoul.item_id },
         });
       }
     }
@@ -1390,11 +1419,11 @@ export function applyTournamentCardChoice(participantState, choice) {
           curPiece.enchant_grade = normalizeEnchantGrade(bestGrade);
           break;
         }
-        if ((slot === 'weapon' || slot === 'gem') && curPiece?.is_evolved && !eff.is_evolved && !ALL_EQUIP_EVOLUTIONS[cat.item_id]) {
+        if ((slot === 'weapon' || slot === 'gem' || slot === 'soul') && curPiece?.is_evolved && !eff.is_evolved && !ALL_EQUIP_EVOLUTIONS[cat.item_id]) {
           curPiece.enchant_grade = normalizeEnchantGrade(bestGrade);
           break;
         }
-        const evoMap = slot === 'weapon' ? V20_WEAPON_EVOLUTIONS : (slot === 'gem' ? ALL_EQUIP_EVOLUTIONS : null);
+        const evoMap = slot === 'weapon' ? V20_WEAPON_EVOLUTIONS : ((slot === 'gem' || slot === 'soul') ? ALL_EQUIP_EVOLUTIONS : null);
         const keepEvo = Boolean(evoMap && (eff.is_evolved || curPiece?.is_evolved) && evoMap[cat.item_id]);
         const itemEvo = keepEvo ? evoMap[cat.item_id] : null;
         next.equipment[slot] = {
@@ -1590,6 +1619,25 @@ export function applyTournamentCardChoice(participantState, choice) {
           rarity_key: catG.rarity_key,
           element: catG.element,
           is_unique: Boolean(catG.is_unique),
+          is_evolved: true,
+          enchant_grade: 'S',
+        };
+      }
+      break;
+    }
+    case 'ascend_chan_than_soul': {
+      if (EQUIPMENT_BY_ID[next.equipment.soul?.item_id]?.is_signature) break;
+      const sId = eff.soul_id || next.equipment.soul?.item_id;
+      const catS = sId ? EQUIPMENT_BY_ID[sId] : null;
+      const sEvo = sId ? ALL_EQUIP_EVOLUTIONS[sId] : null;
+      if (catS && sEvo && !isFuyumiExclusiveEntity(catS)) {
+        next.equipment.soul = {
+          item_id: catS.item_id,
+          item_name: sEvo.evolved_name,
+          slot: 'soul',
+          rarity_key: catS.rarity_key,
+          element: catS.element,
+          is_unique: Boolean(catS.is_unique),
           is_evolved: true,
           enchant_grade: 'S',
         };

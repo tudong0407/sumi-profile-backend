@@ -82,11 +82,11 @@ export function buildRelicBaseStats(slot, idx, isExcl) {
     };
   }
   return {
-    bonus_atk: Math.round((480 + jitter) * sov),
-    bonus_def: Math.round((425 + (idx % 4) * 5) * sov),
-    bonus_spd: Math.round((515 + jitter) * sov),
-    bonus_hp: 0,
-    bonus_crit: isExcl ? 18.0 : 14.0,
+    bonus_atk: Math.round((630 + jitter) * sov),
+    bonus_def: Math.round((565 + (idx % 4) * 10) * sov),
+    bonus_spd: Math.round((640 + (idx % 3) * 12) * sov),
+    bonus_hp: Math.round((5800 + (idx % 5) * 60) * sov),
+    bonus_crit: isExcl ? 12.0 : 10.0,
   };
 }
 

@@ -6,6 +6,7 @@ import { V17_PET_HAX, V17_EQUIP_HAX } from '../../data/v17ExpansionCatalog.js';
 import { V20_PET_HAX, V20_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX as V20_EVOLVED_WEAPON_HAX_RAW } from '../../data/v20ExpansionCatalog.js';
 import { V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX, V26_PET_HAX } from '../../data/v26ExpansionCatalog.js';
 import { V27_EQUIP_HAX, V27_EVOLVED_WEAPON_HAX, V27_EVOLVED_GEM_HAX, V27_EVOLVED_EQUIP_HAX, V27_PET_HAX } from '../../data/v27ExpansionCatalog.js';
+import { V30_EVOLVED_SOUL_HAX } from '../../data/v30SoulEvolutionsCatalog.js';
 import {
   V26_SIGNATURE_EQUIP_HAX,
   V26_SIGNATURE_BY_ID,
@@ -27,6 +28,7 @@ export {
   V27_EVOLVED_GEM_HAX,
   V27_EVOLVED_EQUIP_HAX,
   V27_PET_HAX,
+  V30_EVOLVED_SOUL_HAX,
 };
 
 export const V20_EVOLVED_WEAPON_HAX = {
@@ -39,6 +41,7 @@ export const ALL_EVOLVED_EQUIP_HAX = {
   ...V20_EVOLVED_WEAPON_HAX,
   ...V26_EVOLVED_GEM_HAX,
   ...V27_EVOLVED_GEM_HAX,
+  ...V30_EVOLVED_SOUL_HAX,
 };
 
 export const DEF_PIERCE_TIER_CAPS = Object.freeze({

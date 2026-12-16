@@ -187,6 +187,10 @@ export function resolveTournamentCardVisual(card) {
       const gid = eff.gem_id || parseColonSuffix(card.card_id);
       return resolveEquipVisualPath(gid, true);
     }
+    case 'ascend_chan_than_soul': {
+      const sid = eff.soul_id || parseColonSuffix(card.card_id);
+      return resolveEquipVisualPath(sid, true);
+    }
     case 'ascend_full_chan_than_set': {
       const trio = [
         resolveEquipVisualPath(eff.weapon_id, true),
@@ -335,6 +339,15 @@ function resolveCardVisualMeta(card, contextPet = null) {
         rarityKey: 'evolved_supreme',
         categoryLabel: 'BẢO NGỌC CHÂN THẦN',
         element: gCat.element || '',
+        enchantGrade: 'S',
+      };
+    }
+    case 'ascend_chan_than_soul': {
+      const sCat = EQUIPMENT_BY_ID[eff.soul_id] || {};
+      return {
+        rarityKey: 'evolved_supreme',
+        categoryLabel: 'CHIẾN HỒN CHÂN THẦN',
+        element: sCat.element || '',
         enchantGrade: 'S',
       };
     }

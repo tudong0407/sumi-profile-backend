@@ -806,7 +806,7 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
   }
 });
 
-test('9. Weapon & Gem Evolution parity (V20_WEAPON_EVOLUTIONS, ALL_EQUIP_EVOLUTIONS & ALL_EVOLVED_EQUIP_HAX in 1v1 & 3v3)', async () => {
+test('9. Weapon, Gem & Soul Evolution parity (V20_WEAPON_EVOLUTIONS, ALL_SOUL_EVOLUTIONS, ALL_EQUIP_EVOLUTIONS & ALL_EVOLVED_EQUIP_HAX in 1v1 & 3v3)', async () => {
   const evoWeaponIds = Object.keys(cat.V20_WEAPON_EVOLUTIONS);
   assert.equal(evoWeaponIds.length, 45, 'V20_WEAPON_EVOLUTIONS must contain 45 evolved weapons (30 V2.0 + 5 V2.6 + 10 V2.7)');
   for (const wid of evoWeaponIds) {
@@ -816,8 +816,14 @@ test('9. Weapon & Gem Evolution parity (V20_WEAPON_EVOLUTIONS, ALL_EQUIP_EVOLUTI
   for (const haxWid of Object.keys(V20_EVOLVED_WEAPON_HAX)) {
     assert.ok(cat.V20_WEAPON_EVOLUTIONS[haxWid], `Dead key ${haxWid} in V20_EVOLVED_WEAPON_HAX`);
   }
+  const evoSoulIds = Object.keys(cat.ALL_SOUL_EVOLUTIONS);
+  assert.equal(evoSoulIds.length, 34, 'ALL_SOUL_EVOLUTIONS must contain 34 evolved souls (3 legacy + 16 core + 5 V2.5 + 10 V2.7)');
+  for (const sid of evoSoulIds) {
+    assert.ok(cat.EQUIPMENT_BY_ID[sid], `Evolved soul base ${sid} missing from EQUIPMENT_BY_ID`);
+    assert.ok(ALL_EVOLVED_EQUIP_HAX[sid], `Evolved soul HAX ${sid} missing from ALL_EVOLVED_EQUIP_HAX`);
+  }
   const allEvoIds = Object.keys(cat.ALL_EQUIP_EVOLUTIONS);
-  assert.equal(allEvoIds.length, 80, 'ALL_EQUIP_EVOLUTIONS must contain 80 evolved equipment items (45 weapons + 35 gems)');
+  assert.equal(allEvoIds.length, 114, 'ALL_EQUIP_EVOLUTIONS must contain 114 evolved equipment items (45 weapons + 35 gems + 34 souls)');
   for (const eid of allEvoIds) {
     assert.ok(cat.EQUIPMENT_BY_ID[eid], `Evolved equip base ${eid} missing from EQUIPMENT_BY_ID`);
     assert.ok(ALL_EVOLVED_EQUIP_HAX[eid], `Evolved equip HAX ${eid} missing from ALL_EVOLVED_EQUIP_HAX`);
