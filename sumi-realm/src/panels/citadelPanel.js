@@ -14,7 +14,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from '../mapEngine.js?v=292';
+} from '../mapEngine.js?v=293';
 import {
   el,
   formatDurationMs,
@@ -23,7 +23,7 @@ import {
   makeNoticeBanner,
   makePanelCard,
   makeSpriteThumb,
-} from './panelDom.js?v=292';
+} from './panelDom.js?v=293';
 
 export const CITADEL_STAGE_CAP = Object.freeze({
   1: 3,

@@ -5,7 +5,7 @@
  * and 5 Independent Pets Squadron routed strictly through the 2-step Pet Permadeath modal.
  */
 
-import { BIOMES_DATA, hexDistance } from '../mapEngine.js?v=292';
+import { BIOMES_DATA, hexDistance } from '../mapEngine.js?v=293';
 import {
   el,
   formatDurationMs,
@@ -18,7 +18,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=292';
+} from './panelDom.js?v=293';
 
 function isFiniteNumericInput(v) {
   if (v === null || v === undefined || typeof v === 'boolean') return false;

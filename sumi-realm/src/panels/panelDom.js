@@ -4,7 +4,7 @@
  * Strictly zero innerHTML interpolation, zero top-level DOM access, zero external imports.
  */
 
-import { DEFAULT_CDN_BASE, resolveRealmSpriteUrl } from '../mapEngine.js?v=292';
+import { DEFAULT_CDN_BASE, resolveRealmSpriteUrl } from '../mapEngine.js?v=293';
 
 /**
  * Resolves the active CDN origin (`window.__SUMI_REALM_CDN_BASE__` or `https://cdn.thodong.com`).

@@ -15,7 +15,7 @@ import {
   makePanelCard,
   makeSpriteThumb,
   setChildren,
-} from './panelDom.js?v=292';
+} from './panelDom.js?v=293';
 
 export const LABYRINTH_UNLOCK_STAGE = 2;
 export const MAX_ENTRANCE_FEE_TL = 5000;
