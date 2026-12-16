@@ -56,6 +56,8 @@ const VALID_OUTBOX_EVENT_TYPES = new Set([
   'expired',
   'duplicate_payment',
 ]);
+const ACTIONABLE_OUTBOX_SQL =
+  "((edit_payload_json IS NOT NULL AND TRIM(COALESCE(message_id, '')) != '') OR channel_notice_payload_json IS NOT NULL OR accounting_payload_json IS NOT NULL)";
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -125,6 +127,9 @@ function hexToBytes(hex) {
 function constantTimeEqualBytes(a, b) {
   if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array)) return false;
   if (a.length !== b.length) return false;
+  if (typeof crypto?.subtle?.timingSafeEqual === 'function') {
+    return crypto.subtle.timingSafeEqual(a, b);
+  }
   let diff = 0;
   for (let i = 0; i < a.length; i += 1) {
     diff |= a[i] ^ b[i];
@@ -870,11 +875,7 @@ export function createSepayQrEdgeEngine({
         `SELECT MIN(next_retry_at_ms) AS next_ms
          FROM sepay_discord_outbox
          WHERE status = 'pending'
-           AND (
-             (edit_payload_json IS NOT NULL AND message_id IS NOT NULL AND message_id != '')
-             OR channel_notice_payload_json IS NOT NULL
-             OR accounting_payload_json IS NOT NULL
-           )`,
+           AND ${ACTIONABLE_OUTBOX_SQL}`,
       )
       .toArray()[0];
     const claimedOutboxRow = dbSql
@@ -1235,7 +1236,7 @@ export function createSepayQrEdgeEngine({
             });
 
             const safeEventType = VALID_OUTBOX_EVENT_TYPES.has(editEventType) ? editEventType : 'paid';
-            const editJobId = `editbind_${editEventType}_${code}_${cleanMessageId}`;
+            const editJobId = `editbind_${safeEventType}_${code}_${cleanMessageId}`;
 
             const inserted = insertOutboxRowSync({
               jobId: editJobId,
@@ -1372,9 +1373,9 @@ export function createSepayQrEdgeEngine({
       return { httpStatus: 401, body: { success: false }, triggers: [] };
     }
 
-    // 2. Parse minimal JSON payload shape (if not already provided)
-    let payload = body;
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    // 2. Parse minimal JSON payload shape (strictly from verified raw bytes whenever provided)
+    let payload;
+    if (effectiveRaw !== undefined) {
       try {
         const bytes = toUint8Array(effectiveRaw);
         const decoded = bytes ? textDecoder.decode(bytes) : '';
@@ -1382,6 +1383,8 @@ export function createSepayQrEdgeEngine({
       } catch {
         return { httpStatus: 400, body: { success: false }, triggers: [] };
       }
+    } else {
+      payload = body;
     }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return { httpStatus: 400, body: { success: false }, triggers: [] };
@@ -1556,8 +1559,20 @@ export function createSepayQrEdgeEngine({
         return created ? [{ job_id: jobId, order_code: targetOrder.order_code, event_type: eventType }] : [];
       };
 
-      // 3f. Already 'paid' -> second distinct tx is duplicate_payment (accounting log ONLY)
+      // 3f. Already 'paid':
+      //  - Replay of original paying sepay_tx_id (e.g. after >180d audit purge) -> idempotent 200 { success: true }
+      //  - Second distinct tx -> duplicate_payment (accounting log ONLY)
       if (order.status === 'paid') {
+        if (String(order.sepay_tx_id || '') === sepayTxId) {
+          recordEvent(true, 'paid', order.order_code);
+          return {
+            replay: true,
+            verdictSuccess: true,
+            outcome: 'paid',
+            orderCode: order.order_code,
+            triggers: [],
+          };
+        }
         const triggers = enqueueJob(order, 'duplicate_payment', {
           includeEdit: false,
           includeNotice: false,
@@ -1769,6 +1784,7 @@ export function createSepayQrEdgeEngine({
           .exec(
             `SELECT * FROM sepay_discord_outbox
              WHERE status = 'pending' AND claimable_at_ms <= ?
+               AND ${ACTIONABLE_OUTBOX_SQL}
              ORDER BY created_at_ms ASC
              LIMIT 50`,
             nowMs,
@@ -1867,6 +1883,15 @@ export function createSepayQrEdgeEngine({
         };
       }
 
+      if (job.status === 'failed') {
+        return {
+          ok: true,
+          httpStatus: 200,
+          body: { ok: true, job_id: cleanJobId, status: 'failed', attempts: Number(job.attempts || 0) },
+          mutated: false,
+        };
+      }
+
       const attempts = Math.max(1, Number(job.attempts || 1));
       const safeErr = String(error || 'DELIVERY_FAILED').slice(0, 300);
 
@@ -1936,6 +1961,7 @@ export function createSepayQrEdgeEngine({
     const alarmResult = runTransactionSync(storage, () => {
       let expiredCount = 0;
       let retriedCount = 0;
+      let failedCount = 0;
       const triggers = [];
       const newlyCreatedJobIds = new Set();
 
@@ -2015,6 +2041,7 @@ export function createSepayQrEdgeEngine({
             nowMs,
             job.job_id,
           );
+          failedCount += 1;
         } else {
           dbSql.exec(
             `UPDATE sepay_discord_outbox
@@ -2037,6 +2064,7 @@ export function createSepayQrEdgeEngine({
         .exec(
           `SELECT * FROM sepay_discord_outbox
            WHERE status = 'pending' AND next_retry_at_ms <= ?
+             AND ${ACTIONABLE_OUTBOX_SQL}
            ORDER BY created_at_ms ASC
            LIMIT 50`,
           nowMs,
@@ -2060,6 +2088,7 @@ export function createSepayQrEdgeEngine({
             nowMs,
             job.job_id,
           );
+          failedCount += 1;
           continue;
         }
 
@@ -2104,6 +2133,7 @@ export function createSepayQrEdgeEngine({
       return {
         expiredCount,
         retriedCount,
+        failedCount,
         purgedAuditCount,
         triggers,
       };
@@ -2111,10 +2141,16 @@ export function createSepayQrEdgeEngine({
 
     const nextAlarmMs = await scheduleNextAlarm();
 
-    if (alarmResult.expiredCount > 0 || alarmResult.retriedCount > 0 || alarmResult.purgedAuditCount > 0) {
-      emitJsonLog(logger, 'info', 'alarm_processed', {
+    if (
+      alarmResult.expiredCount > 0 ||
+      alarmResult.retriedCount > 0 ||
+      alarmResult.purgedAuditCount > 0 ||
+      alarmResult.failedCount > 0
+    ) {
+      emitJsonLog(logger, alarmResult.failedCount > 0 ? 'warn' : 'info', 'alarm_processed', {
         expired_count: alarmResult.expiredCount,
         retried_count: alarmResult.retriedCount,
+        failed_count: alarmResult.failedCount,
         purged_audit_count: alarmResult.purgedAuditCount,
         trigger_count: alarmResult.triggers.length,
         next_alarm_ms: nextAlarmMs,

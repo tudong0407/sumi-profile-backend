@@ -41,7 +41,7 @@ function pad2(n) {
 }
 
 function resolveOrderTtlMinutes(order) {
-  let meta = order?.metadata;
+  let meta = order?.metadata ?? order?.metadata_json;
   if (typeof meta === 'string') {
     try {
       meta = JSON.parse(meta);

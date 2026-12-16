@@ -8,6 +8,7 @@ import {
   MODE_CHAINS,
   SEPAY_DO_SINGLETON_NAME,
   SEPAY_MAX_WEBHOOK_BYTES,
+  SEPAY_MAX_INTERNAL_BODY_BYTES,
   resolveRouteChain,
   resolveCurrentRoutingMode,
   handleRouterRequest,
@@ -20,7 +21,13 @@ import {
   buildInternalRouterErrorResponse,
   __resetRoutingModeCacheForTest,
 } from '../../cloudflare/sumi-api-router/routerCore.js';
-import { SumiSepayQrDO } from '../../cloudflare/sumi-api-router/sepayQrDO.js';
+import {
+  SumiSepayQrDO,
+  SEPAY_MAX_WEBHOOK_BYTES as DO_MAX_WEBHOOK_BYTES,
+  SEPAY_MAX_INTERNAL_BODY_BYTES as DO_MAX_INTERNAL_BODY_BYTES,
+  parseContentLengthExceeds,
+  readBoundedRequestBytes,
+} from '../../cloudflare/sumi-api-router/sepayQrDO.js';
 
 test('resolveRouteChain routes both heavy & light traffic locally for TUF/LEGACY/RENDER modes', () => {
   assert.deepEqual(MODE_CHAINS.TUF, ['tuf', 'legacy', 'render']);
@@ -2431,4 +2438,472 @@ test('CF-2: /api/sepay/* routes natively to SumiSepayQrDO on Cloudflare Edge wit
     __resetRoutingModeCacheForTest();
     globalThis.fetch = origFetch;
   }
+});
+
+test('Final Fix Wave (Item 1, 5C, 5D, 5E): streaming body caps, early webhook/* 404, Apikey pass-through, webhook-before-bind race, malformed JSON ?bg=1, percent-encoded jobId, and trigger concurrency cap', async () => {
+  const TEST_BACKEND_KEY = 'sumi_ffw_backend_api_key_secret';
+  const TEST_WEBHOOK_SECRET = 'whsec_ffw_hmac_secret';
+  const TEST_WEBHOOK_API_KEY = 'sepay_ffw_apikey_secret_12345';
+  const TEST_ACCOUNT = '0987659943';
+  const TEST_BOTGHOST_URL = 'https://api.botghost.com/webhook/1026096141273661450/sepay_sync';
+  const TEST_BOTGHOST_KEY = 'bg_ffw_trigger_key_secret';
+
+  // Shared constants & parseContentLengthExceeds contract
+  assert.equal(SEPAY_MAX_WEBHOOK_BYTES, DO_MAX_WEBHOOK_BYTES);
+  assert.equal(SEPAY_MAX_INTERNAL_BODY_BYTES, DO_MAX_INTERNAL_BODY_BYTES);
+  assert.equal(parseContentLengthExceeds(String(SEPAY_MAX_WEBHOOK_BYTES), SEPAY_MAX_WEBHOOK_BYTES), false);
+  assert.equal(parseContentLengthExceeds(String(SEPAY_MAX_WEBHOOK_BYTES + 1), SEPAY_MAX_WEBHOOK_BYTES), true);
+  assert.equal(parseContentLengthExceeds(null, SEPAY_MAX_WEBHOOK_BYTES), false);
+  assert.equal(parseContentLengthExceeds('not-a-number', SEPAY_MAX_WEBHOOK_BYTES), false);
+
+  const makeTrackedChunkStream = (chunkCount, chunkBytes) => {
+    let pulledChunks = 0;
+    let cancelled = false;
+    const chunkPayload = new Uint8Array(chunkBytes);
+    chunkPayload.fill(0x61); // 'a'
+    const stream = new ReadableStream(
+      {
+        pull(controller) {
+          if (pulledChunks >= chunkCount) {
+            controller.close();
+            return;
+          }
+          pulledChunks += 1;
+          controller.enqueue(chunkPayload.slice());
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      new CountQueuingStrategy({ highWaterMark: 0 }),
+    );
+    return {
+      stream,
+      getPulledChunks: () => pulledChunks,
+      isCancelled: () => cancelled,
+    };
+  };
+
+  let fakeNowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
+  const botghostCalls = [];
+  const doSqlite = createSepayDoSqliteCtx();
+  const doInstance = new SumiSepayQrDO(
+    doSqlite.ctx,
+    {
+      SEPAY_BANK_CODE: 'MBBank',
+      SEPAY_ACCOUNT_NUMBER: TEST_ACCOUNT,
+      SEPAY_ACCOUNT_NAME: 'Lê Văn Kiệt',
+      SEPAY_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
+      SEPAY_WEBHOOK_AUTH_MODE: 'hmac',
+      SEPAY_QR_TTL_MINUTES: '30',
+      SEPAY_BOTGHOST_WEBHOOK_URL: TEST_BOTGHOST_URL,
+      SEPAY_BOTGHOST_WEBHOOK_KEY: TEST_BOTGHOST_KEY,
+      SEPAY_MODE: 'sandbox',
+    },
+    {
+      nowFn: () => fakeNowMs,
+      fetchImpl: async (url, init) => {
+        botghostCalls.push({
+          url: String(url),
+          headers: init?.headers || {},
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+        });
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+      logger: { log() {}, info() {}, warn() {}, error() {} },
+    },
+  );
+  await Promise.resolve();
+
+  let doFetchCalls = 0;
+  const spyDoStub = {
+    async fetch(req) {
+      doFetchCalls += 1;
+      return doInstance.fetch(req);
+    },
+  };
+
+  const control = createInMemoryControlState();
+  const routerEnv = {
+    CONTROL_STATE: control,
+    BACKEND_API_KEY: TEST_BACKEND_KEY,
+    SUMI_SEPAY_QR_DO: {
+      idFromName: (name) => ({ name }),
+      get: () => spyDoStub,
+    },
+  };
+
+  // Direct unit check on readBoundedRequestBytes with ReadableStream abort
+  const directTracked = makeTrackedChunkStream(12, 32 * 1024); // 384 KB total
+  const directReq = new Request('https://api.thodong.com/api/sepay/webhook', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: directTracked.stream,
+    duplex: 'half',
+  });
+  const directRead = await readBoundedRequestBytes(directReq, 100 * 1024);
+  assert.deepEqual(directRead, { ok: false, tooLarge: true });
+  assert.equal(directTracked.isCancelled(), true, 'readBoundedRequestBytes must cancel stream on overflow');
+  assert.ok(directTracked.getPulledChunks() < 12, `Expected early abort, pulled ${directTracked.getPulledChunks()}/12 chunks`);
+
+  // E2E #1: Chunked ReadableStream (NO Content-Length) > 256 KB to POST /api/sepay/webhook -> early abort + 413 pure { success: false }
+  const whStream = makeTrackedChunkStream(12, 64 * 1024); // 768 KB total
+  const whChunkedReq = new Request('https://api.thodong.com/api/sepay/webhook', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: whStream.stream,
+    duplex: 'half',
+  });
+  assert.equal(whChunkedReq.headers.get('content-length'), null);
+  const wh413Res = await handleRouterRequest(whChunkedReq, routerEnv);
+  assert.equal(wh413Res.status, 413);
+  assert.equal(wh413Res.headers.get('Cache-Control'), 'no-store');
+  const wh413Body = await wh413Res.json();
+  assert.deepEqual(wh413Body, { success: false });
+  assert.deepEqual(Object.keys(wh413Body), ['success']);
+  assert.equal(whStream.isCancelled(), true, 'Oversized chunked webhook stream must be cancelled early');
+  assert.ok(whStream.getPulledChunks() < 12, `Webhook stream must stop before reading all 12 chunks, read ${whStream.getPulledChunks()}`);
+  assert.equal(doFetchCalls, 0, 'Oversized webhook must not invoke DO');
+
+  // E2E #2: Chunked ReadableStream (NO Content-Length) > 128 KB to POST /api/sepay/orders -> early abort + 413
+  const ordStream = makeTrackedChunkStream(10, 32 * 1024); // 320 KB total
+  const ordChunkedReq = new Request('https://api.thodong.com/api/sepay/orders', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+    body: ordStream.stream,
+    duplex: 'half',
+  });
+  assert.equal(ordChunkedReq.headers.get('content-length'), null);
+  const ord413Res = await handleRouterRequest(ordChunkedReq, routerEnv);
+  assert.equal(ord413Res.status, 413);
+  assert.equal(ord413Res.headers.get('Cache-Control'), 'no-store');
+  const ord413Body = await ord413Res.json();
+  assert.equal(ord413Body.ok, false);
+  assert.equal(ord413Body.error, 'PAYLOAD_TOO_LARGE');
+  assert.equal(ordStream.isCancelled(), true, 'Oversized chunked internal stream must be cancelled early');
+  assert.ok(ordStream.getPulledChunks() < 10, `Internal stream must stop before reading all 10 chunks, read ${ordStream.getPulledChunks()}`);
+  assert.equal(doFetchCalls, 0, 'Oversized internal body must not invoke DO');
+
+  // Also verify DO-level streaming cap directly (if DO receives chunked >256KB / >128KB directly)
+  const doDirectWhStream = makeTrackedChunkStream(10, 64 * 1024);
+  const doDirectWhRes = await doInstance.fetch(
+    new Request('https://do.internal/api/sepay/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: doDirectWhStream.stream,
+      duplex: 'half',
+    }),
+  );
+  assert.equal(doDirectWhRes.status, 413);
+  assert.deepEqual(await doDirectWhRes.json(), { success: false });
+  assert.equal(doDirectWhStream.isCancelled(), true);
+  assert.ok(doDirectWhStream.getPulledChunks() < 10);
+
+  // E2E #3: GET and POST on /api/sepay/webhook/extra -> both return 404 pure { success: false } without invoking DO stub
+  doFetchCalls = 0;
+  for (const method of ['GET', 'POST']) {
+    const extraTracked = method === 'POST' ? makeTrackedChunkStream(3, 1024) : null;
+    const reqInit = method === 'POST'
+      ? { method, headers: { 'Content-Type': 'application/json' }, body: extraTracked.stream, duplex: 'half' }
+      : { method };
+    const extraRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/sepay/webhook/extra', reqInit),
+      routerEnv,
+    );
+    assert.equal(extraRes.status, 404, `${method} /api/sepay/webhook/extra must return 404`);
+    assert.equal(extraRes.headers.get('Cache-Control'), 'no-store');
+    const extraBody = await extraRes.json();
+    assert.deepEqual(extraBody, { success: false });
+    assert.deepEqual(Object.keys(extraBody), ['success']);
+    if (extraTracked) {
+      assert.equal(extraTracked.getPulledChunks(), 0, 'Early 404 on /api/sepay/webhook/extra must not read body');
+    }
+  }
+  assert.equal(doFetchCalls, 0, 'GET/POST /api/sepay/webhook/extra must NOT wake SumiSepayQrDO');
+
+  // E2E #4: Authorization: Apikey <key> mode pass-through from handleRouterRequest -> SumiSepayQrDO
+  const apikeySqlite = createSepayDoSqliteCtx();
+  const apikeyDo = new SumiSepayQrDO(
+    apikeySqlite.ctx,
+    {
+      SEPAY_BANK_CODE: 'MBBank',
+      SEPAY_ACCOUNT_NUMBER: TEST_ACCOUNT,
+      SEPAY_ACCOUNT_NAME: 'Lê Văn Kiệt',
+      SEPAY_WEBHOOK_API_KEY: TEST_WEBHOOK_API_KEY,
+      SEPAY_WEBHOOK_AUTH_MODE: 'apikey',
+      SEPAY_QR_TTL_MINUTES: '30',
+      SEPAY_BOTGHOST_WEBHOOK_URL: TEST_BOTGHOST_URL,
+      SEPAY_BOTGHOST_WEBHOOK_KEY: TEST_BOTGHOST_KEY,
+      SEPAY_MODE: 'sandbox',
+    },
+    {
+      nowFn: () => fakeNowMs,
+      fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      logger: { log() {}, info() {}, warn() {}, error() {} },
+    },
+  );
+  await Promise.resolve();
+  const apikeyRouterEnv = {
+    CONTROL_STATE: control,
+    BACKEND_API_KEY: TEST_BACKEND_KEY,
+    SUMI_SEPAY_QR_DO: {
+      idFromName: (name) => ({ name }),
+      get: () => apikeyDo,
+    },
+  };
+  const apikeyOrderRes = await handleRouterRequest(
+    new Request('https://api.thodong.com/api/sepay/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+      body: JSON.stringify({ so_tien: '30k', channel_id: '111111111111111111', staff_id: '757091869183311872' }),
+    }),
+    apikeyRouterEnv,
+  );
+  const apikeyOrder = await apikeyOrderRes.json();
+  assert.equal(apikeyOrder.ok, true);
+
+  const badApikeyRes = await handleRouterRequest(
+    new Request('https://api.thodong.com/api/sepay/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Apikey wrong_key' },
+      body: JSON.stringify({
+        id: 77001,
+        gateway: 'MBBank',
+        transactionDate: '2026-12-16 22:02:00',
+        accountNumber: TEST_ACCOUNT,
+        code: apikeyOrder.order_code,
+        transferType: 'in',
+        transferAmount: 30_000,
+      }),
+    }),
+    apikeyRouterEnv,
+  );
+  assert.equal(badApikeyRes.status, 401);
+  assert.deepEqual(await badApikeyRes.json(), { success: false });
+
+  const goodApikeyRes = await handleRouterRequest(
+    new Request('https://api.thodong.com/api/sepay/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Apikey ${TEST_WEBHOOK_API_KEY}` },
+      body: JSON.stringify({
+        id: 77002,
+        gateway: 'MBBank',
+        transactionDate: '2026-12-16 22:02:00',
+        accountNumber: TEST_ACCOUNT,
+        code: apikeyOrder.order_code,
+        transferType: 'in',
+        transferAmount: 30_000,
+      }),
+    }),
+    apikeyRouterEnv,
+  );
+  assert.equal(goodApikeyRes.status, 200);
+  assert.deepEqual(await goodApikeyRes.json(), { success: true });
+  await apikeySqlite.flushWaitUntil();
+
+  // E2E #5: Webhook-before-bind race through handleRouterRequest -> PATCH schedules ctx.waitUntil edit-only trigger
+  const raceCreateRes = await handleRouterRequest(
+    new Request('https://api.thodong.com/api/sepay/orders?bg=1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+      body: JSON.stringify({
+        so_tien: '80k',
+        channel_id: '111111111111111111',
+        staff_id: '757091869183311872',
+      }),
+    }),
+    routerEnv,
+  );
+  const raceOrder = await raceCreateRes.json();
+  assert.equal(raceOrder.ok, true);
+
+  const raceWhBytes = new TextEncoder().encode(JSON.stringify({
+    id: 88001,
+    gateway: 'MBBank',
+    transactionDate: '2026-12-16 22:03:00',
+    accountNumber: TEST_ACCOUNT,
+    code: raceOrder.order_code,
+    transferType: 'in',
+    transferAmount: 80_000,
+    referenceCode: 'FT_RACE_ROUTER',
+  }));
+  const raceTs = Math.floor(fakeNowMs / 1000);
+  const raceWhRes = await handleRouterRequest(
+    new Request('https://api.thodong.com/api/sepay/webhook', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SePay-Timestamp': String(raceTs),
+        'X-SePay-Signature': signSepayWebhookHmac(raceWhBytes, raceTs, TEST_WEBHOOK_SECRET),
+      },
+      body: raceWhBytes,
+    }),
+    routerEnv,
+  );
+  assert.equal(raceWhRes.status, 200);
+  assert.deepEqual(await raceWhRes.json(), { success: true });
+  await doSqlite.flushWaitUntil();
+
+  // Claim & ack initial paid job (message_id still null -> has_edit='false')
+  const raceClaim1 = await (await handleRouterRequest(
+    new Request('https://api.thodong.com/api/sepay/discord-jobs/claim?bg=1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+      body: '{}',
+    }),
+    routerEnv,
+  )).json();
+  assert.equal(raceClaim1.has_job, 'true');
+  assert.equal(raceClaim1.has_edit, 'false');
+  assert.equal(raceClaim1.has_channel_notice, 'true');
+  assert.equal(raceClaim1.has_accounting_log, 'true');
+
+  await handleRouterRequest(
+    new Request(`https://api.thodong.com/api/sepay/discord-jobs/${encodeURIComponent(raceClaim1.job_id)}/ack?bg=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+      body: JSON.stringify({ ok: true }),
+    }),
+    routerEnv,
+  );
+
+  // Now bind message via router PATCH -> must schedule ctx.waitUntil edit-only trigger!
+  const callsBeforeBind = botghostCalls.length;
+  const raceBindRes = await handleRouterRequest(
+    new Request(`https://api.thodong.com/api/sepay/orders/${raceOrder.order_code}/message?bg=1`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+      body: JSON.stringify({
+        channel_id: '111111111111111111',
+        message_id: '777888999000111222',
+      }),
+    }),
+    routerEnv,
+  );
+  assert.equal(raceBindRes.status, 200);
+  const raceBindJson = await raceBindRes.json();
+  assert.equal(raceBindJson.ok, true);
+  assert.equal(raceBindJson.triggered_edit, true);
+  assert.ok(doSqlite.waitUntilPromises.length >= 1, 'PATCH bind after payment must schedule edit-only trigger via ctx.waitUntil');
+  await doSqlite.flushWaitUntil();
+  assert.equal(botghostCalls.length, callsBeforeBind + 1);
+  const expectedEditJobId = `editbind_paid_${raceOrder.order_code}_777888999000111222`;
+  assert.equal(
+    botghostCalls[botghostCalls.length - 1].body.variables.find((v) => v.name === 'job_id')?.value,
+    expectedEditJobId,
+  );
+
+  const raceClaim2 = await (await handleRouterRequest(
+    new Request('https://api.thodong.com/api/sepay/discord-jobs/claim?bg=1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+      body: '{}',
+    }),
+    routerEnv,
+  )).json();
+  assert.equal(raceClaim2.job_id, expectedEditJobId);
+  assert.equal(raceClaim2.has_edit, 'true');
+  assert.equal(raceClaim2.has_channel_notice, 'false');
+  assert.equal(raceClaim2.has_accounting_log, 'false');
+
+  // E2E #6: Malformed JSON on POST /api/sepay/orders?bg=1 returns 200 { ok: false } (and non-bg returns 400)
+  const badJsonBgRes = await handleRouterRequest(
+    new Request('https://api.thodong.com/api/sepay/orders?bg=1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+      body: '{not-valid-json',
+    }),
+    routerEnv,
+  );
+  assert.equal(badJsonBgRes.status, 200);
+  const badJsonBgBody = await badJsonBgRes.json();
+  assert.equal(badJsonBgBody.ok, false);
+  assert.equal(badJsonBgBody.error, 'INVALID_JSON_BODY');
+
+  const badJsonRawRes = await handleRouterRequest(
+    new Request('https://api.thodong.com/api/sepay/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+      body: '{not-valid-json',
+    }),
+    routerEnv,
+  );
+  assert.equal(badJsonRawRes.status, 400);
+  assert.equal((await badJsonRawRes.json()).ok, false);
+
+  // E2E #7: Percent-encoded :jobId (job%20with%23hash%25pct) roundtrip through router -> DO
+  const specialJobId = 'job with#hash%pct';
+  const rowIso = new Date(fakeNowMs).toISOString();
+  doSqlite.storage.sql.exec(
+    `INSERT INTO sepay_discord_outbox (
+      job_id, order_code, event_type, channel_id, message_id, accounting_channel_id,
+      edit_payload_json, channel_notice_payload_json, accounting_payload_json,
+      status, attempts, trigger_attempts, last_error, claimable_at_ms, next_retry_at, next_retry_at_ms,
+      created_at, created_at_ms, updated_at, updated_at_ms
+    ) VALUES (?, ?, 'paid', '111111111111111111', NULL, '1528273401938972744', NULL, NULL, '{"embeds":[]}', 'claimed', 1, 0, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+    specialJobId,
+    raceOrder.order_code,
+    fakeNowMs,
+    rowIso,
+    fakeNowMs,
+    rowIso,
+    fakeNowMs,
+    rowIso,
+    fakeNowMs,
+  );
+  const encodedAckRes = await handleRouterRequest(
+    new Request('https://api.thodong.com/api/sepay/discord-jobs/job%20with%23hash%25pct/ack?bg=1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': TEST_BACKEND_KEY },
+      body: JSON.stringify({ ok: true }),
+    }),
+    routerEnv,
+  );
+  assert.equal(encodedAckRes.status, 200);
+  const encodedAckBody = await encodedAckRes.json();
+  assert.equal(encodedAckBody.ok, true);
+  assert.equal(encodedAckBody.job_id, specialJobId);
+  assert.equal(encodedAckBody.status, 'done');
+  const specialDbRow = doSqlite.storage.sql
+    .exec('SELECT status FROM sepay_discord_outbox WHERE job_id = ?', specialJobId)
+    .one();
+  assert.equal(specialDbRow.status, 'done');
+
+  // 5D: dispatchTriggers concurrency cap <= 4 when given 10 triggers
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const concSqlite = createSepayDoSqliteCtx();
+  const concDo = new SumiSepayQrDO(
+    concSqlite.ctx,
+    {
+      SEPAY_BANK_CODE: 'MBBank',
+      SEPAY_ACCOUNT_NUMBER: TEST_ACCOUNT,
+      SEPAY_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
+      SEPAY_BOTGHOST_WEBHOOK_URL: TEST_BOTGHOST_URL,
+      SEPAY_BOTGHOST_WEBHOOK_KEY: TEST_BOTGHOST_KEY,
+    },
+    {
+      fetchImpl: async () => {
+        inFlight += 1;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await new Promise((r) => setTimeout(r, 15));
+        inFlight -= 1;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+      logger: { log() {}, info() {}, warn() {}, error() {} },
+    },
+  );
+  await Promise.resolve();
+  const tenTriggers = Array.from({ length: 10 }, (_, idx) => ({
+    job_id: `job_${idx}`,
+    order_code: 'SDCK2612160000000001',
+    event_type: 'paid',
+  }));
+  const concResults = await concDo.dispatchTriggers(tenTriggers, { awaitAll: true });
+  assert.equal(concResults.length, 10);
+  assert.ok(maxInFlight <= 4, `Expected dispatchTriggers max concurrency <= 4, observed ${maxInFlight}`);
+  assert.ok(maxInFlight >= 2, `Expected parallel dispatch (concurrency >= 2), observed ${maxInFlight}`);
 });

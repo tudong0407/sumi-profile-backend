@@ -1,3 +1,10 @@
+import {
+  SEPAY_MAX_WEBHOOK_BYTES,
+  SEPAY_MAX_INTERNAL_BODY_BYTES,
+  parseContentLengthExceeds,
+  readBoundedRequestBytes,
+} from './sepayQrDO.js';
+
 export const NODES = {
   tuf: 'https://tuf.thodong.com',
   legacy: 'https://legacy.thodong.com',
@@ -82,8 +89,12 @@ const HEAVY_HOME_PREFIXES = [
 ];
 
 export const SEPAY_DO_SINGLETON_NAME = 'sumi-sepay-v1';
-export const SEPAY_MAX_WEBHOOK_BYTES = 256 * 1024;
-export const SEPAY_MAX_INTERNAL_BODY_BYTES = 128 * 1024;
+export {
+  SEPAY_MAX_WEBHOOK_BYTES,
+  SEPAY_MAX_INTERNAL_BODY_BYTES,
+  parseContentLengthExceeds,
+  readBoundedRequestBytes,
+};
 
 export const AI_HOP_TIMEOUT_MS = 45_000;
 
@@ -1825,13 +1836,6 @@ function getSepayQrStub(env) {
   return null;
 }
 
-function parseContentLengthExceeds(request, maxBytes) {
-  const raw = request?.headers?.get?.('content-length');
-  if (raw === null || raw === undefined || String(raw).trim() === '') return false;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed > maxBytes;
-}
-
 export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   const url = new URL(request.url);
   const normPath = normalizeRouterPathname(url.pathname);
@@ -1886,22 +1890,22 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     const safeSepayPath = encodeURI(normPath.pathname).replace(/\?/g, '%3F').replace(/#/g, '%23');
 
     if (isSepayWebhookRoute) {
+      if (normPath.lower !== '/api/sepay/webhook') {
+        return jsonResponse({ success: false }, 404, sepayBaseHeaders);
+      }
       if (request.method !== 'POST') {
         return jsonResponse({ success: false }, 405, {
           ...sepayBaseHeaders,
           Allow: 'POST',
         });
       }
-      if (parseContentLengthExceeds(request, SEPAY_MAX_WEBHOOK_BYTES)) {
-        return jsonResponse({ success: false }, 413, sepayBaseHeaders);
-      }
-      let rawBuf;
+      let bodyRead;
       try {
-        rawBuf = await request.arrayBuffer();
+        bodyRead = await readBoundedRequestBytes(request, SEPAY_MAX_WEBHOOK_BYTES);
       } catch {
         return jsonResponse({ success: false }, 400, sepayBaseHeaders);
       }
-      if (rawBuf.byteLength > SEPAY_MAX_WEBHOOK_BYTES) {
+      if (!bodyRead.ok) {
         return jsonResponse({ success: false }, 413, sepayBaseHeaders);
       }
       const stub = getSepayQrStub(env);
@@ -1916,7 +1920,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
           new Request(`https://do.internal${safeSepayPath}${url.search}`, {
             method: 'POST',
             headers: doHeaders,
-            body: rawBuf,
+            body: bodyRead.bytes,
           }),
         );
         const contentType = String(doRes.headers.get('content-type') || '').toLowerCase();
@@ -1970,17 +1974,11 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
       );
     }
 
-    let internalBodyBuf = null;
+    let internalBodyBytes = null;
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
-      if (parseContentLengthExceeds(request, SEPAY_MAX_INTERNAL_BODY_BYTES)) {
-        return jsonResponse(
-          { ok: false, success: false, error: 'PAYLOAD_TOO_LARGE' },
-          413,
-          sepayBaseHeaders,
-        );
-      }
+      let bodyRead;
       try {
-        internalBodyBuf = await request.arrayBuffer();
+        bodyRead = await readBoundedRequestBytes(request, SEPAY_MAX_INTERNAL_BODY_BYTES);
       } catch {
         return jsonResponse(
           { ok: false, success: false, error: 'INVALID_JSON_BODY' },
@@ -1988,13 +1986,14 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
           sepayBaseHeaders,
         );
       }
-      if (internalBodyBuf.byteLength > SEPAY_MAX_INTERNAL_BODY_BYTES) {
+      if (!bodyRead.ok) {
         return jsonResponse(
           { ok: false, success: false, error: 'PAYLOAD_TOO_LARGE' },
           413,
           sepayBaseHeaders,
         );
       }
+      internalBodyBytes = bodyRead.bytes;
     }
 
     const doHeaders = new Headers(forwardedHeaders);
@@ -2006,8 +2005,8 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
 
     try {
       const doInit = { method: request.method, headers: doHeaders };
-      if (internalBodyBuf !== null) {
-        doInit.body = internalBodyBuf;
+      if (internalBodyBytes !== null) {
+        doInit.body = internalBodyBytes;
       }
       const doRes = await stub.fetch(
         new Request(`https://do.internal${safeSepayPath}${url.search}`, doInit),

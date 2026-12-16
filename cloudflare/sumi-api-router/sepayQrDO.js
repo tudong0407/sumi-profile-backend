@@ -20,6 +20,9 @@ import { createSepayQrEdgeEngine } from './sepayQrEdgeEngine.js';
 export const SEPAY_MAX_WEBHOOK_BYTES = 256 * 1024;
 export const SEPAY_MAX_INTERNAL_BODY_BYTES = 128 * 1024;
 
+const MAX_TRIGGER_CONCURRENCY = 4;
+
+const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
 function jsonRes(data, status = 200, extraHeaders = {}) {
@@ -43,11 +46,90 @@ function logSafeError(logger, event, err) {
   }
 }
 
-function parseContentLengthExceeds(request, maxBytes) {
-  const raw = request?.headers?.get?.('content-length');
+export function parseContentLengthExceeds(rawContentLength, maxBytes) {
+  const raw = (rawContentLength && typeof rawContentLength === 'object' && typeof rawContentLength.headers?.get === 'function')
+    ? rawContentLength.headers.get('content-length')
+    : rawContentLength;
   if (raw === null || raw === undefined || String(raw).trim() === '') return false;
   const parsed = Number(raw);
   return Number.isFinite(parsed) && parsed > maxBytes;
+}
+
+export async function readBoundedRequestBytes(request, maxBytes) {
+  if (parseContentLengthExceeds(request?.headers?.get?.('content-length'), maxBytes)) {
+    await request?.body?.cancel?.().catch(() => {});
+    return { ok: false, tooLarge: true };
+  }
+
+  if (request?.body && typeof request.body.getReader === 'function') {
+    const reader = request.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value === null || value === undefined) continue;
+        let chunk;
+        if (value instanceof Uint8Array) {
+          chunk = value;
+        } else if (ArrayBuffer.isView(value)) {
+          chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+        } else if (value instanceof ArrayBuffer) {
+          chunk = new Uint8Array(value);
+        } else {
+          chunk = textEncoder.encode(String(value));
+        }
+        if (chunk.byteLength === 0) continue;
+        totalBytes += chunk.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return { ok: false, tooLarge: true };
+        }
+        chunks.push(chunk);
+      }
+    } finally {
+      try {
+        reader.releaseLock?.();
+      } catch {
+        // Ignore if reader already released or closed
+      }
+    }
+
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ok: true, bytes };
+  }
+
+  const buf = await request.arrayBuffer();
+  if (buf.byteLength > maxBytes) {
+    return { ok: false, tooLarge: true };
+  }
+  return { ok: true, bytes: new Uint8Array(buf) };
+}
+
+async function runSettledWithConcurrency(items, concurrency, taskFn) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const idx = nextIndex;
+        nextIndex += 1;
+        try {
+          results[idx] = { status: 'fulfilled', value: await taskFn(items[idx]) };
+        } catch (reason) {
+          results[idx] = { status: 'rejected', reason };
+        }
+      }
+    }),
+  );
+  return results;
 }
 
 function parseNormalizedPathSegments(rawPathname) {
@@ -81,22 +163,20 @@ function parseNormalizedPathSegments(rawPathname) {
 }
 
 async function readBoundedJsonObject(request, maxBytes = SEPAY_MAX_INTERNAL_BODY_BYTES) {
-  if (parseContentLengthExceeds(request, maxBytes)) {
-    return { ok: false, status: 413, error: 'PAYLOAD_TOO_LARGE' };
-  }
-  let buf;
+  let bodyRead;
   try {
-    buf = await request.arrayBuffer();
+    bodyRead = await readBoundedRequestBytes(request, maxBytes);
   } catch {
     return { ok: false, status: 400, error: 'INVALID_JSON_BODY' };
   }
-  if (buf.byteLength > maxBytes) {
+  if (!bodyRead.ok) {
     return { ok: false, status: 413, error: 'PAYLOAD_TOO_LARGE' };
   }
-  if (buf.byteLength === 0) {
+  const { bytes } = bodyRead;
+  if (bytes.byteLength === 0) {
     return { ok: true, body: {} };
   }
-  const rawText = textDecoder.decode(buf);
+  const rawText = textDecoder.decode(bytes);
   if (!rawText.trim()) {
     return { ok: true, body: {} };
   }
@@ -140,8 +220,10 @@ export class SumiSepayQrDO {
 
   async dispatchTriggers(triggers, { awaitAll = false } = {}) {
     if (!Array.isArray(triggers) || triggers.length === 0) return null;
-    const promise = Promise.allSettled(
-      triggers.map((t) => this.engine.dispatchBotGhostTrigger(t)),
+    const promise = runSettledWithConcurrency(
+      triggers,
+      MAX_TRIGGER_CONCURRENCY,
+      (t) => this.engine.dispatchBotGhostTrigger(t),
     );
     if (awaitAll) {
       return promise;
@@ -194,17 +276,20 @@ export class SumiSepayQrDO {
       if (method !== 'POST') {
         return jsonRes({ success: false }, 405, { Allow: 'POST' });
       }
-      if (parseContentLengthExceeds(request, SEPAY_MAX_WEBHOOK_BYTES)) {
+      let bodyRead;
+      try {
+        bodyRead = await readBoundedRequestBytes(request, SEPAY_MAX_WEBHOOK_BYTES);
+      } catch (err) {
+        logSafeError(this.logger, 'webhook_body_read_error', err);
+        return jsonRes({ success: false }, 400);
+      }
+      if (!bodyRead.ok) {
         return jsonRes({ success: false }, 413);
       }
       try {
-        const buf = await request.arrayBuffer();
-        if (buf.byteLength > SEPAY_MAX_WEBHOOK_BYTES) {
-          return jsonRes({ success: false }, 413);
-        }
         const result = await this.engine.processWebhook({
           headers: request.headers,
-          rawBytes: new Uint8Array(buf),
+          rawBytes: bodyRead.bytes,
         });
         await this.dispatchTriggers(result?.triggers, { awaitAll: false });
         const status = Number.isInteger(result?.httpStatus) ? result.httpStatus : 500;

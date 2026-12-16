@@ -1446,3 +1446,330 @@ test('handleAlarm backs off unclaimed pending outbox jobs (15s->30s->60s->120s->
   assert.equal(finalJob.trigger_attempts, 16);
   assert.equal(finalJob.last_error, 'MAX_TRIGGER_RETRIES_EXCEEDED');
 });
+
+// ---------------------------------------------------------------------------
+// 13. Final Fix Wave: SQL Actionable Filter Before LIMIT 50, Post-Purge Replay,
+//     Strict rawBytes Parsing, Terminal Failed Ack Guard, Alarm failedCount Warn,
+//     and metadata_json TTL Resolution
+// ---------------------------------------------------------------------------
+test('Final Fix Wave (Important #2): 55 non-actionable pending rows ahead of 1 actionable row never starve claimNextOutboxJob, handleAlarm, or scheduleNextAlarm', async () => {
+  const nowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
+  const harness = createDoSqliteHarness();
+  const engine = createSepayQrEdgeEngine({
+    sql: harness.sql,
+    storage: harness.storage,
+    env: createTestEnv(),
+    nowFn: () => nowMs,
+    logger: createCaptureLogger(),
+  });
+  engine.initSchema();
+
+  const orderCode = 'SDCK2612165555555555';
+  const baseTs = nowMs - 120_000;
+  // Insert 55 older non-actionable pending rows (edit_payload only, message_id NULL or whitespace)
+  for (let i = 1; i <= 55; i += 1) {
+    const rowTs = baseTs + i * 1000;
+    const rowIso = new Date(rowTs).toISOString();
+    const blankMsgId = i % 2 === 0 ? '   ' : null;
+    harness.sql.exec(
+      `INSERT INTO sepay_discord_outbox (
+        job_id, order_code, event_type, channel_id, message_id, accounting_channel_id,
+        edit_payload_json, channel_notice_payload_json, accounting_payload_json,
+        status, attempts, trigger_attempts, last_error, claimable_at_ms, next_retry_at, next_retry_at_ms,
+        created_at, created_at_ms, updated_at, updated_at_ms
+      ) VALUES (?, ?, 'expired', '111111111111111111', ?, ?, '{"flags":32768}', NULL, NULL, 'pending', 0, 0, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+      `non_actionable_${String(i).padStart(2, '0')}`,
+      orderCode,
+      blankMsgId,
+      DEFAULT_ACCOUNTING_CHANNEL_ID,
+      rowTs,
+      rowIso,
+      rowTs,
+      rowIso,
+      rowTs,
+      rowIso,
+      rowTs,
+    );
+  }
+
+  // Insert row #56 (newest created_at_ms, actionable accounting log)
+  const actionableId = 'actionable_row_56';
+  const row56Ts = nowMs - 1000;
+  const row56Iso = new Date(row56Ts).toISOString();
+  harness.sql.exec(
+    `INSERT INTO sepay_discord_outbox (
+      job_id, order_code, event_type, channel_id, message_id, accounting_channel_id,
+      edit_payload_json, channel_notice_payload_json, accounting_payload_json,
+      status, attempts, trigger_attempts, last_error, claimable_at_ms, next_retry_at, next_retry_at_ms,
+      created_at, created_at_ms, updated_at, updated_at_ms
+    ) VALUES (?, ?, 'paid', '111111111111111111', NULL, ?, NULL, NULL, '{"embeds":[{"title":"ok"}]}', 'pending', 0, 0, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+    actionableId,
+    orderCode,
+    DEFAULT_ACCOUNTING_CHANNEL_ID,
+    row56Ts,
+    row56Iso,
+    row56Ts,
+    row56Iso,
+    row56Ts,
+    row56Iso,
+    row56Ts,
+  );
+
+  // 1) handleAlarm must find and re-trigger row #56 despite 55 earlier non-actionable rows
+  const alarmRes = await engine.handleAlarm();
+  assert.equal(alarmRes.retriedCount, 1, 'handleAlarm must find actionable row #56 past 55 non-actionable rows');
+  assert.equal(alarmRes.triggers.length, 1);
+  assert.equal(alarmRes.triggers[0].job_id, actionableId);
+  // Alarm must NOT spin at 1s for the 55 whitespace/null non-actionable rows; next alarm is row #56's +15s backoff
+  assert.equal(alarmRes.nextAlarmMs, nowMs + 15_000, 'scheduleNextAlarm must ignore whitespace/null non-actionable rows');
+
+  // 2) claimNextOutboxJob must find and claim row #56 despite 55 earlier non-actionable rows
+  const claimRes = await engine.claimNextOutboxJob();
+  assert.equal(claimRes.body.has_job, 'true', 'claimNextOutboxJob must find actionable row #56 past LIMIT 50');
+  assert.equal(claimRes.body.job_id, actionableId);
+  assert.equal(claimRes.body.has_accounting_log, 'true');
+
+  // 3) Once row #56 is acked done, alarm must be deleted (zero 1s alarm spin on the 55 non-actionable rows)
+  const ackRes = await engine.ackOutboxJob(actionableId, { ok: true });
+  assert.equal(ackRes.body.status, 'done');
+  assert.equal(harness.getAlarm(), null, 'No actionable rows left -> alarm must be deleted');
+});
+
+test('Final Fix Wave (Important #3): replay of original paying sepay_tx_id after >180d audit purge returns 200 { success: true } with zero duplicate alerts', async () => {
+  let currentNowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
+  const harness = createDoSqliteHarness();
+  const engine = createSepayQrEdgeEngine({
+    sql: harness.sql,
+    storage: harness.storage,
+    env: createTestEnv(),
+    nowFn: () => currentNowMs,
+    logger: createCaptureLogger(),
+  });
+  engine.initSchema();
+
+  const created = await engine.createOrder({
+    so_tien: '100k',
+    channel_id: '111111111111111111',
+    staff_id: '757091869183311872',
+  });
+  const code = created.body.order_code;
+
+  const payingPayload = {
+    id: 8301,
+    gateway: 'MBBank',
+    transactionDate: '2026-12-16 22:02:00',
+    accountNumber: TEST_ACCOUNT,
+    code,
+    transferType: 'in',
+    transferAmount: 100_000,
+    referenceCode: 'FT_ORIG_PAID',
+  };
+  const firstPaid = await engine.processWebhook(makeSignedWebhookRequest(payingPayload, { nowMs: currentNowMs }));
+  assert.equal(firstPaid.httpStatus, 200);
+  assert.deepEqual(firstPaid.body, { success: true });
+  assert.equal(firstPaid.triggers.length, 1);
+
+  // Simulate >180d audit retention purge deleting sepay_webhook_events row for 8301
+  harness.sql.exec('DELETE FROM sepay_webhook_events WHERE sepay_tx_id = ?', '8301');
+  assert.equal(
+    harness.sql.exec('SELECT COUNT(*) AS cnt FROM sepay_webhook_events WHERE sepay_tx_id = ?', '8301').one().cnt,
+    0,
+  );
+
+  // Replay exact paying sepay_tx_id 8301 -> must NOT fire duplicate_payment!
+  currentNowMs += 5000;
+  const postPurgeReplay = await engine.processWebhook(makeSignedWebhookRequest(payingPayload, { nowMs: currentNowMs }));
+  assert.equal(postPurgeReplay.httpStatus, 200);
+  assert.deepEqual(postPurgeReplay.body, { success: true }, 'Post-purge replay of paying tx must preserve 200 { success: true }');
+  assert.deepEqual(postPurgeReplay.triggers, [], 'Post-purge replay must emit zero duplicate alerts');
+
+  const dupJobs = harness.sql
+    .exec("SELECT * FROM sepay_discord_outbox WHERE order_code = ? AND event_type = 'duplicate_payment'", code)
+    .toArray();
+  assert.equal(dupJobs.length, 0, 'Must NOT enqueue duplicate_payment outbox job for original paying tx');
+
+  const reRecorded = harness.sql
+    .exec('SELECT verdict_success, outcome, order_code FROM sepay_webhook_events WHERE sepay_tx_id = ?', '8301')
+    .one();
+  assert.equal(reRecorded.verdict_success, 1);
+  assert.equal(reRecorded.outcome, 'paid');
+  assert.equal(reRecorded.order_code, code);
+
+  // Distinct second tx 8302 on the same paid order still triggers duplicate_payment
+  const distinctDup = await engine.processWebhook(makeSignedWebhookRequest({
+    ...payingPayload,
+    id: 8302,
+    referenceCode: 'FT_REAL_DUP',
+  }, { nowMs: currentNowMs }));
+  assert.equal(distinctDup.httpStatus, 200);
+  assert.deepEqual(distinctDup.body, { success: false });
+  assert.equal(distinctDup.triggers.length, 1);
+  assert.equal(distinctDup.triggers[0].event_type, 'duplicate_payment');
+});
+
+test('Final Fix Wave (Important #4): processWebhook strictly parses verified rawBytes even when tampered body is also passed', async () => {
+  const nowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
+  const harness = createDoSqliteHarness();
+  const engine = createSepayQrEdgeEngine({
+    sql: harness.sql,
+    storage: harness.storage,
+    env: createTestEnv(),
+    nowFn: () => nowMs,
+    logger: createCaptureLogger(),
+  });
+  engine.initSchema();
+
+  const created = await engine.createOrder({
+    so_tien: '100k',
+    channel_id: '111111111111111111',
+    staff_id: '757091869183311872',
+  });
+  const code = created.body.order_code;
+
+  // Signed rawBytes carry amount = 50_000 (mismatch), while tampered body claims amount = 100_000 (exact match)
+  const signedPayload = {
+    id: 8401,
+    gateway: 'MBBank',
+    transactionDate: '2026-12-16 22:02:00',
+    accountNumber: TEST_ACCOUNT,
+    code,
+    transferType: 'in',
+    transferAmount: 50_000,
+    referenceCode: 'FT_SIGNED_50K',
+  };
+  const signedReq = makeSignedWebhookRequest(signedPayload, { nowMs });
+  const tamperedBody = {
+    ...signedPayload,
+    transferAmount: 100_000,
+  };
+
+  const res = await engine.processWebhook({
+    headers: signedReq.headers,
+    rawBytes: signedReq.rawBytes,
+    body: tamperedBody,
+  });
+
+  assert.equal(res.httpStatus, 200);
+  assert.deepEqual(res.body, { success: false }, 'Reconciliation must use verified rawBytes (50k mismatch), NOT tampered body (100k)');
+  assert.equal(res.triggers.length, 1);
+  assert.equal(res.triggers[0].event_type, 'amount_mismatch');
+  assert.equal(engine.getOrderPublicStatus(code).body.status, 'pending');
+
+  const eventRow = harness.sql
+    .exec('SELECT transfer_amount, outcome FROM sepay_webhook_events WHERE sepay_tx_id = ?', '8401')
+    .one();
+  assert.equal(eventRow.transfer_amount, 50_000);
+  assert.equal(eventRow.outcome, 'amount_mismatch');
+
+  // Signed invalid JSON rawBytes paired with valid body object must still return 400
+  const invalidBytes = new TextEncoder().encode('{corrupted-json');
+  const tsSec = Math.floor(nowMs / 1000);
+  const badRes = await engine.processWebhook({
+    headers: {
+      'X-SePay-Timestamp': String(tsSec),
+      'X-SePay-Signature': signHmacRaw(invalidBytes, tsSec),
+    },
+    rawBytes: invalidBytes,
+    body: tamperedBody,
+  });
+  assert.equal(badRes.httpStatus, 400);
+  assert.deepEqual(badRes.body, { success: false });
+});
+
+test('Final Fix Wave (Minors 5A, 5B, 5D): terminal failed ack guard, alarm failedCount warn log, and metadata_json TTL fallback', async () => {
+  let currentNowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
+  const harness = createDoSqliteHarness();
+  const logger = createCaptureLogger();
+  const engine = createSepayQrEdgeEngine({
+    sql: harness.sql,
+    storage: harness.storage,
+    env: createTestEnv(),
+    nowFn: () => currentNowMs,
+    logger,
+  });
+  engine.initSchema();
+
+  // 5D: resolveOrderTtlMinutes handles raw metadata_json string when metadata object is absent
+  const rawSqlOrder = {
+    order_code: 'SDCK2612167777777777',
+    channel_id: '111111111111111111',
+    staff_id: '757091869183311872',
+    bank_code: 'MBBank',
+    account_number: TEST_ACCOUNT,
+    account_name: 'Lê Văn Kiệt',
+    expected_amount: 50_000,
+    qr_url: 'https://vietqr.app/img?acc=0987659943&bank=MBBank&amount=50000&des=SDCK2612167777777777&template=qronly',
+    expires_at: '2026-12-16T15:12:00.000Z',
+    metadata_json: JSON.stringify({ ttl_minutes: 12 }),
+  };
+  assert.ok(JSON.stringify(buildPendingQrMessagePayload(rawSqlOrder)).includes('hiệu lực 12 phút'));
+  assert.ok(JSON.stringify(buildEditedOrderMessagePayload(rawSqlOrder, { event_type: 'expired' })).includes('(12 PHÚT)'));
+
+  // 5B: handleAlarm tracks failedCount across Step 2 (stale max attempts) and Step 3 (max trigger retries) and logs warn
+  const staleIso = new Date(currentNowMs - 100_000).toISOString();
+  const staleMs = currentNowMs - 100_000;
+  harness.sql.exec(
+    `INSERT INTO sepay_discord_outbox (
+      job_id, order_code, event_type, channel_id, message_id, accounting_channel_id,
+      edit_payload_json, channel_notice_payload_json, accounting_payload_json,
+      status, attempts, trigger_attempts, last_error, claimable_at_ms, next_retry_at, next_retry_at_ms,
+      created_at, created_at_ms, updated_at, updated_at_ms
+    ) VALUES (?, ?, 'paid', '111111111111111111', '222222222222222222', ?, '{"flags":32768}', NULL, NULL, 'claimed', 8, 1, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+    'stale_fail_job',
+    'SDCK2612167777777777',
+    DEFAULT_ACCOUNTING_CHANNEL_ID,
+    staleMs,
+    staleIso,
+    staleMs,
+    staleIso,
+    staleMs,
+    staleIso,
+    staleMs,
+  );
+  harness.sql.exec(
+    `INSERT INTO sepay_discord_outbox (
+      job_id, order_code, event_type, channel_id, message_id, accounting_channel_id,
+      edit_payload_json, channel_notice_payload_json, accounting_payload_json,
+      status, attempts, trigger_attempts, last_error, claimable_at_ms, next_retry_at, next_retry_at_ms,
+      created_at, created_at_ms, updated_at, updated_at_ms
+    ) VALUES (?, ?, 'paid', '111111111111111111', '222222222222222222', ?, '{"flags":32768}', NULL, NULL, 'pending', 0, 16, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+    'trigger_cap_fail_job',
+    'SDCK2612167777777777',
+    DEFAULT_ACCOUNTING_CHANNEL_ID,
+    staleMs,
+    staleIso,
+    staleMs,
+    staleIso,
+    staleMs,
+    staleIso,
+    staleMs,
+  );
+
+  const warnAlarm = await engine.handleAlarm();
+  assert.equal(warnAlarm.expiredCount, 0);
+  assert.equal(warnAlarm.retriedCount, 0);
+  assert.equal(warnAlarm.failedCount, 2, 'handleAlarm must report failedCount across Step 2 and Step 3');
+  const warnLogs = logger.entries
+    .filter((e) => e.level === 'warn')
+    .map((e) => JSON.parse(e.msg))
+    .filter((p) => p.event === 'alarm_processed');
+  assert.equal(warnLogs.length, 1, 'handleAlarm must emit a warn-level alarm_processed log when failedCount > 0');
+  assert.equal(warnLogs[0].failed_count, 2);
+
+  // 5A: Late ok:false ack on terminal 'failed' job must return status:'failed' without lying 'pending' or touching alarm
+  const alarmHistoryBefore = harness.getAlarmHistory().length;
+  const deleteAlarmBefore = harness.getDeleteAlarmCalls();
+  const lateFailAck = await engine.ackOutboxJob('trigger_cap_fail_job', { ok: false, error: 'LATE_DISCORD_ERR' });
+  assert.equal(lateFailAck.ok, true);
+  assert.equal(lateFailAck.httpStatus, 200);
+  assert.deepEqual(lateFailAck.body, {
+    ok: true,
+    job_id: 'trigger_cap_fail_job',
+    status: 'failed',
+    attempts: 0,
+  });
+  assert.equal(harness.getAlarmHistory().length, alarmHistoryBefore, 'Late fail ack on failed job must not schedule alarm');
+  assert.equal(harness.getDeleteAlarmCalls(), deleteAlarmBefore, 'Late fail ack on failed job must not touch alarm');
+  const dbRowAfter = harness.sql.exec('SELECT status FROM sepay_discord_outbox WHERE job_id = ?', 'trigger_cap_fail_job').one();
+  assert.equal(dbRowAfter.status, 'failed');
+});
