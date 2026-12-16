@@ -20,6 +20,7 @@ import {
   getV13EntryReflectCap,
 } from './v13HaxRegistry.js';
 import { V26_SIGNATURE_BY_ID, isSignatureRelicOffOwner } from '../../data/v26SignatureRelicsCatalog.js';
+import { isVampirePetType, V30_VAMPIRE_MODE_SHOCK_MULT_BY_PET } from '../../data/v30VampireCatalog.js';
 import { computePhapTuongEffects, resolvePetLinhNguyenTierKey } from '../../data/v26PhapTuongCatalog.js';
 
 export {
@@ -413,6 +414,9 @@ export function computeEffectiveShieldPiercePct(actor, target = null, opts = {})
     }
     if (hasItem(actor, 'weapon_epic_5')) {
       factors.push(0.25);
+    }
+    if (actor.state?.vampModeShock === true && (!target || !isLaw2Superior(target, actor, opts))) {
+      factors.push(0.22);
     }
   }
 
@@ -857,7 +861,13 @@ export function getDotResistance(target) {
 
 export function applyHeal(combatant, rawHeal) {
   if (!combatant || combatant.currentHp <= 0) return 0;
+  if (rawHeal > 0 && combatant.state) {
+    if (!combatant.state.genesis) combatant.state.genesis = { flags: {} };
+    if (!combatant.state.genesis.flags) combatant.state.genesis.flags = {};
+    combatant.state.genesis.flags._vampRawHeal = (combatant.state.genesis.flags._vampRawHeal || 0) + Number(rawHeal);
+  }
   if (combatant.state?.dungeonNoHeal) return 0;
+  if (combatant.state?.genesis?.flags?._vampModeShockHealBlock === true) return 0;
   const g = combatant.state?.genesis;
   const lawHealMult = Math.max(0, Number(g?.lowerHealMult ?? 1));
   const peacockCut = Math.max(0.10, 1 - Number(g?.healGainReductionPct || 0));
@@ -1119,6 +1129,11 @@ const MAX_SHIELD_RATIO = 2.0;
 
 export function addShield(target, amount, opts = {}) {
   if (!target || (target.state?.antiShieldTurns || 0) > 0) return 0;
+  if (amount > 0 && target.state) {
+    if (!target.state.genesis) target.state.genesis = { flags: {} };
+    if (!target.state.genesis.flags) target.state.genesis.flags = {};
+    target.state.genesis.flags._vampRawShield = (target.state.genesis.flags._vampRawShield || 0) + Number(amount);
+  }
   const g = target.state?.genesis;
   const lawShieldMult = Math.max(0, Number(g?.lowerShieldMult ?? 1));
   const peacockCut = Math.max(0.10, 1 - Number(g?.shieldGainReductionPct || 0));
@@ -2614,6 +2629,11 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   if (actor.state.enemyDmgDebuffTurns > 0 && actor.state.enemyDmgDebuffPct > 0) {
     damage = Math.floor(damage * (1 - actor.state.enemyDmgDebuffPct));
   }
+  if (actor.state?.vampModeShock === true && isVampirePetType(actor.petType) && !isLaw2Superior(target, actor, opts)) {
+    const shockMult = Number(V30_VAMPIRE_MODE_SHOCK_MULT_BY_PET[actor.petType] || 0.28);
+    damage = Math.floor(damage * (1 + shockMult));
+    if (!fastMode) pushNote(`Mode Shock +${Math.round(shockMult * 100)}% ST`);
+  }
   if (genHitCtx.dmgMult && genHitCtx.dmgMult !== 1) {
     damage = Math.max(50, Math.floor(damage * genHitCtx.dmgMult));
   }
@@ -2963,6 +2983,7 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     ignoreEnemyDmgRedPct: Math.min(1.0, sumV13Prop(actorV13, 'ignoreEnemyDmgRedPct') + Number(genHitCtx.ignoreEnemyDmgRedPct || 0)),
     isTrueDamage: Boolean(elemData.isTrueDamage),
     lifestealPct: Math.min(0.65, lifestealPct),
+    lifestealPiercesShield: Boolean(isVampirePetType(actor.petType) || actorV13.some((e) => e.lifestealPiercesShield)),
     onHitMaxHpHealPct,
     applyOnHitEffects: opts.deferOnHitEffects ? applyOnHitEffects : null,
     instantExecute,

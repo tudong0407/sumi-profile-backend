@@ -139,6 +139,12 @@ export const PET_BOND_FRAME_PET_TYPES = [
   'hu_khong_ngan_diep_co',
   'hon_don_thai_co_long_co',
   'cuu_thien_loi_ung_co',
+  // Ver 3.0 — 5 Linh Thú Tộc Vampire Mắt Đỏ Phát Quang
+  'huyet_to_nu_so_vampire',
+  'huyet_nguyet_ba_tuoc_vampire',
+  'ngan_huyet_thanh_vuong_vampire',
+  'xich_hong_cong_chua_vampire',
+  'u_huyet_co_nuong_vampire',
 ];
 
 export function buildV18BondAvatarFrames(petByType = {}) {

@@ -205,13 +205,14 @@ const EXPLICIT_ARCHETYPE_OVERRIDES = {
 function classifyPetArchetypeFromMeta(petMeta) {
   if (!petMeta) return 'lion_ape_bear_stone';
   if (EXPLICIT_ARCHETYPE_OVERRIDES[petMeta.pet_type]) return EXPLICIT_ARCHETYPE_OVERRIDES[petMeta.pet_type];
-  if (petMeta.is_kemonomimi || petMeta.is_elf || petMeta.is_angel) return 'kemonomimi';
+  if (petMeta.is_kemonomimi || petMeta.is_elf || petMeta.is_angel || petMeta.is_vampire) return 'kemonomimi';
   if (petMeta.species_tag) {
     const TAG_TO_ARCHETYPE = {
       kemonomimi: 'kemonomimi',
       kemo: 'kemonomimi',
       elf: 'kemonomimi',
       angel: 'kemonomimi',
+      vampire: 'kemonomimi',
       fox: 'fox',
       tiger_lion: 'tiger_leopard',
       dragon: 'dragon',

@@ -22,9 +22,51 @@ export const SIGNATURE_REFINEMENT_CONFIG = Object.freeze({
 export const SIGNATURE_MAX_REFINE = 5;
 export const SIGNATURE_OFF_OWNER_STAT_MULT = 1.0;
 export const SIGNATURE_ANGEL_OFF_OWNER_STAT_MULT = 1.14;
+export const VAMPIRE_PHAP_BAO_SIG_MULT = 0.70;
 export const SIGNATURE_WRONG_PET_STAT_MULT = SIGNATURE_OFF_OWNER_STAT_MULT;
 export const SIGNATURE_OFF_OWNER_LABEL = '(Khác Chủ — Bậc 1)';
 export const SIGNATURE_WRONG_PET_LABEL = SIGNATURE_OFF_OWNER_LABEL;
+export const VAMPIRE_PHAP_BAO_DAMP_LABEL = '(Huyết Tộc — 70% Pháp Bảo Cứu Cực)';
+
+/**
+ * Damps every numeric HAX field of a Cứu Cực Pháp Bảo by exact `VAMPIRE_PHAP_BAO_SIG_MULT` (0.70×)
+ * when equipped on a Vampire pet, returning a fresh cloned object (NEVER mutating catalog entries!).
+ */
+export function scaleVampireSignatureHax70(hax) {
+  if (!hax || typeof hax !== 'object') return hax;
+  const mult = VAMPIRE_PHAP_BAO_SIG_MULT;
+  const out = {};
+  for (const [k, v] of Object.entries(hax)) {
+    if (typeof v === 'number') {
+      if (
+        k.endsWith('Turns')
+        || k.endsWith('Interval')
+        || k.endsWith('Max')
+        || k.endsWith('Stacks')
+        || k === 'turnCleanse'
+        || k.endsWith('Threshold')
+        || k === 'dodgeCapBonus'
+      ) {
+        out[k] = v;
+      } else if (k === 'shieldDamageMult') {
+        out[k] = Number((1 + (v - 1) * mult).toFixed(4));
+      } else {
+        out[k] = Number((v * mult).toFixed(4));
+      }
+    } else if (v && typeof v === 'object') {
+      const sub = { ...v };
+      for (const sk of ['chance', 'atkRatio', 'defPierce', 'shieldPierce', 'base', 'step', 'max', 'healPct']) {
+        if (typeof sub[sk] === 'number') {
+          sub[sk] = Number((sub[sk] * mult).toFixed(4));
+        }
+      }
+      out[k] = sub;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
 
 export const STAGE_HAX_FIELD_CAPS = Object.freeze({
   reflectPct: 0.65,
@@ -371,4 +413,168 @@ export function buildSignatureCatalogFromSpecs(specs = [], idxOffset = 0) {
   });
 
   return { relics, equipHax, stageHax, offOwnerHax, ultimates, genesis, byPet };
+}
+
+/**
+ * Bộ dựng chuẩn cho 15 Huyết Vực Cứu Cực của Tộc Vampire (5 Vampire × 3 Ô: domain / sense / realm × 3 Dạng).
+ * Trả về các mảng tách riêng cho DOMAIN_CATALOG, DIVINE_SENSE_CATALOG, DIVINE_REALM_CATALOG
+ * đồng thời trả về danh sách hợp nhất cho `/quaytran` (storage_table: 'user_domains').
+ */
+export function buildVampireSignatureDomainsFromSpecs(specs = []) {
+  const domains = [];
+  const senses = [];
+  const realms = [];
+  const allItems = [];
+  const byId = {};
+  const byPet = {};
+  const ultimates = {};
+  const genesis = {};
+
+  for (const spec of specs || []) {
+    const slug = String(spec.slug || '').trim();
+    const domainId = spec.domainId || `sig_domain_${slug}`;
+    const senseId = spec.senseId || `sig_sense_${slug}`;
+    const realmId = spec.realmId || `sig_realm_${slug}`;
+
+    const mkStageAssets = (id) => Object.freeze({
+      1: `assets/domains/${id}_s1.webp`,
+      2: `assets/domains/${id}_s2.webp`,
+      3: `assets/domains/${id}_s3.webp`,
+    });
+
+    const triplet = [
+      {
+        kind: 'domain',
+        id: domainId,
+        idKey: 'domain_id',
+        name: spec.domainName,
+        axis: 'offensive',
+        stats: spec.stage1Stats.domain,
+        ult: spec.dUlt,
+        gen: spec.dGen,
+        extra: {
+          base_energy: spec.domainConfig.base_energy,
+          enemy_active_debuff_pierce: spec.domainConfig.enemy_active_debuff_pierce,
+          enemy_buff_suppression: spec.domainConfig.enemy_buff_suppression,
+          buffs: spec.domainConfig.buffs,
+          debuffs: spec.domainConfig.debuffs,
+          dao_ap: spec.domainConfig.dao_ap,
+          buff_desc: spec.domainConfig.buff_desc,
+          debuff_desc: spec.domainConfig.debuff_desc,
+          hax_skill: spec.domainConfig.hax_skill || spec.dGen?.name || spec.domainName,
+          hax_description: spec.domainConfig.hax_description || `${spec.domainConfig.buff_desc} | ${spec.domainConfig.debuff_desc}`,
+        },
+      },
+      {
+        kind: 'sense',
+        id: senseId,
+        idKey: 'sense_id',
+        name: spec.senseName,
+        axis: 'cadence',
+        stats: spec.stage1Stats.sense,
+        ult: spec.sUlt,
+        gen: spec.sGen,
+        extra: {
+          bonus_energy: spec.senseConfig.bonus_energy,
+          buff_boost_pct: spec.senseConfig.buff_boost_pct,
+          clash_resist_chance: spec.senseConfig.clash_resist_chance,
+          extra_buffs: spec.senseConfig.extra_buffs,
+          desc: spec.senseConfig.desc,
+          hax_skill: spec.senseConfig.hax_skill || spec.sGen?.name || spec.senseName,
+          hax_description: spec.senseConfig.hax_description || spec.senseConfig.desc,
+        },
+      },
+      {
+        kind: 'realm',
+        id: realmId,
+        idKey: 'realm_id',
+        name: spec.realmName,
+        axis: 'sanctuary',
+        stats: spec.stage1Stats.realm,
+        ult: spec.rUlt,
+        gen: spec.rGen,
+        extra: {
+          debuff_boost_pct: spec.realmConfig.debuff_boost_pct,
+          extra_debuffs: spec.realmConfig.extra_debuffs,
+          desc: spec.realmConfig.desc,
+          hax_skill: spec.realmConfig.hax_skill || spec.rGen?.name || spec.realmName,
+          hax_description: spec.realmConfig.hax_description || spec.realmConfig.desc,
+        },
+      },
+    ];
+
+    byPet[spec.pet] = {};
+
+    for (const entry of triplet) {
+      const stageAssets = mkStageAssets(entry.id);
+      const ultS2 = buildRelicUltimateDef(entry.id, entry.kind, spec, entry.ult, 2);
+      const ultS3 = buildRelicUltimateDef(entry.id, entry.kind, spec, entry.ult, 3);
+      const genesisMeta = Object.freeze({
+        id: `sig_gen_${entry.id}`,
+        item_id: entry.id,
+        entity_id: entry.id,
+        entity_kind: entry.kind,
+        slot: entry.kind,
+        axis: entry.axis,
+        owner_pet_id: spec.pet,
+        owner_pet_name: spec.petName,
+        element: spec.domainElement,
+        is_signature_domain: true,
+        name: entry.gen.name,
+        desc: entry.gen.desc,
+        kind: entry.gen.kind,
+        params: Object.freeze({ ...entry.gen }),
+      });
+
+      const obj = {
+        [entry.idKey]: entry.id,
+        id: entry.id,
+        item_id: entry.id,
+        entity_id: entry.id,
+        entity_kind: entry.kind,
+        item_type: entry.kind,
+        name: entry.name,
+        item_name: entry.name,
+        element: spec.domainElement,
+        pet_element: spec.petElement,
+        rarity: 'Cứu Cực',
+        rarity_key: 'cuu_cuc',
+        display_rarity_key: 'cuu_cuc',
+        drop_rate: 0,
+        is_unique: false,
+        is_exclusive_fuyumi: false,
+        is_signature: true,
+        is_signature_domain: true,
+        is_cuu_cuc_domain: true,
+        is_vampire_domain: true,
+        storage_table: 'user_domains',
+        signature_pet_type: spec.pet,
+        owner_pet_id: spec.pet,
+        owner_pet_name: spec.petName,
+        bonus_atk: Number(entry.stats.bonus_atk || 0),
+        bonus_def: Number(entry.stats.bonus_def || 0),
+        bonus_spd: Number(entry.stats.bonus_spd || 0),
+        bonus_hp: Number(entry.stats.bonus_hp || 0),
+        bonus_crit: Number(entry.stats.bonus_crit || 0),
+        stage_assets: stageAssets,
+        file: stageAssets[1],
+        signature_ult_s2: ultS2,
+        signature_ult_s3: ultS3,
+        signature_genesis: genesisMeta,
+        ...entry.extra,
+      };
+
+      if (entry.kind === 'domain') domains.push(obj);
+      else if (entry.kind === 'sense') senses.push(obj);
+      else realms.push(obj);
+
+      allItems.push(obj);
+      byId[entry.id] = obj;
+      byPet[spec.pet][entry.kind] = obj;
+      ultimates[entry.id] = { 2: ultS2, 3: ultS3 };
+      genesis[entry.id] = genesisMeta;
+    }
+  }
+
+  return { domains, senses, realms, allItems, byId, byPet, ultimates, genesis };
 }

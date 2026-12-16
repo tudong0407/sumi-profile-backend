@@ -127,14 +127,14 @@ test('1. 15 Gen-2 Humanoid Pets (5 Angel + 5 Elf + 5 Thú Nhân), 10/10 element 
   );
 
   // Catalog totals
-  assert.equal(cat.PET_CATALOG.length, 289, 'PET_CATALOG must be 289 (274 + 15)');
+  assert.equal(cat.PET_CATALOG.length, 294, 'PET_CATALOG must be 294 (274 + 15 Gen-2 + 5 Vampire)');
   assert.equal(cat.EQUIPMENT_CATALOG.length, 601, 'EQUIPMENT_CATALOG must be 601 (556 + 45)');
   assert.equal(cat.V26_SIGNATURE_RELICS.length, 207, 'V26_SIGNATURE_RELICS must be 207 (162 + 45)');
   assert.equal(cat.V26_PUBLIC_SIGNATURE_RELICS.length, 204, 'V26_PUBLIC_SIGNATURE_RELICS must be 204');
   assert.equal(cat.V26_SIGNATURE_OWNER_PET_IDS.size, 69, 'V26_SIGNATURE_OWNER_PET_IDS must be 69');
   assert.equal(cat.V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size, 68, 'V26_PUBLIC_SIGNATURE_OWNER_PET_IDS must be 68');
-  assert.equal(Object.keys(cat.ALL_V20_HON_NGUYEN_BY_PET).length, 69, 'ALL_V20_HON_NGUYEN_BY_PET must be 69');
-  assert.equal(Object.keys(GENESIS_SKILL_REGISTRY).length, 69, 'GENESIS_SKILL_REGISTRY must be 69');
+  assert.equal(Object.keys(cat.ALL_V20_HON_NGUYEN_BY_PET).length, 74, 'ALL_V20_HON_NGUYEN_BY_PET must be 74 (69 + 5 Vampire)');
+  assert.equal(Object.keys(GENESIS_SKILL_REGISTRY).length, 74, 'GENESIS_SKILL_REGISTRY must be 74 (69 + 5 Vampire)');
   assert.equal(cat.V30_GEN2_GENESIS_SKILLS.length, 15, 'V30_GEN2_GENESIS_SKILLS must contain 15 entries');
   assert.equal(cat.V30_GEN2_SIGNATURE_RELICS.length, 45, 'V30_GEN2_SIGNATURE_RELICS must contain 45 relics');
   assert.equal(cat.V30_GEN2_ANGEL_SIGNATURE_RELICS.length, 15, 'V30_GEN2_ANGEL_SIGNATURE_RELICS must contain 15 Angel relics');
@@ -243,8 +243,8 @@ test('1. 15 Gen-2 Humanoid Pets (5 Angel + 5 Elf + 5 Thú Nhân), 10/10 element 
   }
 
   const sigSummary = getSignatureRelicCatalogSummary();
-  assert.equal(sigSummary.total, 207);
-  assert.equal(sigSummary.public_total, 204);
+  assert.equal(sigSummary.total, 222);
+  assert.equal(sigSummary.public_total, 219);
   assert.equal(sigSummary.fuyumi_exclusive_total, 3);
 
   // Portable cross-check against Batch 2 Codex JSON when available

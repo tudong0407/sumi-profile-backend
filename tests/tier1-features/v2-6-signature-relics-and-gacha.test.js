@@ -720,7 +720,7 @@ test('5. Đài Quay Trấn math, 0.0065% Luck immunity, Hard Pity 9,580, owned-p
 
   const catSummary = getSignatureRelicCatalogSummary({ ownerPetId: 'cuu_vi_hong_ho' });
   assert.equal(catSummary.total, 3);
-  assert.equal(catSummary.public_total, 204);
+  assert.equal(catSummary.public_total, 219);
   assert.equal(catSummary.fuyumi_exclusive_total, 3);
 });
 

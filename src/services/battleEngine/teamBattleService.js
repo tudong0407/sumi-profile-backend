@@ -8,7 +8,14 @@
 
 import crypto from 'crypto';
 import { getElementalAdvantage } from './elementalMatrix.js';
-import { initDomainBattleState, processTurnDomainPhase } from './domainEngine.js';
+import {
+  initDomainBattleState,
+  processTurnDomainPhase,
+  isVampireHuyetVucSide,
+  applyVampireDomainVeinBurn,
+  syncVampireModeShockState,
+} from './domainEngine.js';
+import { isVampirePetType } from '../../data/v30VampireCatalog.js';
 import { createInitialCombatState } from './statsCompiler.js';
 import { evaluateSetBonus } from './setBonusEngine.js';
 import {
@@ -732,6 +739,25 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       for (const u of teamA) u.domainRuntime = u === leaderA ? runtimeA : cloneDomainRuntime(runtimeA);
       for (const u of teamB) u.domainRuntime = u === leaderB ? runtimeB : cloneDomainRuntime(runtimeB);
 
+      // Đồng bộ trạng thái Mode Shock vĩnh viễn cho mọi Vampire ở cả 2 đội 3v3 (không chỉ Đội Trưởng)
+      const shockEvents = [];
+      for (const u of teamA) syncVampireModeShockState(u, teamB, turn, shockEvents, gCtxOpts);
+      for (const u of teamB) syncVampireModeShockState(u, teamA, turn, shockEvents, gCtxOpts);
+      for (const ev of shockEvents) {
+        turnEvents.push(ev);
+        const sTxt = cleanInlineMarkdown(ev.desc || ev.skill || '');
+        if (sTxt) {
+          thisTurnLines.push(`  • ${em('su_realm_star')} **[Huyết Vực]** ${sTxt}`);
+          const actorObj = [...teamA, ...teamB].find((u) => String(u.id) === String(ev.actor));
+          turnCollector.push({
+            phase: 'domain',
+            actor: actorObj?.name || '',
+            headline: sTxt,
+          });
+          highlights.push(`**Hiệp ${turn}:** ${ev.desc || ev.skill}`);
+        }
+      }
+
       // DoT Linh Vực lên các đồng đội khác ngoài Đội Trưởng (tôn trọng Bất Tử + Kháng DoT + Shield Wrapper + Guard!)
       for (const [allies, enemyRuntime, enemyLeader] of [[teamA.slice(1), runtimeB, leaderB], [teamB.slice(1), runtimeA, leaderA]]) {
         if (!((enemyLeader?.currentHp || 0) > 0)) continue;
@@ -1075,6 +1101,28 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           const onHitNotes = attackPhase.applyOnHitEffects();
           for (const hn of onHitNotes) pushSubStep('on_hit', hn);
         }
+        if (!damageRecv.nullified && striker.id !== defender.id && isVampirePetType(striker.petType) && striker.currentHp > 0) {
+          const hasBurnOrPoison = Boolean(defender.state?.burnTurns > 0 || defender.state?.poisonActive);
+          if (attackPhase.isCrit || hasBurnOrPoison) {
+            const strikerSide = striker.side === 'A' ? domainState.attacker : domainState.defender;
+            const defSide = striker.side === 'A' ? domainState.defender : domainState.attacker;
+            if (strikerSide && defSide && isVampireHuyetVucSide(strikerSide)) {
+              const burnRes = applyVampireDomainVeinBurn(strikerSide, defSide, 1, {
+                sourceLabel: attackPhase.isCrit ? 'Huyết Bạo Bào Mạch' : 'Huyết Độc Bào Mạch',
+                ownerId: striker.id,
+                targetName: defender.name,
+              });
+              if (burnRes.drained > 0) {
+                pushSubStep('on_hit', `Bào -${burnRes.drained} Linh Mạch địch${burnRes.brokeEnemyDomain ? ' (Vỡ Vực → Mode Shock!)' : ''}`);
+              }
+              if (burnRes.brokeEnemyDomain) {
+                const oppTeam = striker.side === 'A' ? teamB : teamA;
+                const allyTeam = striker.side === 'A' ? teamA : teamB;
+                for (const u of allyTeam) syncVampireModeShockState(u, oppTeam, turn, null, gCtxOpts);
+              }
+            }
+          }
+        }
         for (const ev of damageRecv.events || []) {
           if (ev?.skill) pushSubStep('defense', ev.skill);
         }
@@ -1154,8 +1202,11 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
         // Hút máu (attackPhase.lifestealPct đã gồm cả HAX + Linh Vực, applyHeal đã trừ Giảm Hồi Máu — KHÔNG tính trùng 2 lần!)
         const totalLifestealPct = Math.min(0.65, Number(attackPhase.lifestealPct || 0));
-        if (totalLifestealPct > 0 && dmgToApply > 0 && striker.currentHp > 0 && striker.id !== defender.id) {
-          const healAmt = applyHeal(striker, dmgToApply * totalLifestealPct);
+        const lifestealBaseDmg = (attackPhase.lifestealPiercesShield || isVampirePetType(striker.petType))
+          ? (dmgToApply + absorbedByShield)
+          : dmgToApply;
+        if (totalLifestealPct > 0 && lifestealBaseDmg > 0 && striker.currentHp > 0 && striker.id !== defender.id) {
+          const healAmt = applyHeal(striker, lifestealBaseDmg * totalLifestealPct);
           if (healAmt > 0) pushSubStep('sustain', `Hút +${healAmt.toLocaleString('vi-VN')} HP`);
         }
         if (!damageRecv.nullified && attackPhase.onHitMaxHpHealPct > 0 && striker.currentHp > 0 && striker.id !== defender.id) {

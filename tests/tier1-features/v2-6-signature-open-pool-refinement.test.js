@@ -1020,6 +1020,7 @@ function createStrictPgGachaMock({
   users = [],
   user_pets = [],
   user_pet_items = [],
+  user_domains = [],
   explorer_expeditions = [],
   special_shop_purchases = [],
   user_inventory = [],
@@ -1057,6 +1058,16 @@ function createStrictPgGachaMock({
       ...r,
     })),
     explorer_expeditions: explorer_expeditions.map((r) => ({ ...r })),
+    user_domains: user_domains.map((r) => ({
+      quantity: 1,
+      is_equipped: false,
+      is_unique: false,
+      is_signature_domain: true,
+      signature_stage: 1,
+      signature_refine: 1,
+      enchant_grade: 'D',
+      ...r,
+    })),
     special_shop_purchases: special_shop_purchases.map((r) => ({ ...r })),
     user_inventory: user_inventory.map((r) => ({ ...r })),
   };
@@ -1538,13 +1549,16 @@ test('19. [RT2-03, RT2-05] Multi-drop 10x live state, 117-all-R5 fallback, mid-1
     sigSvc.__setSupabaseMockForSignatureRelics(undefined);
   }
 
-  // 19b. 117 off-target ALL R5 -> 60% branch falls back to Wishlist -> MUST NOT grant free fate_points=1!
+  // 19b. All off-target public Cứu Cực (Pháp Bảo + 15 Vampire Huyết Vực) ALL R5 -> 60% branch falls back to Wishlist -> MUST NOT grant free fate_points=1!
   const off117Rows = cat.V26_PUBLIC_SIGNATURE_RELICS
     .filter((r) => r.signature_pet_type !== wishPet)
     .map((r, i) => ({ id: `off-${i}`, user_id: 'u_117', item_id: r.item_id, quantity: 1, signature_stage: 1, signature_refine: 5 }));
+  const offVampDomRows = cat.V30_VAMPIRE_SIGNATURE_DOMAINS
+    .map((r, i) => ({ id: `off-dom-${i}`, user_id: 'u_117', entity_kind: r.entity_kind, entity_id: r.item_id, quantity: 1, is_signature_domain: true, signature_stage: 1, signature_refine: 5 }));
   const db117 = createStrictPgGachaMock({
     users: [{ user_id: 'u_117', signature_tickets: 1, signature_pity: 50, signature_fate_points: 0, signature_wishlist_pet: wishPet }],
     user_pet_items: off117Rows,
+    user_domains: offVampDomRows,
     enableRpc: true,
   });
   const seq117 = [0.00001, 0.01, 0.95, 0.0];
@@ -1628,10 +1642,22 @@ test('20. [RT2-06, RT2-10, RT3-07] buySignatureTickets 120/120 R5 block, awakenS
     signature_refine: 5,
     enchant_grade: 'S',
   }));
+  const allVampDomR5 = cat.V30_VAMPIRE_SIGNATURE_DOMAINS.map((r, i) => ({
+    id: `md-${i}`,
+    user_id: 'whale120',
+    entity_kind: r.entity_kind,
+    entity_id: r.item_id,
+    quantity: 1,
+    is_signature_domain: true,
+    signature_stage: 1,
+    signature_refine: 5,
+    enchant_grade: 'S',
+  }));
   const dbWhale = createStrictPgGachaMock({
     users: [{ user_id: 'whale120', linh_thach: 999999, red_gold_crystals: 200, signature_tickets: 0 }],
     user_pets: [{ pet_id: 1, user_id: 'whale120', pet_type: 'bach_de_kiem_ho_quan', pet_name: 'Bạch Đế', is_evolved: true, is_hon_nguyen: true }],
     user_pet_items: all120R5,
+    user_domains: allVampDomR5,
     explorer_expeditions: [
       { user_id: 'whale120', status: 'active', pet_id: 1, pet_type: 'bach_de_kiem_ho_quan', locked_equip_ids: ['sig_weapon_bach_de_kiem_ho_quan'], locked_domain_ids: [] },
     ],

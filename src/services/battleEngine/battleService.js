@@ -24,7 +24,15 @@ import {
   resolvePetLinhNguyenTierKey,
 } from '../../data/catalog.js';
 import { em, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById, phapTuongEmoji, uiEm } from '../../config/emojiHelper.js';
-import { initDomainBattleState, processTurnDomainPhase, computeEffectiveDomainEnergy } from './domainEngine.js';
+import {
+  initDomainBattleState,
+  processTurnDomainPhase,
+  computeEffectiveDomainEnergy,
+  isVampireHuyetVucSide,
+  applyVampireDomainVeinBurn,
+  syncVampireModeShockState,
+} from './domainEngine.js';
+import { isVampirePetType } from '../../data/v30VampireCatalog.js';
 import { getCombatantV13HaxList } from './v13HaxRegistry.js';
 import { supabase as _supabase } from '../../config/supabase.js';
 let supabase = _supabase;
@@ -1695,6 +1703,26 @@ function executeHit({
         for (const hn of onHitNotes) pushSubStep('on_hit', hn);
       }
     }
+    if (!damageRecv.nullified && !selfHit && isVampirePetType(actor.petType) && actor.currentHp > 0) {
+      const hasBurnOrPoison = Boolean(target.state?.burnTurns > 0 || target.state?.poisonActive);
+      if (attackPhase.isCrit || hasBurnOrPoison) {
+        const actorSide = actor.domainRuntime?.side || null;
+        const targetSide = target.domainRuntime?.side || null;
+        if (actorSide && targetSide && isVampireHuyetVucSide(actorSide)) {
+          const burnRes = applyVampireDomainVeinBurn(actorSide, targetSide, 1, {
+            sourceLabel: attackPhase.isCrit ? 'Huyết Bạo Bào Mạch' : 'Huyết Độc Bào Mạch',
+            ownerId: actor.id,
+            targetName: target.name,
+          });
+          if (burnRes.drained > 0 && !fastMode) {
+            pushSubStep('on_hit', `Bào -${burnRes.drained} Linh Mạch địch${burnRes.brokeEnemyDomain ? ' (Vỡ Vực → Mode Shock!)' : ''}`);
+          }
+          if (burnRes.brokeEnemyDomain) {
+            syncVampireModeShockState(actor, [target], turnNumber, null, { ...gCtxOpts, fastMode });
+          }
+        }
+      }
+    }
     if (!fastMode) {
       for (const ev of damageRecv.events || []) {
         if (ev?.skill) pushSubStep('defense', ev.skill);
@@ -1774,8 +1802,11 @@ function executeHit({
       hitOnBuffed: targetHadShieldOrBuff,
     });
 
-    if (attackPhase.lifestealPct > 0 && actualDamageDealt > 0 && actor.currentHp > 0 && !selfHit) {
-      const healed = applyHeal(actor, actualDamageDealt * attackPhase.lifestealPct);
+    const lifestealBaseDmg = (attackPhase.lifestealPiercesShield || isVampirePetType(actor.petType))
+      ? (actualDamageDealt + absorbedByShield)
+      : actualDamageDealt;
+    if (attackPhase.lifestealPct > 0 && lifestealBaseDmg > 0 && actor.currentHp > 0 && !selfHit) {
+      const healed = applyHeal(actor, lifestealBaseDmg * attackPhase.lifestealPct);
       if (!fastMode && healed > 0) pushSubStep('sustain', `Hút Máu +${healed.toLocaleString('vi-VN')}`);
     }
 

@@ -16,9 +16,19 @@
  * - Tuyệt đối 0 Unicode pictograph emojis.
  */
 
-import { buildSignatureCatalogFromSpecs } from './signatureRelicBuilder.js';
+import {
+  buildSignatureCatalogFromSpecs,
+  VAMPIRE_PHAP_BAO_SIG_MULT,
+  VAMPIRE_PHAP_BAO_DAMP_LABEL,
+} from './signatureRelicBuilder.js';
 import { V27_SIGNATURE_OWNER_SPECS, SIGNATURE_ANGEL_OFF_OWNER_STAT_MULT } from './v27SignatureRelicsCatalog.js';
 import { V30_GEN2_SIGNATURE_OWNER_SPECS } from './v30Gen2PetsCatalog.js';
+import {
+  isVampirePetType,
+  V30_VAMPIRE_SIG_DOMAIN_BY_ID,
+  V30_VAMPIRE_SIG_DOMAIN_ULTIMATES,
+  V30_VAMPIRE_SIG_DOMAIN_GENESIS,
+} from './v30VampireCatalog.js';
 
 export const FUYUMI_LEGACY_TRU_TIEN_IDS = Object.freeze([
   'weapon_mythic_1',
@@ -1095,33 +1105,51 @@ export function isSignatureRelicOffOwner(itemOrId, petType) {
 export const isSignatureRelicDormantForPet = isSignatureRelicOffOwner;
 
 export function getSignatureRelicAssetPath(itemOrId, stage = 1) {
-  const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.item_id;
-  const meta = V26_SIGNATURE_BY_ID[id];
+  const id = typeof itemOrId === 'string'
+    ? itemOrId
+    : (itemOrId?.item_id || itemOrId?.entity_id || itemOrId?.domain_id || itemOrId?.sense_id || itemOrId?.realm_id || itemOrId?.id);
+  const meta = V26_SIGNATURE_BY_ID[id] || V30_VAMPIRE_SIG_DOMAIN_BY_ID[id];
   if (!meta) return null;
   const st = normalizeSignatureStage(stage);
+  if (meta.is_signature_domain) {
+    return meta.stage_assets?.[st] || meta.stage_assets?.[1] || meta.file || `assets/domains/${id}_s1.webp`;
+  }
   return meta.stage_assets?.[st] || meta.stage_assets?.[1] || `assets/items/signatures/${id}_s1.webp`;
 }
 
-export function getSignatureRelicStageStats(itemOrId, stage = 1, isOffOwner = false, refine = 1) {
-  const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.item_id;
-  const meta = V26_SIGNATURE_BY_ID[id] || (typeof itemOrId === 'object' ? itemOrId : null);
+export function getSignatureRelicStageStats(itemOrId, stage = 1, isOffOwner = false, refine = 1, petType = '') {
+  const id = typeof itemOrId === 'string'
+    ? itemOrId
+    : (itemOrId?.item_id || itemOrId?.entity_id || itemOrId?.domain_id || itemOrId?.sense_id || itemOrId?.realm_id || itemOrId?.id);
+  const meta = V26_SIGNATURE_BY_ID[id] || V30_VAMPIRE_SIG_DOMAIN_BY_ID[id] || (typeof itemOrId === 'object' ? itemOrId : null);
   if (!meta) return null;
   const storedStage = normalizeSignatureStage(stage);
-  const effectiveStage = isOffOwner ? 1 : storedStage;
+  const isSigDomain = Boolean(meta.is_signature_domain);
+  const isVampireWearer = !isSigDomain && isVampirePetType(petType);
+  const effectiveOffOwner = Boolean(isOffOwner || isVampireWearer);
+  const effectiveStage = effectiveOffOwner ? 1 : storedStage;
   const effRefine = normalizeSignatureRefine(refine);
-  const isAngelUniversalOffOwner = Boolean(isOffOwner && meta.is_angel_universal_relic && !meta.is_exclusive_fuyumi);
-  const offOwnerMult = isAngelUniversalOffOwner ? SIGNATURE_ANGEL_OFF_OWNER_STAT_MULT : SIGNATURE_OFF_OWNER_STAT_MULT;
-  const stageMult = (SIGNATURE_STAGE_CONFIG[effectiveStage]?.statMult || 1.0) * (isOffOwner ? offOwnerMult : 1.0);
+  const isAngelUniversalOffOwner = Boolean(!isSigDomain && !isVampireWearer && effectiveOffOwner && meta.is_angel_universal_relic && !meta.is_exclusive_fuyumi);
+  const offOwnerMult = isVampireWearer
+    ? VAMPIRE_PHAP_BAO_SIG_MULT
+    : (isAngelUniversalOffOwner ? SIGNATURE_ANGEL_OFF_OWNER_STAT_MULT : SIGNATURE_OFF_OWNER_STAT_MULT);
+  const stageMult = (SIGNATURE_STAGE_CONFIG[effectiveStage]?.statMult || 1.0) * (effectiveOffOwner ? offOwnerMult : 1.0);
   const refineCfg = SIGNATURE_REFINEMENT_CONFIG[effRefine] || SIGNATURE_REFINEMENT_CONFIG[1];
   const totalMult = stageMult * refineCfg.statMult;
   const baseCrit = Number(meta.bonus_crit || 0);
-  const bonusCrit = baseCrit > 0 ? Number((baseCrit + refineCfg.critBonus).toFixed(2)) : 0;
+  const rawBonusCrit = baseCrit > 0 ? (baseCrit + refineCfg.critBonus) : 0;
+  const bonusCrit = rawBonusCrit > 0
+    ? Number((isVampireWearer ? rawBonusCrit * VAMPIRE_PHAP_BAO_SIG_MULT : rawBonusCrit).toFixed(2))
+    : 0;
   return {
     stage: storedStage,
     effectiveStage,
     refine: effRefine,
-    offOwner: Boolean(isOffOwner),
+    offOwner: effectiveOffOwner,
     angelUniversalOffOwner: isAngelUniversalOffOwner,
+    vampireDamped: isVampireWearer,
+    vampireDampLabel: isVampireWearer ? VAMPIRE_PHAP_BAO_DAMP_LABEL : null,
+    isSignatureDomain: isSigDomain,
     dormant: false,
     statMult: stageMult,
     refineMult: refineCfg.statMult,
@@ -1148,14 +1176,18 @@ export function getSignatureRelicUltimateForStage(itemOrId, stage = 1, isOffOwne
   if (isOffOwner) return null;
   const st = normalizeSignatureStage(stage);
   if (st < 2) return null;
-  const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.item_id;
-  return V26_SIGNATURE_ULTIMATES[id]?.[st] || null;
+  const id = typeof itemOrId === 'string'
+    ? itemOrId
+    : (itemOrId?.item_id || itemOrId?.entity_id || itemOrId?.domain_id || itemOrId?.sense_id || itemOrId?.realm_id || itemOrId?.id);
+  return V26_SIGNATURE_ULTIMATES[id]?.[st] || V30_VAMPIRE_SIG_DOMAIN_ULTIMATES[id]?.[st] || null;
 }
 
 export function getSignatureRelicGenesisForStage(itemOrId, stage = 1, isOffOwner = false) {
   if (isOffOwner) return null;
   const st = normalizeSignatureStage(stage);
   if (st < 3) return null;
-  const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.item_id;
-  return V26_SIGNATURE_GENESIS[id] || null;
+  const id = typeof itemOrId === 'string'
+    ? itemOrId
+    : (itemOrId?.item_id || itemOrId?.entity_id || itemOrId?.domain_id || itemOrId?.sense_id || itemOrId?.realm_id || itemOrId?.id);
+  return V26_SIGNATURE_GENESIS[id] || V30_VAMPIRE_SIG_DOMAIN_GENESIS[id] || null;
 }

@@ -22,6 +22,10 @@ import {
   guardGenesisIncomingHpChange,
   isLaw2Superior,
 } from './genesisEngine.js';
+import {
+  isVampirePetType,
+  isVampireSignatureDomainItem,
+} from '../../data/v30VampireCatalog.js';
 
 export const DOMAIN_MODIFIER_KEYS = Object.freeze({
   buffs: Object.freeze([
@@ -223,6 +227,12 @@ export function createDomainCombatSide(combatant) {
       daoApArmed: false,
       daoApActiveTurns: 0,
       daoApUsed: false,
+      isVampireHuyetVuc: false,
+      vampExtraDrainThisTurn: 0,
+      vampDrainCapPerTurn: 2,
+      vampModeShock: false,
+      vampModeShockTurn: 0,
+      hadEnemyDomainAtStart: false,
     };
   }
 
@@ -249,6 +259,12 @@ export function createDomainCombatSide(combatant) {
     daoApArmed: false,
     daoApActiveTurns: 0,
     daoApUsed: false,
+    isVampireHuyetVuc: Boolean(isVampireSignatureDomainItem(domain)),
+    vampExtraDrainThisTurn: 0,
+    vampDrainCapPerTurn: 2,
+    vampModeShock: false,
+    vampModeShockTurn: 0,
+    hadEnemyDomainAtStart: false,
   };
 }
 
@@ -258,9 +274,121 @@ export function initDomainBattleState(attacker, defender) {
     defender: createDomainCombatSide(defender),
     activatedAtTurn2: false,
   };
+  state.attacker.hadEnemyDomainAtStart = Boolean(state.defender.hasDomain);
+  state.defender.hadEnemyDomainAtStart = Boolean(state.attacker.hasDomain);
   if (attacker) attacker.domainRuntime = { modifiers: null, side: state.attacker };
   if (defender) defender.domainRuntime = { modifiers: null, side: state.defender };
   return state;
+}
+
+export function isVampireHuyetVucSide(side) {
+  return Boolean(
+    side?.hasDomain
+    && side.activated
+    && side.energy > 0
+    && (side.isVampireHuyetVuc || isVampireSignatureDomainItem(side.domain)),
+  );
+}
+
+/**
+ * Huyết Vực Bào Mạch (Task 9):
+ * - Cứng trần tối đa <= 2 Linh Mạch bào thêm mỗi hiệp (tôn trọng DOMAIN_ENERGY_HARD_CAP = 20).
+ * - Tuyệt đối miễn nhiễm với Linh Vực bất hoại ∞ của Fuyumi (`targetSide.indestructible === true`).
+ * - Khi đánh vỡ Vực địch, tự động đánh dấu `vampModeShock = true` vĩnh viễn.
+ */
+export function applyVampireDomainVeinBurn(sourceSide, targetSide, amount = 1, { sourceLabel = 'Huyết Vực Bào Mạch', events = null, ownerId = null, targetName = '' } = {}) {
+  const cap = Math.max(1, Math.min(2, Number(sourceSide?.vampDrainCapPerTurn || 2)));
+  const used = Math.max(0, Number(sourceSide?.vampExtraDrainThisTurn || 0));
+  const remaining = Math.max(0, cap - used);
+  if (remaining <= 0) {
+    return { drained: 0, brokeEnemyDomain: false, usedThisTurn: used, cap, capped: true };
+  }
+  if (!targetSide?.hasDomain || !targetSide.activated || targetSide.indestructible || targetSide.energy <= 0) {
+    return { drained: 0, brokeEnemyDomain: false, usedThisTurn: used, cap, capped: false };
+  }
+  const req = Math.min(remaining, Math.max(0, Math.floor(Number(amount) || 0)));
+  if (req <= 0) {
+    return { drained: 0, brokeEnemyDomain: false, usedThisTurn: used, cap, capped: false };
+  }
+  const res = drainEnemyDomainEnergy(sourceSide, targetSide, req, {
+    sourceLabel,
+    events,
+    ownerId,
+    targetName,
+  });
+  if (sourceSide) {
+    sourceSide.vampExtraDrainThisTurn = used + res.drained;
+    if (res.brokeEnemyDomain) {
+      sourceSide.vampModeShock = true;
+    }
+  }
+  return {
+    ...res,
+    usedThisTurn: sourceSide ? sourceSide.vampExtraDrainThisTurn : used + res.drained,
+    cap,
+    capped: (used + res.drained) >= cap,
+  };
+}
+
+/**
+ * Đồng bộ trạng thái Mode Shock Vĩnh Viễn cho Vampire (1v1 & 3v3):
+ * - Kích hoạt NGAY khi Linh Vực đối thủ tan vỡ (`enemySide.hasDomain && activated && energy <= 0 && !indestructible`)
+ *   HOẶC tại Hiệp >= 4 nếu đối thủ không mang Linh Vực.
+ * - Đối thủ bất hoại (Fuyumi ∞ Hỗn Độn Vực) KHÔNG bao giờ vỡ -> KHÔNG kích Mode Shock & KHÔNG bị khóa hồi máu (Law 2).
+ */
+export function syncVampireModeShockState(actor, enemies, turnNumber = 1, events = null, opts = {}) {
+  if (!actor || actor.currentHp <= 0 || !isVampirePetType(actor)) {
+    return { active: false, newlyTriggered: false };
+  }
+  const enemyList = Array.isArray(enemies) ? enemies.filter(Boolean) : (enemies ? [enemies] : []);
+  const mySide = actor.domainRuntime?.side || null;
+  const enemySide = enemyList.find((e) => e?.domainRuntime?.side)?.domainRuntime?.side || null;
+
+  const alreadyLocked = Boolean(actor.state?.vampModeShock || mySide?.vampModeShock);
+  const enemyDomainBroken = Boolean(
+    enemySide?.hasDomain
+    && enemySide.activated
+    && !enemySide.indestructible
+    && Number(enemySide.energy || 0) <= 0,
+  );
+  const enemyHasNoDomainTurn4 = Boolean(
+    (!enemySide || !enemySide.hasDomain)
+    && Number(turnNumber || 1) >= 4,
+  );
+
+  const shouldLock = alreadyLocked || enemyDomainBroken || enemyHasNoDomainTurn4;
+  if (!shouldLock) {
+    return { active: false, newlyTriggered: false };
+  }
+
+  const newlyTriggered = !actor.state?.vampModeShock;
+  if (!actor.state) actor.state = {};
+  actor.state.vampModeShock = true;
+  if (!actor.state.vampModeShockTurn) actor.state.vampModeShockTurn = Number(turnNumber || 1);
+  if (mySide) {
+    mySide.vampModeShock = true;
+    if (!mySide.vampModeShockTurn) mySide.vampModeShockTurn = Number(turnNumber || 1);
+  }
+
+  for (const foe of enemyList) {
+    if (!foe || foe.currentHp <= 0) continue;
+    if (isLaw2Superior(foe, actor, opts)) continue;
+    if (!foe.state) foe.state = {};
+    if (!foe.state.genesis) foe.state.genesis = { flags: {} };
+    if (!foe.state.genesis.flags) foe.state.genesis.flags = {};
+    foe.state.genesis.flags._vampModeShockHealBlock = true;
+  }
+
+  if (newlyTriggered && Array.isArray(events) && !opts?.fastMode) {
+    events.push({
+      actor: actor.id,
+      action: 'vampire_mode_shock',
+      skill: 'CHUYỂN ĐỔI VĨNH VIỄN: MODE SHOCK (ĐOẠN MẠCH HUYẾT TẾ)',
+      desc: `${actor.name} phá tan linh mạch phòng thủ, vĩnh viễn khai mở **Mode Shock** (+Sát Thương Huyết Tộc, +22% Xuyên Khiên & Khóa 100% Hồi Máu địch)!`,
+    });
+  }
+
+  return { active: true, newlyTriggered };
 }
 
 export function getDomainElementCounterResult(elemA, elemB) {
@@ -524,8 +652,14 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
 
   const sideA = domainState.attacker;
   const sideB = domainState.defender;
+  sideA.vampExtraDrainThisTurn = 0;
+  sideB.vampExtraDrainThisTurn = 0;
 
-  if (!sideA.hasDomain && !sideB.hasDomain) return events;
+  if (!sideA.hasDomain && !sideB.hasDomain) {
+    syncVampireModeShockState(attacker, [defender], turnNumber, events, opts);
+    syncVampireModeShockState(defender, [attacker], turnNumber, events, opts);
+    return events;
+  }
 
   // 0. Cập nhật vòng đời « Đạo Áp » đầu hiệp:
   //    - Giảm lượt Đạo Áp đã chạy xong từ hiệp trước
@@ -687,6 +821,27 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
       });
     }
 
+    if (
+      owner?.currentHp > 0
+      && isVampirePetType(owner)
+      && isVampireHuyetVucSide(mySide)
+      && (owner.state?.haxLockedTurns || 0) === 0
+      && enemySide?.hasDomain
+      && enemySide.activated
+      && !enemySide.indestructible
+      && enemySide.energy > 0
+    ) {
+      const vampDrain = applyVampireDomainVeinBurn(mySide, enemySide, 1, {
+        sourceLabel: `${mySide.domain?.name || 'Huyết Vực'} Bào Mạch`,
+        events,
+        ownerId: owner.id,
+        targetName: enemyOwner.name,
+      });
+      if (vampDrain.brokeEnemyDomain) {
+        syncDomainModifiersAndMaxHp(attacker, defender, domainState, events, turnNumber, opts);
+      }
+    }
+
     const mods = owner?.domainRuntime?.own;
     if (!mods?.active) continue;
 
@@ -753,6 +908,9 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
       }
     }
   }
+
+  syncVampireModeShockState(attacker, [defender], turnNumber, events, opts);
+  syncVampireModeShockState(defender, [attacker], turnNumber, events, opts);
 
   return events;
 }

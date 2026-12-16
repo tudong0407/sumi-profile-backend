@@ -13,6 +13,7 @@
 import { PET_CATALOG, PET_BY_TYPE } from './catalog.js';
 import { V20_MERCHANT_AVATAR_FRAMES } from './v18BondFrameCatalog.js';
 import { V30_GEN2_SPECIES_MAP, V30_GEN2_TASTE_PROFILES } from './v30Gen2PetsCatalog.js';
+import { V30_VAMPIRE_SPECIES_MAP, V30_VAMPIRE_TASTE_PROFILES } from './v30VampireCatalog.js';
 import { getRuntimeConfig } from '../services/runtimeConfigService.js';
 
 export const SPECIES_TAGS_11 = [
@@ -289,6 +290,8 @@ export const EXPLICIT_SPECIES_BY_PET_TYPE = {
   tinh_khong_angel: 'phoenix_bird',
   // Ver 3.0 — 15 Linh Thú Nhân Hình Gen-2 (5 Angel + 5 Elf + 5 Thú Nhân)
   ...V30_GEN2_SPECIES_MAP,
+  // Ver 3.0 — 5 Linh Thú Tộc Vampire Mắt Đỏ Phát Quang
+  ...V30_VAMPIRE_SPECIES_MAP,
 };
 
 export function resolvePetSpeciesTag(pet) {
@@ -945,7 +948,7 @@ export function getActivePetShopIncomeMult(pet = null) {
   const meta = pet?.pet_type ? (PET_BY_TYPE[pet.pet_type] || {}) : {};
   const tierKey = resolvePetBudgetTierKey(pet);
   const entry = SHOP_ACTIVE_PET_MULTIPLIER_TABLE[tierKey] || SHOP_ACTIVE_PET_MULTIPLIER_TABLE.common;
-  const isKemo = Boolean((pet.is_kemonomimi ?? meta.is_kemonomimi) || (pet.is_elf ?? meta.is_elf) || (pet.is_angel ?? meta.is_angel) || pet.rarity_key === 'supreme' || meta.rarity_key === 'supreme');
+  const isKemo = Boolean((pet.is_kemonomimi ?? meta.is_kemonomimi) || (pet.is_elf ?? meta.is_elf) || (pet.is_angel ?? meta.is_angel) || (pet.is_vampire ?? meta.is_vampire) || pet.rarity_key === 'supreme' || meta.rarity_key === 'supreme');
   return isKemo ? entry.kemo : entry.base;
 }
 
@@ -978,6 +981,7 @@ export function computePetDailyBudget(pet = {}, cpOverride = null, cfgOverride =
     pet.is_kemonomimi || meta.is_kemonomimi
     || pet.is_elf || meta.is_elf
     || pet.is_angel || meta.is_angel
+    || pet.is_vampire || meta.is_vampire
     || pet.rarity_key === 'supreme' || meta.rarity_key === 'supreme'
     || KEMO_TASTE_OVERRIDES[pet.pet_type],
   );
@@ -1068,6 +1072,8 @@ export const KEMO_TASTE_OVERRIDES = {
   hoang_tuyen_bi_ngan_elf: { top3: ['hot_spring', 'hotpot_herbal', 'flower_tea'], staple: 'flower_tea', hated: ['ice_cream'] },
   // Ver 3.0 — 15 Linh Thú Nhân Hình Gen-2 (5 Angel + 5 Elf + 5 Thú Nhân)
   ...V30_GEN2_TASTE_PROFILES,
+  // Ver 3.0 — 5 Linh Thú Tộc Vampire Mắt Đỏ Phát Quang
+  ...V30_VAMPIRE_TASTE_PROFILES,
 };
 
 export function getPetShopAffinity(pet, shop, seasonId = 'spring') {
@@ -1101,7 +1107,7 @@ export function getPetShopAffinity(pet, shop, seasonId = 'spring') {
   } else {
     const species = PET_SPECIES_BY_TYPE[petType] || resolvePetSpeciesTag(petMeta);
     const element = String(petMeta.element || '').trim();
-    const isKemo = Boolean(petMeta.is_kemonomimi || petMeta.is_elf || petMeta.is_angel || petMeta.rarity_key === 'supreme');
+    const isKemo = Boolean(petMeta.is_kemonomimi || petMeta.is_elf || petMeta.is_angel || petMeta.is_vampire || petMeta.rarity_key === 'supreme');
     const isStrongPhoenixSeafood = shopMeta.shop_id === 'seafood_sushi'
       && species === 'phoenix_bird'
       && Array.isArray(shopMeta.strong_phoenix_elements)
@@ -1164,9 +1170,10 @@ function buildPetTasteProfile(pet) {
     pet_name: pet.pet_name,
     element: pet.element,
     species_tag: species,
-    is_kemonomimi: Boolean(!pet.is_elf && !pet.is_angel && (pet.is_kemonomimi || pet.rarity_key === 'supreme' || override)),
+    is_kemonomimi: Boolean(!pet.is_elf && !pet.is_angel && !pet.is_vampire && (pet.is_kemonomimi || pet.rarity_key === 'supreme' || override)),
     is_elf: Boolean(pet.is_elf),
     is_angel: Boolean(pet.is_angel),
+    is_vampire: Boolean(pet.is_vampire),
     staple_shop: override?.staple || null,
     favorite_shops: favoriteShops,
     hated_shops: hatedShops,
@@ -1287,14 +1294,15 @@ export const QUANLI_SOUVENIR_BY_ID = Object.fromEntries(QUANLI_SOUVENIRS.map((s)
 /**
  * 31+1 Khách Quý Sổ Khách Quý + Mốc Mở Khóa Danh Hiệu Thương Hội & Khung Avatar.
  */
-export const GUESTBOOK_ENTRIES = PET_CATALOG.filter((p) => Boolean(p.is_kemonomimi || p.is_elf || p.is_angel || p.rarity_key === 'supreme')).map((p) => ({
+export const GUESTBOOK_ENTRIES = PET_CATALOG.filter((p) => Boolean(p.is_kemonomimi || p.is_elf || p.is_angel || p.is_vampire || p.rarity_key === 'supreme')).map((p) => ({
   pet_type: p.pet_type,
   pet_name: p.pet_name,
   element: p.element,
   is_fuyumi: p.pet_type === 'cuu_vi_hong_ho',
   is_elf: Boolean(p.is_elf),
   is_angel: Boolean(p.is_angel),
-  category: p.pet_type === 'cuu_vi_hong_ho' ? 'cameo' : (p.is_angel ? 'angel' : (p.is_elf ? 'elf' : 'kemonomimi')),
+  is_vampire: Boolean(p.is_vampire),
+  category: p.pet_type === 'cuu_vi_hong_ho' ? 'cameo' : (p.is_vampire ? 'vampire' : (p.is_angel ? 'angel' : (p.is_elf ? 'elf' : 'kemonomimi'))),
 }));
 
 export const V20_MERCHANT_TITLES = [

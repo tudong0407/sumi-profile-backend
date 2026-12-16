@@ -306,6 +306,7 @@ export function __seedQuanliTestUser(userId, data = {}) {
           is_kemonomimi: Boolean(p.is_kemonomimi ?? meta.is_kemonomimi),
           is_elf: Boolean(p.is_elf ?? meta.is_elf),
           is_angel: Boolean(p.is_angel ?? meta.is_angel),
+          is_vampire: Boolean(p.is_vampire ?? meta.is_vampire),
           hon_nguyen_at: p.hon_nguyen_at || null,
           level: Number(p.level ?? 1),
           star: Number(p.star ?? 1),
@@ -726,6 +727,7 @@ export function computeShopStaffBuffs(shopMeta, staffEntries = []) {
       pet.is_kemonomimi || catMeta.is_kemonomimi
       || pet.is_elf || catMeta.is_elf
       || pet.is_angel || catMeta.is_angel
+      || pet.is_vampire || catMeta.is_vampire
       || pet.rarity_key === 'supreme' || catMeta.rarity_key === 'supreme',
     );
     const tierKey = resolvePetBudgetTierKey(pet);
@@ -824,7 +826,7 @@ export async function assertPetNotStaffBeforeDismantle(userId, petId) {
 // DETERMINISTIC SERVER NPC SPAWN + HYBRID POOL LAZY CATCH-UP
 // =========================================================================
 const NON_FUYUMI_KEMO_PETS = PET_CATALOG.filter(
-  (p) => Boolean(p.is_kemonomimi || p.is_elf || p.is_angel) && p.pet_type !== 'cuu_vi_hong_ho',
+  (p) => Boolean(p.is_kemonomimi || p.is_elf || p.is_angel || p.is_vampire) && p.pet_type !== 'cuu_vi_hong_ho',
 );
 const FUYUMI_PET_META = PET_BY_TYPE.cuu_vi_hong_ho;
 
@@ -832,8 +834,8 @@ const PETS_BY_SPAWN_BUCKET = {
   common: PET_CATALOG.filter((p) => p.rarity_key === 'common'),
   rare: PET_CATALOG.filter((p) => p.rarity_key === 'rare'),
   epic: PET_CATALOG.filter((p) => p.rarity_key === 'epic'),
-  mythic: PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && !p.is_unique && !p.is_kemonomimi && !p.is_elf && !p.is_angel),
-  unique_supreme: PET_CATALOG.filter((p) => Boolean(p.is_unique) && !p.is_kemonomimi && !p.is_elf && !p.is_angel),
+  mythic: PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && !p.is_unique && !p.is_kemonomimi && !p.is_elf && !p.is_angel && !p.is_vampire),
+  unique_supreme: PET_CATALOG.filter((p) => Boolean(p.is_unique) && !p.is_kemonomimi && !p.is_elf && !p.is_angel && !p.is_vampire),
   kemo_vip: NON_FUYUMI_KEMO_PETS,
   hon_nguyen_vip: NON_FUYUMI_KEMO_PETS,
 };
@@ -2640,6 +2642,7 @@ export function getEffectiveBudgetWithPeakGuard(pet, profile, dateKey) {
     is_kemonomimi: Boolean(pet?.is_kemonomimi ?? petMeta.is_kemonomimi),
     is_elf: Boolean(pet?.is_elf ?? petMeta.is_elf),
     is_angel: Boolean(pet?.is_angel ?? petMeta.is_angel),
+    is_vampire: Boolean(pet?.is_vampire ?? petMeta.is_vampire),
     base_power: Number(pet?.base_power || pet?.power_score || 0),
     power_score: Number(pet?.power_score || pet?.base_power || 0),
   };

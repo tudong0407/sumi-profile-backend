@@ -14,6 +14,11 @@
 import {
   V26_SIGNATURE_BY_ID,
 } from '../../data/v26SignatureRelicsCatalog.js';
+import {
+  isVampirePetType,
+  V30_VAMPIRE_SIG_DOMAIN_BY_ID,
+  isVampireSignatureDomainOffOwner,
+} from '../../data/v30VampireCatalog.js';
 
 export const DOMAIN_TO_PET_ELEMENTS = {
   'Kiếm Vực': ['Kim', 'Lôi'],
@@ -55,16 +60,28 @@ export function evaluateSetBonus({ pet = null, equipment = {}, domainLoadout = {
   const soul = equipment?.soul || null;
   const domain = domainLoadout?.domain || null;
 
-  // Ver 2.5B: Trang bị Cứu Cực khác chủ vẫn tính vào Set 5 ô Nguyên Tố / Thần Thoại bình thường;
-  // chỉ loại trừ trang bị độc quyền Fuyumi khi mang sai chủ nhân!
-  const isExclusiveOffOwner = (g) => {
+  const isVampire = isVampirePetType(pet || petType);
+
+  // Ver 2.5B + Ver 3.0 Task 9 (6-Cứu-Cực Rule):
+  // - Non-Vampire: Trang bị Cứu Cực khác chủ vẫn tính vào Set 5 ô Nguyên Tố / Thần Thoại (trừ đồ độc quyền Fuyumi khác chủ).
+  // - Vampire: Pháp Bảo Cứu Cực (is_signature) KHÔNG được tính vào Set 5/5 Nguyên Tố/Thần Thoại (0% Pháp Bảo Set; chỉ đồ thường tính 100%).
+  const isExcludedGearForSet = (g) => {
     if (!g?.item_id) return false;
     const meta = V26_SIGNATURE_BY_ID[g.item_id] || (g.is_signature ? g : null);
-    if (!meta?.is_exclusive_fuyumi) return false;
+    if (!meta) return false;
+    if (isVampire) return true;
+    if (!meta.is_exclusive_fuyumi) return false;
     const ownerPet = String(meta.signature_pet_type || meta.owner_pet_id || '').trim();
     return Boolean(!petType || g.signature_off_owner || g.signature_dormant || (ownerPet && ownerPet !== petType));
   };
-  const gearSlots = [weapon, gem, soul].map((g) => (isExclusiveOffOwner(g) ? null : g));
+  const gearSlots = [weapon, gem, soul].map((g) => (isExcludedGearForSet(g) ? null : g));
+  const doesDomainMatchForPet = (dom, el) => {
+    if (!dom || !el) return false;
+    if (dom.is_signature_domain && petType && dom.signature_pet_type === petType && el === petElem) {
+      return true;
+    }
+    return doesDomainMatchElement(dom, el);
+  };
 
   // --- Tầng A: Full Hệ Thường (Pet + 3 Gear cùng hệ; +1 nếu có Domain khớp hệ) ---
   let tierA = {
@@ -82,7 +99,7 @@ export function evaluateSetBonus({ pet = null, equipment = {}, domainLoadout = {
   if (petElem) {
     const all3GearMatch = gearSlots.every((g) => g && String(g.element || '').trim() === petElem);
     if (all3GearMatch) {
-      const domMatch = doesDomainMatchElement(domain, petElem);
+      const domMatch = doesDomainMatchForPet(domain, petElem);
       const count = domMatch ? 5 : 4;
       const pct = domMatch ? 12 : 8;
       tierA = {
@@ -118,7 +135,7 @@ export function evaluateSetBonus({ pet = null, equipment = {}, domainLoadout = {
   let bestMythic = null;
   for (const el of candidateElements) {
     let count = mythicPieces.filter((p) => p.element === el).length;
-    if (mythicDomain && doesDomainMatchElement(mythicDomain, el)) {
+    if (mythicDomain && doesDomainMatchForPet(mythicDomain, el)) {
       count += 1;
     }
     const cappedCount = Math.min(5, count);
@@ -223,8 +240,128 @@ export function resolveSignatureBondResonancePct(pet = null) {
   return 10;
 }
 
-export function evaluateSignatureSetBonus({ pet = null, equipment = {} } = {}) {
+export function evaluateSignatureSetBonus({ pet = null, equipment = {}, domainLoadout = {} } = {}) {
   const petType = String(pet?.pet_type || pet?.type || pet?.petType || '').trim();
+  const isVampire = isVampirePetType(pet || petType);
+
+  if (isVampire) {
+    // Luật 6-Cứu-Cực cho Vampire:
+    // - 0% Set Bonus từ Pháp Bảo Cứu Cực (tắt Set 1/3..3/3 Pháp Bảo & tắt Set 2/3 Thiên Sứ Vạn Tương).
+    // - 100% Set Bonus từ 3 Ô Huyết Vực Cứu Cực (Linh Vực / Thần Thức / Thần Cảnh) khớp chủ nhân Vampire!
+    const matchedSlots = [];
+    const dormantSlots = [];
+    for (const key of ['weapon', 'gem', 'soul']) {
+      const item = equipment?.[key] || null;
+      if (!item?.item_id) continue;
+      const meta = V26_SIGNATURE_BY_ID[item.item_id] || (item.is_signature ? item : null);
+      if (!meta) continue;
+      dormantSlots.push({
+        slot: key,
+        item_id: item.item_id,
+        owner_pet_id: String(meta.signature_pet_type || meta.owner_pet_id || '').trim(),
+        is_angel_universal_relic: false,
+        vampire_damped: true,
+      });
+    }
+
+    const domSlots = [
+      { key: 'domain', item: domainLoadout?.domain || null },
+      { key: 'sense', item: domainLoadout?.sense || null },
+      { key: 'realm', item: domainLoadout?.realm || null },
+    ];
+    for (const { key, item } of domSlots) {
+      if (!item) continue;
+      const did = String(item.domain_id || item.sense_id || item.realm_id || item.entity_id || item.item_id || item.id || '').trim();
+      if (!did) continue;
+      const meta = V30_VAMPIRE_SIG_DOMAIN_BY_ID[did] || (item.is_signature_domain ? item : null);
+      if (!meta) continue;
+      const ownerPet = String(meta.signature_pet_type || meta.owner_pet_id || '').trim();
+      const isOffOwner = isVampireSignatureDomainOffOwner(did, petType);
+      if (isOffOwner || !ownerPet || ownerPet !== petType) {
+        dormantSlots.push({
+          slot: key,
+          item_id: did,
+          owner_pet_id: ownerPet,
+          is_signature_domain: true,
+        });
+        continue;
+      }
+      matchedSlots.push({
+        slot: key,
+        item_id: did,
+        stage: Math.max(1, Math.min(3, Math.floor(Number(item.signature_stage || 1)))),
+      });
+    }
+
+    const count = matchedSlots.length;
+    const tierCfg = SIGNATURE_SET_TIERS[count] || null;
+    if (!tierCfg) {
+      return {
+        active: false,
+        tier: null,
+        label: 'Chưa kích hoạt Set Huyết Vực Cứu Cực',
+        petType: petType || null,
+        isVampireDomainSet: true,
+        count: 0,
+        maxCount: 3,
+        matchedSlots: [],
+        dormantSlots,
+        angelUniversalSetActive: false,
+        angelUniversalCount: 0,
+        angelStatBonusPct: 0,
+        angelSpdBonusPct: 0,
+        statBonusPct: 0,
+        spdBonusPct: 0,
+        unlockFullRelicSkills: false,
+        bondResonancePct: 0,
+        defPiercePct: 0,
+        bonusStartingLinhMach: 0,
+        skillPowerBonusPct: 0,
+        truTienMaxLockTurns: 3,
+        daoHoTuyetDoi: false,
+        synchronizedAll3: false,
+        badgeText: '',
+      };
+    }
+
+    const bondResonancePct = resolveSignatureBondResonancePct(pet);
+    const realmTag = bondResonancePct === 20 ? 'Hồn Nguyên' : (bondResonancePct === 15 ? 'Chân Thần' : 'Tối Thượng');
+    const extras = [`Cộng Hưởng ${realmTag} +${bondResonancePct}%`];
+    if (tierCfg.defPiercePct > 0) extras.push(`+${tierCfg.defPiercePct}% Xuyên DEF`);
+    if (tierCfg.bonusStartingLinhMach > 0) extras.push(`+${tierCfg.bonusStartingLinhMach} Linh Mạch`);
+    if (tierCfg.skillPowerBonusPct > 0) extras.push(`+${tierCfg.skillPowerBonusPct}% Skill Power`);
+    if (tierCfg.daoHoTuyetDoi) extras.push('Đạo Hộ Tuyệt Đối (Khóa Tru Tiên tối đa 1h)');
+    else if (tierCfg.truTienMaxLockTurns < 3) extras.push(`Giảm khóa Tru Tiên còn ${tierCfg.truTienMaxLockTurns}h`);
+
+    const label = `Set Huyết Vực Cứu Cực (${count}/3)`;
+    return {
+      active: true,
+      tier: `signature_domain_${count}`,
+      label,
+      petType,
+      isVampireDomainSet: true,
+      count,
+      maxCount: 3,
+      matchedSlots,
+      dormantSlots,
+      angelUniversalSetActive: false,
+      angelUniversalCount: 0,
+      angelStatBonusPct: 0,
+      angelSpdBonusPct: 0,
+      statBonusPct: tierCfg.statBonusPct,
+      spdBonusPct: 0,
+      unlockFullRelicSkills: true,
+      bondResonancePct,
+      defPiercePct: tierCfg.defPiercePct,
+      bonusStartingLinhMach: tierCfg.bonusStartingLinhMach,
+      skillPowerBonusPct: tierCfg.skillPowerBonusPct,
+      truTienMaxLockTurns: tierCfg.truTienMaxLockTurns,
+      daoHoTuyetDoi: tierCfg.daoHoTuyetDoi,
+      synchronizedAll3: tierCfg.synchronizedAll3,
+      badgeText: `${label}: +${tierCfg.statBonusPct}% Chỉ Số • ${extras.join(' • ')}`,
+    };
+  }
+
   const slots = [
     { key: 'weapon', item: equipment?.weapon || null },
     { key: 'gem', item: equipment?.gem || null },

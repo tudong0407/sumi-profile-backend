@@ -20,6 +20,7 @@ import { em } from '../config/emojiHelper.js';
 import { V26_HON_NGUYEN_EVOLUTIONS } from './v26ExpansionCatalog.js';
 import { V27_HON_NGUYEN_EVOLUTIONS } from './v27ExpansionCatalog.js';
 import { V30_GEN2_HON_NGUYEN } from './v30Gen2PetsCatalog.js';
+import { V30_VAMPIRE_HON_NGUYEN } from './v30VampireCatalog.js';
 
 function rawPower(atk, def, spd) {
   return atk * 3 + def * 2 + spd * 2;
@@ -2862,6 +2863,7 @@ export const V20_HON_NGUYEN_EVOLUTIONS = {
   ...V26_HON_NGUYEN_EVOLUTIONS,
   ...V27_HON_NGUYEN_EVOLUTIONS,
   ...V30_GEN2_HON_NGUYEN,
+  ...V30_VAMPIRE_HON_NGUYEN,
 };
 
 export const FUYUMI_HON_NGUYEN_EVOLUTION = {

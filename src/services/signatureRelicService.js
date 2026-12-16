@@ -28,17 +28,16 @@ import {
   EQUIPMENT_CATALOG,
   PET_BY_TYPE,
   MYTHIC_UNIQUE_ITEM_IDS,
-  V26_SIGNATURE_RELICS,
-  V26_PUBLIC_SIGNATURE_RELICS,
-  V26_SIGNATURE_BY_ID,
-  V26_PUBLIC_SIGNATURE_OWNER_PET_IDS,
+  ALL_UNIFIED_SIGNATURE_ITEMS,
+  PUBLIC_UNIFIED_SIGNATURE_ITEMS,
+  UNIFIED_SIGNATURE_BY_ID,
+  PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS,
   SIGNATURE_STAGE_CONFIG,
   SIGNATURE_MAX_REFINE,
   SIGNATURE_REFINEMENT_CONFIG,
   SIGNATURE_OFF_OWNER_LABEL,
   normalizeSignatureStage,
   normalizeSignatureRefine,
-  isSignatureRelicItem,
   getSignatureRelicAssetPath,
   getSignatureRelicStageStats,
   getSignatureRelicUltimateForStage,
@@ -134,7 +133,7 @@ export function assertValidPublicWishlistPet(rawPetType) {
       ok: false,
       status: 400,
       error: 'MISSING_WISHLIST_PET',
-      message: `Hãy chọn **Pet Tâm Nguyện** (1 trong ${V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Thú Nhân / Tinh Linh / Thiên Thần công khai) trước khi quay Đài Quay Trấn.`,
+      message: `Hãy chọn **Pet Tâm Nguyện** (1 trong ${PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Thú Nhân / Tinh Linh / Thiên Thần / Vampire công khai) trước khi quay Đài Quay Trấn.`,
     };
   }
   if (petType === 'cuu_vi_hong_ho') {
@@ -145,12 +144,12 @@ export function assertValidPublicWishlistPet(rawPetType) {
       message: '**Cửu Vĩ Hồng Hồ** là Linh Thú độc quyền — không thể chọn làm Pet Tâm Nguyện trong Đài Quay Trấn công khai.',
     };
   }
-  if (!V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.has(petType)) {
+  if (!PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS.has(petType)) {
     return {
       ok: false,
       status: 400,
       error: 'INVALID_WISHLIST_PET',
-      message: `Pet Tâm Nguyện không hợp lệ: \`${petType}\`. Chỉ hỗ trợ ${V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Hồn Nguyên công khai.`,
+      message: `Pet Tâm Nguyện không hợp lệ: \`${petType}\`. Chỉ hỗ trợ ${PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Hồn Nguyên công khai.`,
     };
   }
   return {
@@ -172,8 +171,9 @@ function toRefineMap(refineByItemId) {
   }
   if (Array.isArray(refineByItemId)) {
     for (const row of refineByItemId) {
-      if (row && isSignatureRelicItem(row.item_id)) {
-        map.set(row.item_id, normalizeSignatureRefine(row.signature_refine ?? 1));
+      const id = row?.item_id || row?.entity_id || '';
+      if (id && UNIFIED_SIGNATURE_BY_ID[id]) {
+        map.set(id, normalizeSignatureRefine(row.signature_refine ?? 1));
       }
     }
     return map;
@@ -224,10 +224,10 @@ export function computeSignatureWishlistPool(wishlistPetType, refineByItemId, ow
   const refineMap = toRefineMap(refineByItemId);
   const petSet = ownedPetTypes instanceof Set ? ownedPetTypes : new Set(ownedPetTypes || []);
   const cleanWish = String(wishlistPetType || '').trim().toLowerCase();
-  const isValidWish = V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.has(cleanWish);
+  const isValidWish = PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS.has(cleanWish);
 
   const wishlistRelics = isValidWish
-    ? V26_PUBLIC_SIGNATURE_RELICS.filter((r) => r.signature_pet_type === cleanWish)
+    ? PUBLIC_UNIFIED_SIGNATURE_ITEMS.filter((r) => r.signature_pet_type === cleanWish)
     : [];
 
   let unownedCount = 0;
@@ -242,6 +242,7 @@ export function computeSignatureWishlistPool(wishlistPetType, refineByItemId, ow
       item_id: r.item_id,
       item_name: r.item_name,
       slot: r.item_type,
+      is_signature_domain: Boolean(r.is_signature_domain),
       refine: ref,
       refine_code: ref > 0 ? (SIGNATURE_REFINEMENT_CONFIG[ref]?.code || `R${ref}`) : 'Chưa có',
       is_maxed: ref >= SIGNATURE_MAX_REFINE,
@@ -250,14 +251,14 @@ export function computeSignatureWishlistPool(wishlistPetType, refineByItemId, ow
 
   const isWishlistAllR5 = wishlistRelics.length === 3 && maxedCount === 3;
   const wishlistCandidates = wishlistRelics.filter((r) => Number(refineMap.get(r.item_id) || 0) < SIGNATURE_MAX_REFINE);
-  const offTargetCandidates = V26_PUBLIC_SIGNATURE_RELICS.filter(
+  const offTargetCandidates = PUBLIC_UNIFIED_SIGNATURE_ITEMS.filter(
     (r) => (!isValidWish || r.signature_pet_type !== cleanWish) && Number(refineMap.get(r.item_id) || 0) < SIGNATURE_MAX_REFINE,
   );
-  const totalPublicMaxedCount = V26_PUBLIC_SIGNATURE_RELICS.reduce(
+  const totalPublicMaxedCount = PUBLIC_UNIFIED_SIGNATURE_ITEMS.reduce(
     (acc, r) => acc + (Number(refineMap.get(r.item_id) || 0) >= SIGNATURE_MAX_REFINE ? 1 : 0),
     0,
   );
-  const isAllPublicMaxed = totalPublicMaxedCount >= V26_PUBLIC_SIGNATURE_RELICS.length;
+  const isAllPublicMaxed = totalPublicMaxedCount >= PUBLIC_UNIFIED_SIGNATURE_ITEMS.length;
 
   return {
     wishlistPetType: isValidWish ? cleanWish : null,
@@ -270,7 +271,7 @@ export function computeSignatureWishlistPool(wishlistPetType, refineByItemId, ow
     isWishlistAllR5,
     wishlistCandidates,
     offTargetCandidates,
-    totalPublicCount: V26_PUBLIC_SIGNATURE_RELICS.length,
+    totalPublicCount: PUBLIC_UNIFIED_SIGNATURE_ITEMS.length,
     totalPublicMaxedCount,
     isAllPublicMaxed,
     refineMap,
@@ -284,8 +285,8 @@ export function computeSignatureGachaEligiblePool(ownedPetTypes, ownedItemIds) {
   const petSet = ownedPetTypes instanceof Set ? ownedPetTypes : new Set(ownedPetTypes || []);
   const itemSet = ownedItemIds instanceof Set ? ownedItemIds : new Set(ownedItemIds || []);
 
-  const ownedEligiblePets = [...V26_PUBLIC_SIGNATURE_OWNER_PET_IDS].filter((pt) => petSet.has(pt));
-  const totalForOwnedPets = V26_PUBLIC_SIGNATURE_RELICS.filter((r) => petSet.has(r.signature_pet_type));
+  const ownedEligiblePets = [...PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS].filter((pt) => petSet.has(pt));
+  const totalForOwnedPets = PUBLIC_UNIFIED_SIGNATURE_ITEMS.filter((r) => petSet.has(r.signature_pet_type));
   const missingRelics = totalForOwnedPets.filter((r) => !itemSet.has(r.item_id));
 
   return {
@@ -337,6 +338,39 @@ export function computeMid10xUnusedRefund(rollsExecuted, { paidWith = 'tickets',
   return { unusedRolls, refundTickets: 0, refundLt: 0 };
 }
 
+async function fetchUserSignatureDomains(cleanId) {
+  try {
+    const tbl = supabase.from('user_domains');
+    if (!tbl || typeof tbl.select !== 'function') return [];
+    let domRes = await tbl
+      .select('id, entity_kind, entity_id, quantity, is_equipped, is_signature_domain, signature_stage, signature_refine, enchant_grade')
+      .eq('user_id', cleanId);
+    if (domRes?.error && isMissingColumnError(domRes.error)) {
+      domRes = await supabase
+        .from('user_domains')
+        .select('id, entity_kind, entity_id, quantity, is_equipped')
+        .eq('user_id', cleanId);
+    }
+    if (domRes?.error) {
+      // Mocks or unmigrated test fixtures without user_domains table fail open cleanly
+      return [];
+    }
+    return (Array.isArray(domRes?.data) ? domRes.data : [])
+      .filter((r) => Boolean(r?.is_signature_domain || UNIFIED_SIGNATURE_BY_ID[r?.entity_id]))
+      .map((r) => ({
+        ...r,
+        item_id: r.entity_id,
+        is_signature_domain: true,
+        storage_table: 'user_domains',
+        signature_stage: normalizeSignatureStage(r.signature_stage || 1),
+        signature_refine: normalizeSignatureRefine(r.signature_refine || 1),
+        enchant_grade: String(r.enchant_grade || 'D').toUpperCase(),
+      }));
+  } catch {
+    return [];
+  }
+}
+
 async function fetchUserSignatureItems(cleanId) {
   let itemsRes = await supabase
     .from('user_pet_items')
@@ -349,7 +383,9 @@ async function fetchUserSignatureItems(cleanId) {
       .eq('user_id', cleanId);
   }
   if (itemsRes?.error) throw new Error(`Item lookup failed: ${itemsRes.error.message}`);
-  return Array.isArray(itemsRes?.data) ? itemsRes.data : [];
+  const equipItems = Array.isArray(itemsRes?.data) ? itemsRes.data : [];
+  const sigDomains = await fetchUserSignatureDomains(cleanId);
+  return [...equipItems, ...sigDomains];
 }
 
 async function fetchUserSignatureState(cleanId) {
@@ -507,19 +543,20 @@ export async function getSignatureGachaHub(userId) {
   const remainingPity = Math.max(0, SIGNATURE_HARD_PITY - pity);
   const canRoll = Boolean(wishlistPool.wishlistPetType && !wishlistPool.isWishlistAllR5 && !wishlistPool.isAllPublicMaxed);
 
-  // Pin owned Kemo/Elf pets first with [Đang Sở Hữu] tag for Wishlist selector UX
-  const wishlistOptions = [...V26_PUBLIC_SIGNATURE_OWNER_PET_IDS]
+  // Pin owned Kemo/Elf/Angel/Vampire pets first with [Đang Sở Hữu] tag for Wishlist selector UX
+  const wishlistOptions = [...PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS]
     .map((pt) => {
       const petMeta = PET_BY_TYPE[pt] || {};
       const owned = ownedPetTypes.has(pt);
-      const petRelics = V26_PUBLIC_SIGNATURE_RELICS.filter((r) => r.signature_pet_type === pt);
+      const petRelics = PUBLIC_UNIFIED_SIGNATURE_ITEMS.filter((r) => r.signature_pet_type === pt);
       const maxedSlots = petRelics.reduce((acc, r) => acc + (Number(wishlistPool.refineMap.get(r.item_id) || 0) >= SIGNATURE_MAX_REFINE ? 1 : 0), 0);
-      const baseName = petMeta.name || pt;
+      const baseName = petMeta.name || petMeta.pet_name || pt;
       return {
         pet_type: pt,
         pet_name: baseName,
         label: owned ? `${baseName} [Đang Sở Hữu]` : baseName,
         owned,
+        is_vampire: Boolean(petMeta.is_vampire),
         maxed_slots: maxedSlots,
         is_all_r5: petRelics.length === 3 && maxedSlots === 3,
       };
@@ -530,10 +567,10 @@ export async function getSignatureGachaHub(userId) {
     });
 
   const wishPetMeta = wishlistPool.wishlistPetType ? (PET_BY_TYPE[wishlistPool.wishlistPetType] || null) : null;
-  const wishPetName = wishPetMeta?.name || wishlistPool.wishlistPetType;
+  const wishPetName = wishPetMeta?.name || wishPetMeta?.pet_name || wishlistPool.wishlistPetType;
   const wishHeader = wishlistPool.wishlistPetType
     ? `**${wishPetName}**${wishlistPool.isOwnedWishlistPet ? ' [Đang Sở Hữu]' : ''} (${wishlistPool.slotsProgress.map((s) => `${s.slot.toUpperCase()}: ${s.refine_code}`).join(' • ')})`
-    : `*Chưa chọn — hãy chọn 1 trong ${V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Hồn Nguyên công khai!*`;
+    : `*Chưa chọn — hãy chọn 1 trong ${PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Hồn Nguyên công khai!*`;
 
   const ownedPreview = wishlistOptions
     .filter((o) => o.owned)
@@ -542,13 +579,13 @@ export async function getSignatureGachaHub(userId) {
     .join(', ');
 
   const lines = [
-    `${tierEmoji('cuu_cuc')} **ĐÀI QUAY TRẤN BỂ MỞ — CỨU CỰC CHUYÊN VŨ (VER 2.7)**`,
+    `${tierEmoji('cuu_cuc')} **ĐÀI QUAY TRẤN BỂ MỞ — CỨU CỰC CHUYÊN VŨ & HUYẾT VỰC (VER 3.0)**`,
     `• **Tài sản hiện có:** **${tickets.toLocaleString('vi-VN')} Vé Cầu Trấn** • **${crystals.toLocaleString('vi-VN')} TT** ${em('red_gold_crystal')} • **${linhThach.toLocaleString('vi-VN')} LT** ${em('su_linhthach')}`,
-    `• **Pet Tâm Nguyện (Bể Mở ${V26_PUBLIC_SIGNATURE_RELICS.length} món công khai):** ${wishHeader}`,
+    `• **Pet Tâm Nguyện (Bể Mở ${PUBLIC_UNIFIED_SIGNATURE_ITEMS.length} món công khai):** ${wishHeader}`,
     `• **Ấn Định Mệnh:** \`${fatePoints}/1\` • **Bảo hiểm cứng:** \`${pity.toLocaleString('vi-VN')} / ${SIGNATURE_HARD_PITY.toLocaleString('vi-VN')}\` *(còn ${remainingPity.toLocaleString('vi-VN')} lượt)*`,
     `• **Cơ chế Định Hướng Tâm Nguyện & Trọng số 4 : 1 : 0:**`,
     `\u00A0\u00A0↳ Cận trần **${SIGNATURE_SOFT_GUARANTEE_PITY.toLocaleString('vi-VN')}–${SIGNATURE_HARD_PITY.toLocaleString('vi-VN')} lượt:** 100% đúng Pet Tâm Nguyện & **giữ nguyên Ấn Định Mệnh 1/1**`,
-    `\u00A0\u00A0↳ Nổ sớm **(< ${SIGNATURE_SOFT_GUARANTEE_PITY.toLocaleString('vi-VN')} lượt):** **40%** đúng Tâm Nguyện / **60%** lệch ${Math.max(0, V26_PUBLIC_SIGNATURE_RELICS.length - 3)} món công khai *(tích **1/1 Ấn Định Mệnh** bảo đảm lần nổ sớm kế tiếp)*`,
+    `\u00A0\u00A0↳ Nổ sớm **(< ${SIGNATURE_SOFT_GUARANTEE_PITY.toLocaleString('vi-VN')} lượt):** **40%** đúng Tâm Nguyện / **60%** lệch ${Math.max(0, PUBLIC_UNIFIED_SIGNATURE_ITEMS.length - 3)} món công khai *(tích **1/1 Ấn Định Mệnh** bảo đảm lần nổ sớm kế tiếp)*`,
     `\u00A0\u00A0↳ Ưu tiên món thiếu **4 : 1 : 0:** Chưa có (**4**) • Đã có R1–R4 (**1**, tự động Tinh Luyện +1) • R5 MAX (**0**) • Tiến độ toàn bể: \`${wishlistPool.totalPublicMaxedCount}/${wishlistPool.totalPublicCount} R5\``,
     `• **Tỉ lệ rớt Đài Quay Trấn:**`,
     `\u00A0\u00A0↳ Cứu Cực Chuyên Vũ: **0.0065%** *(miễn nhiễm hoàn toàn buff Luck)*`,
@@ -638,7 +675,7 @@ export async function buySignatureTickets(userId, payload = {}) {
         red_gold_crystals: Number(user.red_gold_crystals || 0),
         linh_thach: Number(user.linh_thach || 0),
         signature_tickets: Number(user.signature_tickets || 0),
-        message: `${uiEm('ui_lock')} Bạn đã đạt **R5 MAX cho toàn bộ ${V26_PUBLIC_SIGNATURE_RELICS.length}/${V26_PUBLIC_SIGNATURE_RELICS.length} Trấn Bảo Cứu Cực công khai**! Hệ thống đã **chặn mua thêm Vé Cầu Trấn (0 mất TT/LT)**.`,
+        message: `${uiEm('ui_lock')} Bạn đã đạt **R5 MAX cho toàn bộ ${PUBLIC_UNIFIED_SIGNATURE_ITEMS.length}/${PUBLIC_UNIFIED_SIGNATURE_ITEMS.length} Trấn Bảo & Huyết Vực Cứu Cực công khai**! Hệ thống đã **chặn mua thêm Vé Cầu Trấn (0 mất TT/LT)**.`,
       };
     }
 
@@ -847,6 +884,103 @@ async function grantOrUpgradeItemRow(cleanId, itemMeta, rolledGrade, isSignature
  * Primary path: single-transaction Postgres RPC `rpc_claim_signature_drop`.
  * Fallback path (missing RPC in mocks/unmigrated nodes): Write-Ahead CAS on `users` BEFORE touching `user_pet_items`, with compensating rollback on grant error.
  */
+async function lookupOwnedSignatureDomainRow(cleanId, entityId) {
+  const res = await supabase
+    .from('user_domains')
+    .select('id, entity_kind, entity_id, quantity, enchant_grade, signature_stage, signature_refine, is_signature_domain')
+    .eq('user_id', cleanId)
+    .eq('entity_id', entityId)
+    .maybeSingle();
+  if (res?.error) throw new Error(`Domain lookup failed: ${res.error.message}`);
+  return res?.data || null;
+}
+
+async function grantOrUpgradeSignatureDomainRow(cleanId, domainMeta, rolledGrade) {
+  const entityId = domainMeta.item_id || domainMeta.entity_id || domainMeta.id;
+  const entityKind = domainMeta.entity_kind || domainMeta.item_type || 'domain';
+  const existing = await lookupOwnedSignatureDomainRow(cleanId, entityId);
+  const nowIso = new Date().toISOString();
+
+  if (existing) {
+    const prevGrade = String(existing.enchant_grade || 'D').toUpperCase();
+    const upgraded = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
+    const bestGrade = upgraded ? rolledGrade : prevGrade;
+    const prevRefine = normalizeSignatureRefine(existing.signature_refine || 1);
+    if (prevRefine >= SIGNATURE_MAX_REFINE) {
+      const err = new Error(`Signature domain ${entityId} is already R5 (MAX).`);
+      err.code = 'SIGNATURE_RELIC_ALREADY_MAX_REFINE';
+      throw err;
+    }
+    const nextRefine = Math.min(SIGNATURE_MAX_REFINE, prevRefine + 1);
+    const patch = {
+      is_signature_domain: true,
+      signature_stage: normalizeSignatureStage(existing.signature_stage || 1),
+      signature_refine: nextRefine,
+      quantity: 1,
+      ...(upgraded ? { enchant_grade: rolledGrade } : {}),
+      updated_at: nowIso,
+    };
+    let updQuery = supabase
+      .from('user_domains')
+      .update(patch)
+      .eq('id', existing.id);
+    if (existing.signature_refine !== undefined && existing.signature_refine !== null) {
+      updQuery = updQuery.eq('signature_refine', existing.signature_refine);
+    }
+    if (typeof updQuery.select === 'function') {
+      updQuery = updQuery.select('id, signature_refine');
+    }
+    const { data: updRows, error: updErr } = await updQuery;
+    if (updErr) {
+      const err = new Error(`Signature domain refine update failed: ${updErr.message}`);
+      if (updErr.code) err.code = updErr.code;
+      throw err;
+    }
+    if (Array.isArray(updRows) && updRows.length === 0) {
+      const err = new Error('CONCURRENT_REFINE_CONFLICT');
+      err.code = 'CONCURRENT_REFINE_CONFLICT';
+      throw err;
+    }
+    return {
+      existed: true,
+      fromRefine: prevRefine,
+      toRefine: nextRefine,
+      enchantGrade: bestGrade,
+      gradeUpgraded: upgraded,
+      prevGrade,
+    };
+  }
+
+  const row = {
+    user_id: cleanId,
+    entity_kind: entityKind,
+    entity_id: entityId,
+    quantity: 1,
+    is_equipped: false,
+    is_unique: false,
+    source: 'signature_gacha',
+    is_signature_domain: true,
+    signature_stage: 1,
+    signature_refine: 1,
+    enchant_grade: rolledGrade,
+    updated_at: nowIso,
+  };
+  const { error: insErr } = await supabase.from('user_domains').insert(row);
+  if (insErr) {
+    const err = new Error(`Signature domain insert failed: ${insErr.message}`);
+    if (insErr.code) err.code = insErr.code;
+    throw err;
+  }
+  return {
+    existed: false,
+    fromRefine: 0,
+    toRefine: 1,
+    enchantGrade: rolledGrade,
+    gradeUpgraded: false,
+    prevGrade: null,
+  };
+}
+
 async function claimSignatureDropAtomic({
   cleanId,
   itemMeta,
@@ -858,16 +992,31 @@ async function claimSignatureDropAtomic({
   userHasPityCol = true,
   userHasFateCol = true,
 }) {
+  const isSigDomain = Boolean(itemMeta?.is_signature_domain);
+
   if (typeof supabase.rpc === 'function') {
-    const { data, error } = await supabase.rpc('rpc_claim_signature_drop', {
-      p_user_id: cleanId,
-      p_item_id: itemMeta.item_id,
-      p_enchant_grade: rolledGrade,
-      p_expected_pity: expectedPity,
-      p_expected_fate: expectedFate,
-      p_next_pity: nextPity,
-      p_next_fate: nextFate,
-    });
+    const rpcName = isSigDomain ? 'rpc_claim_signature_domain_drop' : 'rpc_claim_signature_drop';
+    const rpcParams = isSigDomain
+      ? {
+          p_user_id: cleanId,
+          p_entity_kind: itemMeta.entity_kind || itemMeta.item_type || 'domain',
+          p_entity_id: itemMeta.item_id,
+          p_enchant_grade: rolledGrade,
+          p_expected_pity: expectedPity,
+          p_expected_fate: expectedFate,
+          p_next_pity: nextPity,
+          p_next_fate: nextFate,
+        }
+      : {
+          p_user_id: cleanId,
+          p_item_id: itemMeta.item_id,
+          p_enchant_grade: rolledGrade,
+          p_expected_pity: expectedPity,
+          p_expected_fate: expectedFate,
+          p_next_pity: nextPity,
+          p_next_fate: nextFate,
+        };
+    const { data, error } = await supabase.rpc(rpcName, rpcParams);
     if (error) {
       if (!isMissingRpcError(error)) {
         const err = new Error(error.message || 'RPC_CLAIM_SIGNATURE_DROP_FAILED');
@@ -893,9 +1042,11 @@ async function claimSignatureDropAtomic({
   }
 
   // Fallback path (no RPC): Pre-check R5 guard, then Write-Ahead CAS pity/fate update BEFORE granting item!
-  const existing = await lookupOwnedItemRow(cleanId, itemMeta.item_id);
+  const existing = isSigDomain
+    ? await lookupOwnedSignatureDomainRow(cleanId, itemMeta.item_id)
+    : await lookupOwnedItemRow(cleanId, itemMeta.item_id);
   if (existing && normalizeSignatureRefine(existing.signature_refine ?? 1) >= SIGNATURE_MAX_REFINE) {
-    const err = new Error(`Signature relic ${itemMeta.item_id} is already R5 (MAX).`);
+    const err = new Error(`Signature ${isSigDomain ? 'domain' : 'relic'} ${itemMeta.item_id} is already R5 (MAX).`);
     err.code = 'SIGNATURE_RELIC_ALREADY_MAX_REFINE';
     throw err;
   }
@@ -936,7 +1087,9 @@ async function claimSignatureDropAtomic({
   }
 
   try {
-    return await grantOrUpgradeItemRow(cleanId, itemMeta, rolledGrade, true);
+    return isSigDomain
+      ? await grantOrUpgradeSignatureDomainRow(cleanId, itemMeta, rolledGrade)
+      : await grantOrUpgradeItemRow(cleanId, itemMeta, rolledGrade, true);
   } catch (grantErr) {
     // Compensate pity/fate with CAS predicates so we NEVER clobber a concurrent writer!
     const { error: compErr } = await supabase
@@ -1018,7 +1171,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
         spent_tt: 0,
         signature_tickets: curTickets,
         linh_thach: curLt,
-        message: `${uiEm('ui_lock')} Hãy chọn **Pet Tâm Nguyện** (1 trong ${V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Hồn Nguyên công khai) trước khi quay Đài Quay Trấn! Hệ thống đã **chặn trước khi quay (0 mất Vé / LT / TT)**.`,
+        message: `${uiEm('ui_lock')} Hãy chọn **Pet Tâm Nguyện** (1 trong ${PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS.size} Linh Thú Hồn Nguyên công khai) trước khi quay Đài Quay Trấn! Hệ thống đã **chặn trước khi quay (0 mất Vé / LT / TT)**.`,
       };
     } else {
       const storedCheck = assertValidPublicWishlistPet(storedWishlist);
@@ -1052,7 +1205,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
         spent_tt: 0,
         signature_tickets: curTickets,
         linh_thach: curLt,
-        message: `${uiEm('ui_lock')} Bạn đã đạt **R5 MAX cho toàn bộ ${V26_PUBLIC_SIGNATURE_RELICS.length}/${V26_PUBLIC_SIGNATURE_RELICS.length} Trấn Bảo Cứu Cực công khai**! Hệ thống đã **chặn trước khi quay (0 mất Vé / LT / TT)**.`,
+        message: `${uiEm('ui_lock')} Bạn đã đạt **R5 MAX cho toàn bộ ${PUBLIC_UNIFIED_SIGNATURE_ITEMS.length}/${PUBLIC_UNIFIED_SIGNATURE_ITEMS.length} Trấn Bảo & Huyết Vực Cứu Cực công khai**! Hệ thống đã **chặn trước khi quay (0 mất Vé / LT / TT)**.`,
       };
     }
 
@@ -1259,9 +1412,14 @@ export async function rollSignatureGacha(userId, payload = {}) {
           userHasFateCol = true;
           cuuCucDrops += 1;
 
+          const isSigDomainDrop = Boolean(pickedSig.is_signature_domain);
           results.push({
             roll_index: i,
-            kind: 'signature_relic',
+            kind: isSigDomainDrop ? 'signature_domain' : 'signature_relic',
+            is_signature_domain: isSigDomainDrop,
+            storage_table: isSigDomainDrop ? 'user_domains' : 'user_pet_items',
+            entity_kind: isSigDomainDrop ? (pickedSig.entity_kind || pickedSig.item_type) : null,
+            entity_id: isSigDomainDrop ? pickedSig.item_id : null,
             item_id: pickedSig.item_id,
             name: pickedSig.item_name,
             slot: pickedSig.item_type,
@@ -1459,7 +1617,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
     const netSpentLt = spentLt - refundedLt;
 
     const formatResultLine = (r) => {
-      if (r.kind === 'signature_relic') {
+      if (r.kind === 'signature_relic' || r.kind === 'signature_domain') {
         const refTag = r.from_refine > 0 ? `R${r.from_refine} → R${r.to_refine}` : 'MỚI (R1)';
         const wishTag = r.is_wishlist_drop ? 'ĐÚNG TÂM NGUYỆN' : 'LỆCH BỂ (+1 Ấn Định Mệnh)';
         const pityTag = r.pity_triggered
@@ -1516,10 +1674,11 @@ export async function awakenSignatureRelic(userId, payload = {}) {
   }
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Không thể kết nối cơ sở dữ liệu.' };
 
-  const relicMeta = V26_SIGNATURE_BY_ID[itemId];
+  const relicMeta = UNIFIED_SIGNATURE_BY_ID[itemId];
   if (!relicMeta) {
-    return { success: false, status: 404, error: 'NOT_A_SIGNATURE_RELIC', message: `\`${itemId}\` không phải Trấn Bảo Cứu Cực.` };
+    return { success: false, status: 404, error: 'NOT_A_SIGNATURE_RELIC', message: `\`${itemId}\` không phải Trấn Bảo / Huyết Vực Cứu Cực.` };
   }
+  const isSigDomain = Boolean(relicMeta.is_signature_domain);
 
   return withGlobalUserLock(cleanId, async () => {
     const [{ user, pets, items }, busyExp] = await Promise.all([
@@ -1528,15 +1687,17 @@ export async function awakenSignatureRelic(userId, payload = {}) {
     ]);
     if (!user) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Chưa có hồ sơ người chơi.' };
 
-    const ownedItem = items.find((it) => String(it.item_id || '').toLowerCase() === itemId);
+    const ownedItem = items.find((it) => String(it.item_id || it.entity_id || '').toLowerCase() === itemId);
     if (!ownedItem) {
       return { success: false, status: 404, error: 'SIGNATURE_RELIC_NOT_OWNED', message: `Bạn chưa sở hữu **${relicMeta.item_name}**.` };
     }
 
-    // [RT3-07] Block awakening BEFORE deducting TT if this relic is currently locked on an active /explorer expedition!
+    // [RT3-07] Block awakening BEFORE deducting TT if this relic/domain is currently locked on an active /explorer expedition!
+    const busySet = isSigDomain ? busyExp?.busyDomainIds : busyExp?.busyEquipIds;
     if (
       busyExp?.isExploring
-      && (busyExp.busyEquipIds.has(itemId) || (ownedItem.id != null && busyExp.busyEquipIds.has(String(ownedItem.id))))
+      && busySet
+      && (busySet.has(itemId) || (ownedItem.id != null && busySet.has(String(ownedItem.id))))
     ) {
       return {
         success: false,
@@ -1648,9 +1809,13 @@ export async function awakenSignatureRelic(userId, payload = {}) {
     }
 
     // [RT2-06] Optimistic CAS on signature_stage so concurrent multi-node awakenings NEVER double-charge LT/TT!
+    const targetTable = isSigDomain ? 'user_domains' : 'user_pet_items';
     let updQuery = supabase
-      .from('user_pet_items')
-      .update({ signature_stage: nextStage })
+      .from(targetTable)
+      .update({
+        signature_stage: nextStage,
+        ...(isSigDomain ? { updated_at: new Date().toISOString() } : {}),
+      })
       .eq('id', ownedItem.id)
       .eq('signature_stage', currentStage);
     if (typeof updQuery.select === 'function') {
@@ -1704,6 +1869,8 @@ export async function awakenSignatureRelic(userId, payload = {}) {
       success: true,
       item_id: itemId,
       item_name: relicMeta.item_name,
+      is_signature_domain: isSigDomain,
+      storage_table: isSigDomain ? 'user_domains' : 'user_pet_items',
       owner_pet_id: relicMeta.signature_pet_type,
       from_stage: currentStage,
       to_stage: nextStage,
@@ -1725,15 +1892,18 @@ export async function awakenSignatureRelic(userId, payload = {}) {
 export function getSignatureRelicCatalogSummary(filters = {}) {
   const ownerPetId = String(filters.ownerPetId || filters.pet_type || '').trim().toLowerCase();
   const slot = String(filters.slot || '').trim().toLowerCase();
-  let items = V26_SIGNATURE_RELICS;
+  let items = ALL_UNIFIED_SIGNATURE_ITEMS;
   if (ownerPetId) items = items.filter((r) => r.signature_pet_type === ownerPetId);
-  if (['weapon', 'gem', 'soul'].includes(slot)) items = items.filter((r) => r.item_type === slot);
+  if (['weapon', 'gem', 'soul', 'domain', 'sense', 'realm'].includes(slot)) {
+    items = items.filter((r) => r.item_type === slot || r.entity_kind === slot);
+  }
 
   return {
     success: true,
     total: items.length,
-    public_total: V26_PUBLIC_SIGNATURE_RELICS.length,
-    fuyumi_exclusive_total: V26_SIGNATURE_RELICS.length - V26_PUBLIC_SIGNATURE_RELICS.length,
+    public_total: PUBLIC_UNIFIED_SIGNATURE_ITEMS.length,
+    fuyumi_exclusive_total: ALL_UNIFIED_SIGNATURE_ITEMS.length - PUBLIC_UNIFIED_SIGNATURE_ITEMS.length,
+    public_wish_pet_count: PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS.size,
     stages: SIGNATURE_STAGE_CONFIG,
     refinement: SIGNATURE_REFINEMENT_CONFIG,
     off_owner_label: SIGNATURE_OFF_OWNER_LABEL,
@@ -1746,6 +1916,8 @@ export function getSignatureRelicCatalogSummary(filters = {}) {
       item_id: r.item_id,
       item_name: r.item_name,
       slot: r.item_type,
+      is_signature_domain: Boolean(r.is_signature_domain),
+      storage_table: r.is_signature_domain ? 'user_domains' : 'user_pet_items',
       owner_pet_id: r.signature_pet_type,
       owner_pet_name: r.owner_pet_name,
       element: r.element,

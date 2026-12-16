@@ -51,7 +51,7 @@ export const DOMAIN_DISMANTLE_VALUES = {
   mythic: 85,
 };
 
-const RARITY_RANK = { supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
+const RARITY_RANK = { cuu_cuc: 6, supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
 
 function sanitizeUserId(id) {
   if (!id) return null;
@@ -250,7 +250,10 @@ export async function getDomainInventory(userId, options = {}) {
     } else {
       statNote = item.desc || `+${Math.round((item.debuff_boost_pct || 0) * 100)}% Debuff`;
     }
-    return `• ${item.icon} **${item.name}**${qtyTag} (\`${item.entity_id}\`) • ${item.tier_icon} ${item.rarity} — *${statNote}*${eqTag}`;
+    const sigSuffix = item.is_signature_domain
+      ? ` • Dạng ${Math.max(1, Number(item.signature_stage || 1))} • R${Math.max(1, Number(item.signature_refine || 1))} • Bậc ${String(item.enchant_grade || 'D').toUpperCase()}`
+      : '';
+    return `• ${item.icon} **${item.name}**${qtyTag} (\`${item.entity_id}\`) • ${item.tier_icon} ${item.rarity}${sigSuffix} — *${statNote}*${eqTag}`;
   };
 
   const viewParts = String(options.view || 'overview').toLowerCase().split(':');
@@ -640,8 +643,8 @@ async function dismantleDomainEntityCore(userId, rawTarget) {
 
       const isProtected = (row, meta) => {
         if (!meta) return true;
-        if (meta.is_exclusive_fuyumi || meta.is_unique) return true;
-        if (meta.rarity_key === 'mythic' || meta.rarity_key === 'supreme') return true;
+        if (meta.is_exclusive_fuyumi || meta.is_unique || meta.is_signature_domain || row?.is_signature_domain) return true;
+        if (meta.rarity_key === 'mythic' || meta.rarity_key === 'supreme' || meta.rarity_key === 'cuu_cuc') return true;
         return false;
       };
 
@@ -761,8 +764,8 @@ async function dismantleDomainEntityCore(userId, rawTarget) {
   if (!resolved) {
     return { success: false, status: 404, error: 'NOT_FOUND', message: `Không tìm thấy mục tiêu '${rawTarget}'.` };
   }
-  if (resolved.meta.is_exclusive_fuyumi) {
-    return { success: false, status: 403, error: 'EXCLUSIVE_PROTECTED', message: 'Không thể phân giải bảo vật Độc Tôn!' };
+  if (resolved.meta.is_exclusive_fuyumi || resolved.meta.is_signature_domain || resolved.meta.rarity_key === 'cuu_cuc') {
+    return { success: false, status: 403, error: 'EXCLUSIVE_PROTECTED', message: 'Không thể phân giải bảo vật Độc Tôn hoặc Huyết Vực Cứu Cực!' };
   }
 
   return withDomainLock(cleanId, async () => {

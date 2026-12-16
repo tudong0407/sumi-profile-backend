@@ -2029,7 +2029,7 @@ export async function rollGacha(userId, options = {}) {
           const resolveDomainSubPool = async (kind) => {
             const kPool = kind === 'domain' ? DOMAIN_CATALOG : kind === 'sense' ? DIVINE_SENSE_CATALOG : DIVINE_REALM_CATALOG;
             const kUniqueSet = kind === 'domain' ? MYTHIC_UNIQUE_DOMAIN_IDS : kind === 'sense' ? MYTHIC_UNIQUE_SENSE_IDS : MYTHIC_UNIQUE_REALM_IDS;
-            let kCands = kPool.filter((x) => !x.is_exclusive_fuyumi && !x.is_hon_nguyen_only && x.rarity_key === rarityKey);
+            let kCands = kPool.filter((x) => !x.is_exclusive_fuyumi && !x.is_hon_nguyen_only && !x.is_signature_domain && !x.is_signature && x.rarity_key === rarityKey);
             const kTaken = new Set();
             let kAvailUniq = [];
             if (rarityKey === 'mythic') {
@@ -2212,7 +2212,7 @@ export async function rollGacha(userId, options = {}) {
                 }
               }
               if (!uniqueRecovered) {
-                const fallbackPool = fullPool.filter((x) => !x.is_exclusive_fuyumi && !x.is_hon_nguyen_only && x.rarity_key === 'mythic' && !x.is_unique);
+                const fallbackPool = fullPool.filter((x) => !x.is_exclusive_fuyumi && !x.is_hon_nguyen_only && !x.is_signature_domain && !x.is_signature && x.rarity_key === 'mythic' && !x.is_unique);
                 if (picked.is_unique && fallbackPool.length > 0) {
                   picked = fallbackPool[Math.floor(rng() * fallbackPool.length)];
                   refundLinhThach += uniqueExhaustLt;
@@ -2856,7 +2856,7 @@ function isAutoRollResultHit(item, target) {
     return Boolean(item.is_permanent) || item.duration_days === null || item.duration_days === 0;
   }
   const rk = String(item.rarity_key || '').toLowerCase();
-  const isSignature = rk === 'cuu_cuc' || item.kind === 'signature_relic';
+  const isSignature = rk === 'cuu_cuc' || item.kind === 'signature_relic' || item.kind === 'signature_domain' || Boolean(item.is_signature_domain);
   const isUniqueItem = Boolean(item.is_unique);
   if (target === 'cuu_cuc') return isSignature;
   if (target === 'supreme') return rk === 'supreme';

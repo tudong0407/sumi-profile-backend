@@ -23,10 +23,15 @@ import {
   isSignatureRelicOffOwner,
   getSignatureRelicAssetPath,
   getSignatureRelicStageStats,
+  isVampirePetType,
+  V30_VAMPIRE_SIG_DOMAIN_BY_ID,
+  isVampireSignatureDomainItem,
+  isVampireSignatureDomainOffOwner,
   computePhapTuongEffects,
   resolvePetLinhNguyenTierKey,
   scaleProportionalStat,
 } from '../../data/catalog.js';
+import { VAMPIRE_PHAP_BAO_DAMP_LABEL } from '../../data/signatureRelicBuilder.js';
 import { em, petEmoji } from '../../config/emojiHelper.js';
 import { V13_PET_HAX, V13_EQUIP_HAX, getEquipV13HaxEntry } from './v13HaxRegistry.js';
 import { evaluateSetBonus, evaluateSignatureSetBonus } from './setBonusEngine.js';
@@ -59,6 +64,54 @@ function resolveDomainLoadout(profile) {
   };
 }
 
+function enrichDomainPiece(rawPiece, kind, petType = '') {
+  if (!rawPiece) return null;
+  const catByKind = kind === 'domain' ? DOMAIN_BY_ID : (kind === 'sense' ? DIVINE_SENSE_BY_ID : DIVINE_REALM_BY_ID);
+  const id = typeof rawPiece === 'string'
+    ? rawPiece.trim()
+    : String(rawPiece.domain_id || rawPiece.sense_id || rawPiece.realm_id || rawPiece.entity_id || rawPiece.item_id || rawPiece.id || '').trim();
+  const cat = id ? (catByKind[id] || V30_VAMPIRE_SIG_DOMAIN_BY_ID[id] || null) : null;
+  const baseObj = typeof rawPiece === 'string' ? (cat || null) : (cat ? { ...cat, ...rawPiece } : { ...rawPiece });
+  if (!baseObj) return null;
+  if (!isVampireSignatureDomainItem(cat || baseObj)) {
+    return baseObj;
+  }
+
+  const rawStage = normalizeSignatureStage(baseObj.signature_stage ?? 1);
+  const effRefine = normalizeSignatureRefine(baseObj.signature_refine ?? 1);
+  const grade = normalizeEnchantGrade(baseObj.enchant_grade || 'D');
+  const enchantMult = getEnchantMultiplier(grade);
+  const cleanPetType = String(petType || '').trim();
+  const isOffOwner = isVampireSignatureDomainOffOwner(id || cat || baseObj, cleanPetType);
+  const effStage = isOffOwner ? 1 : rawStage;
+  const stageStats = getSignatureRelicStageStats(cat || baseObj, rawStage, isOffOwner, effRefine, cleanPetType);
+  const stageAsset = getSignatureRelicAssetPath(id, rawStage) || cat?.file || baseObj.file || null;
+
+  return {
+    ...baseObj,
+    entity_kind: kind,
+    is_signature: true,
+    is_signature_domain: true,
+    isCuuCucDomain: true,
+    rarity: 'Cứu Cực',
+    rarity_key: 'cuu_cuc',
+    display_rarity_key: 'cuu_cuc',
+    signature_pet_type: cat?.signature_pet_type || baseObj.signature_pet_type || null,
+    signature_stage: rawStage,
+    signature_effective_stage: effStage,
+    signature_refine: effRefine,
+    signature_off_owner: isOffOwner,
+    enchant_grade: grade,
+    enchant_applied: true,
+    file: stageAsset,
+    bonus_atk: stageStats ? Math.round(stageStats.bonus_atk * enchantMult) : 0,
+    bonus_def: stageStats ? Math.round(stageStats.bonus_def * enchantMult) : 0,
+    bonus_spd: stageStats ? Math.round(stageStats.bonus_spd * enchantMult) : 0,
+    bonus_hp: stageStats ? Math.round(stageStats.bonus_hp * enchantMult) : 0,
+    bonus_crit: stageStats ? Number(stageStats.bonus_crit || 0) : 0,
+  };
+}
+
 function enrichEquipItem(rawItem, slot, petType = '') {
   if (!rawItem) return null;
   const cat = rawItem.item_id ? EQUIPMENT_BY_ID[rawItem.item_id] : null;
@@ -72,23 +125,28 @@ function enrichEquipItem(rawItem, slot, petType = '') {
     const effRefine = normalizeSignatureRefine(rawItem.signature_refine ?? 1);
     const ownerPet = String(cat?.signature_pet_type || rawItem.signature_pet_type || '').trim();
     const cleanPetType = String(petType || '').trim();
-    const isOffOwner = rawItem.signature_dormant === true
+    const isVampireWearer = isVampirePetType(cleanPetType);
+    const isOffOwner = isVampireWearer
       ? true
-      : ((cleanPetType && ownerPet)
-        ? isSignatureRelicOffOwner(rawItem.item_id || cat || rawItem, cleanPetType)
-        : Boolean(rawItem.signature_off_owner));
+      : (rawItem.signature_dormant === true
+        ? true
+        : ((cleanPetType && ownerPet)
+          ? isSignatureRelicOffOwner(rawItem.item_id || cat || rawItem, cleanPetType)
+          : Boolean(rawItem.signature_off_owner)));
     const effStage = isOffOwner ? 1 : rawStage;
     const isExclSealed = isOffOwner && Boolean(cat?.is_exclusive_fuyumi || rawItem.is_exclusive_fuyumi);
     const sigStatsAlreadyApplied = Boolean(rawItem.signature_stats_applied);
-    const stageStats = getSignatureRelicStageStats(cat || rawItem, rawStage, isOffOwner, effRefine);
+    const stageStats = getSignatureRelicStageStats(cat || rawItem, rawStage, isOffOwner, effRefine, cleanPetType);
     const enchantMult = getEnchantMultiplier(grade);
     const stageAsset = getSignatureRelicAssetPath(rawItem.item_id, rawStage) || cat?.file || rawItem.file || null;
     const baseName = cat?.item_name || rawItem.item_name || rawItem.item_id;
     const baseHaxDesc = cat?.hax_description ?? rawItem.hax_description ?? null;
-    const isAngelUniversal = Boolean(cat?.is_angel_universal_relic || rawItem.is_angel_universal_relic) && !Boolean(cat?.is_exclusive_fuyumi || rawItem.is_exclusive_fuyumi);
-    const offOwnerNote = isAngelUniversal
-      ? `${SIGNATURE_OFF_OWNER_LABEL} [Thiên Thần Vạn Tương] Hưởng 1.14× chỉ số (×Tinh Luyện) & giữ 100% HAX Bậc 1 (2–3 món kích hoạt Set +8% SPD & +6% Toàn Chỉ Số); Bậc 2/3, Tuyệt Kỹ & Thần Kỹ mở khóa cho Thiên Thần chủ nhân.`
-      : `${SIGNATURE_OFF_OWNER_LABEL} Giữ 100% chỉ số & HAX Bậc 1; Bậc 2/3, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ chỉ kích hoạt cho Linh Thú chủ nhân.`;
+    const isAngelUniversal = !isVampireWearer && Boolean(cat?.is_angel_universal_relic || rawItem.is_angel_universal_relic) && !Boolean(cat?.is_exclusive_fuyumi || rawItem.is_exclusive_fuyumi);
+    const offOwnerNote = isVampireWearer
+      ? `${VAMPIRE_PHAP_BAO_DAMP_LABEL} Huyết Tộc đeo Pháp Bảo Cứu Cực hưởng đúng 70% chỉ số & HAX Bậc 1 (0% Set Pháp Bảo; Huyết Vực Cứu Cực giữ 100%).`
+      : (isAngelUniversal
+        ? `${SIGNATURE_OFF_OWNER_LABEL} [Thiên Thần Vạn Tương] Hưởng 1.14× chỉ số (×Tinh Luyện) & giữ 100% HAX Bậc 1 (2–3 món kích hoạt Set +8% SPD & +6% Toàn Chỉ Số); Bậc 2/3, Tuyệt Kỹ & Thần Kỹ mở khóa cho Thiên Thần chủ nhân.`
+        : `${SIGNATURE_OFF_OWNER_LABEL} Giữ 100% chỉ số & HAX Bậc 1; Bậc 2/3, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ chỉ kích hoạt cho Linh Thú chủ nhân.`);
     const exclSealedDesc = `${SIGNATURE_OFF_OWNER_LABEL} Trang bị độc quyền Fuyumi — toàn bộ HAX, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ bị phong ấn khi mang khác chủ.`;
     const merged = {
       ...(cat || {}),
@@ -104,12 +162,15 @@ function enrichEquipItem(rawItem, slot, petType = '') {
       signature_effective_stage: effStage,
       signature_refine: effRefine,
       signature_off_owner: isOffOwner,
+      signature_vampire_damped: isVampireWearer,
       signature_dormant: false,
-      signature_seal_label: isOffOwner ? SIGNATURE_OFF_OWNER_LABEL : null,
+      signature_seal_label: isVampireWearer ? VAMPIRE_PHAP_BAO_DAMP_LABEL : (isOffOwner ? SIGNATURE_OFF_OWNER_LABEL : null),
       signature_stats_applied: true,
       enchant_grade: grade,
       enchant_applied: true,
-      item_name: isOffOwner ? `${baseName} ${SIGNATURE_OFF_OWNER_LABEL}` : baseName,
+      item_name: isVampireWearer
+        ? `${baseName} ${VAMPIRE_PHAP_BAO_DAMP_LABEL}`
+        : (isOffOwner ? `${baseName} ${SIGNATURE_OFF_OWNER_LABEL}` : baseName),
       file: stageAsset,
       hax_skill: isExclSealed ? null : (cat?.hax_skill ?? rawItem.hax_skill ?? null),
       hax_description: isExclSealed
@@ -202,6 +263,7 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
           is_hon_nguyen: isHn,
         },
         equipment: userOrId.equipment || {},
+        domainLoadout: userOrId.domainLoadout || {},
       });
     }
     if (!userOrId.phapTuongEffects) {
@@ -314,6 +376,32 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     }
   }
 
+  const rawDomainLoadout = resolveDomainLoadout(profile);
+  const domIdKey = (d) => String(d?.domain_id || d?.sense_id || d?.realm_id || d?.id || '');
+  const isBusyDomainStripped = (d) => {
+    if (!busyExp?.isExploring || !d) return false;
+    const did = domIdKey(d);
+    if (!did || !busyExp.busyDomainIds.has(did)) return false;
+    let qty = d.quantity;
+    if (qty === undefined && Array.isArray(profile?.user_domains)) {
+      const matchedRow = profile.user_domains.find((r) => String(r?.entity_id || '') === did);
+      if (matchedRow?.quantity !== undefined) qty = matchedRow.quantity;
+    }
+    return Number(qty ?? 1) <= 1;
+  };
+  const filteredDomainLoadout = busyExp?.isExploring
+    ? {
+        domain: isBusyDomainStripped(rawDomainLoadout.domain) ? null : rawDomainLoadout.domain,
+        sense: isBusyDomainStripped(rawDomainLoadout.sense) ? null : rawDomainLoadout.sense,
+        realm: isBusyDomainStripped(rawDomainLoadout.realm) ? null : rawDomainLoadout.realm,
+      }
+    : rawDomainLoadout;
+  const domainLoadout = {
+    domain: enrichDomainPiece(filteredDomainLoadout.domain, 'domain', petType),
+    sense: enrichDomainPiece(filteredDomainLoadout.sense, 'sense', petType),
+    realm: enrichDomainPiece(filteredDomainLoadout.realm, 'realm', petType),
+  };
+
   let bonusAtk = 0;
   let bonusDef = 0;
   let bonusSpd = 0;
@@ -327,6 +415,14 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     bonusSpd += Number(piece.bonus_spd) || 0;
     bonusHp += Number(piece.bonus_hp) || 0;
     bonusCrit += Number(piece.bonus_crit) || 0;
+  }
+  for (const domPiece of [domainLoadout.domain, domainLoadout.sense, domainLoadout.realm]) {
+    if (!domPiece || !domPiece.is_signature_domain) continue;
+    bonusAtk += Number(domPiece.bonus_atk) || 0;
+    bonusDef += Number(domPiece.bonus_def) || 0;
+    bonusSpd += Number(domPiece.bonus_spd) || 0;
+    bonusHp += Number(domPiece.bonus_hp) || 0;
+    bonusCrit += Number(domPiece.bonus_crit) || 0;
   }
 
   const needEvoScale = Boolean(isEvolved && evoEntry && !pet.evolved_at && !pet.evo_stats_applied && (pet.base_atk !== undefined || pet.atk === undefined));
@@ -419,26 +515,6 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
 
   const petHaxName = pet.hax_skill || catalogPet?.hax_skill || null;
   const petHaxDesc = catalogPet?.hax_description || pet.hax_desc || pet.hax_description || null;
-  const rawDomainLoadout = resolveDomainLoadout(profile);
-  const domIdKey = (d) => String(d?.domain_id || d?.sense_id || d?.realm_id || d?.id || '');
-  const isBusyDomainStripped = (d) => {
-    if (!busyExp?.isExploring || !d) return false;
-    const did = domIdKey(d);
-    if (!did || !busyExp.busyDomainIds.has(did)) return false;
-    let qty = d.quantity;
-    if (qty === undefined && Array.isArray(profile?.user_domains)) {
-      const matchedRow = profile.user_domains.find((r) => String(r?.entity_id || '') === did);
-      if (matchedRow?.quantity !== undefined) qty = matchedRow.quantity;
-    }
-    return Number(qty ?? 1) <= 1;
-  };
-  const domainLoadout = busyExp?.isExploring
-    ? {
-        domain: isBusyDomainStripped(rawDomainLoadout.domain) ? null : rawDomainLoadout.domain,
-        sense: isBusyDomainStripped(rawDomainLoadout.sense) ? null : rawDomainLoadout.sense,
-        realm: isBusyDomainStripped(rawDomainLoadout.realm) ? null : rawDomainLoadout.realm,
-      }
-    : rawDomainLoadout;
 
   const setBonus = evaluateSetBonus({
     pet: { pet_type: petType, element, rarity_key: petRarityKey },
@@ -455,6 +531,7 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
       is_hon_nguyen: isHonNguyen,
     },
     equipment: { weapon, gem, soul },
+    domainLoadout,
   });
 
   let finalMaxHp = maxHp;
@@ -614,6 +691,7 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
       is_elf: Boolean(pet.is_elf ?? catalogPet?.is_elf),
       is_kemonomimi: Boolean(pet.is_kemonomimi ?? catalogPet?.is_kemonomimi),
       is_angel: Boolean(pet.is_angel ?? catalogPet?.is_angel),
+      is_vampire: Boolean(pet.is_vampire ?? catalogPet?.is_vampire),
       species_tag: pet.species_tag || catalogPet?.species_tag || null,
       species_label: pet.species_label || catalogPet?.species_label || null,
       gender: pet.gender || catalogPet?.gender || null,

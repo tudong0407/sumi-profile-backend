@@ -266,7 +266,7 @@ test('2. 60 New +20% Domain Items (30 Linh Vực 21U/9N, 15 Senses 11U/4N, 15 Re
   assert.equal(cat.V30_DOMAINS.length, 30, 'Expected 30 new Ver 3.0 Linh Vực');
   assert.equal(cat.V30_DIVINE_SENSES.length, 15, 'Expected 15 new Ver 3.0 Thần Thức');
   assert.equal(cat.V30_DIVINE_REALMS.length, 15, 'Expected 15 new Ver 3.0 Thần Cảnh');
-  assert.equal(cat.DOMAIN_CATALOG.length, 126, 'DOMAIN_CATALOG must be 126 (96 + 30)');
+  assert.equal(cat.DOMAIN_CATALOG.length, 131, 'DOMAIN_CATALOG must be 131 (96 + 30 V3.0 + 5 Vampire Huyết Vực)');
 
   const domU = cat.V30_DOMAINS.filter((d) => d.is_unique);
   const domN = cat.V30_DOMAINS.filter((d) => !d.is_unique);

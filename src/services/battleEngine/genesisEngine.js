@@ -15,6 +15,12 @@
 import { PET_BY_TYPE, FUYUMI_USER_ID, normalizeRarityKey } from '../../data/catalog.js';
 import { V30_GEN2_GENESIS_BY_PET } from '../../data/v30Gen2PetsCatalog.js';
 import {
+  isVampirePetType,
+  V30_VAMPIRE_GENESIS_BY_PET,
+  V30_VAMPIRE_SIG_DOMAIN_BY_ID,
+  isVampireSignatureDomainOffOwner,
+} from '../../data/v30VampireCatalog.js';
+import {
   V26_SIGNATURE_BY_ID,
   normalizeSignatureStage,
   isSignatureRelicOffOwner,
@@ -38,7 +44,74 @@ import {
   isCombatantImmortal,
   getEffectiveCombatSpd,
 } from './haxEngine.js';
-import { addDomainEnergy } from './domainEngine.js';
+import { addDomainEnergy, syncVampireModeShockState } from './domainEngine.js';
+
+function runVampireBloodTaxTurnEnd(ctx, cfg = {}) {
+  const { actor, enemies, turnNumber } = ctx;
+  if (!actor || actor.currentHp <= 0 || !isVampirePetType(actor)) return { taxedCount: 0, totalDmg: 0 };
+  syncVampireModeShockState(actor, enemies, turnNumber, null, {
+    mode: ctx.mode,
+    dungeonRules: ctx.dungeonRules,
+    fastMode: ctx.fastMode,
+  });
+
+  const taxScale = Number(cfg.taxScale || 1.0);
+  const taxLabel = cfg.taxLabel || 'Huyết Thuế Phệ Dưỡng';
+  let taxedCount = 0;
+  let totalDmg = 0;
+
+  for (const foe of enemies) {
+    if (!foe || foe.currentHp <= 0) continue;
+    if (isLaw2Superior(foe, actor, { mode: ctx.mode, dungeonRules: ctx.dungeonRules })) continue;
+    const fg = getOrCreateGenesisState(foe);
+    const rawH = Number(fg.flags._vampRawHeal || 0);
+    const rawS = Number(fg.flags._vampRawShield || 0);
+    fg.flags._vampRawHeal = 0;
+    fg.flags._vampRawShield = 0;
+
+    const isSustain = (rawH >= foe.maxHp * 0.08)
+      || (rawS >= foe.maxHp * 0.22)
+      || Boolean(fg.flags.samsaraBloomTier >= 1);
+    if (!isSustain) continue;
+
+    taxedCount += 1;
+    const tax = Math.min(6, (Number(fg.flags._vampTax || 0)) + 1);
+    fg.flags._vampTax = tax;
+    fg.healGainReductionPct = Math.min(0.95, Math.max(Number(fg.healGainReductionPct || 0), 0.36 + tax * 0.14));
+    fg.shieldGainReductionPct = Math.min(0.92, Math.max(Number(fg.shieldGainReductionPct || 0), 0.32 + tax * 0.14));
+
+    if (foe.shield > 0) {
+      const stripRatio = Math.min(0.85, 0.34 + tax * 0.09);
+      foe.shield = Math.max(0, Math.floor(foe.shield * (1 - stripRatio)));
+    }
+
+    const baseMax = Math.max(1000, Number(fg.baseMaxHp || foe.maxHp || 1000));
+    const cutPct = Math.min(0.18, (0.065 + tax * 0.024) * taxScale);
+    const nextMax = Math.max(Math.floor(baseMax * 0.25), Math.floor(foe.maxHp * (1 - cutPct)));
+    if (nextMax < foe.maxHp) {
+      foe.maxHp = nextMax;
+      if (foe.currentHp > nextMax) {
+        guardGenesisIncomingHpChange(foe, foe.currentHp - nextMax, turnNumber, {
+          attacker: actor,
+          minHp: 1,
+          channel: 'vampire_blood_tax_cut',
+          mode: ctx.mode,
+          dungeonRules: ctx.dungeonRules,
+        });
+      }
+    }
+
+    const rawTaxDmg = Math.min(
+      Math.floor(actor.atk * 1.55 * taxScale),
+      Math.floor((foe.maxHp * (0.065 + tax * 0.030) + rawH * 0.45 + rawS * 0.32) * taxScale),
+    );
+    if (rawTaxDmg > 0) {
+      const res = ctx.dealGenesisDmg(foe, rawTaxDmg, 'absolute', taxLabel);
+      totalDmg += Number(res.hpLoss || 0);
+    }
+  }
+  return { taxedCount, totalDmg };
+}
 
 export const TIER_RANK = Object.freeze({
   common: 0,
@@ -3711,6 +3784,234 @@ const RAW_GENESIS_SKILLS = [
       }
     },
   },
+
+  // -----------------------------------------------------------------------
+  // #70..#74: SuMi Ver 3.0 — 5 Tộc Vampire Mắt Đỏ Phát Quang (Huyết Vực Cứu Cực)
+  // -----------------------------------------------------------------------
+
+  // #70 (Vampire 1 — Hỗn Độn Progenitor Sovereign): huyet_to_nu_so_vampire
+  {
+    ...V30_VAMPIRE_GENESIS_BY_PET.huyet_to_nu_so_vampire,
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.nuSoBloodCocoonUsed = false;
+      g.flags.antiPierceTurns = 99;
+      g.flags.antiPierceCutPct = Math.max(Number(g.flags.antiPierceCutPct || 0), 0.24);
+      ctx.shield(actor, actor.maxHp * scale(0.24, 'selfShield'), 'Chân Tổ Huyết Màn');
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0 && !isLaw2Superior(foe, actor, ctx)) {
+          ctx.applyDebuff(foe, 'healRed', 'gen_v30_nuso_healred', 0.42, 3);
+        }
+      }
+      log('Chân Tổ Huyết Hải Nguyên Sơ Khai Ấn');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.26, 'selfStat'));
+      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.22, 'selfStat'));
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.30, 'enemyDmg'));
+      if (actor.state?.vampModeShock && !isLaw2Superior(target, actor, ctx)) {
+        hitCtx.dmgMult = Number(hitCtx.dmgMult || 1) * 1.14;
+      }
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { scale } = ctx;
+      if (Number(dmgCtx.damage || 0) > 0) {
+        const cut = Math.min(0.20, scale(0.14, 'selfDr'));
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+      }
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      runVampireBloodTaxTurnEnd(ctx, { taxScale: 1.12, taxLabel: 'Chân Tổ Huyết Thuế Phệ Dưỡng' });
+      const living = enemies.filter((e) => e && e.currentHp > 0 && !isLaw2Superior(e, actor, ctx));
+      for (const foe of living.slice(0, 2)) {
+        const pulse = Math.min(Math.floor(actor.atk * 1.15), Math.floor(foe.maxHp * scale(0.065, 'enemyDmg')));
+        if (pulse > 0) {
+          const res = ctx.dealGenesisDmg(foe, pulse, 'true', 'Huyết Hải Chân Tổ Hút Mệnh');
+          if (res.hpLoss > 0) ctx.heal(actor, Math.floor(res.hpLoss * 0.55), 'Chân Tổ Huyết Dưỡng');
+        }
+      }
+    },
+    onFatalCheck(ctx) {
+      const { actor, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.nuSoBloodCocoonUsed) return null;
+      g.flags.nuSoBloodCocoonUsed = true;
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.30, scale(0.26, 'selfHeal'))));
+      actor.currentHp = revHp;
+      ctx.shield(actor, actor.maxHp * scale(0.20, 'selfShield'), 'Huyết Kén Chân Tổ');
+      log('Chân Tổ Huyết Kén Tái Sinh');
+      return { survived: true, hp: revHp, label: 'Chân Tổ Huyết Kén Tái Sinh' };
+    },
+  },
+
+  // #71 (Vampire 2 — Ám Eternal Night Countess): huyet_nguyet_ba_tuoc_vampire
+  {
+    ...V30_VAMPIRE_GENESIS_BY_PET.huyet_nguyet_ba_tuoc_vampire,
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.baTuocBatMistUsed = false;
+      actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 2);
+      actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.16);
+      ctx.shield(actor, actor.maxHp * scale(0.18, 'selfShield'), 'Vĩnh Dạ Huyết Nguyệt Màn');
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0 && !isLaw2Superior(foe, actor, ctx)) {
+          ctx.applyDebuff(foe, 'healRed', 'gen_v30_batuoc_healred', 0.36, 3);
+        }
+      }
+      log('Vĩnh Dạ Huyết Nguyệt Khai Màn');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      const hpRatio = target.maxHp > 0 ? (target.currentHp / target.maxHp) : 1;
+      if (hpRatio < 0.65) {
+        hitCtx.dmgMult = Number(hitCtx.dmgMult || 1) * (1 + scale(0.20, 'selfStat'));
+      }
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.22, 'enemyDmg'));
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      runVampireBloodTaxTurnEnd(ctx, { taxScale: 1.04, taxLabel: 'Vĩnh Dạ Huyết Thuế Phệ Dưỡng' });
+      const foe = enemies.find((e) => e && e.currentHp > 0 && !isLaw2Superior(e, actor, ctx));
+      if (!foe) return;
+      const missingHp = Math.max(0, foe.maxHp - foe.currentHp);
+      const reap = Math.min(Math.floor(actor.atk * 1.05), Math.floor(missingHp * scale(0.10, 'enemyDmg') + foe.maxHp * scale(0.035, 'enemyDmg')));
+      if (reap > 0) {
+        const res = ctx.dealGenesisDmg(foe, reap, 'true', 'Huyết Nguyệt Đoạt Hồn');
+        if (res.hpLoss > 0) ctx.heal(actor, Math.floor(res.hpLoss * 0.45), 'Huyết Nguyệt Hấp Tinh');
+      }
+    },
+    onFatalCheck(ctx) {
+      const { actor, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.baTuocBatMistUsed) return null;
+      g.flags.baTuocBatMistUsed = true;
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.24, scale(0.20, 'selfHeal'))));
+      actor.currentHp = revHp;
+      log('Vĩnh Dạ Hóa Dơi Tái Sinh');
+      return { survived: true, hp: revHp, label: 'Vĩnh Dạ Hóa Dơi Tái Sinh' };
+    },
+  },
+
+  // #72 (Vampire 3 — Lôi Silver-Blood Vein-Sever Sovereign): ngan_huyet_thanh_vuong_vampire
+  {
+    ...V30_VAMPIRE_GENESIS_BY_PET.ngan_huyet_thanh_vuong_vampire,
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 2);
+      actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.14);
+      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Ngân Huyết Kiếm Hộ');
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0 && !isLaw2Superior(foe, actor, ctx)) {
+          ctx.applyDebuff(foe, 'def', 'gen_v30_thanhvuong_def', 0.16, 2);
+        }
+      }
+      log('Đoạn Mạch Ngân Huyết Khai Kiếm');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.26, 'selfStat'));
+      hitCtx.dodgeIgnorePct = Math.max(hitCtx.dodgeIgnorePct || 0, scale(0.22, 'selfStat'));
+      const spdBonus = getEffectiveCombatSpd(actor) > getEffectiveCombatSpd(target) ? 0.24 : 0.18;
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(spdBonus, 'enemyDmg'));
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      runVampireBloodTaxTurnEnd(ctx, { taxScale: 1.02, taxLabel: 'Đoạn Mạch Huyết Thuế Phệ Dưỡng' });
+      const effSpd = getEffectiveCombatSpd(actor);
+      const foe = enemies.find((e) => e && e.currentHp > 0 && !isLaw2Superior(e, actor, ctx));
+      if (!foe) return;
+      const sever = Math.min(Math.floor(actor.atk * 0.98), Math.floor(effSpd * scale(0.28, 'enemyDmg')));
+      if (sever > 0) ctx.dealGenesisDmg(foe, sever, 'true', 'Ngân Huyết Lôi Kiếm Đoạn Mạch');
+    },
+  },
+
+  // #73 (Vampire 4 — Hỏa Crimson Blood Array Princess): xich_hong_cong_chua_vampire
+  {
+    ...V30_VAMPIRE_GENESIS_BY_PET.xich_hong_cong_chua_vampire,
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      ctx.shield(actor, actor.maxHp * scale(0.18, 'selfShield'), 'Tinh Huyết Tam Hoàn Khiên');
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0 && !isLaw2Superior(foe, actor, ctx)) {
+          ctx.applyBurn(foe, 'gen_v30_congchua_burn', { pct: 0.055, turns: 3, mode: 'max', ignoresShield: true, label: 'Tinh Huyết Thánh Viêm' });
+        }
+      }
+      log('Tinh Huyết Tam Hoàn Khai Trận');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      hitCtx.ignoreEnemyDmgRedPct = Math.max(hitCtx.ignoreEnemyDmgRedPct || 0, scale(0.18, 'selfStat'));
+      if (Number(target.state?.burnTurns || 0) > 0) {
+        const burst = Math.min(Math.floor(actor.atk * 0.95), Math.floor(target.maxHp * scale(0.06, 'enemyDmg')));
+        hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + burst;
+      }
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      runVampireBloodTaxTurnEnd(ctx, { taxScale: 1.04, taxLabel: 'Tinh Huyết Huyết Thuế Phệ Dưỡng' });
+      const burning = enemies.find((e) => e && e.currentHp > 0 && !isLaw2Superior(e, actor, ctx));
+      if (!burning) return;
+      const drain = Math.min(Math.floor(actor.atk * 0.95), Math.floor(burning.maxHp * scale(0.055, 'enemyDmg')));
+      const res = ctx.dealGenesisDmg(burning, drain, 'true', 'Tinh Huyết Thánh Trận Hấp Viêm');
+      if (res.hpLoss > 0) {
+        ctx.heal(actor, Math.floor(res.hpLoss * 0.45), 'Tinh Huyết Tái Nhiên');
+        ctx.shield(actor, Math.floor(res.hpLoss * 0.35), 'Tinh Huyết Hộ Trận');
+      }
+    },
+  },
+
+  // #74 (Vampire 5 — Hư Không Spider-Lily Phantom Maiden): u_huyet_co_nuong_vampire
+  {
+    ...V30_VAMPIRE_GENESIS_BY_PET.u_huyet_co_nuong_vampire,
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      ctx.shield(actor, actor.maxHp * scale(0.17, 'selfShield'), 'Bỉ Ngạn Huyết Hoa Màn');
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0 && !isLaw2Superior(foe, actor, ctx)) {
+          ctx.applyDebuff(foe, 'acc', 'gen_v30_conuong_acc', 0.14, 2);
+          ctx.applyPoison(foe, 'gen_v30_conuong_poison', { pct: 0.05, turns: 3, ignoresShield: true, label: 'Bỉ Ngạn Huyết Độc' });
+        }
+      }
+      log('Bỉ Ngạn Huyễn Huyết Khai Mộng');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      const isDebuffed = Boolean(target.state?.poisonActive || target.state?.burnTurns > 0 || target.state?.healReductionTurns > 0);
+      if (isDebuffed) {
+        hitCtx.dmgMult = Number(hitCtx.dmgMult || 1) * (1 + scale(0.16, 'selfStat'));
+      }
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.20, 'enemyDmg'));
+    },
+    onPostDamage(ctx, postCtx) {
+      const { actor, target, scale } = ctx;
+      if (!postCtx?.isDefenderCounterCheck || !target || target.currentHp <= 0) return;
+      if (isLaw2Superior(target, actor, ctx)) return;
+      const mist = Math.min(Math.floor(actor.atk * 0.85), Math.floor(actor.atk * scale(0.22, 'enemyDmg')));
+      if (mist > 0) ctx.dealGenesisDmg(target, mist, 'true', 'Bỉ Ngạn Huyết Vụ Phản Kích');
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      runVampireBloodTaxTurnEnd(ctx, { taxScale: 1.00, taxLabel: 'Bỉ Ngạn Huyết Thuế Phệ Dưỡng' });
+      const foe = enemies.find((e) => e && e.currentHp > 0 && !isLaw2Superior(e, actor, ctx));
+      if (!foe) return;
+      const miasma = Math.min(Math.floor(actor.atk * 0.90), Math.floor(foe.maxHp * scale(0.05, 'enemyDmg')));
+      if (miasma > 0) {
+        const res = ctx.dealGenesisDmg(foe, miasma, 'true', 'Bỉ Ngạn Phệ Hồn Sương');
+        if (res.hpLoss > 0) ctx.heal(actor, Math.floor(res.hpLoss * 0.45), 'Huyết Hoa Hồi Hồn');
+      }
+    },
+  },
 ];
 
 export const GENESIS_SKILL_REGISTRY = Object.freeze(
@@ -4659,10 +4960,28 @@ export function getSignatureRelicGenesisMeta(itemOrId, stage = 3, isDormant = fa
 
 export function getCombatantSignatureGenesisList(combatant) {
   if (!combatant || combatant.state?.haxLockedTurns > 0) return [];
-  const eq = combatant.equipment;
-  if (!eq) return [];
   const pt = String(combatant.petType || combatant.pet?.pet_type || '').trim();
   const out = [];
+
+  if (isVampirePetType(pt)) {
+    const dl = combatant.domainLoadout;
+    if (!dl) return out;
+    for (const slot of ['domain', 'sense', 'realm']) {
+      const piece = dl[slot];
+      const id = String(piece?.domain_id || piece?.sense_id || piece?.realm_id || piece?.entity_id || piece?.item_id || piece?.id || '').trim();
+      if (!id) continue;
+      if (!piece?.is_signature_domain && !V30_VAMPIRE_SIG_DOMAIN_BY_ID[id]) continue;
+      if (isVampireSignatureDomainOffOwner(id, pt)) continue;
+      const stage = normalizeSignatureStage(piece.signature_stage || 1);
+      if (stage < 3) continue;
+      const meta = getSignatureRelicGenesisForStage(id, stage, false);
+      if (meta) out.push(meta);
+    }
+    return out;
+  }
+
+  const eq = combatant.equipment;
+  if (!eq) return out;
   for (const slot of ['weapon', 'gem', 'soul']) {
     const piece = eq[slot];
     if (!piece?.item_id) continue;

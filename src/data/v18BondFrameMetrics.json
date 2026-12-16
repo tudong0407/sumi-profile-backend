@@ -904,5 +904,65 @@
     "cy": 256,
     "rTuck": 182,
     "rUnder": 196
+  },
+  "frame_bond_huyet_to_nu_so_vampire": {
+    "cx": 257,
+    "cy": 259,
+    "rTuck": 180,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_huyet_to_nu_so_vampire": {
+    "cx": 257,
+    "cy": 259,
+    "rTuck": 180,
+    "rUnder": 196
+  },
+  "frame_bond_huyet_nguyet_ba_tuoc_vampire": {
+    "cx": 257,
+    "cy": 259,
+    "rTuck": 180,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_huyet_nguyet_ba_tuoc_vampire": {
+    "cx": 257,
+    "cy": 259,
+    "rTuck": 180,
+    "rUnder": 196
+  },
+  "frame_bond_ngan_huyet_thanh_vuong_vampire": {
+    "cx": 257,
+    "cy": 259,
+    "rTuck": 180,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_ngan_huyet_thanh_vuong_vampire": {
+    "cx": 257,
+    "cy": 259,
+    "rTuck": 180,
+    "rUnder": 196
+  },
+  "frame_bond_xich_hong_cong_chua_vampire": {
+    "cx": 257,
+    "cy": 259,
+    "rTuck": 180,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_xich_hong_cong_chua_vampire": {
+    "cx": 257,
+    "cy": 259,
+    "rTuck": 180,
+    "rUnder": 196
+  },
+  "frame_bond_u_huyet_co_nuong_vampire": {
+    "cx": 257,
+    "cy": 259,
+    "rTuck": 180,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_u_huyet_co_nuong_vampire": {
+    "cx": 257,
+    "cy": 259,
+    "rTuck": 180,
+    "rUnder": 196
   }
 }

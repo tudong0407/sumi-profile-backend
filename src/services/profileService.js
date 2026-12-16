@@ -914,7 +914,7 @@ export async function getProfileData(userId, overrides = {}) {
               const sigOffOwner = isSigItem && Boolean(pet?.pet_type && isSignatureRelicOffOwner(item.item_id, pet.pet_type));
               const isFuyumiOffOwner = sigOffOwner && Boolean(catEquip?.is_exclusive_fuyumi);
               const isAngelUniversalSig = Boolean(catEquip?.is_angel_universal_relic || item.is_angel_universal_relic) && !Boolean(catEquip?.is_exclusive_fuyumi);
-              const sigStats = isSigItem ? getSignatureRelicStageStats(catEquip || item, sigStage, sigOffOwner, sigRefine) : null;
+              const sigStats = isSigItem ? getSignatureRelicStageStats(catEquip || item, sigStage, sigOffOwner, sigRefine, pet?.pet_type) : null;
               const isEquipEvolved = !isSigItem && Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
               const wEvo = isEquipEvolved ? (ALL_EQUIP_EVOLUTIONS[item.item_id] || null) : null;
               const wAtkMult = wEvo ? Number(wEvo.stat_mult?.atk || 1) : 1;
@@ -1154,15 +1154,31 @@ export async function getProfileData(userId, overrides = {}) {
         const dRow = availDomains.find((d) => d.entity_kind === 'domain');
         const sRow = availDomains.find((d) => d.entity_kind === 'sense');
         const rRow = availDomains.find((d) => d.entity_kind === 'realm');
+        const mergeDomainRow = (meta, row) => {
+          if (!meta) return null;
+          const isSigDom = Boolean(meta.is_signature_domain || row?.is_signature_domain);
+          return {
+            ...meta,
+            quantity: Number(row?.quantity || 1),
+            ...(isSigDom
+              ? {
+                  is_signature_domain: true,
+                  signature_stage: normalizeSignatureStage(row?.signature_stage || 1),
+                  signature_refine: normalizeSignatureRefine(row?.signature_refine || 1),
+                  enchant_grade: normalizeEnchantGrade(row?.enchant_grade || 'D'),
+                }
+              : {}),
+          };
+        };
         const domainLoadout = {
           domain: dRow?.entity_id
-            ? (DOMAIN_BY_ID[dRow.entity_id] ? { ...DOMAIN_BY_ID[dRow.entity_id], quantity: Number(dRow.quantity || 1) } : null)
+            ? mergeDomainRow(DOMAIN_BY_ID[dRow.entity_id], dRow)
             : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('domain_fuyumi_cuu_vi_hong_mong') ? (DOMAIN_BY_ID.domain_fuyumi_cuu_vi_hong_mong || null) : null),
           sense: sRow?.entity_id
-            ? (DIVINE_SENSE_BY_ID[sRow.entity_id] ? { ...DIVINE_SENSE_BY_ID[sRow.entity_id], quantity: Number(sRow.quantity || 1) } : null)
+            ? mergeDomainRow(DIVINE_SENSE_BY_ID[sRow.entity_id], sRow)
             : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('sense_fuyumi_thai_thuong_hong_ho') ? (DIVINE_SENSE_BY_ID.sense_fuyumi_thai_thuong_hong_ho || null) : null),
           realm: rRow?.entity_id
-            ? (DIVINE_REALM_BY_ID[rRow.entity_id] ? { ...DIVINE_REALM_BY_ID[rRow.entity_id], quantity: Number(rRow.quantity || 1) } : null)
+            ? mergeDomainRow(DIVINE_REALM_BY_ID[rRow.entity_id], rRow)
             : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('realm_fuyumi_van_co_tuyet_diet') ? (DIVINE_REALM_BY_ID.realm_fuyumi_van_co_tuyet_diet || null) : null),
         };
 
@@ -1239,6 +1255,7 @@ export async function getProfileData(userId, overrides = {}) {
   baseProfile.signature_set_bonus = evaluateSignatureSetBonus({
     pet: baseProfile.pet || null,
     equipment: baseProfile.pet?.equipment || {},
+    domainLoadout: baseProfile.domain_loadout || {},
   });
 
   if (baseProfile.pet) {

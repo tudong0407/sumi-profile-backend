@@ -158,6 +158,37 @@ import {
   V30_GEN2_PUBLIC_SIGNATURE_OWNER_PET_IDS,
 } from './v30Gen2PetsCatalog.js';
 import {
+  VAMPIRE_PHAP_BAO_SIG_MULT,
+  V30_VAMPIRE_PET_IDS,
+  V30_VAMPIRE_PET_ID_SET,
+  isVampirePetType,
+  V30_VAMPIRE_PLACEHOLDER_EMOJI_FALLBACKS,
+  V30_VAMPIRE_PET_SPECS,
+  V30_VAMPIRE_PETS,
+  V30_VAMPIRE_BY_ID,
+  V30_VAMPIRE_MODE_SHOCK_MULT_BY_PET,
+  V30_VAMPIRE_PET_HAX,
+  V30_VAMPIRE_PET_ULTIMATES,
+  V30_VAMPIRE_EVOLUTIONS,
+  V30_VAMPIRE_PET_EVOLUTIONS,
+  V30_VAMPIRE_HON_NGUYEN,
+  V30_VAMPIRE_HON_NGUYEN_EVOLUTIONS,
+  V30_VAMPIRE_GENESIS_SKILLS,
+  V30_VAMPIRE_GENESIS_BY_PET,
+  V30_VAMPIRE_SPECIES_MAP,
+  V30_VAMPIRE_TASTE_PROFILES,
+  V30_VAMPIRE_DOMAINS,
+  V30_VAMPIRE_DIVINE_SENSES,
+  V30_VAMPIRE_DIVINE_REALMS,
+  V30_VAMPIRE_SIGNATURE_DOMAINS,
+  V30_VAMPIRE_SIG_DOMAIN_BY_ID,
+  V30_VAMPIRE_SIG_DOMAINS_BY_PET,
+  V30_VAMPIRE_SIG_DOMAIN_ULTIMATES,
+  V30_VAMPIRE_SIG_DOMAIN_GENESIS,
+  isVampireSignatureDomainItem,
+  isVampireSignatureDomainOffOwner,
+} from './v30VampireCatalog.js';
+import {
   FUYUMI_LEGACY_TRU_TIEN_IDS,
   SIGNATURE_MAX_REFINE,
   SIGNATURE_OFF_OWNER_STAT_MULT,
@@ -290,7 +321,27 @@ export const ALL_PET_EVOLUTIONS = {
   ...V26_PET_EVOLUTIONS,
   ...V27_PET_EVOLUTIONS,
   ...V30_GEN2_EVOLUTIONS,
+  ...V30_VAMPIRE_EVOLUTIONS,
 };
+
+// Unified /quaytran Signature Pool (207 Pháp Bảo Cứu Cực + 15 Huyết Vực Cứu Cực = 222 total; 219 public across 73 Wish Pets)
+export const ALL_UNIFIED_SIGNATURE_ITEMS = [...V26_SIGNATURE_RELICS, ...V30_VAMPIRE_SIGNATURE_DOMAINS];
+export const PUBLIC_UNIFIED_SIGNATURE_ITEMS = ALL_UNIFIED_SIGNATURE_ITEMS.filter((x) => !x.is_exclusive_fuyumi);
+export const UNIFIED_SIGNATURE_BY_ID = Object.fromEntries(
+  ALL_UNIFIED_SIGNATURE_ITEMS.map((x) => [x.item_id || x.entity_id || x.id, x]),
+);
+export const UNIFIED_SIGNATURE_BY_PET = {
+  ...V26_SIGNATURE_BY_PET,
+  ...V30_VAMPIRE_SIG_DOMAINS_BY_PET,
+};
+export const UNIFIED_SIGNATURE_OWNER_PET_IDS = new Set([
+  ...V26_SIGNATURE_OWNER_PET_IDS,
+  ...V30_VAMPIRE_PET_IDS,
+]);
+export const PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS = new Set([
+  ...V26_PUBLIC_SIGNATURE_OWNER_PET_IDS,
+  ...V30_VAMPIRE_PET_IDS,
+]);
 
 export const ALL_WEAPON_EVOLUTIONS = {
   ...V20_WEAPON_EVOLUTIONS_RAW,
@@ -433,6 +484,35 @@ export {
   V30_GEN2_SIGNATURE_BY_ID,
   V30_GEN2_SIGNATURE_OWNER_PET_IDS,
   V30_GEN2_PUBLIC_SIGNATURE_OWNER_PET_IDS,
+  VAMPIRE_PHAP_BAO_SIG_MULT,
+  V30_VAMPIRE_PET_IDS,
+  V30_VAMPIRE_PET_ID_SET,
+  isVampirePetType,
+  V30_VAMPIRE_PLACEHOLDER_EMOJI_FALLBACKS,
+  V30_VAMPIRE_PET_SPECS,
+  V30_VAMPIRE_PETS,
+  V30_VAMPIRE_BY_ID,
+  V30_VAMPIRE_MODE_SHOCK_MULT_BY_PET,
+  V30_VAMPIRE_PET_HAX,
+  V30_VAMPIRE_PET_ULTIMATES,
+  V30_VAMPIRE_EVOLUTIONS,
+  V30_VAMPIRE_PET_EVOLUTIONS,
+  V30_VAMPIRE_HON_NGUYEN,
+  V30_VAMPIRE_HON_NGUYEN_EVOLUTIONS,
+  V30_VAMPIRE_GENESIS_SKILLS,
+  V30_VAMPIRE_GENESIS_BY_PET,
+  V30_VAMPIRE_SPECIES_MAP,
+  V30_VAMPIRE_TASTE_PROFILES,
+  V30_VAMPIRE_DOMAINS,
+  V30_VAMPIRE_DIVINE_SENSES,
+  V30_VAMPIRE_DIVINE_REALMS,
+  V30_VAMPIRE_SIGNATURE_DOMAINS,
+  V30_VAMPIRE_SIG_DOMAIN_BY_ID,
+  V30_VAMPIRE_SIG_DOMAINS_BY_PET,
+  V30_VAMPIRE_SIG_DOMAIN_ULTIMATES,
+  V30_VAMPIRE_SIG_DOMAIN_GENESIS,
+  isVampireSignatureDomainItem,
+  isVampireSignatureDomainOffOwner,
   FUYUMI_LEGACY_TRU_TIEN_IDS,
   SIGNATURE_MAX_REFINE,
   SIGNATURE_OFF_OWNER_STAT_MULT,
@@ -778,6 +858,7 @@ export const MYTHIC_UNIQUE_PET_TYPES = new Set([
   ...V26_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
   ...V27_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
   ...V30_GEN2_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
+  ...V30_VAMPIRE_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
 ]);
 
 export const MYTHIC_UNIQUE_DOMAIN_IDS = new Set([
@@ -971,6 +1052,7 @@ export const PET_CATALOG = [
   ...V26_NEW_PETS,
   ...V27_NEW_PETS,
   ...V30_GEN2_PETS,
+  ...V30_VAMPIRE_PETS,
 
   // Bộ Tối Thượng Thần Thoại Độc Nhất
   { pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ Hồng Hồ', element: 'Hỗn Độn', rarity: 'Tối Thượng Thần Thoại', rarity_key: 'supreme', base_atk: 99999, base_def: 99999, base_spd: 99999, hax_skill: 'Cửu Vĩ Hộ Thể', hax_description: 'Bất tử trước 3 đòn đầu và phản lại 100% sát thương gốc (xuyên 30% Khiên).', image_file: 'pets/cuu_vi_hong_ho_transparent.png', is_starter: false, is_exclusive_fuyumi: true },
@@ -1772,45 +1854,57 @@ export const WEEKLY_CONTRACTS_CONFIG = {
 // =========================================================================
 export const DOMAIN_ELEMENTS = V13_DOMAIN_ELEMENTS;
 
-export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS, ...V20_DOMAINS, ...V27_DOMAINS, ...V30_DOMAINS].map((d) => ({
-  ...d,
-  entity_kind: 'domain',
-  id: d.domain_id,
-  is_unique: Boolean(d.is_unique || MYTHIC_UNIQUE_DOMAIN_IDS.has(d.domain_id)),
-  display_rarity_key: d.is_exclusive_fuyumi ? 'supreme' : (d.is_unique || MYTHIC_UNIQUE_DOMAIN_IDS.has(d.domain_id)) ? 'unique_supreme' : d.rarity_key,
-  drop_rate: d.is_exclusive_fuyumi ? 0 : (RARITY_TIERS[d.rarity_key]?.dropRate ?? 0),
-  icon: domainEmoji(d.domain_id, em('su_realm_star')),
-  emoji_key: domainEmojiKey(d.domain_id),
-  file: d.file || `domains/${d.domain_id}.png`,
-}));
+export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS, ...V20_DOMAINS, ...V27_DOMAINS, ...V30_DOMAINS, ...V30_VAMPIRE_DOMAINS].map((d) => {
+  const isSigDom = Boolean(d.is_signature_domain || d.is_signature);
+  const isUnique = !isSigDom && Boolean(d.is_unique || MYTHIC_UNIQUE_DOMAIN_IDS.has(d.domain_id));
+  return {
+    ...d,
+    entity_kind: 'domain',
+    id: d.domain_id,
+    is_unique: isUnique,
+    display_rarity_key: isSigDom ? 'cuu_cuc' : (d.is_exclusive_fuyumi ? 'supreme' : (isUnique ? 'unique_supreme' : d.rarity_key)),
+    drop_rate: (isSigDom || d.is_exclusive_fuyumi) ? 0 : (RARITY_TIERS[d.rarity_key]?.dropRate ?? 0),
+    icon: domainEmoji(d.domain_id, isSigDom ? tierEmoji('cuu_cuc') : em('su_realm_star')),
+    emoji_key: domainEmojiKey(d.domain_id),
+    file: d.file || `domains/${d.domain_id}.png`,
+  };
+});
 
 export const DOMAIN_BY_ID = Object.fromEntries(DOMAIN_CATALOG.map((d) => [d.domain_id, d]));
 
-export const DIVINE_SENSE_CATALOG = [...V13_DIVINE_SENSES, ...V17_DIVINE_SENSES, ...V20_DIVINE_SENSES, ...V30_DIVINE_SENSES].map((s) => ({
-  ...s,
-  entity_kind: 'sense',
-  id: s.sense_id,
-  is_unique: Boolean(s.is_unique || MYTHIC_UNIQUE_SENSE_IDS.has(s.sense_id)),
-  display_rarity_key: s.is_exclusive_fuyumi ? 'supreme' : (s.is_unique || MYTHIC_UNIQUE_SENSE_IDS.has(s.sense_id)) ? 'unique_supreme' : s.rarity_key,
-  drop_rate: s.is_exclusive_fuyumi ? 0 : (RARITY_TIERS[s.rarity_key]?.dropRate ?? 0),
-  icon: senseEmoji(s.sense_id, em('su_sparkle')),
-  emoji_key: senseEmojiKey(s.sense_id),
-  file: s.file || `domains/${s.sense_id}.png`,
-}));
+export const DIVINE_SENSE_CATALOG = [...V13_DIVINE_SENSES, ...V17_DIVINE_SENSES, ...V20_DIVINE_SENSES, ...V30_DIVINE_SENSES, ...V30_VAMPIRE_DIVINE_SENSES].map((s) => {
+  const isSigDom = Boolean(s.is_signature_domain || s.is_signature);
+  const isUnique = !isSigDom && Boolean(s.is_unique || MYTHIC_UNIQUE_SENSE_IDS.has(s.sense_id));
+  return {
+    ...s,
+    entity_kind: 'sense',
+    id: s.sense_id,
+    is_unique: isUnique,
+    display_rarity_key: isSigDom ? 'cuu_cuc' : (s.is_exclusive_fuyumi ? 'supreme' : (isUnique ? 'unique_supreme' : s.rarity_key)),
+    drop_rate: (isSigDom || s.is_exclusive_fuyumi) ? 0 : (RARITY_TIERS[s.rarity_key]?.dropRate ?? 0),
+    icon: senseEmoji(s.sense_id, isSigDom ? tierEmoji('cuu_cuc') : em('su_sparkle')),
+    emoji_key: senseEmojiKey(s.sense_id),
+    file: s.file || `domains/${s.sense_id}.png`,
+  };
+});
 
 export const DIVINE_SENSE_BY_ID = Object.fromEntries(DIVINE_SENSE_CATALOG.map((s) => [s.sense_id, s]));
 
-export const DIVINE_REALM_CATALOG = [...V13_DIVINE_REALMS, ...V17_DIVINE_REALMS, ...V20_DIVINE_REALMS, ...V30_DIVINE_REALMS].map((r) => ({
-  ...r,
-  entity_kind: 'realm',
-  id: r.realm_id,
-  is_unique: Boolean(r.is_unique || MYTHIC_UNIQUE_REALM_IDS.has(r.realm_id)),
-  display_rarity_key: r.is_exclusive_fuyumi ? 'supreme' : (r.is_unique || MYTHIC_UNIQUE_REALM_IDS.has(r.realm_id)) ? 'unique_supreme' : r.rarity_key,
-  drop_rate: r.is_exclusive_fuyumi ? 0 : (RARITY_TIERS[r.rarity_key]?.dropRate ?? 0),
-  icon: realmEmojiById(r.realm_id, em('su_arena')),
-  emoji_key: realmEmojiKeyById(r.realm_id),
-  file: r.file || `domains/${r.realm_id}.png`,
-}));
+export const DIVINE_REALM_CATALOG = [...V13_DIVINE_REALMS, ...V17_DIVINE_REALMS, ...V20_DIVINE_REALMS, ...V30_DIVINE_REALMS, ...V30_VAMPIRE_DIVINE_REALMS].map((r) => {
+  const isSigDom = Boolean(r.is_signature_domain || r.is_signature);
+  const isUnique = !isSigDom && Boolean(r.is_unique || MYTHIC_UNIQUE_REALM_IDS.has(r.realm_id));
+  return {
+    ...r,
+    entity_kind: 'realm',
+    id: r.realm_id,
+    is_unique: isUnique,
+    display_rarity_key: isSigDom ? 'cuu_cuc' : (r.is_exclusive_fuyumi ? 'supreme' : (isUnique ? 'unique_supreme' : r.rarity_key)),
+    drop_rate: (isSigDom || r.is_exclusive_fuyumi) ? 0 : (RARITY_TIERS[r.rarity_key]?.dropRate ?? 0),
+    icon: realmEmojiById(r.realm_id, isSigDom ? tierEmoji('cuu_cuc') : em('su_arena')),
+    emoji_key: realmEmojiKeyById(r.realm_id),
+    file: r.file || `domains/${r.realm_id}.png`,
+  };
+});
 
 export const DIVINE_REALM_BY_ID = Object.fromEntries(DIVINE_REALM_CATALOG.map((r) => [r.realm_id, r]));
 

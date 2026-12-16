@@ -41,13 +41,36 @@ import {
   isSignatureRelicOffOwner,
   getSignatureRelicUltimateForStage,
 } from '../../data/v26SignatureRelicsCatalog.js';
+import {
+  isVampirePetType,
+  V30_VAMPIRE_SIG_DOMAIN_BY_ID,
+  isVampireSignatureDomainOffOwner,
+} from '../../data/v30VampireCatalog.js';
 
 export function getActiveSignatureRelicUltimates(combatant) {
   if (!combatant || combatant.state?.haxLockedTurns > 0) return [];
-  const eq = combatant.equipment;
-  if (!eq) return [];
   const pt = String(combatant.petType || combatant.pet?.pet_type || '').trim();
   const list = [];
+
+  if (isVampirePetType(pt)) {
+    const dl = combatant.domainLoadout;
+    if (!dl) return list;
+    for (const slot of ['domain', 'sense', 'realm']) {
+      const piece = dl[slot];
+      const id = String(piece?.domain_id || piece?.sense_id || piece?.realm_id || piece?.entity_id || piece?.item_id || piece?.id || '').trim();
+      if (!id) continue;
+      if (!piece?.is_signature_domain && !V30_VAMPIRE_SIG_DOMAIN_BY_ID[id]) continue;
+      if (isVampireSignatureDomainOffOwner(id, pt)) continue;
+      const stage = normalizeSignatureStage(piece.signature_stage || 1);
+      if (stage < 2) continue;
+      const ultDef = getSignatureRelicUltimateForStage(id, stage, false);
+      if (ultDef) list.push(ultDef);
+    }
+    return list;
+  }
+
+  const eq = combatant.equipment;
+  if (!eq) return list;
   for (const slot of ['weapon', 'gem', 'soul']) {
     const piece = eq[slot];
     if (!piece?.item_id) continue;

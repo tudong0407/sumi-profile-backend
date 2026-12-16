@@ -9,6 +9,8 @@ import { V27_EQUIP_HAX, V27_EVOLVED_WEAPON_HAX, V27_EVOLVED_GEM_HAX, V27_EVOLVED
 import { V30_EVOLVED_SOUL_HAX } from '../../data/v30SoulEvolutionsCatalog.js';
 import { V30_EQUIP_HAX, V30_EVOLVED_WEAPON_HAX } from '../../data/v30ItemsAndDomainsCatalog.js';
 import { V30_GEN2_PET_HAX, V30_GEN2_SIGNATURE_EQUIP_HAX } from '../../data/v30Gen2PetsCatalog.js';
+import { V30_VAMPIRE_PET_HAX, isVampirePetType } from '../../data/v30VampireCatalog.js';
+import { scaleVampireSignatureHax70 } from '../../data/signatureRelicBuilder.js';
 import {
   V26_SIGNATURE_EQUIP_HAX,
   V26_SIGNATURE_BY_ID,
@@ -35,6 +37,7 @@ export {
   V30_EVOLVED_WEAPON_HAX,
   V30_GEN2_PET_HAX,
   V30_GEN2_SIGNATURE_EQUIP_HAX,
+  V30_VAMPIRE_PET_HAX,
 };
 
 export const V20_EVOLVED_WEAPON_HAX = {
@@ -150,6 +153,7 @@ export const V13_PET_HAX = {
   ...V26_PET_HAX,
   ...V27_PET_HAX,
   ...V30_GEN2_PET_HAX,
+  ...V30_VAMPIRE_PET_HAX,
 };
 
 export const V13_EQUIP_HAX = {
@@ -272,13 +276,16 @@ export function getEquipHaxCacheKey(piece, petType = '') {
   if (piece?.is_signature || V26_SIGNATURE_BY_ID[id]) {
     const meta = V26_SIGNATURE_BY_ID[id] || piece;
     const pt = String(petType || '').trim();
+    const isVampireWearer = isVampirePetType(pt);
     const offOwner = Boolean(
       !pt
+      || isVampireWearer
       || piece?.signature_off_owner
       || piece?.signature_dormant
       || isSignatureRelicOffOwner(id, pt),
     );
     if (offOwner && meta?.is_exclusive_fuyumi) return `${id}__excl_sealed`;
+    if (isVampireWearer) return `${id}__sig1__off__vamp70`;
     if (offOwner) return `${id}__sig1__off`;
     const st = normalizeSignatureStage(piece?.signature_stage || 1);
     return `${id}__sig${st}__own`;
@@ -293,15 +300,19 @@ export function getEquipV13HaxEntry(piece, petType = '') {
   if (piece?.is_signature || V26_SIGNATURE_BY_ID[id]) {
     const meta = V26_SIGNATURE_BY_ID[id] || piece;
     const pt = String(petType || '').trim();
+    const isVampireWearer = isVampirePetType(pt);
     const offOwner = Boolean(
       !pt
+      || isVampireWearer
       || piece?.signature_off_owner
       || piece?.signature_dormant
       || isSignatureRelicOffOwner(id, pt),
     );
     if (offOwner && meta?.is_exclusive_fuyumi) return null;
     const st = offOwner ? 1 : normalizeSignatureStage(piece?.signature_stage || 1);
-    return getSignatureRelicHaxForStage(id, st, offOwner) || (offOwner ? null : V26_SIGNATURE_EQUIP_HAX[id]) || null;
+    const rawHax = getSignatureRelicHaxForStage(id, st, offOwner) || (offOwner ? null : V26_SIGNATURE_EQUIP_HAX[id]) || null;
+    if (!rawHax) return null;
+    return isVampireWearer ? scaleVampireSignatureHax70(rawHax) : rawHax;
   }
   const isEvo = Boolean(piece?.is_evolved || piece?.isEvolved);
   if (isEvo && ALL_EVOLVED_EQUIP_HAX[id]) {
