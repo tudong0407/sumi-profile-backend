@@ -14,7 +14,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js';
+} from './panelDom.js?v=290';
 
 export const OPERATING_FLOOR_RATIO = 0.70;
 export const PVP_LOOT_BURN_RATIO = 0.60;
@@ -314,6 +314,12 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
         className: 'ctrl-hint',
         text: 'Vốn Khai Quốc (+10.000 TL) và Tri Linh nạp từ Discord được ưu tiên chi tiêu nội bộ trước nhưng không thể rút ngược ra LT. Chiến lợi phẩm PvP đốt 60% khi cướp.',
       }),
+      makeNoticeBanner(
+        preview.activitySealPassed
+          ? 'Dấu Hoạt Động: Đã đạt chuẩn tuần (hưởng 100% trần rút LT). Kiếm Tri Linh Sạch qua: Khai thác → Tinh luyện → Bán tại 20 Thành Thương, Rương Cổ Tháp Mê Cung 7 ngày hoặc thu phí Thị Trấn Cổng Mê Cung.'
+          : 'Dấu Hoạt Động (Thiếu Dấu -65%): Cần hoàn thành hoạt động thực tế trong tuần (khai thác, giao thương hoặc chinh chiến tại Vạn Giới) để mở lại 100% trần rút LT. Kiếm Tri Linh Sạch qua giao thương 20 Thành Thương & Cổ Tháp Mê Cung.',
+        preview.activitySealPassed ? 'jade' : 'gold',
+      ),
     );
 
     const depPreviewInit = computeDepositPreview({
@@ -512,6 +518,10 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
         iconNode: makeSpriteThumb('vg_ref_44_tri_linh', 'Đồng Tiền Tri Linh', { size: 36 }),
         badgeNode: bridgeBadge,
       },
+      makeNoticeBanner(
+        `Quy Tắc Sàn Vận Hành 70%: Cần giữ lại hoặc đã chi ít nhất 70% thu nhập Tri Linh tuần vào vận hành Thành/Quân (${formatViNumber(preview.currentOperatingCoverageTl)} / ${formatViNumber(preview.requiredFloorTl)} TL). Rút quá sàn 70% sẽ bị phạt tỷ giá 10 TL = 1 LT, cháy 35% dự trữ, sụp -2 cấp Thành và khóa cầu 7 ngày.`,
+        'azure',
+      ),
       el('div', { className: 'slider-block' },
         el('div', { className: 'slider-head tnum' },
           el('span', { text: 'Số Tri Linh Quy Đổi' }),
@@ -581,7 +591,7 @@ export function mountBridgeShopPanel(containerEl, ctx = {}) {
 
     const shopCard = makePanelCard(
       {
-        eyebrow: 'SHOP WEB TRI LINH • 0 ĐẠO TINH / CỨU CỰC',
+        eyebrow: 'Thuần Hỗ Trợ • Không Bán Đạo Tinh / Cứu Cực',
         title: 'Cửa Hàng Hỗ Trợ & Danh Hiệu Hoàng Gia',
         badgeText: `${shopItems.length} Vật Phẩm`,
         badgeTone: 'jade',

@@ -109,12 +109,56 @@ export function getVnDateKeyFromMs(nowMs = Date.now()) {
 }
 
 /**
+ * Defensively unwraps any legacy nested `meta.nextMeta` wrapper objects created before patch A1,
+ * returning a clean flat object without `nextMeta`/`prevLocked`/`consumedFromLocked`/`nextLocked` wrappers.
+ */
+export function unwrapPlayerMeta(rawMeta) {
+  if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return {};
+  let cur = rawMeta;
+  const outerPatches = [];
+  let depth = 0;
+  while (
+    cur
+    && typeof cur === 'object'
+    && !Array.isArray(cur)
+    && cur.nextMeta
+    && typeof cur.nextMeta === 'object'
+    && !Array.isArray(cur.nextMeta)
+    && (
+      Object.hasOwn(cur, 'prevLocked')
+      || Object.hasOwn(cur, 'consumedFromLocked')
+      || Object.hasOwn(cur, 'nextLocked')
+    )
+    && depth < 32
+  ) {
+    const patch = {};
+    for (const [k, v] of Object.entries(cur)) {
+      if (k === 'nextMeta' || k === 'prevLocked' || k === 'consumedFromLocked' || k === 'nextLocked') continue;
+      patch[k] = v;
+    }
+    outerPatches.push(patch);
+    cur = cur.nextMeta;
+    depth += 1;
+  }
+  const flat = (cur && typeof cur === 'object' && !Array.isArray(cur)) ? { ...cur } : {};
+  for (let i = outerPatches.length - 1; i >= 0; i -= 1) {
+    Object.assign(flat, outerPatches[i]);
+  }
+  delete flat.nextMeta;
+  delete flat.prevLocked;
+  delete flat.consumedFromLocked;
+  delete flat.nextLocked;
+  return flat;
+}
+
+/**
  * Extracts locked non-bridgeable capital (`starter_grant_tl` + `lt_deposit_to_tl`) from player or meta.
  */
 export function getPlayerNonBridgeableTl(playerOrMeta) {
-  const meta = playerOrMeta && typeof playerOrMeta === 'object'
+  const rawMeta = playerOrMeta && typeof playerOrMeta === 'object'
     ? (playerOrMeta.meta && typeof playerOrMeta.meta === 'object' ? playerOrMeta.meta : playerOrMeta)
     : {};
+  const meta = unwrapPlayerMeta(rawMeta);
   return Math.max(0, Math.floor(Number(meta?.non_bridgeable_tl || 0) || 0));
 }
 
@@ -123,7 +167,7 @@ export function getPlayerNonBridgeableTl(playerOrMeta) {
  * and clamps against `maxRemainingTriLinh` so `non_bridgeable_tl <= tri_linh` always holds.
  */
 export function consumeNonBridgeableTlFromMeta(meta, spentPureTl = 0, maxRemainingTriLinh = null) {
-  const baseMeta = meta && typeof meta === 'object' ? meta : {};
+  const baseMeta = unwrapPlayerMeta(meta);
   const prevLocked = getPlayerNonBridgeableTl(baseMeta);
   const spend = Math.max(0, Math.floor(Number(spentPureTl) || 0));
   const consumedFromLocked = Math.min(prevLocked, spend);
@@ -136,6 +180,56 @@ export function consumeNonBridgeableTlFromMeta(meta, spentPureTl = 0, maxRemaini
     ? { ...baseMeta, non_bridgeable_tl: nextLocked }
     : { ...baseMeta };
   return { nextMeta, prevLocked, consumedFromLocked, nextLocked };
+}
+
+/**
+ * Plans an internal Realm Tri Linh debit across `pvp_spoils_tl` + `tri_linh`:
+ * - Checks total spendable balance (`pvp_spoils_tl + tri_linh >= costTl`).
+ * - Consumes non-bridgeable PvP spoils FIRST, then `tri_linh` (FIFO-consuming locked `non_bridgeable_tl`
+ *   before touching clean bridgeable `pure_tl`).
+ * - ALWAYS returns a flat `nextMeta` (never wrapped in `{ nextMeta }`).
+ */
+export function planInternalTriLinhDebit(player, rawCostTl, { weekKey = null, reasonLabel = 'thao tác này' } = {}) {
+  const costTl = Math.max(0, Math.floor(Number(rawCostTl) || 0));
+  const curPureTl = Math.max(0, Math.floor(Number(player?.tri_linh || 0)));
+  const curPvpTl = Math.max(0, Math.floor(Number(player?.pvp_spoils_tl || 0)));
+  const totalAvailableTl = curPureTl + curPvpTl;
+  if (totalAvailableTl < costTl) {
+    throw makeRealmError(
+      'INSUFFICIENT_TRI_LINH',
+      `Không đủ Tri Linh để ${reasonLabel}: cần ${costTl.toLocaleString('vi-VN')} TL, hiện có ${totalAvailableTl.toLocaleString('vi-VN')} TL.`,
+    );
+  }
+  const pvpSpent = Math.min(curPvpTl, costTl);
+  const pureSpent = costTl - pvpSpent;
+  const nextPvpTl = curPvpTl - pvpSpent;
+  const nextPureTl = curPureTl - pureSpent;
+
+  const baseMeta = unwrapPlayerMeta(player?.meta);
+  const { nextMeta, prevLocked, consumedFromLocked, nextLocked } = consumeNonBridgeableTlFromMeta(
+    baseMeta,
+    pureSpent,
+    nextPureTl,
+  );
+  if (weekKey && pureSpent > 0) {
+    const prevSpent = nextMeta.weekly_spent_week === weekKey
+      ? Math.max(0, Math.floor(Number(nextMeta.weekly_spent_tl || 0)))
+      : 0;
+    nextMeta.weekly_spent_week = weekKey;
+    nextMeta.weekly_spent_tl = prevSpent + pureSpent;
+  }
+  return {
+    costTl,
+    pvpSpent,
+    pureSpent,
+    nextPvpTl,
+    nextPureTl,
+    totalRemainingTl: nextPureTl + nextPvpTl,
+    nextMeta,
+    prevLocked,
+    consumedFromLocked,
+    nextLocked,
+  };
 }
 
 function parseStrictPositiveSafeInt(raw, errorCode, label) {
@@ -325,7 +419,7 @@ async function fetchPgPlayerAndBridgeLock(tx, cleanUid, deps, weekKey) {
   );
   const ledgerSpentTl = Math.max(0, Math.floor(Number(spentRes?.rows?.[0]?.weekly_spent_tl || 0)));
 
-  const meta = player.meta || {};
+  const meta = unwrapPlayerMeta(player.meta);
   const metaGrossValid = !meta.weekly_gross_week || meta.weekly_gross_week === weekKey;
   const metaGrossTl = metaGrossValid && meta.weekly_gross_tl != null
     ? Math.max(0, Math.floor(Number(meta.weekly_gross_tl)))
@@ -647,6 +741,11 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
             if (creditRes && typeof creditRes === 'object' && creditRes.ok === false) {
               throw makeRealmError('PUBLIC_LT_CREDIT_FAILED', creditRes.error || 'creditPublicLt failed');
             }
+          } else if (typeof deps?.adjustUserLinhThachAtomic === 'function') {
+            const creditRes = await deps.adjustUserLinhThachAtomic(cleanUid, ltOut, { client: deps?.supabase });
+            if (!creditRes?.ok) {
+              throw makeRealmError('PUBLIC_LT_CREDIT_FAILED', creditRes?.error || 'adjustUserLinhThachAtomic failed');
+            }
           } else {
             const creditRes = await adjustUserLinhThachAtomic(cleanUid, ltOut, { client: deps?.supabase });
             if (!creditRes?.ok) {
@@ -693,7 +792,9 @@ export async function bridgeTriLinhToLinhThach(userId, rawTlAmount, idempotencyK
         `reversePublicLtAfterCommitError:${cleanIdemKey}`,
         () => (typeof deps.creditPublicLt === 'function'
           ? deps.creditPublicLt(cleanUid, -ltToReverse, { rollbackOf: cleanIdemKey })
-          : adjustUserLinhThachAtomic(cleanUid, -ltToReverse, { client: deps?.supabase })),
+          : typeof deps.adjustUserLinhThachAtomic === 'function'
+            ? deps.adjustUserLinhThachAtomic(cleanUid, -ltToReverse, { client: deps?.supabase })
+            : adjustUserLinhThachAtomic(cleanUid, -ltToReverse, { client: deps?.supabase })),
         targetErr,
       );
     };
@@ -862,7 +963,7 @@ export async function grantStarterTriLinhInTx(tx, userId, opts = {}) {
       return { ok: true, granted: false, alreadyClaimed: false, grantedTl: 0, skipped: 'NO_ACTIVE_SEASON' };
     }
     seasonId = String(player.season_id || seasonId || 'season_1');
-    const curMeta = player.meta && typeof player.meta === 'object' ? player.meta : {};
+    const curMeta = unwrapPlayerMeta(player.meta);
     if (curMeta.starter_grant_v28_claimed === true) {
       return {
         ok: true,
@@ -1126,7 +1227,7 @@ export async function depositLinhThachToTriLinh(userId, rawLtAmount, idempotency
         );
         pgDailyLedgerTl = Math.max(0, Math.floor(Number(capRes?.rows?.[0]?.deposit_daily_tl || 0)));
         pgWeeklyLedgerTl = Math.max(0, Math.floor(Number(capRes?.rows?.[0]?.deposit_weekly_tl || 0)));
-        const meta = pgPlayer.meta || {};
+        const meta = unwrapPlayerMeta(pgPlayer.meta);
         const metaDailyTl = meta.deposit_day_key === dateKey
           ? Math.max(0, Math.floor(Number(meta.deposit_day_tl || 0)))
           : 0;
@@ -1255,7 +1356,7 @@ export async function depositLinhThachToTriLinh(userId, rawLtAmount, idempotency
         }
 
         const nextMeta = {
-          ...(pgPlayer.meta || {}),
+          ...unwrapPlayerMeta(pgPlayer.meta),
           non_bridgeable_tl: newNonBridgeableTl,
           deposit_day_key: dateKey,
           deposit_day_tl: dailyUsedAfter,
@@ -1291,6 +1392,14 @@ export async function depositLinhThachToTriLinh(userId, rawLtAmount, idempotency
               ? 'INSUFFICIENT_DISCORD_LINH_THACH'
               : 'PUBLIC_LT_DEBIT_FAILED';
             throw makeRealmError(errCode, debitRes.error || 'debitPublicLt failed');
+          }
+        } else if (typeof deps?.adjustUserLinhThachAtomic === 'function') {
+          const ltRes = await deps.adjustUserLinhThachAtomic(cleanUid, -ltAmount, { client: deps?.supabase });
+          if (!ltRes?.ok) {
+            const errCode = /INSUFFICIENT/i.test(String(ltRes?.error || ''))
+              ? 'INSUFFICIENT_DISCORD_LINH_THACH'
+              : 'PUBLIC_LT_DEBIT_FAILED';
+            throw makeRealmError(errCode, ltRes?.error || 'adjustUserLinhThachAtomic failed');
           }
         } else {
           const ltRes = await adjustUserLinhThachAtomic(cleanUid, -ltAmount, { client: deps?.supabase });
@@ -1339,7 +1448,9 @@ export async function depositLinhThachToTriLinh(userId, rawLtAmount, idempotency
           ? deps.refundPublicLt(cleanUid, ltToRefund, { rollbackOf: cleanIdemKey })
           : typeof deps.debitPublicLt === 'function'
             ? deps.debitPublicLt(cleanUid, -ltToRefund, { rollbackOf: cleanIdemKey })
-            : adjustUserLinhThachAtomic(cleanUid, ltToRefund, { client: deps?.supabase })),
+            : typeof deps.adjustUserLinhThachAtomic === 'function'
+              ? deps.adjustUserLinhThachAtomic(cleanUid, ltToRefund, { client: deps?.supabase })
+              : adjustUserLinhThachAtomic(cleanUid, ltToRefund, { client: deps?.supabase })),
         targetErr,
       );
     };
@@ -1647,6 +1758,12 @@ export async function purchaseWebShopItem(userId, itemId, idempotencyKey, deps =
           const grantRes = await deps.grantPublicItem(cleanUid, item, qty, { idempotencyKey: cleanIdemKey });
           if (grantRes && typeof grantRes === 'object' && grantRes.ok === false) {
             throw makeRealmError('PUBLIC_ITEM_GRANT_FAILED', grantRes.error || 'grantPublicItem failed');
+          }
+          if (typeof onPublicGranted === 'function') onPublicGranted(true);
+        } else if (typeof deps?.grantShopItem === 'function') {
+          const grantRes = await deps.grantShopItem(cleanUid, item.itemId, qty, { idempotencyKey: cleanIdemKey, item });
+          if (grantRes && typeof grantRes === 'object' && grantRes.ok === false) {
+            throw makeRealmError('PUBLIC_ITEM_GRANT_FAILED', grantRes.error || 'grantShopItem failed');
           }
           if (typeof onPublicGranted === 'function') onPublicGranted(true);
         } else {

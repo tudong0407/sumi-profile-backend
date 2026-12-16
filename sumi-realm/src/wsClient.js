@@ -220,6 +220,7 @@ export function connectRealmHubWs(seasonKey = 'default', onEvent = () => {}, opt
           pingTimer = setIntervalFn(() => {
             sendJson({ type: 'ping', ts: Date.now() });
           }, pingIntervalMs);
+          if (typeof pingTimer?.unref === 'function') pingTimer.unref();
         }
       },
       message: (evt) => {
@@ -282,6 +283,7 @@ export function connectRealmHubWs(seasonKey = 'default', onEvent = () => {}, opt
           reconnectTimer = null;
           openSocket();
         }, delayMs);
+        if (typeof reconnectTimer?.unref === 'function') reconnectTimer.unref();
       },
     });
   }

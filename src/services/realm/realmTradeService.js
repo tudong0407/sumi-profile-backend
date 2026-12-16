@@ -13,7 +13,12 @@ import {
   REFINED_GOOD_BY_ID,
 } from '../../data/v28RealmCatalog.js';
 import { getSeasonStageState } from './realmCitadelService.js';
-import { consumeNonBridgeableTlFromMeta } from './realmBridgeAndShopService.js';
+import {
+  consumeNonBridgeableTlFromMeta,
+  planInternalTriLinhDebit,
+  unwrapPlayerMeta,
+} from './realmBridgeAndShopService.js';
+import { getVnMondayWeekKey } from './realmMineService.js';
 import {
   makeRealmError,
   toEpochMs,
@@ -22,6 +27,10 @@ import {
 export const NEGOTIATION_TIMEOUT_MS = 4 * 3_600_000;
 export const TRADE_ALLIANCE_MIN_STAGE = 2;
 export const DEFAULT_ALLIANCE_FAVORABILITY_MIN = 20;
+export const DEFAULT_CITY_FAVORABILITY = 15;
+export const TRADE_GIFT_COST_TL = 300;
+export const TRADE_GIFT_FAVORABILITY_GAIN = 5;
+export const TRADE_CARAVAN_FAVORABILITY_GAIN = 5;
 
 const VALID_NEGOTIATION_ACTIONS = new Set(['accept', 'reject', 'counter', 'wait_expired']);
 const VALID_DIPLOMACY_TYPES = new Set(['alliance', 'long_term_contract', 'hire_mercenaries']);
@@ -280,10 +289,11 @@ export async function executeTradeAtRegionalCity(tx, userId, biomeId, refinedIte
     if (player?.season_id) seasonId = String(player.season_id);
   }
 
-  const playerAlliances = player?.meta?.alliances || {};
+  const cleanMeta = unwrapPlayerMeta(player?.meta);
+  const playerAlliances = cleanMeta.alliances || {};
   const isAllied = opts.isAllied ?? (Object.hasOwn(playerAlliances, String(bId)) && Boolean(playerAlliances[String(bId)]?.allied));
-  const hasMerchantPass = opts.hasMerchantPass ?? Boolean(player?.meta?.has_merchant_pass);
-  const tradeBonusPct = opts.tradeBonusPct ?? Number(player?.meta?.trade_bonus_pct || 0);
+  const hasMerchantPass = opts.hasMerchantPass ?? Boolean(cleanMeta.has_merchant_pass);
+  const tradeBonusPct = opts.tradeBonusPct ?? Number(cleanMeta.trade_bonus_pct || 0);
 
   const demand = computeRegionalDemandMultiplier(bId, refinedItemId, {
     ...opts,
@@ -405,14 +415,25 @@ export async function executeTradeAtRegionalCity(tx, userId, biomeId, refinedIte
   }
 
   let newTriLinh;
+  let newFavorability = null;
   if (isPgTx(tx)) {
+    const nextMeta = unwrapPlayerMeta(player.meta);
+    const favMap = { ...(nextMeta.city_favorability || nextMeta.favorability || {}) };
+    const prevFav = Object.hasOwn(favMap, String(bId)) && Number.isFinite(Number(favMap[String(bId)]))
+      ? Math.floor(Number(favMap[String(bId)]))
+      : DEFAULT_CITY_FAVORABILITY;
+    newFavorability = Math.min(100, prevFav + TRADE_CARAVAN_FAVORABILITY_GAIN);
+    favMap[String(bId)] = newFavorability;
+    nextMeta.city_favorability = favMap;
+
     const updRes = await tx.query(
       `UPDATE realm.players
        SET tri_linh = tri_linh + $1,
-           updated_at = $2::timestamptz
-       WHERE player_id = $3
+           meta = $2::jsonb,
+           updated_at = $3::timestamptz
+       WHERE player_id = $4
        RETURNING tri_linh;`,
-      [pureTlEarned, nowIso, player.player_id],
+      [pureTlEarned, JSON.stringify(nextMeta), nowIso, player.player_id],
     );
     newTriLinh = Number(updRes?.rows?.[0]?.tri_linh ?? (Number(player.tri_linh || 0) + pureTlEarned));
 
@@ -437,6 +458,15 @@ export async function executeTradeAtRegionalCity(tx, userId, biomeId, refinedIte
   } else {
     if (player) {
       player.tri_linh = Number(player.tri_linh || 0) + pureTlEarned;
+      const nextMeta = unwrapPlayerMeta(player.meta);
+      const favMap = { ...(nextMeta.city_favorability || nextMeta.favorability || {}) };
+      const prevFav = Object.hasOwn(favMap, String(bId)) && Number.isFinite(Number(favMap[String(bId)]))
+        ? Math.floor(Number(favMap[String(bId)]))
+        : DEFAULT_CITY_FAVORABILITY;
+      newFavorability = Math.min(100, prevFav + TRADE_CARAVAN_FAVORABILITY_GAIN);
+      favMap[String(bId)] = newFavorability;
+      nextMeta.city_favorability = favMap;
+      player.meta = nextMeta;
       player.updated_at = nowIso;
       newTriLinh = player.tri_linh;
     } else {
@@ -472,6 +502,7 @@ export async function executeTradeAtRegionalCity(tx, userId, biomeId, refinedIte
     tlBucket: 'tri_linh',
     isPvpSpoils: false,
     newTriLinh,
+    ...(newFavorability !== null ? { favorability: newFavorability } : {}),
   };
 }
 
@@ -684,10 +715,11 @@ export async function resolveManualNegotiation(tx, offerId, action, nowMs = Date
       );
       const pRow = pRes?.rows?.[0];
       if (pRow) {
-        const meta = { ...(pRow.meta || {}) };
+        const meta = unwrapPlayerMeta(pRow.meta);
         const favMap = { ...(meta.city_favorability || meta.favorability || {}) };
         meta.trade_prestige = Number(meta.trade_prestige || 0) + prestigeDelta;
-        favMap[String(targetBiomeId)] = Number(favMap[String(targetBiomeId)] || 0) + favorabilityDelta;
+        const baseFav = Object.hasOwn(favMap, String(targetBiomeId)) ? Number(favMap[String(targetBiomeId)]) : DEFAULT_CITY_FAVORABILITY;
+        favMap[String(targetBiomeId)] = Math.max(0, Math.min(100, baseFav + favorabilityDelta));
         meta.city_favorability = favMap;
         await tx.query(
           `UPDATE realm.players SET meta = $1::jsonb, updated_at = $2::timestamptz WHERE player_id = $3;`,
@@ -703,10 +735,11 @@ export async function resolveManualNegotiation(tx, offerId, action, nowMs = Date
 
     const player = opts.userId ? findMockPlayer(tx, opts.userId) : (tx?.player || null);
     if (player && (prestigeDelta !== 0 || favorabilityDelta !== 0)) {
-      player.meta = { ...(player.meta || {}) };
+      player.meta = unwrapPlayerMeta(player.meta);
       const favMap = { ...(player.meta.city_favorability || player.meta.favorability || {}) };
       player.meta.trade_prestige = Number(player.meta.trade_prestige || 0) + prestigeDelta;
-      favMap[String(targetBiomeId)] = Number(favMap[String(targetBiomeId)] || 0) + favorabilityDelta;
+      const baseFav = Object.hasOwn(favMap, String(targetBiomeId)) ? Number(favMap[String(targetBiomeId)]) : DEFAULT_CITY_FAVORABILITY;
+      favMap[String(targetBiomeId)] = Math.max(0, Math.min(100, baseFav + favorabilityDelta));
       player.meta.city_favorability = favMap;
     }
   }
@@ -770,10 +803,11 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
   const biome = BIOMES_BY_ID[bId];
 
   if (type === 'alliance') {
-    const favMap = player?.meta?.city_favorability || player?.meta?.favorability || {};
+    const cleanPlayerMeta = unwrapPlayerMeta(player?.meta);
+    const favMap = cleanPlayerMeta.city_favorability || cleanPlayerMeta.favorability || {};
     const rawFav = opts.favorability !== undefined && opts.favorability !== null
       ? opts.favorability
-      : (Object.hasOwn(favMap, String(bId)) ? favMap[String(bId)] : 0);
+      : (Object.hasOwn(favMap, String(bId)) ? favMap[String(bId)] : DEFAULT_CITY_FAVORABILITY);
     const currentFavorability = Number(rawFav);
     let feeTl = 0;
     if (opts.allianceFeeTl !== undefined && opts.allianceFeeTl !== null) {
@@ -789,11 +823,11 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
     if (!Number.isFinite(currentFavorability) || (currentFavorability < DEFAULT_ALLIANCE_FAVORABILITY_MIN && feeTl <= 0)) {
       throw makeRealmError(
         'INSUFFICIENT_CITY_FAVORABILITY',
-        `Biome ${bId} favorability ${currentFavorability} < ${DEFAULT_ALLIANCE_FAVORABILITY_MIN}`,
+        `Thiện cảm với ${biome.city} hiện là ${currentFavorability}/${DEFAULT_ALLIANCE_FAVORABILITY_MIN} (chưa đủ để ký Đồng Minh — hãy giao thương hoặc tặng lễ vật +5 Thiện Cảm).`,
       );
     }
 
-    const nextMeta = { ...(player?.meta || {}) };
+    const nextMeta = { ...cleanPlayerMeta };
     const alliances = { ...(nextMeta.alliances || {}) };
     alliances[String(bId)] = {
       biomeId: bId,
@@ -808,21 +842,21 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
 
     if (isPgTx(tx)) {
       if (feeTl > 0) {
-        const remainingAfterFee = Math.max(0, Number(player.tri_linh || 0) - feeTl);
-        const { nextMeta: nextAllianceMeta } = consumeNonBridgeableTlFromMeta(
-          nextMeta,
-          feeTl,
-          remainingAfterFee,
-        );
+        const debit = planInternalTriLinhDebit({ ...player, meta: nextMeta }, feeTl, {
+          reasonLabel: `ký Đồng Minh với ${biome.city}`,
+        });
         const upd = await tx.query(
           `UPDATE realm.players
-           SET tri_linh = tri_linh - $1, meta = $2::jsonb, updated_at = $3::timestamptz
-           WHERE player_id = $4 AND tri_linh >= $1
-           RETURNING tri_linh;`,
-          [feeTl, JSON.stringify(nextAllianceMeta), nowIso, player.player_id],
+           SET pvp_spoils_tl = pvp_spoils_tl - $1,
+               tri_linh = tri_linh - $2,
+               meta = $3::jsonb,
+               updated_at = $4::timestamptz
+           WHERE player_id = $5 AND pvp_spoils_tl >= $1 AND tri_linh >= $2
+           RETURNING tri_linh, pvp_spoils_tl;`,
+          [debit.pvpSpent, debit.pureSpent, JSON.stringify(debit.nextMeta), nowIso, player.player_id],
         );
         if (!upd?.rows?.length) {
-          throw makeRealmError('INSUFFICIENT_TRI_LINH', `need ${feeTl} Tri Linh for alliance fee`);
+          throw makeRealmError('INSUFFICIENT_TRI_LINH', `Không đủ Tri Linh để trả phí Đồng Minh ${feeTl.toLocaleString('vi-VN')} TL.`);
         }
       } else {
         await tx.query(
@@ -832,12 +866,14 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
       }
     } else if (player) {
       if (feeTl > 0) {
-        const curTl = Number(player.tri_linh || 0);
-        if (curTl < feeTl) {
-          throw makeRealmError('INSUFFICIENT_TRI_LINH', `need ${feeTl} Tri Linh for alliance fee`);
+        const debit = planInternalTriLinhDebit({ ...player, meta: nextMeta }, feeTl, {
+          reasonLabel: `ký Đồng Minh với ${biome.city}`,
+        });
+        player.tri_linh = debit.nextPureTl;
+        if (player.pvp_spoils_tl !== undefined || debit.pvpSpent > 0) {
+          player.pvp_spoils_tl = debit.nextPvpTl;
         }
-        player.tri_linh = curTl - feeTl;
-        player.meta = consumeNonBridgeableTlFromMeta(nextMeta, feeTl, player.tri_linh).nextMeta;
+        player.meta = debit.nextMeta;
       } else {
         player.meta = nextMeta;
       }
@@ -855,6 +891,7 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
       bonusPct: 8,
       eliteMercenariesUnlocked: true,
       feeTl,
+      message: `Đã ký Hiệp Ước Đồng Minh với ${biome.city} (+8% giá bán đặc sản & giảm 10% phí thuê lính)!`,
     };
   }
 
@@ -991,33 +1028,35 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
     }
 
     if (opts.deductCost !== false) {
-      const remainingAfterMerc = Math.max(0, Number(player.tri_linh || 0) - costTl);
-      const { nextMeta: nextMercMeta } = consumeNonBridgeableTlFromMeta(
-        player.meta,
-        costTl,
-        remainingAfterMerc,
-      );
+      const debit = planInternalTriLinhDebit(player, costTl, {
+        weekKey: getVnMondayWeekKey(now),
+        reasonLabel: `thuê ${count} lính đánh thuê tại ${biome.city}`,
+      });
       const upd = await tx.query(
         `UPDATE realm.players
-         SET tri_linh = tri_linh - $1, meta = $2::jsonb, updated_at = $3::timestamptz
-         WHERE player_id = $4 AND tri_linh >= $1
-         RETURNING tri_linh;`,
-        [costTl, JSON.stringify(nextMercMeta), nowIso, player.player_id],
+         SET pvp_spoils_tl = pvp_spoils_tl - $1,
+             tri_linh = tri_linh - $2,
+             meta = $3::jsonb,
+             updated_at = $4::timestamptz
+         WHERE player_id = $5 AND pvp_spoils_tl >= $1 AND tri_linh >= $2
+         RETURNING tri_linh, pvp_spoils_tl;`,
+        [debit.pvpSpent, debit.pureSpent, JSON.stringify(debit.nextMeta), nowIso, player.player_id],
       );
       if (!upd?.rows?.length) {
-        throw makeRealmError('INSUFFICIENT_TRI_LINH', `need ${costTl} Tri Linh to hire ${count} mercenaries`);
+        throw makeRealmError('INSUFFICIENT_TRI_LINH', `Không đủ Tri Linh để thuê ${count} lính đánh thuê (${costTl.toLocaleString('vi-VN')} TL).`);
       }
       await tx.query(
         `INSERT INTO realm.economy_ledger (
            ledger_id, season_id, player_id, tx_type, tl_delta, lt_delta, is_pvp_spoils, meta, created_at
          )
-         VALUES ($1, $2, $3, 'hire_mercenaries', $4, 0, FALSE, $5::jsonb, $6::timestamptz);`,
+         VALUES ($1, $2, $3, 'hire_mercenaries', $4, 0, $5, $6::jsonb, $7::timestamptz);`,
         [
           `merc_${seasonId}_${player.player_id}_${crypto.randomUUID()}`,
           seasonId,
           player.player_id,
           -costTl,
-          JSON.stringify({ biomeId: bId, tier: mercCfg.tier, unitType: mercCfg.unitType, count, citadelId }),
+          debit.pvpSpent > 0 && debit.pureSpent === 0,
+          JSON.stringify({ biomeId: bId, tier: mercCfg.tier, unitType: mercCfg.unitType, count, citadelId, pvpSpent: debit.pvpSpent, pureSpent: debit.pureSpent }),
           nowIso,
         ],
       );
@@ -1047,13 +1086,16 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
       updated_at: nowIso,
     };
   } else {
-    if (opts.deductCost !== false && player && player.tri_linh != null) {
-      const curTl = Number(player.tri_linh || 0);
-      if (curTl < costTl) {
-        throw makeRealmError('INSUFFICIENT_TRI_LINH', `need ${costTl} Tri Linh to hire ${count} mercenaries`);
+    if (opts.deductCost !== false && player && (player.tri_linh != null || player.pvp_spoils_tl != null)) {
+      const debit = planInternalTriLinhDebit(player, costTl, {
+        weekKey: getVnMondayWeekKey(now),
+        reasonLabel: `thuê ${count} lính đánh thuê tại ${biome.city}`,
+      });
+      player.tri_linh = debit.nextPureTl;
+      if (player.pvp_spoils_tl !== undefined || debit.pvpSpent > 0) {
+        player.pvp_spoils_tl = debit.nextPvpTl;
       }
-      player.tri_linh = curTl - costTl;
-      player.meta = consumeNonBridgeableTlFromMeta(player.meta, costTl, player.tri_linh).nextMeta;
+      player.meta = debit.nextMeta;
       player.updated_at = nowIso;
     }
     const armyList = Array.isArray(tx?.armyUnits) ? tx.armyUnits : (Array.isArray(tx?.army_units) ? tx.army_units : null);
@@ -1096,5 +1138,103 @@ export async function signTradeCityAllianceOrContract(tx, userId, biomeId, contr
     isAllied,
     citadelId,
     armyUnitStack,
+    message: `Đã thuê ${count} lính đánh thuê tại ${biome.city} (-${costTl.toLocaleString('vi-VN')} TL)!`,
+  };
+}
+
+/**
+ * Sends a diplomatic gift (300 TL) to a Regional Trade City (0..20), increasing favorability by +5 (capped at 100).
+ * Consumes PvP spoils + locked Tri Linh first before clean pure Tri Linh.
+ */
+export async function giftTradeCity(tx, userId, biomeId, opts = {}) {
+  assertNotPoolPassedAsTx(tx);
+  const cleanUid = String(userId ?? '').trim();
+  if (!cleanUid) {
+    throw makeRealmError('INVALID_USER_ID', 'userId is required');
+  }
+  const bId = parseStrictBiomeId(biomeId);
+  const biome = BIOMES_BY_ID[bId];
+  const now = toEpochMs(opts.nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+  const weekKey = getVnMondayWeekKey(now);
+  const costTl = TRADE_GIFT_COST_TL;
+
+  let player = null;
+  let seasonId = String(opts.seasonId || 'season_1');
+  if (isPgTx(tx)) {
+    player = await resolvePlayerForUpdatePg(tx, cleanUid, opts);
+    seasonId = String(player.season_id || seasonId);
+  } else {
+    player = findMockPlayer(tx, cleanUid);
+    if (!player) {
+      throw makeRealmError('PLAYER_NOT_FOUND', `Không tìm thấy hồ sơ người chơi.`);
+    }
+    if (player.season_id) seasonId = String(player.season_id);
+  }
+
+  const debit = planInternalTriLinhDebit(player, costTl, {
+    weekKey,
+    reasonLabel: `tặng lễ vật cho ${biome.city}`,
+  });
+  const nextMeta = { ...debit.nextMeta };
+  const favMap = { ...(nextMeta.city_favorability || nextMeta.favorability || {}) };
+  const prevFav = Object.hasOwn(favMap, String(bId)) && Number.isFinite(Number(favMap[String(bId)]))
+    ? Math.floor(Number(favMap[String(bId)]))
+    : DEFAULT_CITY_FAVORABILITY;
+  const favorability = Math.min(100, prevFav + TRADE_GIFT_FAVORABILITY_GAIN);
+  favMap[String(bId)] = favorability;
+  nextMeta.city_favorability = favMap;
+
+  let triLinh = debit.nextPureTl;
+  let pvpSpoilsTl = debit.nextPvpTl;
+  if (isPgTx(tx)) {
+    const upd = await tx.query(
+      `UPDATE realm.players
+       SET pvp_spoils_tl = pvp_spoils_tl - $1,
+           tri_linh = tri_linh - $2,
+           meta = $3::jsonb,
+           updated_at = $4::timestamptz
+       WHERE player_id = $5 AND pvp_spoils_tl >= $1 AND tri_linh >= $2
+       RETURNING tri_linh, pvp_spoils_tl;`,
+      [debit.pvpSpent, debit.pureSpent, JSON.stringify(nextMeta), nowIso, player.player_id],
+    );
+    if (!upd?.rows?.length) {
+      throw makeRealmError('INSUFFICIENT_TRI_LINH', `Không đủ Tri Linh để tặng lễ vật cho ${biome.city}.`);
+    }
+    triLinh = Number(upd.rows[0].tri_linh ?? debit.nextPureTl);
+    pvpSpoilsTl = Number(upd.rows[0].pvp_spoils_tl ?? debit.nextPvpTl);
+    await tx.query(
+      `INSERT INTO realm.economy_ledger (
+         ledger_id, season_id, player_id, tx_type, tl_delta, lt_delta, is_pvp_spoils, meta, created_at
+       )
+       VALUES ($1, $2, $3, 'trade_city_gift', $4, 0, $5, $6::jsonb, $7::timestamptz);`,
+      [
+        `gift_${seasonId}_${player.player_id}_${bId}_${now}_${crypto.randomUUID().slice(0, 6)}`,
+        seasonId,
+        player.player_id,
+        -costTl,
+        debit.pvpSpent > 0 && debit.pureSpent === 0,
+        JSON.stringify({ biomeId: bId, cityName: biome.city, favorability, pvpSpent: debit.pvpSpent, pureSpent: debit.pureSpent }),
+        nowIso,
+      ],
+    );
+  } else {
+    player.tri_linh = debit.nextPureTl;
+    if (player.pvp_spoils_tl !== undefined || debit.pvpSpent > 0) {
+      player.pvp_spoils_tl = debit.nextPvpTl;
+    }
+    player.meta = nextMeta;
+    player.updated_at = nowIso;
+  }
+
+  return {
+    ok: true,
+    biomeId: bId,
+    cityName: biome.city,
+    favorability,
+    costTl,
+    triLinh,
+    pvpSpoilsTl,
+    message: `Đã tặng lễ vật cho ${biome.city}: +${TRADE_GIFT_FAVORABILITY_GAIN} Thiện Cảm (${favorability}/20 • -${costTl.toLocaleString('vi-VN')} TL)!`,
   };
 }

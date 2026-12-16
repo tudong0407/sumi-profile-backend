@@ -142,6 +142,45 @@ const CODEX_PREFIX_FOLDER = Object.freeze([
   ['vg_fx_', 'fx'],
 ]);
 
+export const CODEX_FALLBACK_MAP = Object.freeze({
+  vg_bld_ruong_lua: 'vg_raw_01_lua_gao',
+  vg_bld_vuon_linh_qua: 'vg_raw_07_linh_nhan_qua',
+  vg_bld_trai_gia_suc: 'vg_raw_03_gia_suc',
+});
+
+export const FACILITY_RENDER_META = Object.freeze({
+  an_ninh: Object.freeze({ key: 'an_ninh', name: 'Nha Môn An Ninh', codexId: 'vg_bld_an_ninh' }),
+  bld_05_an_ninh: Object.freeze({ key: 'an_ninh', name: 'Nha Môn An Ninh', codexId: 'vg_bld_an_ninh' }),
+  thuong_mai: Object.freeze({ key: 'thuong_mai', name: 'Thương Hội Chợ Phiên', codexId: 'vg_bld_thuong_mai' }),
+  bld_06_thuong_mai: Object.freeze({ key: 'thuong_mai', name: 'Thương Hội Chợ Phiên', codexId: 'vg_bld_thuong_mai' }),
+  giai_tri: Object.freeze({ key: 'giai_tri', name: 'Tửu Lâu & Nhạc Đường', codexId: 'vg_bld_giai_tri' }),
+  bld_07_giai_tri: Object.freeze({ key: 'giai_tri', name: 'Tửu Lâu & Nhạc Đường', codexId: 'vg_bld_giai_tri' }),
+  san_xuat: Object.freeze({ key: 'san_xuat', name: 'Công Phường Chế Tác', codexId: 'vg_bld_san_xuat' }),
+  bld_08_san_xuat: Object.freeze({ key: 'san_xuat', name: 'Công Phường Chế Tác', codexId: 'vg_bld_san_xuat' }),
+  tuong_thanh: Object.freeze({ key: 'tuong_thanh', name: 'Trường Thành & Pháo Đài', codexId: 'vg_bld_tuong_thanh' }),
+  bld_09_tuong_thanh: Object.freeze({ key: 'tuong_thanh', name: 'Trường Thành & Pháo Đài', codexId: 'vg_bld_tuong_thanh' }),
+  thap_trinh_sat: Object.freeze({ key: 'thap_trinh_sat', name: 'Tháp Canh Trinh Sát', codexId: 'vg_bld_thap_trinh_sat' }),
+  bld_10_thap_trinh_sat: Object.freeze({ key: 'thap_trinh_sat', name: 'Tháp Canh Trinh Sát', codexId: 'vg_bld_thap_trinh_sat' }),
+  benh_vien: Object.freeze({ key: 'benh_vien', name: 'Y Quán Hồi Thương Binh', codexId: 'vg_bld_benh_vien' }),
+  bld_11_benh_vien: Object.freeze({ key: 'benh_vien', name: 'Y Quán Hồi Thương Binh', codexId: 'vg_bld_benh_vien' }),
+  kho_ham_bang: Object.freeze({ key: 'kho_ham_bang', name: 'Kho Hầm Băng', codexId: 'vg_bld_kho_bang' }),
+  bld_12_kho_ham_bang: Object.freeze({ key: 'kho_ham_bang', name: 'Kho Hầm Băng', codexId: 'vg_bld_kho_bang' }),
+  gieng_nuoc: Object.freeze({ key: 'gieng_nuoc', name: 'Giếng Mạch Ngầm', codexId: 'vg_bld_gieng_nuoc' }),
+  bld_13_gieng_nuoc: Object.freeze({ key: 'gieng_nuoc', name: 'Giếng Mạch Ngầm', codexId: 'vg_bld_gieng_nuoc' }),
+  ben_song: Object.freeze({ key: 'ben_song', name: 'Bến Sông & Đóng Thuyền', codexId: 'vg_bld_ben_song' }),
+  bld_14_ben_song: Object.freeze({ key: 'ben_song', name: 'Bến Sông & Đóng Thuyền', codexId: 'vg_bld_ben_song' }),
+  trai_luyen_binh: Object.freeze({ key: 'trai_luyen_binh', name: 'Giáo Trường Tinh Nhuệ', codexId: 'vg_bld_trai_tinh_nhue' }),
+  bld_17_trai_luyen_binh: Object.freeze({ key: 'trai_luyen_binh', name: 'Giáo Trường Tinh Nhuệ', codexId: 'vg_bld_trai_tinh_nhue' }),
+  lo_tinh_luyen: Object.freeze({ key: 'lo_tinh_luyen', name: 'Lò Tinh Luyện', codexId: 'vg_bld_lo_tinh_luyen' }),
+  bld_18_lo_tinh_luyen: Object.freeze({ key: 'lo_tinh_luyen', name: 'Lò Tinh Luyện', codexId: 'vg_bld_lo_tinh_luyen' }),
+  ruong_lua: Object.freeze({ key: 'ruong_lua', name: 'Linh Điền Ruộng Lúa', codexId: 'vg_bld_ruong_lua', fallbackCodexId: 'vg_raw_01_lua_gao' }),
+  agr_01_ruong_lua: Object.freeze({ key: 'ruong_lua', name: 'Linh Điền Ruộng Lúa', codexId: 'vg_bld_ruong_lua', fallbackCodexId: 'vg_raw_01_lua_gao' }),
+  vuon_linh_qua: Object.freeze({ key: 'vuon_linh_qua', name: 'Vườn Rau & Linh Quả', codexId: 'vg_bld_vuon_linh_qua', fallbackCodexId: 'vg_raw_07_linh_nhan_qua' }),
+  agr_02_vuon_linh_qua: Object.freeze({ key: 'vuon_linh_qua', name: 'Vườn Rau & Linh Quả', codexId: 'vg_bld_vuon_linh_qua', fallbackCodexId: 'vg_raw_07_linh_nhan_qua' }),
+  trai_gia_suc: Object.freeze({ key: 'trai_gia_suc', name: 'Trại Chăn Nuôi Gia Súc', codexId: 'vg_bld_trai_gia_suc', fallbackCodexId: 'vg_raw_03_gia_suc' }),
+  agr_03_trai_gia_suc: Object.freeze({ key: 'trai_gia_suc', name: 'Trại Chăn Nuôi Gia Súc', codexId: 'vg_bld_trai_gia_suc', fallbackCodexId: 'vg_raw_03_gia_suc' }),
+});
+
 const UNIT_SPRITE_BY_LEAD = Object.freeze({
   cavalry: 'vg_unit_ky_binh',
   infantry: 'vg_unit_bo_binh',
@@ -182,7 +221,7 @@ export const TOP_DOWN_TILE_FILES = Object.freeze({
 const BIOMES_RAW = [
   {
     id: 0, iconId: 'ter_21_de_do_15x15', codexId: 'vg_capital_thien_do',
-    name: 'Vạn Giới Thiên Đô', sub: 'Đế Đô Vòng Tròn • 169 Ô (ĐK 15)',
+    name: 'Vạn Giới Thiên Đô', sub: 'Đế Đô Vòng Tròn • 169 Ô',
     faction: 'Hội Đồng Vạn Tộc', city: 'Vạn Giới Thiên Đô',
     cx: 450, cy: 450, diff: 'Cực Cao', diffClass: 'high',
     soil: 'Cấp A (Đất Hoàng Gia)', water: 'Hào Linh Thủy',
@@ -207,7 +246,7 @@ const BIOMES_RAW = [
   {
     id: 2, iconId: 'ter_02_cao_nguyen', codexId: 'vg_biome_02_cao_nguyen',
     name: 'Hoàng Thổ Cao Nguyên', sub: 'Đồi Núi Trung',
-    faction: 'Orc & Dwarf', city: 'Thiết Lô Thành',
+    faction: 'Tộc Đúc Rèn Cao Nguyên', city: 'Thiết Lô Thành',
     cx: 344, cy: 331, diff: 'Trung', diffClass: 'mid',
     soil: 'Cấp C (-10% Nông Sản)', water: 'Giếng Mạch Ngầm',
     color: '#5E462E', polColor: '#A66F3D', soilScore: 2,
@@ -242,7 +281,7 @@ const BIOMES_RAW = [
   },
   {
     id: 5, iconId: 'ter_05_rung_elf', codexId: 'vg_biome_05_rung_elf',
-    name: 'Vĩnh Diệp Thánh Lâm', sub: 'Rừng Elf',
+    name: 'Vĩnh Diệp Thánh Lâm', sub: 'Rừng Nguyên Sinh',
     faction: 'Tinh Linh', city: 'Nguyệt Quang Thụ Thành',
     cx: 299, cy: 457, diff: 'Trung', diffClass: 'mid',
     soil: 'Cấp B (+10% Linh Thảo)', water: 'Suối Rừng Nguyên Sinh',
@@ -266,7 +305,7 @@ const BIOMES_RAW = [
   },
   {
     id: 7, iconId: 'ter_07_van_dinh_angel', codexId: 'vg_biome_07_van_dinh',
-    name: 'Thánh Quang Vân Đỉnh', sub: 'Lãnh Địa Angel',
+    name: 'Thánh Quang Vân Đỉnh', sub: 'Thánh Địa Thiên Thần',
     faction: 'Thiên Thần', city: 'Thánh Thành Cửu Dực',
     cx: 612, cy: 194, diff: 'Rất Cao', diffClass: 'high',
     soil: 'Cấp B (Thánh Thổ)', water: 'Mây Ngưng Tụ',
@@ -363,7 +402,7 @@ const BIOMES_RAW = [
   {
     id: 15, iconId: 'ter_15_huyet_nguyet', codexId: 'vg_biome_15_huyet_nguyet',
     name: 'Huyết Nguyệt Cổ Địa', sub: 'Ma Vực',
-    faction: 'Ám Tộc & Hắc Elf', city: 'Vĩnh Dạ Thành',
+    faction: 'Ám Tộc & Hắc Tinh Linh', city: 'Vĩnh Dạ Thành',
     cx: 763, cy: 722, diff: 'Rất Cao', diffClass: 'high',
     soil: 'Cấp D (Đất Ma Nhiễm)', water: 'Giếng Huyết Thạch',
     color: '#4F1E28', polColor: '#B53848', soilScore: 1,
@@ -415,7 +454,7 @@ const BIOMES_RAW = [
     cx: 511, cy: 302, diff: 'Cao', diffClass: 'high',
     soil: 'Cấp D (Đất Chết)', water: 'Giếng Cũ Cạn',
     color: '#4D3F33', polColor: '#9C7B5C', soilScore: 1,
-    buff: 'Tỉ lệ spawn Hầm Ngục & Cổ Tháp Mê Cung gấp 2× toàn bản đồ!',
+    buff: 'Tỉ lệ xuất hiện Hầm Ngục & Cổ Tháp Mê Cung gấp 2× toàn bản đồ!',
     debuff: 'Đất chết không trồng trọt; Sơn Tặc & Vong Linh dày đặc.',
     rawIds: ['raw_11_quang_sat_dong', 'raw_16_khoang_tho_linh_thach', 'raw_12_da_tang_tho'],
     demands: ['Lương Khô Quân Nhu', 'Đan Hồi Thương Binh', 'Vũ Khí Nguyên Tố', 'Rượu Linh Quả'],
@@ -1047,8 +1086,11 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     radarRadius: Math.max(120, Math.min(144, Number(opts.radarRadius || 120))),
     citadels: [],
     myCitadel: opts.showDemoCitadel === false ? null : { center_q: 296, center_r: 558, level: 3, ownerLabel: 'Thành Chính' },
+    myFacilities: [],
+    resourceNodes: [],
     watchtowers: [],
     marches: [],
+    exploredCorridors: [],
     fogRevealedSet: new Set(),
     fogExploredSet: new Set(),
     selectedHex: { q: initialCenter.q, r: initialCenter.r },
@@ -1063,6 +1105,204 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   };
 
   const citadelOccupiedMap = new Map();
+  const revealedBitmap = new Uint8Array(worldSize * worldSize);
+  const marchLastStampedHex = new Map();
+
+  function stampDiskToBitmap(cq, cr, radius) {
+    const rad = Math.max(1, Number(radius) || 7);
+    const rCeil = Math.ceil(rad);
+    const radSq = rad * rad;
+    const minQ = Math.max(0, Math.floor(cq - rCeil));
+    const maxQ = Math.min(worldSize - 1, Math.ceil(cq + rCeil));
+    const minR = Math.max(0, Math.floor(cr - rCeil));
+    const maxR = Math.min(worldSize - 1, Math.ceil(cr + rCeil));
+    for (let rr = minR; rr <= maxR; rr += 1) {
+      const dr = rr - cr;
+      const rowOff = rr * worldSize;
+      for (let qq = minQ; qq <= maxQ; qq += 1) {
+        const dq = qq - cq;
+        if (dq * dq + dr * dr <= radSq) {
+          revealedBitmap[rowOff + qq] = 2;
+        }
+      }
+    }
+  }
+
+  function stampSegmentToBitmap(q1, r1, q2, r2, radius) {
+    if (!Number.isFinite(q1) || !Number.isFinite(r1) || !Number.isFinite(q2) || !Number.isFinite(r2)) return;
+    const rad = Math.max(1, Number(radius) || 7);
+    const rCeil = Math.ceil(rad);
+    const radSq = rad * rad;
+    const minQ = Math.max(0, Math.floor(Math.min(q1, q2) - rCeil));
+    const maxQ = Math.min(worldSize - 1, Math.ceil(Math.max(q1, q2) + rCeil));
+    const minR = Math.max(0, Math.floor(Math.min(r1, r2) - rCeil));
+    const maxR = Math.min(worldSize - 1, Math.ceil(Math.max(r1, r2) + rCeil));
+    for (let rr = minR; rr <= maxR; rr += 1) {
+      const rowOff = rr * worldSize;
+      for (let qq = minQ; qq <= maxQ; qq += 1) {
+        if (distToSegmentSq(qq, rr, q1, r1, q2, r2) <= radSq) {
+          revealedBitmap[rowOff + qq] = 2;
+        }
+      }
+    }
+  }
+
+  function rebuildRevealedBitmap() {
+    revealedBitmap.fill(0);
+    for (const c of engineState.exploredCorridors) {
+      if (!c) continue;
+      if (Array.isArray(c) && c.length >= 4) {
+        stampSegmentToBitmap(Number(c[0]), Number(c[1]), Number(c[2]), Number(c[3]), Number(c[4] ?? 7));
+      } else if (typeof c === 'object') {
+        stampSegmentToBitmap(
+          Number(c.fromQ ?? c.q1),
+          Number(c.fromR ?? c.r1),
+          Number(c.toQ ?? c.q2),
+          Number(c.toR ?? c.r2),
+          Number(c.radius ?? c.rad ?? 7),
+        );
+      }
+    }
+    for (const key of engineState.fogRevealedSet) {
+      const parts = String(key).split(',');
+      if (parts.length === 2) {
+        const qq = Math.trunc(Number(parts[0]));
+        const rr = Math.trunc(Number(parts[1]));
+        if (qq >= 0 && qq < worldSize && rr >= 0 && rr < worldSize) {
+          revealedBitmap[rr * worldSize + qq] = 2;
+        }
+      }
+    }
+  }
+
+  function computeFogLevelShared(q, r, nowMs = Date.now()) {
+    if (!engineState.fogEnabled) return 2;
+    const iq = Math.trunc(q);
+    const ir = Math.trunc(r);
+    if (iq >= 0 && iq < worldSize && ir >= 0 && ir < worldSize && revealedBitmap[ir * worldSize + iq] === 2) {
+      return 2;
+    }
+    const nightPenalty = engineState.timeOfDay === 'night' ? 2 : 0;
+    let inCitadelOuter = false;
+
+    if (engineState.myCitadel) {
+      const cq = finiteIntOr(engineState.myCitadel.center_q ?? engineState.myCitadel.q, 296);
+      const cr = finiteIntOr(engineState.myCitadel.center_r ?? engineState.myCitadel.r, 558);
+      const lv = Math.max(1, Math.min(8, finiteIntOr(engineState.myCitadel.level, 3)));
+      const dCit = Math.hypot(q - cq, r - cr);
+      if (dCit <= 11 + lv * 1.8 - nightPenalty) return 2;
+      if (dCit <= 38) inCitadelOuter = true;
+    }
+
+    for (const wt of engineState.watchtowers) {
+      if (Math.hypot(q - wt.q, r - wt.r) <= 10 - nightPenalty) return 2;
+    }
+
+    for (const m of engineState.marches) {
+      if (!m || m.isHostile) continue;
+      const live = computeLiveMarchWorldPosition(m, nowMs, worldSize);
+      const clearRad = (m.hasScout || m.leadUnit === 'scout' || m.missionType === 'scout') ? 9 : 7;
+      const fromQ = finiteIntOr(m.from?.q ?? m.from_q, -1);
+      const fromR = finiteIntOr(m.from?.r ?? m.from_r, -1);
+      if (live.q >= 0) {
+        if (fromQ >= 0 && fromR >= 0 && distToSegmentSq(q, r, fromQ, fromR, live.q, live.r) <= clearRad * clearRad) {
+          return 2;
+        }
+        if (Math.hypot(q - live.q, r - live.r) <= clearRad - nightPenalty) return 2;
+      }
+    }
+
+    if (Math.hypot(q - worldCfg.CAPITAL_Q, r - worldCfg.CAPITAL_R) <= 15) return 2;
+    for (let i = 1; i <= 20; i += 1) {
+      const b = BIOMES_RAW[i];
+      if (Math.hypot(q - b.cx * worldScale, r - b.cy * worldScale) <= 6.5) return 2;
+    }
+    if (isRoadHex(q, r, worldCfg)) return 2;
+
+    const k = `${iq},${ir}`;
+    if (engineState.fogRevealedSet.has(k)) return 2;
+    if (inCitadelOuter || engineState.fogExploredSet.has(k)) return 1;
+    return 0;
+  }
+
+  function resolveFacilityRenderMeta(rawEntry) {
+    if (!rawEntry || typeof rawEntry !== 'object') return null;
+    const rawKey = String(
+      rawEntry.facilityKey
+      || rawEntry.facilityId
+      || rawEntry.buildingId
+      || rawEntry.building_id
+      || '',
+    ).trim();
+    const meta = FACILITY_RENDER_META[rawKey] || null;
+    const codexId = String(rawEntry.codexId || meta?.codexId || '').trim() || 'vg_bld_san_xuat';
+    const fallbackCodexId = CODEX_FALLBACK_MAP[codexId] || meta?.fallbackCodexId || null;
+    const cleanName = String(rawEntry.name || meta?.name || 'Công Trình Thành').trim();
+    const slot = Number.isFinite(Number(rawEntry.slot ?? rawEntry.slotIndex ?? rawEntry.slot_index))
+      ? Math.max(0, Math.min(3, Math.floor(Number(rawEntry.slot ?? rawEntry.slotIndex ?? rawEntry.slot_index))))
+      : 0;
+    const level = Math.max(1, Math.floor(Number(rawEntry.level ?? rawEntry.buildingLevel ?? 1) || 1));
+    return {
+      slot,
+      facilityKey: meta?.key || rawKey || 'san_xuat',
+      buildingId: String(rawEntry.buildingId || rawEntry.building_id || rawKey || ''),
+      codexId,
+      fallbackCodexId,
+      name: cleanName,
+      level,
+    };
+  }
+
+  function extractCitadelTileBuildings(cit, fallbackFacilities = []) {
+    const byTile = new Map();
+    const addEntry = (q, r, entry) => {
+      const iq = Math.trunc(Number(q));
+      const ir = Math.trunc(Number(r));
+      if (!Number.isFinite(iq) || !Number.isFinite(ir)) return;
+      const resolved = resolveFacilityRenderMeta(entry);
+      if (!resolved) return;
+      const key = `${iq},${ir}`;
+      let arr = byTile.get(key);
+      if (!arr) {
+        arr = [];
+        byTile.set(key, arr);
+      }
+      const existingIdx = arr.findIndex((b) => b.slot === resolved.slot);
+      if (existingIdx >= 0) {
+        arr[existingIdx] = resolved;
+      } else if (arr.length < 4) {
+        arr.push(resolved);
+      }
+    };
+
+    const rawJson = cit?.buildingsJson || cit?.buildings_json || null;
+    const tilesObj = rawJson && typeof rawJson === 'object'
+      ? (rawJson.tiles && typeof rawJson.tiles === 'object' ? rawJson.tiles : rawJson)
+      : null;
+    if (tilesObj && typeof tilesObj === 'object') {
+      for (const [k, list] of Object.entries(tilesObj)) {
+        if (!Array.isArray(list)) continue;
+        const parts = String(k).split(',');
+        if (parts.length !== 2) continue;
+        const tq = Number(parts[0]);
+        const tr = Number(parts[1]);
+        if (!Number.isFinite(tq) || !Number.isFinite(tr)) continue;
+        for (const item of list) addEntry(tq, tr, item);
+      }
+    }
+
+    if (Array.isArray(fallbackFacilities) && fallbackFacilities.length > 0) {
+      for (const f of fallbackFacilities) {
+        if (!f || typeof f !== 'object') continue;
+        addEntry(f.q, f.r, f);
+      }
+    }
+
+    for (const arr of byTile.values()) {
+      arr.sort((a, b) => a.slot - b.slot);
+    }
+    return byTile;
+  }
 
   function rebuildCitadelCache() {
     citadelOccupiedMap.clear();
@@ -1089,9 +1329,11 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       const lvDefFallback = CITADEL_LEVELS[lv]?.def ?? 300;
       const ownerName = c.ownerName || c.ownerLabel || (c.isMine ? 'Thành Chính' : 'Lãnh Chúa');
       const citName = c.name || ownerName || 'Thành Chính';
+      const tileBuildingsMap = extractCitadelTileBuildings(c, c.isMine ? engineState.myFacilities : []);
       const footprint = computeCitadelHexes(cq, cr, lv);
       footprint.forEach((h, idx) => {
-        citadelOccupiedMap.set(`${h.q},${h.r}`, {
+        const key = `${h.q},${h.r}`;
+        citadelOccupiedMap.set(key, {
           isCore: idx === 0,
           isMine: c.isMine,
           citadelId: c.citadel_id || null,
@@ -1106,6 +1348,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
           shieldUntil: c.newbie_shield_until || null,
           centerQ: cq,
           centerR: cr,
+          tileBuildings: tileBuildingsMap.get(key) || [],
         });
       });
     }
@@ -1120,10 +1363,25 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         if (nextState.season) engineState.season = nextState.season;
         if (nextState.timeOfDay) engineState.timeOfDay = nextState.timeOfDay;
         if (nextState.myCitadel !== undefined) engineState.myCitadel = nextState.myCitadel;
+        if (Array.isArray(nextState.myFacilities)) engineState.myFacilities = nextState.myFacilities;
+        if (Array.isArray(nextState.resourceNodes)) engineState.resourceNodes = nextState.resourceNodes;
         if (Array.isArray(nextState.citadels)) engineState.citadels = nextState.citadels;
         if (Array.isArray(nextState.watchtowers)) engineState.watchtowers = nextState.watchtowers;
         if (Array.isArray(nextState.marches)) engineState.marches = nextState.marches;
+        if (Array.isArray(nextState.exploredCorridors)) {
+          engineState.exploredCorridors = nextState.exploredCorridors;
+        }
+        if (Array.isArray(nextState.fogRevealedHexes)) {
+          engineState.fogRevealedSet = new Set(nextState.fogRevealedHexes.map((h) => `${h.q},${h.r}`));
+        }
+        if (Array.isArray(nextState.fogExploredHexes)) {
+          engineState.fogExploredSet = new Set(nextState.fogExploredHexes.map((h) => `${h.q},${h.r}`));
+        }
+        rebuildRevealedBitmap();
         rebuildCitadelCache();
+      },
+      getFogLevel(q, r) {
+        return computeFogLevelShared(q, r, Date.now());
       },
       setOverlay(mode) {
         engineState.overlay = normalizeOverlayMode(mode);
@@ -1394,16 +1652,23 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     return null;
   }
 
-  function getOrLoadSprite(codexId) {
+  function getOrLoadSprite(codexId, fallbackCodexId = null) {
     if (!useTileSprites || !codexId) return null;
     const key = String(codexId).trim();
     if (!key) return null;
+    const resolvedFallback = fallbackCodexId || CODEX_FALLBACK_MAP[key] || null;
     const cached = codexSpriteCache.get(key);
     if (cached) {
-      return cached.status === 'ready' ? cached.img : null;
+      if (cached.status === 'ready') return cached.img;
+      if (cached.status === 'error' && resolvedFallback && resolvedFallback !== key) {
+        return getOrLoadSprite(resolvedFallback, null);
+      }
+      return null;
     }
     const url = resolveRealmSpriteUrl(key, opts.cdnBase || DEFAULT_CDN_BASE, opts.manifestMap);
-    if (!url) return null;
+    if (!url) {
+      return resolvedFallback && resolvedFallback !== key ? getOrLoadSprite(resolvedFallback, null) : null;
+    }
     const img = new Image();
     img.crossOrigin = 'anonymous';
     const entry = { status: 'loading', img };
@@ -1414,6 +1679,10 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     });
     img.addEventListener('error', () => {
       entry.status = 'error';
+      if (resolvedFallback && resolvedFallback !== key) {
+        getOrLoadSprite(resolvedFallback, null);
+      }
+      markDirty();
     });
     img.src = url;
     return null;
@@ -1464,39 +1733,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   }
 
   function getFogLevel(q, r) {
-    if (!engineState.fogEnabled) return 2;
-    const nightPenalty = engineState.timeOfDay === 'night' ? 2 : 0;
-
-    if (engineState.myCitadel) {
-      const cq = finiteIntOr(engineState.myCitadel.center_q ?? engineState.myCitadel.q, 296);
-      const cr = finiteIntOr(engineState.myCitadel.center_r ?? engineState.myCitadel.r, 558);
-      const lv = Math.max(1, Math.min(8, finiteIntOr(engineState.myCitadel.level, 3)));
-      const dCit = Math.hypot(q - cq, r - cr);
-      if (dCit <= 11 + lv * 1.8 - nightPenalty) return 2;
-      if (dCit <= 38) return 1;
-    }
-
-    for (const wt of engineState.watchtowers) {
-      if (Math.hypot(q - wt.q, r - wt.r) <= 10 - nightPenalty) return 2;
-    }
-
-    const fogNowMs = Date.now();
-    for (const m of engineState.marches) {
-      const live = computeLiveMarchWorldPosition(m, fogNowMs, worldSize);
-      if (live.q >= 0 && Math.hypot(q - live.q, r - live.r) <= 7 - nightPenalty) return 2;
-    }
-
-    if (Math.hypot(q - worldCfg.CAPITAL_Q, r - worldCfg.CAPITAL_R) <= 15) return 2;
-    for (let i = 1; i <= 20; i += 1) {
-      const b = BIOMES_RAW[i];
-      if (Math.hypot(q - b.cx * worldScale, r - b.cy * worldScale) <= 6.5) return 2;
-    }
-    if (isRoadHex(q, r, worldCfg)) return 2;
-
-    const k = `${q},${r}`;
-    if (engineState.fogRevealedSet.has(k)) return 2;
-    if (engineState.fogExploredSet.has(k)) return 1;
-    return 0;
+    return computeFogLevelShared(q, r, Date.now());
   }
 
   let canvasW = 800;
@@ -1978,6 +2215,28 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     ctx.restore();
   }
 
+  function drawFacilityMiniSprite(b, bx, by, iconSz, isMine) {
+    const spr = getOrLoadSprite(b.codexId, b.fallbackCodexId);
+    if (spr) {
+      drawGroundedSprite(ctx, spr, bx, by, iconSz, { shadowAlpha: 0.42 });
+      return;
+    }
+    const r = Math.max(3, iconSz * 0.34);
+    ctx.save();
+    ctx.fillStyle = isMine ? 'rgba(235, 195, 116, 0.28)' : 'rgba(224, 82, 82, 0.28)';
+    ctx.strokeStyle = isMine ? '#EBC374' : '#FCA5A5';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(bx, by - r);
+    ctx.lineTo(bx + r * 0.85, by);
+    ctx.lineTo(bx, by + r);
+    ctx.lineTo(bx - r * 0.85, by);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawCitadelsAndRadar() {
     const sz = engineState.hexSize;
     const allCitadels = [];
@@ -2026,7 +2285,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         }
       }
 
-      const citMargin = Math.max(96, sz * 4);
+      const citMargin = Math.max(120, sz * 6.5);
       if (
         cs.x < -citMargin
         || cs.x > canvasW + citMargin
@@ -2036,23 +2295,134 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         continue;
       }
 
-      const sprSize = sz >= 10 ? sz * (lv >= 6 ? 3.2 : lv >= 3 ? 2.8 : 2.35) : 0;
+      const sprSize = sz >= 10 ? sz * (lv >= 6 ? 2.25 : lv >= 3 ? 2.15 : 2.25) : 0;
 
       if (sz >= 8) {
         const footprint = computeCitadelHexes(cq, cr, lv);
-        for (let i = 0; i < footprint.length; i += 1) {
-          const fw = hexToWorldPixel(footprint[i].q, footprint[i].r, 1);
-          const fs = worldToScreen(fw.x, fw.y);
-          traceHex(ctx, fs.x, fs.y, sz * 0.94);
-          ctx.fillStyle = cit.isMine
-            ? (i === 0 ? 'rgba(120, 87, 28, 0.42)' : 'rgba(74, 58, 30, 0.34)')
-            : (i === 0 ? 'rgba(92, 34, 40, 0.44)' : 'rgba(59, 30, 36, 0.34)');
-          ctx.fill();
-          ctx.strokeStyle = cit.isMine ? (i === 0 ? '#FFF0B8' : '#D9A84E') : '#E05252';
-          ctx.lineWidth = i === 0 ? 2.2 : 1.5;
-          ctx.stroke();
+        const tileBuildingsMap = extractCitadelTileBuildings(cit, cit.isMine ? engineState.myFacilities : []);
+        let hasFortressWall = false;
+        for (const list of tileBuildingsMap.values()) {
+          if (list.some((b) => b.facilityKey === 'tuong_thanh' || b.buildingId === 'bld_09_tuong_thanh')) {
+            hasFortressWall = true;
+            break;
+          }
         }
 
+        // Pass 1: Hex paving base, fortified bastion double-rim (if Trường Thành built), and satellite hex structures
+        for (let i = 0; i < footprint.length; i += 1) {
+          const fh = footprint[i];
+          const fw = hexToWorldPixel(fh.q, fh.r, 1);
+          const fs = worldToScreen(fw.x, fw.y);
+          const key = `${fh.q},${fh.r}`;
+          const tileBuildings = tileBuildingsMap.get(key) || [];
+          const isCenter = i === 0;
+
+          if (hasFortressWall) {
+            traceHex(ctx, fs.x, fs.y, sz * 0.99);
+            ctx.strokeStyle = cit.isMine ? 'rgba(245, 215, 122, 0.42)' : 'rgba(224, 82, 82, 0.42)';
+            ctx.lineWidth = Math.max(1.8, sz * 0.09);
+            ctx.stroke();
+          }
+
+          traceHex(ctx, fs.x, fs.y, sz * 0.94);
+          ctx.fillStyle = cit.isMine
+            ? (isCenter ? 'rgba(120, 87, 28, 0.46)' : (tileBuildings.length > 0 ? 'rgba(84, 66, 34, 0.44)' : 'rgba(54, 44, 28, 0.42)'))
+            : (isCenter ? 'rgba(92, 34, 40, 0.46)' : (tileBuildings.length > 0 ? 'rgba(72, 32, 38, 0.42)' : 'rgba(48, 26, 32, 0.38)'));
+          ctx.fill();
+          ctx.strokeStyle = cit.isMine ? (isCenter ? '#FFF0B8' : '#D9A84E') : '#E05252';
+          ctx.lineWidth = isCenter ? 2.2 : 1.4;
+          ctx.stroke();
+
+          // Inner stone courtyard paving inset
+          if (sz >= 11) {
+            traceHex(ctx, fs.x, fs.y, sz * 0.82);
+            ctx.fillStyle = cit.isMine ? 'rgba(30, 26, 22, 0.48)' : 'rgba(32, 20, 24, 0.48)';
+            ctx.fill();
+            ctx.strokeStyle = cit.isMine ? 'rgba(235, 195, 116, 0.24)' : 'rgba(252, 165, 165, 0.22)';
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+          }
+
+          if (isCenter) continue;
+
+          if (tileBuildings.length === 0) {
+            // Unbuilt satellite hex: refined architectural plot quadrant grid + faint warm gold `+` emblem
+            if (sz >= 12) {
+              ctx.save();
+              traceHex(ctx, fs.x, fs.y, sz * 0.78);
+              ctx.clip();
+              ctx.strokeStyle = cit.isMine ? 'rgba(235, 195, 116, 0.22)' : 'rgba(252, 165, 165, 0.18)';
+              ctx.lineWidth = 0.75;
+              ctx.setLineDash([Math.max(2, sz * 0.12), Math.max(2, sz * 0.10)]);
+              ctx.beginPath();
+              ctx.moveTo(fs.x - sz * 0.68, fs.y);
+              ctx.lineTo(fs.x + sz * 0.68, fs.y);
+              ctx.moveTo(fs.x, fs.y - sz * 0.68);
+              ctx.lineTo(fs.x, fs.y + sz * 0.68);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              const plusR = Math.max(2.6, sz * 0.16);
+              ctx.strokeStyle = cit.isMine ? 'rgba(235, 195, 116, 0.46)' : 'rgba(252, 165, 165, 0.36)';
+              ctx.lineWidth = Math.max(1.0, sz * 0.055);
+              ctx.beginPath();
+              ctx.moveTo(fs.x - plusR, fs.y);
+              ctx.lineTo(fs.x + plusR, fs.y);
+              ctx.moveTo(fs.x, fs.y - plusR);
+              ctx.lineTo(fs.x, fs.y + plusR);
+              ctx.stroke();
+              ctx.restore();
+            }
+          } else if (sz >= 10) {
+            if (tileBuildings.length === 1) {
+              drawFacilityMiniSprite(tileBuildings[0], fs.x, fs.y - sz * 0.04, sz * 1.18, cit.isMine);
+            } else if (tileBuildings.length === 2) {
+              drawFacilityMiniSprite(tileBuildings[0], fs.x - sz * 0.28, fs.y - sz * 0.04, sz * 0.80, cit.isMine);
+              drawFacilityMiniSprite(tileBuildings[1], fs.x + sz * 0.28, fs.y - sz * 0.04, sz * 0.80, cit.isMine);
+            } else {
+              const quadOffsets = [
+                [-0.26, -0.22],
+                [0.26, -0.22],
+                [-0.26, 0.18],
+                [0.26, 0.18],
+              ];
+              const count = Math.min(4, tileBuildings.length);
+              for (let bi = 0; bi < count; bi += 1) {
+                const [ox, oy] = quadOffsets[bi];
+                drawFacilityMiniSprite(
+                  tileBuildings[bi],
+                  fs.x + ox * sz,
+                  fs.y + oy * sz,
+                  sz * 0.68,
+                  cit.isMine,
+                );
+              }
+            }
+
+            // Crisp compact micro counter pill at bottom inner vertex of built satellite hexes
+            if (sz >= 14) {
+              const badgeTxt = tileBuildings.length === 1
+                ? `1/4`
+                : `${Math.min(4, tileBuildings.length)}/4`;
+              ctx.save();
+              ctx.font = `700 ${Math.max(8, Math.min(10.5, Math.round(sz * 0.34)))}px "JetBrains Mono", monospace`;
+              const bw = ctx.measureText(badgeTxt).width + 7;
+              const bh = Math.max(11, Math.min(14, Math.round(sz * 0.44)));
+              const by = fs.y + sz * 0.60;
+              ctx.fillStyle = 'rgba(12, 12, 16, 0.90)';
+              ctx.fillRect(fs.x - bw * 0.5, by - bh * 0.5, bw, bh);
+              ctx.strokeStyle = cit.isMine ? 'rgba(217, 168, 78, 0.78)' : 'rgba(224, 82, 82, 0.78)';
+              ctx.lineWidth = 0.85;
+              ctx.strokeRect(fs.x - bw * 0.5, by - bh * 0.5, bw, bh);
+              ctx.fillStyle = cit.isMine ? '#F5D77A' : '#FCA5A5';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(badgeTxt, fs.x, by + 0.5);
+              ctx.restore();
+            }
+          }
+        }
+
+        // Pass 2: Center Hex Palace Sprite + Center-Hex Constructed Building Corner Indicators
         const citCodexId = lv >= 6 ? 'vg_bld_thanh_lv8' : lv >= 3 ? 'vg_bld_thanh_lv4' : 'vg_bld_thanh_lv1';
         const citSprite = sz >= 10 ? getOrLoadSprite(citCodexId) : null;
         if (citSprite) {
@@ -2066,6 +2436,32 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
           ctx.lineTo(cs.x - sz * 0.4, cs.y);
           ctx.closePath();
           ctx.fill();
+        }
+
+        const centerBuildings = tileBuildingsMap.get(`${cq},${cr}`) || [];
+        if (centerBuildings.length > 0 && sz >= 15) {
+          const cornerSockets = [
+            [-0.48, 0.36],
+            [0.48, 0.36],
+            [-0.48, -0.34],
+            [0.48, -0.34],
+          ];
+          const count = Math.min(4, centerBuildings.length);
+          for (let ci = 0; ci < count; ci += 1) {
+            const [ox, oy] = cornerSockets[ci];
+            const sx = cs.x + ox * sz;
+            const sy = cs.y + oy * sz;
+            ctx.save();
+            ctx.fillStyle = 'rgba(14, 14, 20, 0.86)';
+            ctx.strokeStyle = cit.isMine ? 'rgba(235, 195, 116, 0.72)' : 'rgba(224, 82, 82, 0.72)';
+            ctx.lineWidth = 0.9;
+            ctx.beginPath();
+            ctx.arc(sx, sy, sz * 0.24, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+            drawFacilityMiniSprite(centerBuildings[ci], sx, sy, sz * 0.44, cit.isMine);
+          }
         }
       } else {
         ctx.fillStyle = cit.isMine ? '#2EB886' : '#E05252';
@@ -2083,8 +2479,9 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         const ownerTag = cit.ownerName || cit.ownerLabel || (cit.isMine ? 'Bạn' : 'Lãnh Chúa');
         const label = `${ownerTag} • Lv.${lv} (${lvData.hexes} Ô)`;
         const tw = ctx.measureText(label).width + 12;
+        const levelLift = lv >= 6 ? 3.55 : lv >= 2 ? 2.68 : 1.75;
         const labelY = sz >= 10
-          ? cs.y - Math.max(sz * 1.75, sprSize * 0.54)
+          ? cs.y - Math.max(sz * levelLift, sprSize * 0.56)
           : cs.y - Math.max(14, sz * 1.55);
         ctx.fillStyle = 'rgba(12, 12, 16, 0.90)';
         ctx.fillRect(cs.x - tw * 0.5, labelY - 9, tw, 18);
@@ -2161,6 +2558,20 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       const toQ = finiteIntOr(m.to?.q ?? m.to_q, -1);
       const toR = finiteIntOr(m.to?.r ?? m.to_r, -1);
       const live = computeLiveMarchWorldPosition(m, nowMs, worldSize);
+      if (!m.isHostile && live.q >= 0 && live.r >= 0) {
+        const mKey = String(m.march_id || `${fromQ},${fromR}-${toQ},${toR}`);
+        const prevStamp = marchLastStampedHex.get(mKey);
+        if (!prevStamp || prevStamp.q !== live.q || prevStamp.r !== live.r) {
+          const clearRad = (m.hasScout || m.leadUnit === 'scout' || m.missionType === 'scout') ? 9 : 7;
+          if (fromQ >= 0 && fromR >= 0) {
+            stampSegmentToBitmap(fromQ, fromR, live.q, live.r, clearRad);
+          } else {
+            stampDiskToBitmap(live.q, live.r, clearRad);
+          }
+          marchLastStampedHex.set(mKey, { q: live.q, r: live.r });
+          overviewDirty = true;
+        }
+      }
       const isTradeOrReturn = m.missionType === 'trade' || m.status === 'returning';
       const strokeHex = m.isHostile ? '#E05252' : (isTradeOrReturn ? '#E6B84C' : '#2EB886');
       const strokeSoft = m.isHostile
@@ -2262,6 +2673,34 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(pillText, ms.x, py);
+            if (sz >= 13 && !m.isHostile && m.missionType !== 'pet_skirmish' && m.supplies && !m.supplies.isPetMarch) {
+              const sup = m.supplies;
+              const startMs = sup.suppliesStartedAt ? Date.parse(sup.suppliesStartedAt) : nowMs;
+              const elH = Number.isFinite(startMs) ? Math.max(0, (nowMs - startMs) / 3_600_000) : 0;
+              const fBurn = Number(sup.foodBurnPerHour || 0);
+              const wBurn = Number(sup.waterBurnPerHour || 0);
+              const fLeft = Math.max(0, Number(sup.foodTonsStart ?? sup.foodTonsLeft ?? 0) - elH * fBurn);
+              const wLeft = Math.max(0, Number(sup.waterTonsStart ?? sup.waterTonsLeft ?? 0) - elH * wBurn);
+              const fH = fBurn > 0 ? fLeft / fBurn : 99;
+              const wH = wBurn > 0 ? wLeft / wBurn : 99;
+              const survH = Number(sup.survivalHoursLeft ?? Math.min(fH, wH));
+              const fmtH = (h) => (h < 1 ? `${Math.max(1, Math.round(h * 60))}p` : `${Math.round(h)}g`);
+              const supText = `Lương ${fLeft.toFixed(1)}t • Nước ${wLeft.toFixed(1)}t • Sống ~${fmtH(survH)}`;
+              ctx.font = '600 9.5px "JetBrains Mono", monospace';
+              const sw = ctx.measureText(supText).width + 10;
+              const sy2 = py - 18;
+              ctx.fillStyle = 'rgba(10, 12, 18, 0.88)';
+              ctx.fillRect(ms.x - sw * 0.5, sy2 - 8, sw, 15);
+              ctx.strokeStyle = (fLeft <= 0.01 || wLeft <= 0.01)
+                ? 'rgba(224, 82, 82, 0.85)'
+                : (sup.willRunOutBeforeEta ? 'rgba(235, 195, 116, 0.85)' : 'rgba(46, 184, 134, 0.65)');
+              ctx.lineWidth = 0.9;
+              ctx.strokeRect(ms.x - sw * 0.5, sy2 - 8, sw, 15);
+              ctx.fillStyle = (fLeft <= 0.01 || wLeft <= 0.01)
+                ? '#FCA5A5'
+                : (sup.willRunOutBeforeEta ? '#F5D77A' : '#A7F3D0');
+              ctx.fillText(supText, ms.x, sy2 - 0.5);
+            }
             ctx.restore();
           }
         }
@@ -2426,9 +2865,12 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         if (win.lod === 0 && !citadelOccupiedMap.has(`${sampleQ},${sampleR}`)) {
           if (tile.hasMine && step === 1 && (fog === 2 || isTradeOverlay)) {
             pendingMines.push({
+              q: sampleQ,
+              r: sampleR,
               x: sp.x,
               y: sp.y,
               isRareMine: tile.isRareMine,
+              rawId: biome.rawIds[0] || 'raw_16_khoang_tho_linh_thach',
               rawCodexId: RAW_ID_TO_CODEX_ID[biome.rawIds[0]] || 'vg_raw_16_khoang_linh_thach',
             });
           } else if (!sprite && step === 1 && (fog === 2 ? (tile.variant > 0.35 || tile.water || tile.biomeId === 0) : (tile.water || tile.biomeId === 0))) {
@@ -2467,6 +2909,37 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       }
       ctx.restore();
     }
+
+    // Include persistent server resource nodes (deduped by q,r)
+    const mineSeenKeys = new Set(pendingMines.map((m) => `${m.q},${m.r}`));
+    if (sz >= 10 && Array.isArray(engineState.resourceNodes) && engineState.resourceNodes.length > 0) {
+      for (const rn of engineState.resourceNodes) {
+        if (!rn) continue;
+        const rq = finiteIntOr(rn.q ?? rn.hex_q, -1);
+        const rr = finiteIntOr(rn.r ?? rn.hex_r, -1);
+        if (rq < 0 || rr < 0) continue;
+        const rKey = `${rq},${rr}`;
+        if (mineSeenKeys.has(rKey) || citadelOccupiedMap.has(rKey)) continue;
+        const fog = getFogLevel(rq, rr);
+        if (fog !== 2 && !isTradeOverlay) continue;
+        const rw = hexToWorldPixel(rq, rr, 1);
+        const rs = worldToScreen(rw.x, rw.y);
+        if (rs.x < -sz * 2 || rs.x > canvasW + sz * 2 || rs.y < -sz * 2 || rs.y > canvasH + sz * 2) continue;
+        const tBiome = BIOMES_RAW[computeBiomeId(rq, rr, engineState.seasonSeed, worldCfg)] || BIOMES_RAW[1];
+        const rawId = rn.rawId || rn.raw_id || rn.resourceId || tBiome.rawIds[0] || 'raw_16_khoang_tho_linh_thach';
+        mineSeenKeys.add(rKey);
+        pendingMines.push({
+          q: rq,
+          r: rr,
+          x: rs.x,
+          y: rs.y,
+          isRareMine: Boolean(rn.isRareMine ?? rn.is_rare ?? rn.isRare),
+          rawId,
+          rawCodexId: RAW_ID_TO_CODEX_ID[rawId] || 'vg_raw_16_khoang_linh_thach',
+        });
+      }
+    }
+    lastRenderedMines = pendingMines;
 
     // Post-hex mine pass prevents adjacent hex borders from drawing across protruding mine sprites
     for (const mine of pendingMines) {
@@ -2765,14 +3238,84 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     return null;
   }
 
+  let lastRenderedMines = [];
+
+  function findResourceNodeAtHex(q, r) {
+    const iq = Math.trunc(Number(q));
+    const ir = Math.trunc(Number(r));
+    if (!Number.isFinite(iq) || !Number.isFinite(ir)) return null;
+    const key = `${iq},${ir}`;
+    if (citadelOccupiedMap.has(key)) return null;
+    for (const rn of engineState.resourceNodes || []) {
+      if (!rn) continue;
+      const rq = finiteIntOr(rn.q ?? rn.hex_q, -1);
+      const rr = finiteIntOr(rn.r ?? rn.hex_r, -1);
+      if (rq === iq && rr === ir) {
+        const tile = getCachedTile(iq, ir);
+        const biome = BIOMES_RAW[tile.biomeId] || BIOMES_RAW[1];
+        const rawId = rn.rawId || rn.raw_id || rn.resourceId || biome.rawIds[0] || 'raw_16_khoang_tho_linh_thach';
+        return {
+          ...rn,
+          q: iq,
+          r: ir,
+          biomeId: tile.biomeId,
+          rawId,
+          rawName: rn.rawName || rn.name || RAW_RESOURCE_NAMES[rawId] || rawId,
+          isRareMine: Boolean(rn.isRareMine ?? rn.is_rare ?? rn.isRare ?? tile.isRareMine),
+          remainingSupply: rn.remainingSupply ?? rn.remaining_supply ?? rn.supply ?? null,
+          maxSupply: rn.maxSupply ?? rn.max_supply ?? null,
+          persistent: true,
+        };
+      }
+    }
+    const tile = getCachedTile(iq, ir);
+    if (tile.hasMine && !tile.water && !tile.road && tile.biomeId !== 0) {
+      const biome = BIOMES_RAW[tile.biomeId] || BIOMES_RAW[1];
+      const rawId = biome.rawIds[0] || 'raw_16_khoang_tho_linh_thach';
+      return {
+        q: iq,
+        r: ir,
+        biomeId: tile.biomeId,
+        rawId,
+        rawName: RAW_RESOURCE_NAMES[rawId] || rawId,
+        isRareMine: Boolean(tile.isRareMine),
+        remainingSupply: null,
+        maxSupply: null,
+        persistent: false,
+      };
+    }
+    return null;
+  }
+
+  function snapHitHexToVisibleMine(hex, sx, sy) {
+    if (citadelOccupiedMap.has(`${hex.q},${hex.r}`)) return hex;
+    if (findRegionalCityAtHex(hex.q, hex.r) || findMarchAtHex(hex.q, hex.r) || findResourceNodeAtHex(hex.q, hex.r)) {
+      return hex;
+    }
+    const hitRad = Math.max(12, engineState.hexSize * 0.72);
+    let bestMine = null;
+    let bestDist = hitRad;
+    for (const m of lastRenderedMines) {
+      const d = Math.hypot(sx - m.x, sy - m.y);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestMine = m;
+      }
+    }
+    return bestMine ? { q: bestMine.q, r: bestMine.r } : hex;
+  }
+
   function selectHexAt(q, r, meta = {}) {
     engineState.selectedHex = { q, r };
     markDirty();
     if (typeof opts.onSelectHex === 'function') {
       const tile = getCachedTile(q, r);
       const biome = BIOMES_RAW[tile.biomeId];
+      const resourceNode = findResourceNodeAtHex(q, r);
       opts.onSelectHex({
         ...tile,
+        hasMine: Boolean(tile.hasMine || resourceNode),
+        isRareMine: Boolean(tile.isRareMine || resourceNode?.isRareMine),
         biome,
         fog: getFogLevel(q, r),
         inNoBaseCore: isInsideNoBaseCore(q, r, worldCfg),
@@ -2780,6 +3323,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         citadelCell: citadelOccupiedMap.get(`${q},${r}`) || null,
         regionalCity: findRegionalCityAtHex(q, r),
         marchCell: findMarchAtHex(q, r),
+        resourceNode,
         trigger: meta.trigger || 'programmatic',
         screenX: Number.isFinite(meta.screenX) ? meta.screenX : null,
         screenY: Number.isFinite(meta.screenY) ? meta.screenY : null,
@@ -2875,7 +3419,8 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const w = screenToWorld(sx, sy);
-      const hex = worldPixelToHex(w.x, w.y, 1, worldSize);
+      const rawHex = worldPixelToHex(w.x, w.y, 1, worldSize);
+      const hex = snapHitHexToVisibleMine(rawHex, sx, sy);
       selectHexAt(hex.q, hex.r, { trigger: 'click', screenX: sx, screenY: sy });
     }
     isDragging = false;
@@ -2892,7 +3437,8 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const w = screenToWorld(sx, sy);
-    const hex = worldPixelToHex(w.x, w.y, 1, worldSize);
+    const rawHex = worldPixelToHex(w.x, w.y, 1, worldSize);
+    const hex = snapHitHexToVisibleMine(rawHex, sx, sy);
     selectHexAt(hex.q, hex.r, { trigger: 'contextmenu', screenX: sx, screenY: sy });
   };
 
@@ -2966,11 +3512,16 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       if (nextState.season) engineState.season = nextState.season;
       if (nextState.timeOfDay) engineState.timeOfDay = nextState.timeOfDay === 'night' ? 'night' : 'day';
       if (nextState.myCitadel !== undefined) engineState.myCitadel = nextState.myCitadel;
+      if (Array.isArray(nextState.myFacilities)) engineState.myFacilities = nextState.myFacilities;
+      if (Array.isArray(nextState.resourceNodes)) engineState.resourceNodes = nextState.resourceNodes;
       if (Array.isArray(nextState.citadels)) engineState.citadels = nextState.citadels;
       if (Array.isArray(nextState.watchtowers)) engineState.watchtowers = nextState.watchtowers;
       if (Array.isArray(nextState.marches)) engineState.marches = nextState.marches;
       if (nextState.radarRadius !== undefined) {
         engineState.radarRadius = Math.max(120, Math.min(144, Number(nextState.radarRadius) || 120));
+      }
+      if (Array.isArray(nextState.exploredCorridors)) {
+        engineState.exploredCorridors = nextState.exploredCorridors;
       }
       if (Array.isArray(nextState.fogRevealedHexes)) {
         engineState.fogRevealedSet = new Set(nextState.fogRevealedHexes.map((h) => `${h.q},${h.r}`));
@@ -2978,8 +3529,15 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       if (Array.isArray(nextState.fogExploredHexes)) {
         engineState.fogExploredSet = new Set(nextState.fogExploredHexes.map((h) => `${h.q},${h.r}`));
       }
+      rebuildRevealedBitmap();
       rebuildCitadelCache();
       markDirty({ overview: true });
+    },
+    getFogLevel(q, r) {
+      return computeFogLevelShared(q, r, Date.now());
+    },
+    findResourceNodeAtHex(q, r) {
+      return findResourceNodeAtHex(q, r);
     },
     setOverlay(mode) {
       engineState.overlay = normalizeOverlayMode(mode);

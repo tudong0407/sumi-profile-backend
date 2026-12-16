@@ -14,7 +14,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from '../mapEngine.js';
+} from '../mapEngine.js?v=290';
 import {
   el,
   formatDurationMs,
@@ -23,13 +23,30 @@ import {
   makeNoticeBanner,
   makePanelCard,
   makeSpriteThumb,
-} from './panelDom.js';
+} from './panelDom.js?v=290';
 
 export const CITADEL_STAGE_CAP = Object.freeze({
   1: 3,
   2: 5,
   3: 7,
   4: 8,
+});
+
+const FALLBACK_UPGRADE_COSTS = Object.freeze({
+  2: 600,
+  3: 1400,
+  4: 2800,
+  5: 5000,
+  6: 8200,
+  7: 12000,
+  8: 16500,
+});
+
+const WATER_LABELS_VI = Object.freeze({
+  river: 'Sông',
+  lake: 'Hồ',
+  sea: 'Biển',
+  oasis: 'Ốc Đảo',
 });
 
 export const CIVIC_FACILITIES = Object.freeze([
@@ -45,6 +62,9 @@ export const CIVIC_FACILITIES = Object.freeze([
   { id: 'ben_song', buildingId: 'bld_14_ben_song', codexId: 'vg_bld_ben_song', role: 'logistics', name: 'Bến Sông & Đóng Thuyền', sub: 'Hậu Cần', unlockStage: 2, baseCostTl: 750, maxLevel: 10, effect: 'Chế tạo Linh Chu (×2 tốc, ×5 tải)' },
   { id: 'trai_luyen_binh', buildingId: 'bld_17_trai_luyen_binh', codexId: 'vg_bld_trai_tinh_nhue', role: 'military', name: 'Giáo Trường Tinh Nhuệ', sub: 'Quân Sự', unlockStage: 3, baseCostTl: 1400, maxLevel: 10, effect: 'Mở Huấn Luyện Tinh Nhuệ Lv.1–10 (±10%)' },
   { id: 'lo_tinh_luyen', buildingId: 'bld_18_lo_tinh_luyen', codexId: 'vg_bld_lo_tinh_luyen', role: 'refining', name: 'Lò Tinh Luyện & Rèn Ngọc', sub: 'Sản Xuất', unlockStage: 1, baseCostTl: 700, maxLevel: 10, effect: 'Tinh chế 22 thô → 44 đặc sản thương mại' },
+  { id: 'ruong_lua', buildingId: 'agr_01_ruong_lua', codexId: 'vg_bld_ruong_lua', fallbackCodexId: 'vg_raw_01_lua_gao', role: 'farm_grain', name: 'Linh Điền Ruộng Lúa', sub: 'Nông Nghiệp', unlockStage: 1, baseCostTl: 320, maxLevel: 10, effect: '+18 Lương & Lúa Gạo/giờ (Nhóm Tinh Bột • nhân theo Cấp Đất/Nước)' },
+  { id: 'vuon_linh_qua', buildingId: 'agr_02_vuon_linh_qua', codexId: 'vg_bld_vuon_linh_qua', fallbackCodexId: 'vg_raw_07_linh_nhan_qua', role: 'farm_fruit', name: 'Vườn Rau & Linh Quả', sub: 'Nông Nghiệp', unlockStage: 1, baseCostTl: 380, maxLevel: 10, effect: '+14 Rau & Linh Nhân Quả/giờ (Nhóm Rau + Cộng hưởng Linh Quả -15 Bất An)' },
+  { id: 'trai_gia_suc', buildingId: 'agr_03_trai_gia_suc', codexId: 'vg_bld_trai_gia_suc', fallbackCodexId: 'vg_raw_03_gia_suc', role: 'ranch_livestock', name: 'Trại Chăn Nuôi Gia Súc', sub: 'Chăn Nuôi', unlockStage: 1, baseCostTl: 420, maxLevel: 10, effect: '+16 Thịt Gia Súc & Đạm/giờ (Nhóm Đạm • tiêu Nước Sạch)' },
 ].map((f) => Object.freeze(f)));
 
 function isFiniteNumericInput(v) {
@@ -95,7 +115,8 @@ function checkFootprintIssues(q, r, level, worldSize, seasonSeed) {
     const tile = getTileData(hex.q, hex.r, seasonSeed, cfg);
     if (tile.water) {
       if (code === 'VALID') code = 'WATER_HEX_FORBIDDEN';
-      reasons.push(`Ô (${hex.q}, ${hex.r}) là mặt nước (${tile.water}).`);
+      const waterVi = WATER_LABELS_VI[tile.water] || tile.water;
+      reasons.push(`Ô (${hex.q}, ${hex.r}) là mặt nước (${waterVi}).`);
     }
   }
 
@@ -256,10 +277,11 @@ export function validateTileFacilityBuild({
     return Number.isInteger(idx) && idx === slot && (entry.facilityId || entry.buildingId || entry.building_id);
   });
   if (occupied) {
+    const occFac = resolveFacility(occupied.facilityKey || occupied.facilityId || occupied.buildingId || occupied.building_id);
     return {
       valid: false,
       code: 'SLOT_ALREADY_OCCUPIED',
-      reason: `Ô ${slot + 1} đã xây công trình (${occupied.name || occupied.facilityId || occupied.buildingId}).`,
+      reason: `Ô ${slot + 1} đã xây công trình (${occFac?.name || occupied.name || 'Hạng mục hiện có'}).`,
       facility,
       slotIndex: slot,
     };
@@ -274,7 +296,49 @@ export function validateTileFacilityBuild({
   };
 }
 
-function computeCivicSummary(citadel, facilities, centerTile) {
+function collectNormalizedFacilities(citadel, facilitiesArr) {
+  const map = new Map();
+  const add = (q, r, entry) => {
+    const iq = Math.trunc(Number(q));
+    const ir = Math.trunc(Number(r));
+    if (!Number.isFinite(iq) || !Number.isFinite(ir)) return;
+    const slotIndex = Number(entry.slotIndex ?? entry.slot_index ?? entry.slot ?? 0);
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 3) return;
+    const facKey = String(entry.facilityKey || entry.facilityId || entry.buildingId || entry.building_id || '').trim();
+    if (!facKey) return;
+    const meta = resolveFacility(facKey);
+    const key = `${iq},${ir}:${slotIndex}`;
+    map.set(key, {
+      q: iq,
+      r: ir,
+      slotIndex,
+      facilityId: meta?.id || facKey,
+      buildingId: meta?.buildingId || String(entry.buildingId || entry.building_id || facKey),
+      name: entry.name || meta?.name || 'Công Trình',
+      level: Math.max(1, Math.floor(Number(entry.level ?? entry.buildingLevel ?? 1) || 1)),
+      role: entry.role || entry.slotRole || meta?.role || null,
+    });
+  };
+  const tilesObj = citadel?.buildingsJson?.tiles || citadel?.buildings_json?.tiles || null;
+  if (tilesObj && typeof tilesObj === 'object') {
+    for (const [k, list] of Object.entries(tilesObj)) {
+      if (!Array.isArray(list)) continue;
+      const parts = String(k).split(',');
+      if (parts.length !== 2) continue;
+      for (const item of list) {
+        if (item && typeof item === 'object') add(parts[0], parts[1], item);
+      }
+    }
+  }
+  if (Array.isArray(facilitiesArr)) {
+    for (const f of facilitiesArr) {
+      if (f && typeof f === 'object') add(f.q, f.r, f);
+    }
+  }
+  return [...map.values()];
+}
+
+function computeCivicSummary(citadel, facilities, centerTile, warehouse = null) {
   const lv = Math.max(1, Math.min(8, Math.floor(Number(citadel?.level || 1))));
   const levelPressure = 10 + (lv - 1) * 5;
   let secLv = 0;
@@ -282,6 +346,10 @@ function computeCivicSummary(citadel, facilities, centerTile) {
   let prodLv = 0;
   let tradeLv = 0;
   let wellLv = 0;
+  let iceVaultLv = 0;
+  let grainLv = 0;
+  let fruitLv = 0;
+  let livestockLv = 0;
 
   for (const f of facilities || []) {
     if (!f) continue;
@@ -294,10 +362,26 @@ function computeCivicSummary(citadel, facilities, centerTile) {
     else if (facId === 'san_xuat' || facId === 'bld_08_san_xuat' || (!facId && role === 'production')) prodLv += bLv;
     else if (role === 'trade') tradeLv += bLv;
     else if (role === 'well' || facId === 'gieng_nuoc' || facId === 'bld_13_gieng_nuoc') wellLv += bLv;
+    else if (facId === 'kho_ham_bang' || facId === 'bld_12_kho_ham_bang') iceVaultLv += bLv;
+    else if (role === 'farm_grain' || facId === 'ruong_lua' || facId === 'agr_01_ruong_lua') grainLv += bLv;
+    else if (role === 'farm_fruit' || facId === 'vuon_linh_qua' || facId === 'agr_02_vuon_linh_qua') fruitLv += bLv;
+    else if (role === 'ranch_livestock' || facId === 'trai_gia_suc' || facId === 'agr_03_trai_gia_suc') livestockLv += bLv;
   }
 
-  const hasSpiritFruit = Boolean(citadel?.hasSpiritFruit);
-  const foodGroups = Math.max(1, Math.min(3, Number(citadel?.foodGroups ?? 3)));
+  let foodGroups;
+  let hasSpiritFruit;
+  if (citadel && citadel.foodGroups !== undefined && citadel.foodGroups !== null) {
+    foodGroups = Math.max(0, Math.min(3, Math.floor(Number(citadel.foodGroups))));
+    hasSpiritFruit = Boolean(citadel.hasSpiritFruit);
+  } else {
+    const rawMap = warehouse?.raw || warehouse?.items || {};
+    const refMap = warehouse?.refined || warehouse?.items || {};
+    const hasGrain = grainLv > 0 || Number(rawMap.raw_01_lua_gao || 0) > 0 || Number(rawMap.raw_02_ngo_lua_mach || 0) > 0 || Number(refMap.ref_01_luong_kho || 0) > 0 || Number(refMap.ref_06_bot_mi_tinh || 0) > 0;
+    const hasVeg = fruitLv > 0 || Number(rawMap.raw_05_rau_xanh || 0) > 0 || Number(rawMap.raw_07_linh_nhan_qua || 0) > 0 || Number(refMap.ref_03_khau_phan || 0) > 0;
+    const hasProtein = livestockLv > 0 || Number(rawMap.raw_03_gia_suc || 0) > 0 || Number(rawMap.raw_04_gia_cam || 0) > 0 || Number(rawMap.raw_06_ca_thuy_san || 0) > 0 || Number(refMap.ref_02_thit_muoi || 0) > 0 || Number(refMap.ref_07_ca_muoi || 0) > 0;
+    foodGroups = (hasGrain ? 1 : 0) + (hasVeg ? 1 : 0) + (hasProtein ? 1 : 0);
+    hasSpiritFruit = fruitLv > 0 || Number(rawMap.raw_07_linh_nhan_qua || 0) > 0 || Number(refMap.ref_14_ruou_linh_qua || 0) > 0;
+  }
   const nutritionUnrestReduction = foodGroups >= 3 ? (hasSpiritFruit ? 15 : 5) : 0;
 
   const rawUnrest = levelPressure + prodLv * 2 - secLv * 6 - entLv * 5 - nutritionUnrestReduction;
@@ -318,16 +402,35 @@ function computeCivicSummary(citadel, facilities, centerTile) {
     waterRate = 15 + 5 * wellLv;
     waterSource = 'Giếng Ngầm';
   }
+  if (citadel && Number.isFinite(Number(citadel.waterPerHour)) && Number(citadel.waterPerHour) > 0) {
+    waterRate = Math.round(Number(citadel.waterPerHour));
+  }
+  if (citadel?.waterSourceLabel) {
+    const rawLbl = String(citadel.waterSourceLabel).trim();
+    waterSource = WATER_LABELS_VI[rawLbl.toLowerCase()] || rawLbl;
+  }
+
+  const unrestStatus = unrest > 20 ? 'Cảnh Báo Bất An' : (unrest > 10 ? 'Cần Chú Ý' : 'Ổn Định');
+  const unrestBadgeTone = unrest > 20 ? 'cinnabar' : (unrest > 10 ? 'gold' : 'jade');
+  const unrestMetricTone = unrest > 20 ? 'danger' : (unrest > 10 ? 'gold' : 'jade');
 
   return {
     unrest,
     stability,
     tradeBonusPct,
-    hasChaosRisk: secLv === 0 || unrest >= 60,
+    hasChaosRisk: unrest > 20,
+    unrestStatus,
+    unrestBadgeTone,
+    unrestMetricTone,
     foodGroups,
     hasSpiritFruit,
     waterRate,
     waterSource,
+    iceVaultLv,
+    grainLv,
+    fruitLv,
+    livestockLv,
+    farmCount: grainLv + fruitLv + livestockLv,
   };
 }
 
@@ -362,9 +465,10 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
 
     const footprintHexes = hasOwnCitadel ? computeCitadelHexes(citadel.center_q, citadel.center_r, citLv) : [];
     const inOwnFootprint = footprintHexes.some((h) => h.q === selectedHex.q && h.r === selectedHex.r);
-    const allFacilities = Array.isArray(state.facilities) ? state.facilities : [];
+    const allFacilities = collectNormalizedFacilities(hasOwnCitadel ? citadel : null, state.facilities);
     const tileKey = `${selectedHex.q},${selectedHex.r}`;
     const tileSlots = allFacilities.filter((f) => Number(f.q) === selectedHex.q && Number(f.r) === selectedHex.r);
+    const upgradeCostTl = Number(citadel.upgradeCostTl ?? citadel.upgrade_cost_tl ?? FALLBACK_UPGRADE_COSTS[nextLv] ?? 600);
 
     const isCurrentCenter = hasOwnCitadel && selectedHex.q === citadel.center_q && selectedHex.r === citadel.center_r;
     const placementVerdict = formatBasePlacementVerdict({
@@ -390,7 +494,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     const citadelCenterTile = hasOwnCitadel
       ? getTileData(citadel.center_q, citadel.center_r, state.seasonSeed)
       : selectedTile;
-    const civic = computeCivicSummary(citadel, allFacilities, citadelCenterTile);
+    const civic = computeCivicSummary(citadel, allFacilities, citadelCenterTile, state.warehouse);
 
     const citCodexId = citLv >= 6 ? 'vg_bld_thanh_lv8' : citLv >= 3 ? 'vg_bld_thanh_lv4' : 'vg_bld_thanh_lv1';
     const citBaseName = citadel.name || 'Thành Chính';
@@ -434,8 +538,8 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
               : stageBlocksUpgrade
                 ? `Nâng Lv.${nextLv} (Mở Ở Stage ${nextLv <= 5 ? 2 : nextLv <= 7 ? 3 : 4})`
                 : !upgradeVerdict.allowed
-                ? `Bị Chặn Nâng Lv.${nextLv} (${upgradeVerdict.code})`
-                : `Nâng Cấp Thành Lv.${nextLv} (${nextMeta.hexes} Ô)`,
+                  ? `Bị Chặn Nâng Lv.${nextLv}`
+                  : `Nâng Cấp Lv.${nextLv} (${nextMeta.hexes} Ô • ${formatViNumber(upgradeCostTl)} TL)`,
           onClick: async () => {
             if (!canUpgrade) return;
             notice = null;
@@ -446,6 +550,15 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
             }
           },
         }),
+        hasOwnCitadel
+          ? el('button', {
+              type: 'button',
+              className: 'panel-btn panel-btn--ghost panel-btn--sm',
+              dataset: { action: 'return-home-citadel' },
+              text: 'Về Thành Chính',
+              onClick: () => ctx.onAction?.('focus_hex', { q: citadel.center_q, r: citadel.center_r, zoom: 22 }),
+            })
+          : null,
       ),
     );
 
@@ -542,6 +655,27 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     });
     const selectedFac = resolveFacility(selectedFacilityId);
 
+    const hexSelectorStrip = hasOwnCitadel && footprintHexes.length > 0
+      ? el(
+          'div',
+          { className: 'hex-selector-strip tnum', role: 'group', ariaLabel: 'Chọn nhanh ô lãnh thổ Thành Chính' },
+          ...footprintHexes.map((h, idx) => {
+            const count = allFacilities.filter((f) => Number(f.q) === h.q && Number(f.r) === h.r).length;
+            const isSel = h.q === selectedHex.q && h.r === selectedHex.r;
+            return el('button', {
+              type: 'button',
+              className: `hex-chip-btn${isSel ? ' is-active' : ''}${count > 0 ? ' is-built' : ''}`,
+              dataset: { action: 'select-citadel-hex', hexQ: String(h.q), hexR: String(h.r) },
+              title: idx === 0 ? `Ô Tâm (${h.q}, ${h.r}) — ${count}/4 công trình` : `Ô Vệ Tinh #${idx} (${h.q}, ${h.r}) — ${count}/4 công trình`,
+              text: idx === 0 ? `Tâm (${h.q},${h.r}) [${count}/4]` : `Vệ Tinh #${idx} [${count}/4]`,
+              onClick: () => {
+                ctx.onAction?.('focus_hex', { q: h.q, r: h.r });
+              },
+            });
+          }),
+        )
+      : null;
+
     const facilityCard = makePanelCard(
       {
         eyebrow: `CÔNG TRÌNH Ô LÃNH THỔ (${tileKey})`,
@@ -549,8 +683,22 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
         badgeText: `${tileSlots.length}/4 Ô`,
         badgeTone: inOwnFootprint ? 'gold' : 'neutral',
       },
+      hexSelectorStrip,
       !inOwnFootprint
-        ? makeNoticeBanner(`Ô (${selectedHex.q}, ${selectedHex.r}) nằm ngoài lãnh thổ ${citadel.name}. Chọn 1 ô thuộc thành để xây.`, 'gold')
+        ? el(
+            'div',
+            { className: 'panel-stack-inner' },
+            makeNoticeBanner(`Ô (${selectedHex.q}, ${selectedHex.r}) nằm ngoài lãnh thổ ${citadel.name}. Chọn 1 ô trong danh sách phía trên hoặc bấm Về Thành để xây.`, 'gold'),
+            hasOwnCitadel
+              ? el('button', {
+                  type: 'button',
+                  className: 'panel-btn panel-btn--jade panel-btn--sm',
+                  dataset: { action: 'return-home-citadel-inline' },
+                  text: `Về Thành Chính (${citadel.center_q}, ${citadel.center_r})`,
+                  onClick: () => ctx.onAction?.('focus_hex', { q: citadel.center_q, r: citadel.center_r, zoom: 22 }),
+                })
+              : null,
+          )
         : null,
       el('div', { className: 'slot-grid-4' }, ...slotButtons),
       el(
@@ -562,7 +710,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
           ? el(
               'div',
               { className: 'selected-good-preview' },
-              makeSpriteThumb(selectedFac.codexId, selectedFac.name, { size: 28 }),
+              makeSpriteThumb(selectedFac.codexId, selectedFac.name, { size: 28, fallbackCodexId: selectedFac.fallbackCodexId }),
               el('p', { className: 'ctrl-hint', text: selectedFac.effect }),
             )
           : null,
@@ -594,21 +742,51 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
       ),
     );
 
+    const farmCdMs = Math.max(0, Number(state.farmHarvestCooldownRemainingMs || 0));
     const civicCard = makePanelCard(
       {
         eyebrow: 'ĐỜI SỐNG • NGUỒN NƯỚC • DINH DƯỠNG',
-        title: 'Chỉ Số Nội Chính Thành Trì',
-        badgeText: civic.hasChaosRisk ? 'Cảnh Báo Bất An' : 'Ổn Định',
-        badgeTone: civic.hasChaosRisk ? 'cinnabar' : 'jade',
+        title: 'Chỉ Số Nội Chính & Nông Trại',
+        badgeText: civic.unrestStatus,
+        badgeTone: civic.unrestBadgeTone,
       },
       el(
         'div',
         { className: 'dual-metric-grid tnum' },
-        makeMetricTile('Bất An / Ổn Định', `${civic.unrest}% / ${civic.stability}%`, civic.hasChaosRisk ? 'danger' : 'jade'),
+        makeMetricTile('Bất An / Ổn Định', `${civic.unrest}% / ${civic.stability}%`, civic.unrestMetricTone),
         makeMetricTile('Nguồn Nước Sạch', `${civic.waterRate}/giờ (${civic.waterSource})`, 'azure'),
         makeMetricTile('Cộng Hưởng Dinh Dưỡng', `${civic.foodGroups}/3 Nhóm${civic.hasSpiritFruit ? ' + Linh Quả' : ''}`),
-        makeMetricTile('Thưởng Giá Thương Hội', `+${civic.tradeBonusPct}% TL`, 'gold'),
+        makeMetricTile('Nông Trại & Thương Hội', `${civic.farmCount} Cấp Nông • +${civic.tradeBonusPct}% TL`, 'gold'),
+        makeMetricTile(
+          'Kho Hầm Băng',
+          civic.iceVaultLv > 0 ? `-50% Hư Hỏng (Lv.${civic.iceVaultLv})` : 'Chưa Xây (0%)',
+          civic.iceVaultLv > 0 ? 'azure' : '',
+        ),
+        makeMetricTile('Lương / Nước Trong Kho', `${formatViNumber(state.foodStock ?? citadel.food_stock ?? 0)}t / ${formatViNumber(state.waterStock ?? citadel.water_stock ?? 0)}t`, 'jade'),
       ),
+      hasOwnCitadel
+        ? el(
+            'div',
+            { className: 'panel-btn-row' },
+            el('button', {
+              type: 'button',
+              className: 'panel-btn panel-btn--jade panel-btn--sm',
+              disabled: farmCdMs > 0,
+              dataset: { action: 'citadel-farm-harvest' },
+              text: farmCdMs > 0
+                ? `Hồi Thu Hoạch Nông Trại (${formatDurationMs(farmCdMs)})`
+                : 'Thu Hoạch Nông Trại & Mạch Nước',
+              onClick: async () => {
+                if (farmCdMs > 0) return;
+                if (typeof ctx.onAction === 'function') {
+                  const res = await ctx.onAction('citadel_farm_harvest', {});
+                  if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                  render();
+                }
+              },
+            }),
+          )
+        : null,
     );
 
     const nodes = [];

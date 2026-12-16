@@ -15,6 +15,7 @@ import {
   LABYRINTH_PRESET_BY_ID,
 } from '../../data/v28RealmCatalog.js';
 import { getSeasonStageState } from './realmCitadelService.js';
+import { unwrapPlayerMeta } from './realmBridgeAndShopService.js';
 import {
   makeRealmError,
   toEpochMs,
@@ -192,9 +193,30 @@ async function assertPetIdleForGateTown(tx, uid, petId, seasonId, opts = {}) {
     }
   }
 
+  const skipPublicExplorer = opts.checkPublicExplorer === false || opts.skipExplorerCheck === true;
+
+  if (opts.publicDbAdapter && typeof opts.publicDbAdapter.fetchPetContext === 'function') {
+    const petCtx = await opts.publicDbAdapter.fetchPetContext({ pet_id: Number(petId) }, uid);
+    if (!petCtx?.livePetRow) {
+      throw makeRealmError('PET_NOT_OWNED_FOR_LABYRINTH', `Linh Thú #${petKey} không thuộc sở hữu của bạn.`);
+    }
+    const rowStatus = petCtx.livePetRow.status;
+    if (rowStatus && rowStatus !== 'ready' && rowStatus !== 'idle') {
+      throw makeRealmError(
+        'PET_BUSY_CANNOT_GUARD_LABYRINTH',
+        `Linh Thú #${petKey} hiện đang bận (${rowStatus}), chưa thể trấn giữ Mê Cung.`,
+      );
+    }
+    return;
+  }
+
+  if (skipPublicExplorer) {
+    return;
+  }
+
   const publicSupabase = opts.supabase !== undefined
     ? opts.supabase
-    : (isPgTx(tx) && opts.checkPublicExplorer !== false && opts.freePet === undefined ? defaultSupabase : null);
+    : (isPgTx(tx) && !skipPublicExplorer && opts.freePet === undefined ? defaultSupabase : null);
 
   if (publicSupabase) {
     const { data: expRow, error: expErr } = await publicSupabase
@@ -210,12 +232,22 @@ async function assertPetIdleForGateTown(tx, uid, petId, seasonId, opts = {}) {
     if (expRow) {
       throw makeRealmError('PET_BUSY_CANNOT_GUARD_LABYRINTH', `pet '${petKey}' is active in /explorer`);
     }
-    const { data: petRow, error: petErr } = await publicSupabase
+    let { data: petRow, error: petErr } = await publicSupabase
       .from('user_pets')
       .select('pet_id, user_id, status')
       .eq('user_id', uid)
       .eq('pet_id', Number(petId))
       .maybeSingle();
+    if (petErr && /column .* does not exist|pet_id|status/i.test(String(petErr.message || petErr))) {
+      const fallback = await publicSupabase
+        .from('user_pets')
+        .select('id, user_id')
+        .eq('user_id', uid)
+        .eq('id', Number(petId))
+        .maybeSingle();
+      petRow = fallback.data;
+      petErr = fallback.error;
+    }
     if (petErr) {
       throw makeRealmError('PET_OWNERSHIP_CHECK_FAILED', `cannot verify ownership for pet '${petKey}': ${petErr.message || petErr}`);
     }
@@ -274,8 +306,9 @@ export async function raidTempestLabyrinth(tx, userId, partyLoadout = {}, nowMs 
     if (player?.season_id) seasonId = String(player.season_id);
   }
 
+  const cleanPlayerMeta = unwrapPlayerMeta(player?.meta);
   const lastChestMs = toEpochMs(
-    opts.lastBigChestAt ?? tx?.lastBigChestAt ?? player?.meta?.last_labyrinth_chest_at,
+    opts.lastBigChestAt ?? tx?.lastBigChestAt ?? cleanPlayerMeta.last_labyrinth_chest_at ?? cleanPlayerMeta.labyrinth_last_chest_at,
     null,
   );
   const chestOnCooldown = Boolean(
@@ -292,7 +325,7 @@ export async function raidTempestLabyrinth(tx, userId, partyLoadout = {}, nowMs 
   if (pureTlReward > 0) {
     if (isPgTx(tx)) {
       const nextMeta = {
-        ...(player.meta || {}),
+        ...unwrapPlayerMeta(player.meta),
         ...(chestEligible ? { last_labyrinth_chest_at: nowIso } : {}),
       };
       await tx.query(
@@ -321,7 +354,7 @@ export async function raidTempestLabyrinth(tx, userId, partyLoadout = {}, nowMs 
       if (player) {
         player.tri_linh = Number(player.tri_linh || 0) + pureTlReward;
         player.meta = {
-          ...(player.meta || {}),
+          ...unwrapPlayerMeta(player.meta),
           ...(chestEligible ? { last_labyrinth_chest_at: nowIso } : {}),
         };
         player.updated_at = nowIso;
@@ -404,7 +437,7 @@ async function settleOpenLabyrinthInternal(tx, cleanUid, player, labyrinth, seas
     totalVisitors = Number(updLab?.rows?.[0]?.total_visitors ?? (Number(labyrinth.total_visitors || 0) + totalVisitorsAdded));
     revenueTl = Number(updLab?.rows?.[0]?.revenue_tl ?? (Number(labyrinth.revenue_tl || 0) + pureTlEarned));
 
-    const nextMeta = { ...(player.meta || {}), last_labyrinth_settled_at: nowIso };
+    const nextMeta = { ...unwrapPlayerMeta(player.meta), last_labyrinth_settled_at: nowIso };
     player.meta = nextMeta;
     await tx.query(
       `UPDATE realm.players
@@ -546,7 +579,7 @@ export async function configureGateTownBoss(tx, userId, petId, entranceFeeTl, op
     const effectiveSettledMs = Math.max(now, priorSettledMs);
     const effectiveSettledIso = new Date(effectiveSettledMs).toISOString();
 
-    const nextMeta = { ...(player.meta || {}), last_labyrinth_settled_at: effectiveSettledIso };
+    const nextMeta = { ...unwrapPlayerMeta(player.meta), last_labyrinth_settled_at: effectiveSettledIso };
     player.meta = nextMeta;
     await tx.query(
       `UPDATE realm.players

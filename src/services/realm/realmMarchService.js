@@ -411,10 +411,34 @@ export async function createMarch(tx, userId, params = {}, nowMs = Date.now()) {
   const extraCargoMeta = (params.extraCargoMeta && typeof params.extraCargoMeta === 'object')
     ? params.extraCargoMeta
     : {};
+  const endTile = tileFn(endStep.q, endStep.r);
+  const foodCapTons = Number(logistics.baseFoodTons.toFixed(4));
+  const waterCapTons = Number(logistics.baseWaterTons.toFixed(4));
+  const hasExplicitFood = params.carriedFoodTons !== undefined && params.carriedFoodTons !== null && Number.isFinite(Number(params.carriedFoodTons));
+  const hasExplicitWater = params.carriedWaterTons !== undefined && params.carriedWaterTons !== null && Number.isFinite(Number(params.carriedWaterTons));
+  const foodTonsStart = hasExplicitFood
+    ? Number(Math.max(0, Math.min(foodCapTons, Number(params.carriedFoodTons))).toFixed(4))
+    : foodCapTons;
+  const waterTonsStart = hasExplicitWater
+    ? Number(Math.max(0, Math.min(waterCapTons, Number(params.carriedWaterTons))).toFixed(4))
+    : waterCapTons;
+  const initialFoodDaysLeft = hasExplicitFood
+    ? (foodCapTons > 0 ? Number((logistics.foodDaysCapacity * (foodTonsStart / foodCapTons)).toFixed(4)) : 0)
+    : logistics.foodDaysCapacity;
+  const initialWaterDaysLeft = hasExplicitWater
+    ? (waterCapTons > 0 ? Number((logistics.waterDaysCapacity * (waterTonsStart / waterCapTons)).toFixed(4)) : 0)
+    : logistics.waterDaysCapacity;
   const cargoJson = {
     ...extraCargoMeta,
-    foodDaysLeft: logistics.foodDaysCapacity,
-    waterDaysLeft: logistics.waterDaysCapacity,
+    roundTripLegMs: Number(extraCargoMeta.roundTripLegMs || Math.max(15_000, Math.round(totalMinutes * MS_PER_MINUTE))),
+    foodDaysLeft: initialFoodDaysLeft,
+    waterDaysLeft: initialWaterDaysLeft,
+    foodTonsStart,
+    foodCapTons,
+    waterTonsStart,
+    waterCapTons,
+    suppliesStartedAt: params.suppliesStartedAt || nowIso,
+    targetBiomeId: Number(endTile?.biomeId ?? 1),
     goodsList: rawGoodsList.map((g) => ({ ...g })),
     totalGoodsTons: logistics.totalGoodsTons,
     edibleGoodsTons: logistics.edibleGoodsTons,
@@ -520,12 +544,18 @@ export async function createMarch(tx, userId, params = {}, nowMs = Date.now()) {
     }
   }
 
+  const roundedTotalMinutes = Number(totalMinutes.toFixed(2));
   return {
     march: marchRow,
     stacks,
     logistics,
     seasonState,
     drift,
+    totalHexes,
+    paceMinPerHex: effectivePace,
+    totalMinutes: roundedTotalMinutes,
+    etaMinutes: roundedTotalMinutes,
+    roundTripMinutes: Number((roundedTotalMinutes * 2).toFixed(2)),
   };
 }
 
@@ -873,5 +903,164 @@ export async function settleArrivedOrBlockedMarches(tx, marchRow, nowMs = Date.n
     wheelRepairDelayMinutes,
     goodsList,
     march: updatedRow,
+  };
+}
+
+/**
+ * Computes real-time remaining Food/Water tons, ration hours left, and exact EST Survival Hours
+ * (including -1%/h starvation & -2%/h dehydration attrition) for any active march.
+ */
+export function computeMarchSupplyStatus(marchRow, nowMs = Date.now(), opts = {}) {
+  const row = marchRow || {};
+  const now = toEpochMs(nowMs, Date.now());
+  const missionType = String(row.mission_type || row.missionType || 'march');
+  if (missionType === 'pet_skirmish') {
+    return {
+      isPetMarch: true,
+      totalUnits: 1,
+      foodTonsLeft: 0,
+      foodTonsStart: 0,
+      foodCapTons: 0,
+      waterTonsLeft: 0,
+      waterTonsStart: 0,
+      waterCapTons: 0,
+      edibleGoodsTons: 0,
+      eatTradeGoods: false,
+      foodHoursLeft: null,
+      waterHoursLeft: null,
+      rationHoursLeft: null,
+      survivalHoursLeft: null,
+      foodBurnPerHour: 0,
+      waterBurnPerHour: 0,
+      suppliesStartedAt: row.started_at || row.startedAt || new Date(now).toISOString(),
+      tripRemainingHours: Math.max(0, (toEpochMs(row.eta_at ?? row.etaAt, now) - now) / MS_PER_HOUR),
+      willRunOutBeforeEta: false,
+      isStarving: false,
+      isDehydrated: false,
+      survivingPct: 100,
+    };
+  }
+
+  const unitsJson = (row.units_json && typeof row.units_json === 'object') ? row.units_json : {};
+  const cargo = (row.cargo_json && typeof row.cargo_json === 'object') ? row.cargo_json : {};
+  const stacks = Array.isArray(unitsJson.stacks) ? unitsJson.stacks : [];
+  const totalUnits = Math.max(
+    0,
+    Math.floor(
+      Number(
+        unitsJson.totalUnits
+        ?? row.totalUnits
+        ?? row.unit_count
+        ?? stacks.reduce((s, st) => s + Math.max(0, Number(st?.count || 0)), 0),
+      ) || 0,
+    ),
+  );
+
+  const seasonState = getSeasonAndDaylightState(now, opts);
+  const foodCapTons = Number((Number(cargo.foodCapTons ?? totalUnits) || 0).toFixed(2));
+  const waterCapTons = Number((Number(cargo.waterCapTons ?? (totalUnits * 0.1)) || 0).toFixed(2));
+  const defaultFoodFrac = Math.max(0, Math.min(1, Number(cargo.foodDaysLeft ?? 3) / 3));
+  const defaultWaterFrac = Math.max(0, Math.min(1, Number(cargo.waterDaysLeft ?? 2) / 2));
+  const foodTonsStart = Number((
+    cargo.foodTonsStart !== undefined && cargo.foodTonsStart !== null
+      ? Math.max(0, Number(cargo.foodTonsStart) || 0)
+      : foodCapTons * defaultFoodFrac
+  ).toFixed(2));
+  const waterTonsStart = Number((
+    cargo.waterTonsStart !== undefined && cargo.waterTonsStart !== null
+      ? Math.max(0, Number(cargo.waterTonsStart) || 0)
+      : waterCapTons * defaultWaterFrac
+  ).toFixed(2));
+
+  const suppliesStartedMs = toEpochMs(cargo.suppliesStartedAt ?? row.started_at ?? row.startedAt, now);
+  const avgFoodMult = Math.max(0.5, Number(unitsJson.avgFoodMult ?? 1) || 1);
+  const avgWaterMult = Math.max(0.5, Number(unitsJson.avgWaterMult ?? 1) || 1);
+  const targetBiomeId = Math.trunc(Number(cargo.targetBiomeId ?? row.targetBiomeId ?? 1) || 1);
+  const biomeFoodMult = targetBiomeId === 3 ? 1.25 : 1.0;
+  const biomeWaterMult = targetBiomeId === 10 ? 2.5 : (targetBiomeId === 4 ? 2.0 : 1.0);
+  const workerCount = stacks
+    .filter((s) => String(s?.unitType || s?.unit_type) === 'worker')
+    .reduce((acc, s) => acc + Math.max(0, Number(s?.count || 0)), 0);
+  const workerMult = totalUnits > 0 ? (1 + 0.25 * (workerCount / totalUnits)) : 1;
+
+  const foodDrainMult = Math.max(0.1, avgFoodMult * seasonState.winterWarmthFoodMult * biomeFoodMult * workerMult);
+  const waterDrainMult = Math.max(0.1, avgWaterMult * seasonState.waterDrainMult * biomeWaterMult * workerMult);
+  const foodBurnPerHourRaw = totalUnits > 0 ? (totalUnits / 72) * foodDrainMult : 0;
+  const waterBurnPerHourRaw = totalUnits > 0 ? ((totalUnits * 0.1) / 48) * waterDrainMult : 0;
+  const foodBurnPerHour = Number(foodBurnPerHourRaw.toFixed(4));
+  const waterBurnPerHour = Number(waterBurnPerHourRaw.toFixed(4));
+
+  const elapsedHours = Math.max(0, (now - suppliesStartedMs) / MS_PER_HOUR);
+  const edibleGoodsTons = Math.max(0, Number(cargo.edibleGoodsTons || 0) || 0);
+  const eatTradeGoods = Boolean(cargo.eatTradeGoodsIfStarving);
+
+  const rawFoodLeft = foodTonsStart - elapsedHours * foodBurnPerHourRaw;
+  const foodTonsLeft = Number(Math.max(0, rawFoodLeft).toFixed(2));
+  const backupEdibleLeft = rawFoodLeft >= 0
+    ? edibleGoodsTons
+    : Math.max(0, Number((edibleGoodsTons + rawFoodLeft).toFixed(2)));
+  const waterTonsLeft = Number(Math.max(0, waterTonsStart - elapsedHours * waterBurnPerHourRaw).toFixed(2));
+
+  const effectiveFoodPool = foodTonsLeft + (eatTradeGoods ? backupEdibleLeft : 0);
+  const totalInitialFoodPool = foodTonsStart + (eatTradeGoods ? edibleGoodsTons : 0);
+  const foodHoursLeft = foodBurnPerHourRaw > 0 ? Number((effectiveFoodPool / foodBurnPerHourRaw).toFixed(2)) : 999;
+  const waterHoursLeft = waterBurnPerHourRaw > 0 ? Number((waterTonsLeft / waterBurnPerHourRaw).toFixed(2)) : 999;
+  const rationHoursLeft = Number(Math.min(foodHoursLeft, waterHoursLeft).toFixed(2));
+
+  const starvedHoursSoFar = (foodBurnPerHourRaw > 0 && effectiveFoodPool <= 0.0001)
+    ? Math.max(0, elapsedHours - totalInitialFoodPool / foodBurnPerHourRaw)
+    : 0;
+  const dehydratedHoursSoFar = (waterBurnPerHourRaw > 0 && waterTonsLeft <= 0.0001)
+    ? Math.max(0, elapsedHours - waterTonsStart / waterBurnPerHourRaw)
+    : 0;
+  const accruedAttrition = Math.min(1, starvedHoursSoFar * 0.01 + dehydratedHoursSoFar * 0.02);
+  const remLife = Math.max(0, 1 - accruedAttrition);
+
+  let survivalHoursLeft = 0;
+  if (remLife > 0) {
+    const fH = foodHoursLeft;
+    const wH = waterHoursLeft;
+    const minH = Math.min(fH, wH);
+    const maxH = Math.max(fH, wH);
+    const span = maxH - minH;
+    const singleRate = wH < fH ? 0.02 : 0.01;
+    if (span * singleRate >= remLife) {
+      survivalHoursLeft = minH + remLife / singleRate;
+    } else {
+      const remAfterB = remLife - span * singleRate;
+      survivalHoursLeft = maxH + remAfterB / 0.03;
+    }
+  }
+  survivalHoursLeft = Number(Math.max(0, survivalHoursLeft).toFixed(2));
+
+  const etaMs = toEpochMs(row.eta_at ?? row.etaAt, now);
+  const tripRemainingHours = Number(Math.max(0, (etaMs - now) / MS_PER_HOUR).toFixed(2));
+  const isStarving = totalUnits > 0 && effectiveFoodPool <= 0.001;
+  const isDehydrated = totalUnits > 0 && waterTonsLeft <= 0.001;
+  const willRunOutBeforeEta = totalUnits > 0 && rationHoursLeft < tripRemainingHours;
+
+  return {
+    isPetMarch: false,
+    totalUnits,
+    foodTonsLeft,
+    foodTonsStart,
+    foodCapTons,
+    waterTonsLeft,
+    waterTonsStart,
+    waterCapTons,
+    edibleGoodsTons: Number(backupEdibleLeft.toFixed(2)),
+    eatTradeGoods,
+    foodHoursLeft,
+    waterHoursLeft,
+    rationHoursLeft,
+    survivalHoursLeft,
+    foodBurnPerHour,
+    waterBurnPerHour,
+    suppliesStartedAt: new Date(suppliesStartedMs).toISOString(),
+    tripRemainingHours,
+    willRunOutBeforeEta,
+    isStarving,
+    isDehydrated,
+    survivingPct: Math.round(remLife * 100),
   };
 }

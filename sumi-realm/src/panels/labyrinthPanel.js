@@ -15,7 +15,7 @@ import {
   makePanelCard,
   makeSpriteThumb,
   setChildren,
-} from './panelDom.js';
+} from './panelDom.js?v=290';
 
 export const LABYRINTH_UNLOCK_STAGE = 2;
 export const MAX_ENTRANCE_FEE_TL = 5000;
@@ -38,6 +38,9 @@ const PRESET_MAP = Object.freeze(Object.fromEntries(LABYRINTH_PRESETS.map((p) =>
 export function evaluateLabyrinthAccess({
   currentStage = 1,
   lastChestClaimedAt = null,
+  chestOnCooldown = false,
+  nextChestAvailableAt = null,
+  chestCooldownRemainingMs = null,
   nowMs = Date.now(),
 } = {}) {
   const stage = Math.max(1, Math.min(4, Math.floor(Number(currentStage) || 1)));
@@ -48,19 +51,29 @@ export function evaluateLabyrinthAccess({
     : (typeof lastChestClaimedAt === 'number' ? lastChestClaimedAt : Date.parse(String(lastChestClaimedAt)));
 
   let cooldownRemainingMs = 0;
-  if (lastMs !== null && Number.isFinite(lastMs)) {
+  if (chestCooldownRemainingMs != null && Number.isFinite(Number(chestCooldownRemainingMs)) && Number(chestCooldownRemainingMs) > 0) {
+    cooldownRemainingMs = Math.max(0, Math.floor(Number(chestCooldownRemainingMs)));
+  } else if (nextChestAvailableAt) {
+    const nextMs = Date.parse(String(nextChestAvailableAt));
+    if (Number.isFinite(nextMs) && nextMs > now) {
+      cooldownRemainingMs = Math.max(0, nextMs - now);
+    }
+  } else if (lastMs !== null && Number.isFinite(lastMs)) {
     const elapsed = Math.max(0, now - lastMs);
     cooldownRemainingMs = Math.max(0, LABYRINTH_CHEST_COOLDOWN_MS - elapsed);
   }
-  const chestReady = unlocked && cooldownRemainingMs === 0;
+  const onCooldown = Boolean(chestOnCooldown) || cooldownRemainingMs > 0;
+  const chestReady = unlocked && !onCooldown;
 
   return {
     unlocked,
     requiredStage: LABYRINTH_UNLOCK_STAGE,
     currentStage: stage,
     chestReady,
+    chestOnCooldown: onCooldown,
+    nextChestAvailableAt: nextChestAvailableAt || (cooldownRemainingMs > 0 ? new Date(now + cooldownRemainingMs).toISOString() : null),
     cooldownRemainingMs,
-    cooldownLabel: cooldownRemainingMs > 0 ? formatDurationMs(cooldownRemainingMs) : 'Rương Lớn Sẵn Sàng',
+    cooldownLabel: cooldownRemainingMs > 0 ? formatDurationMs(cooldownRemainingMs) : (onCooldown ? 'Đang hồi 7 ngày' : 'Rương Lớn Sẵn Sàng'),
     reviveBraceletActive: true,
     permanentDeathRisk: false,
   };
@@ -86,7 +99,7 @@ export function computeGateTownProjection({
     return {
       allowed: false,
       code: 'PET_BUSY_IN_EXPLORER',
-      reason: 'Linh Thú đang bận thám hiểm /explorer — không thể trấn giữ Cổng Mê Cung.',
+      reason: 'Linh Thú đang đi Thám Hiểm — không thể trấn giữ Cổng Mê Cung.',
       preset,
       entranceFeeTl: safeFee,
       visitorsPerHour: 0,
@@ -158,6 +171,9 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
     const access = evaluateLabyrinthAccess({
       currentStage: stage,
       lastChestClaimedAt: labState.lastChestClaimedAt,
+      chestOnCooldown: Boolean(labState.chestOnCooldown),
+      nextChestAvailableAt: labState.nextChestAvailableAt || null,
+      chestCooldownRemainingMs: labState.chestCooldownRemainingMs ?? null,
     });
     const pets = Array.isArray(state.pets) ? state.pets : [];
     if (selectedPetId === null && pets.length > 0) {
@@ -174,7 +190,7 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
       el(
         'div',
         { className: 'bracelet-banner-copy' },
-        el('span', { className: 'effect-tag', text: 'AN TOÀN 0%' }),
+        el('span', { className: 'effect-tag', text: '0% CHẾT THẬT' }),
         el('span', {
           text: 'Linh Hoàn Hồi Sinh: 0% Chết Thật. Mọi Linh Thú & pháp bảo bại trận trong Cổ Tháp Mê Cung đều tự động truyền tống an toàn về Thành.',
         }),
@@ -248,21 +264,27 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
           makeMetricTile('Độ Sâu / Lực Đề Xuất', `Tầng ${preset.floorDepth} • ${formatViNumber(preset.recommendedPower)}`),
           makeMetricTile('Thưởng Rương 7 Ngày', `+${formatViNumber(bigChestRewardTl)} TL Sạch`, 'jade'),
         ),
+        access.chestOnCooldown
+          ? makeNoticeBanner(
+              `Rương Lớn 7 ngày đang trong thời gian hồi — mở lại sau: ${access.cooldownLabel}.`,
+              'gold',
+            )
+          : null,
         el('div', { className: 'panel-btn-row' },
           el('button', {
             type: 'button',
             className: 'panel-btn panel-btn--jade',
-            disabled: !access.unlocked,
+            disabled: !access.unlocked || !access.chestReady,
             dataset: { action: 'labyrinth-raid' },
             text: access.chestReady
               ? `Vào Mê Cung & Mở Rương (+${formatViNumber(bigChestRewardTl)} TL)`
-              : 'Luyện Tập Trong Mê Cung (Rương Đang Hồi)',
+              : `Rương 7 Ngày Đang Hồi (${access.cooldownLabel})`,
             onClick: async () => {
-              if (!access.unlocked) return;
+              if (!access.unlocked || !access.chestReady) return;
               if (typeof ctx.onAction === 'function') {
                 const res = await ctx.onAction('labyrinth_raid', {
                   presetId: selectedPresetId,
-                  rewardTl: access.chestReady ? bigChestRewardTl : 0,
+                  rewardTl: bigChestRewardTl,
                 });
                 if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
                 render();
@@ -285,7 +307,7 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
         },
         ...pets.map((p) => {
           const tag = p.busyInExplorer
-            ? ' [Bận /explorer]'
+            ? ' [Đang đi Thám Hiểm]'
             : p.injured
               ? ' [Đang Thương]'
               : p.status === 'deployed'
@@ -400,7 +422,7 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
           presetSelect,
         ),
         el('div', { className: 'field-group' },
-          el('label', { className: 'field-label', for: 'labBossPetSelect', text: 'Linh Thú Trấn Giữ (Chặn Pet Bận /explorer)' }),
+          el('label', { className: 'field-label', for: 'labBossPetSelect', text: 'Linh Thú Trấn Giữ (Chặn Linh Thú đang đi Thám Hiểm)' }),
           petSelect,
         ),
         el('div', { className: 'slider-block' },

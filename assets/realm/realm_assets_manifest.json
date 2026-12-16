@@ -1,9 +1,9 @@
 {
   "version": "2.8",
   "codename": "Vạn Giới Chinh Đồ",
-  "generated_at": "2026-12-15T03:54:13.402Z",
-  "total": 159,
-  "sprite_count": 139,
+  "generated_at": "2026-12-16T02:20:45.977866+00:00",
+  "total": 162,
+  "sprite_count": 142,
   "topdown_tile_count": 20,
   "items": [
     {
@@ -43,8 +43,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_biome_05_rung_elf",
       "target_rel_path": "assets/realm/biomes/vg_biome_05_rung_elf.webp",
-      "bytes": 68336,
-      "sha256_prefix": "f16927137272"
+      "bytes": 21332,
+      "sha256_prefix": "f16927137272",
+      "sha256": "ae6085919b269e2310c15afcadafb02d37128b186f41891da53b630e8c3d49ec",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_biome_06_rung_cao",
@@ -59,8 +62,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_biome_07_van_dinh",
       "target_rel_path": "assets/realm/biomes/vg_biome_07_van_dinh.webp",
-      "bytes": 60378,
-      "sha256_prefix": "ae2ad0f76a5c"
+      "bytes": 23142,
+      "sha256_prefix": "ae2ad0f76a5c",
+      "sha256": "0004bdac9dc3a12f3d02e3ec93e6f60733000bb8a8f69c2cd7e4ceebdd1de0bf",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_biome_08_thuong_cang",
@@ -75,8 +81,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_biome_09_giang_chau",
       "target_rel_path": "assets/realm/biomes/vg_biome_09_giang_chau.webp",
-      "bytes": 68708,
-      "sha256_prefix": "2b1fcafd829f"
+      "bytes": 22056,
+      "sha256_prefix": "2b1fcafd829f",
+      "sha256": "833fb320cec67bcb3dc337f36388ca03ac0895eb0e4f80dc7133e2608c981627",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_biome_10_sa_mac",
@@ -91,24 +100,33 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_biome_11_dam_lay",
       "target_rel_path": "assets/realm/biomes/vg_biome_11_dam_lay.webp",
-      "bytes": 67620,
-      "sha256_prefix": "cfb4aba6bede"
+      "bytes": 23400,
+      "sha256_prefix": "cfb4aba6bede",
+      "sha256": "74d7161e142889fd6c00c56e69b359d621157c3e7a289a2959457bb5ca72af6d",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_biome_12_loi_coc",
       "kind": "sprite_diorama",
       "emoji_key": "vg_biome_12_loi_coc",
       "target_rel_path": "assets/realm/biomes/vg_biome_12_loi_coc.webp",
-      "bytes": 65770,
-      "sha256_prefix": "bd30cf12d901"
+      "bytes": 20798,
+      "sha256_prefix": "bd30cf12d901",
+      "sha256": "e0fdd13f8d6f486d8de4477f9887fea73fa0954c7b4d7eb184f40c1cb6c2f81a",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_biome_13_rung_truc",
       "kind": "sprite_diorama",
       "emoji_key": "vg_biome_13_rung_truc",
       "target_rel_path": "assets/realm/biomes/vg_biome_13_rung_truc.webp",
-      "bytes": 69156,
-      "sha256_prefix": "0dd84bc1cf54"
+      "bytes": 21456,
+      "sha256_prefix": "0dd84bc1cf54",
+      "sha256": "5907de7bc53c58ceaa4750c399e686fcd406379f0c6bb3c6563c0939a1798de7",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_biome_14_dao_ho",
@@ -123,16 +141,22 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_biome_15_huyet_nguyet",
       "target_rel_path": "assets/realm/biomes/vg_biome_15_huyet_nguyet.webp",
-      "bytes": 52824,
-      "sha256_prefix": "67c020340b06"
+      "bytes": 18166,
+      "sha256_prefix": "67c020340b06",
+      "sha256": "b188deeedaef444bd310795cc998e460537eab9d0d493fceef3110c8d4f2b581",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_biome_16_khoang_mach",
       "kind": "sprite_diorama",
       "emoji_key": "vg_biome_16_khoang_mach",
       "target_rel_path": "assets/realm/biomes/vg_biome_16_khoang_mach.webp",
-      "bytes": 65342,
-      "sha256_prefix": "4b4e9f1ce5d5"
+      "bytes": 19840,
+      "sha256_prefix": "4b4e9f1ce5d5",
+      "sha256": "915576d1da5c9cbabd7759383e2894a0b69f1319c89a6787f6061cfbf9e591ad",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_biome_17_van_hoa",
@@ -147,16 +171,22 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_biome_18_hu_khong",
       "target_rel_path": "assets/realm/biomes/vg_biome_18_hu_khong.webp",
-      "bytes": 59538,
-      "sha256_prefix": "1860ad273827"
+      "bytes": 20204,
+      "sha256_prefix": "1860ad273827",
+      "sha256": "2e3eaccb6be0d83ce9f76da891eeb2fb55f7be969ea197a5940268ee5fd0e59e",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_biome_19_chien_truong",
       "kind": "sprite_diorama",
       "emoji_key": "vg_biome_19_chien_truong",
       "target_rel_path": "assets/realm/biomes/vg_biome_19_chien_truong.webp",
-      "bytes": 58650,
-      "sha256_prefix": "8534951b4ab4"
+      "bytes": 27614,
+      "sha256_prefix": "8534951b4ab4",
+      "sha256": "14a8df838756be2b039912c4cbeb99f5aeabe50ebaaf2b4f5c841c6ff56acd4c",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_biome_20_ban_co",
@@ -219,8 +249,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_unit_ky_binh",
       "target_rel_path": "assets/realm/units/vg_unit_ky_binh.webp",
-      "bytes": 56884,
-      "sha256_prefix": "00a34f87820b"
+      "bytes": 23522,
+      "sha256_prefix": "00a34f87820b",
+      "sha256": "c1d542e7cd2bab67c6747ef1063822ccfe6e92edd854fc18bed185863910e1ed",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_unit_xa_binh",
@@ -251,16 +284,22 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_unit_thuan_thu",
       "target_rel_path": "assets/realm/units/vg_unit_thuan_thu.webp",
-      "bytes": 59694,
-      "sha256_prefix": "ed572a45d274"
+      "bytes": 24722,
+      "sha256_prefix": "ed572a45d274",
+      "sha256": "6284e4a0967bb1e4f4de921e784a3aeb4a7fd3d05312f3726766c2ea43962544",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_unit_trinh_sat",
       "kind": "sprite_diorama",
       "emoji_key": "vg_unit_trinh_sat",
       "target_rel_path": "assets/realm/units/vg_unit_trinh_sat.webp",
-      "bytes": 44500,
-      "sha256_prefix": "f2cadb24dd78"
+      "bytes": 19098,
+      "sha256_prefix": "f2cadb24dd78",
+      "sha256": "ee33be353e5587ddfb88e2d50be8589f98b36102ed4f0d47482d7fdf44bc6c4e",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_unit_cong_thanh",
@@ -323,64 +362,88 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_bld_thanh_lv1",
       "target_rel_path": "assets/realm/buildings/vg_bld_thanh_lv1.webp",
-      "bytes": 61106,
-      "sha256_prefix": "91b7f6d71feb"
+      "bytes": 20326,
+      "sha256_prefix": "91b7f6d71feb",
+      "sha256": "8b5ec8b75df7ecf89140480fc9cf9812e539963d04adc48945034384cb31d1fc",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_bld_thanh_lv4",
       "kind": "sprite_diorama",
       "emoji_key": "vg_bld_thanh_lv4",
       "target_rel_path": "assets/realm/buildings/vg_bld_thanh_lv4.webp",
-      "bytes": 61430,
-      "sha256_prefix": "885baa7d80b3"
+      "bytes": 24908,
+      "sha256_prefix": "885baa7d80b3",
+      "sha256": "603524cbd0da0081f38b571fb915e579d4bbcbf47eb23392bdb50eb03b577f65",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_bld_thanh_lv8",
       "kind": "sprite_diorama",
       "emoji_key": "vg_bld_thanh_lv8",
       "target_rel_path": "assets/realm/buildings/vg_bld_thanh_lv8.webp",
-      "bytes": 64782,
-      "sha256_prefix": "b9b3dcfeb3fe"
+      "bytes": 23466,
+      "sha256_prefix": "b9b3dcfeb3fe",
+      "sha256": "eb4b463c877bf7a6116c98a462941c26b1cc826d1f9e2b3ac66dfbfd1dc7b8bd",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_bld_thanh_thuong",
       "kind": "sprite_diorama",
       "emoji_key": "vg_bld_thanh_thuong",
       "target_rel_path": "assets/realm/buildings/vg_bld_thanh_thuong.webp",
-      "bytes": 60162,
-      "sha256_prefix": "561bd65ad725"
+      "bytes": 25562,
+      "sha256_prefix": "561bd65ad725",
+      "sha256": "0ebf46c6d69f91ef0a54b484357348e459b1a0a6fc15d5004c192abd2a0a322d",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_bld_an_ninh",
       "kind": "sprite_diorama",
       "emoji_key": "vg_bld_an_ninh",
       "target_rel_path": "assets/realm/buildings/vg_bld_an_ninh.webp",
-      "bytes": 65826,
-      "sha256_prefix": "1efa7b819957"
+      "bytes": 24558,
+      "sha256_prefix": "1efa7b819957",
+      "sha256": "884b8991ba913e194e7ad1954fffc3f44255ab88a50db253f13ab8bed650923b",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_bld_thuong_mai",
       "kind": "sprite_diorama",
       "emoji_key": "vg_bld_thuong_mai",
       "target_rel_path": "assets/realm/buildings/vg_bld_thuong_mai.webp",
-      "bytes": 63674,
-      "sha256_prefix": "70f2191646b9"
+      "bytes": 24162,
+      "sha256_prefix": "70f2191646b9",
+      "sha256": "d08ada976f6d9965770473b92795925d378ca767f73cb8cc822d779283ca335b",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_bld_giai_tri",
       "kind": "sprite_diorama",
       "emoji_key": "vg_bld_giai_tri",
       "target_rel_path": "assets/realm/buildings/vg_bld_giai_tri.webp",
-      "bytes": 67852,
-      "sha256_prefix": "9f3b6c6c769e"
+      "bytes": 27196,
+      "sha256_prefix": "9f3b6c6c769e",
+      "sha256": "f944e5ec5cce4e3cb3f80e9258174c9d1b652c2d64eff1d4bb92a69ee1565899",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_bld_san_xuat",
       "kind": "sprite_diorama",
       "emoji_key": "vg_bld_san_xuat",
       "target_rel_path": "assets/realm/buildings/vg_bld_san_xuat.webp",
-      "bytes": 62718,
-      "sha256_prefix": "88f79cfbbeaa"
+      "bytes": 25938,
+      "sha256_prefix": "88f79cfbbeaa",
+      "sha256": "7c720f2d977ad9e828cbb4a09b3cdbeb44723b037e0c3d3a5647d43bad2b523c",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_bld_tuong_thanh",
@@ -451,8 +514,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_bld_trai_tinh_nhue",
       "target_rel_path": "assets/realm/buildings/vg_bld_trai_tinh_nhue.webp",
-      "bytes": 63846,
-      "sha256_prefix": "c5926f31a5c3"
+      "bytes": 30748,
+      "sha256_prefix": "c5926f31a5c3",
+      "sha256": "37d05b9980a8a50d76bd79fba278ac10e6aed432cc0beef11b02e6196342e9cf",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_bld_lo_tinh_luyen",
@@ -483,8 +549,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_raw_03_gia_suc",
       "target_rel_path": "assets/realm/resources_raw/vg_raw_03_gia_suc.webp",
-      "bytes": 54816,
-      "sha256_prefix": "a02aca8e735c"
+      "bytes": 24314,
+      "sha256_prefix": "a02aca8e735c",
+      "sha256": "76100cf16c861af25a947bec9218ec3ca6596b229a145ab72a87650dfeb23ff2",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_raw_04_gia_cam",
@@ -531,8 +600,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_raw_09_doc_thao_nam",
       "target_rel_path": "assets/realm/resources_raw/vg_raw_09_doc_thao_nam.webp",
-      "bytes": 54388,
-      "sha256_prefix": "c38766d51811"
+      "bytes": 24452,
+      "sha256_prefix": "c38766d51811",
+      "sha256": "a269f6c16c388707872c3aeaf496ffc9113bcc80b6df29fd0962ffe98717d6be",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_raw_10_hoa_tra_mang",
@@ -547,16 +619,22 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_raw_11_quang_sat_dong",
       "target_rel_path": "assets/realm/resources_raw/vg_raw_11_quang_sat_dong.webp",
-      "bytes": 50490,
-      "sha256_prefix": "ff8cbe4d984c"
+      "bytes": 20362,
+      "sha256_prefix": "ff8cbe4d984c",
+      "sha256": "41c460ab95dbef4f9f4a638929454650b274aad466fed8b1da37b7a7c2f7d006",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_raw_12_da_tang_tho",
       "kind": "sprite_diorama",
       "emoji_key": "vg_raw_12_da_tang_tho",
       "target_rel_path": "assets/realm/resources_raw/vg_raw_12_da_tang_tho.webp",
-      "bytes": 48150,
-      "sha256_prefix": "0d4a21b1a624"
+      "bytes": 17170,
+      "sha256_prefix": "0d4a21b1a624",
+      "sha256": "1b29a1b1de384e7f1ed1d1dcaef976207454f8cd5ba3bac496a233078b12a90f",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_raw_13_go_cung_tram",
@@ -571,8 +649,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_raw_14_than_da_tho",
       "target_rel_path": "assets/realm/resources_raw/vg_raw_14_than_da_tho.webp",
-      "bytes": 39438,
-      "sha256_prefix": "10efec7eaa41"
+      "bytes": 18754,
+      "sha256_prefix": "10efec7eaa41",
+      "sha256": "2cda390c7b56f270192009f4468f38d9fa44deede03d9e75af0867d42e91cf8f",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_raw_15_muoi_trang_tho",
@@ -603,16 +684,22 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_raw_18_hoa_tinh_tho",
       "target_rel_path": "assets/realm/resources_raw/vg_raw_18_hoa_tinh_tho.webp",
-      "bytes": 51186,
-      "sha256_prefix": "b610ae732524"
+      "bytes": 19112,
+      "sha256_prefix": "b610ae732524",
+      "sha256": "ed6eaa4969855aa1cee55f995affc83dc0048251de20a56563a251f848525bb6",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_raw_19_loi_phach_tho",
       "kind": "sprite_diorama",
       "emoji_key": "vg_raw_19_loi_phach_tho",
       "target_rel_path": "assets/realm/resources_raw/vg_raw_19_loi_phach_tho.webp",
-      "bytes": 52570,
-      "sha256_prefix": "2f97aa8c7deb"
+      "bytes": 21024,
+      "sha256_prefix": "2f97aa8c7deb",
+      "sha256": "8acd011ebe5ba9713df88f03f3b010b30a3544a98ae0800bb6aa89e79a3fc4ab",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_raw_20_vang_ngoc_trai_tho",
@@ -635,8 +722,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_raw_22_nguyen_khoang",
       "target_rel_path": "assets/realm/resources_raw/vg_raw_22_nguyen_khoang.webp",
-      "bytes": 49722,
-      "sha256_prefix": "a3f843490ed4"
+      "bytes": 22196,
+      "sha256_prefix": "a3f843490ed4",
+      "sha256": "d49a7fb34e895e244ae7db00a1990352b87537796f4768355ebbee26bde15c52",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_ref_01_luong_kho",
@@ -659,8 +749,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_ref_03_khau_phan",
       "target_rel_path": "assets/realm/resources_refined/vg_ref_03_khau_phan.webp",
-      "bytes": 61938,
-      "sha256_prefix": "928bb4a1fa12"
+      "bytes": 20562,
+      "sha256_prefix": "928bb4a1fa12",
+      "sha256": "2f0b7cd6bb31d1d385a25f50895d26df5d498256784cd71e9a87821b217fd6f1",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_ref_04_tiec_dac_san",
@@ -691,8 +784,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_ref_07_ca_muoi",
       "target_rel_path": "assets/realm/resources_refined/vg_ref_07_ca_muoi.webp",
-      "bytes": 56014,
-      "sha256_prefix": "d5b5f6ee386f"
+      "bytes": 20932,
+      "sha256_prefix": "d5b5f6ee386f",
+      "sha256": "a1249e6f922b5ef1b66ca26babdbc0ae78552833b87eaeb228a1d5acd597c2b0",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_ref_08_dau_ca",
@@ -731,8 +827,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_ref_12_doc_tam_tien",
       "target_rel_path": "assets/realm/resources_refined/vg_ref_12_doc_tam_tien.webp",
-      "bytes": 35692,
-      "sha256_prefix": "eb8bf7e8ccbd"
+      "bytes": 21436,
+      "sha256_prefix": "eb8bf7e8ccbd",
+      "sha256": "d09f3aa3f4a0ba1184b07a8dc2a2f5c2e87d7ce59729bc53218c4b83326e1d16",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_ref_13_tra_tinh_tam",
@@ -763,8 +862,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_ref_16_vai_lua_quy",
       "target_rel_path": "assets/realm/resources_refined/vg_ref_16_vai_lua_quy.webp",
-      "bytes": 61754,
-      "sha256_prefix": "33aec2afb339"
+      "bytes": 17438,
+      "sha256_prefix": "33aec2afb339",
+      "sha256": "c6f24ec61eb3556d3eb0885bc888da163ba1958f388d4d5a30fc97927d86c196",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_ref_17_thep_tinh_luyen",
@@ -995,24 +1097,33 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_npc_son_tac",
       "target_rel_path": "assets/realm/enemies/vg_npc_son_tac.webp",
-      "bytes": 49530,
-      "sha256_prefix": "a11ae5660af4"
+      "bytes": 24110,
+      "sha256_prefix": "a11ae5660af4",
+      "sha256": "221b9d8abf797e4f24e62715e74cf9053a6524a5853a9f6a156003589c9f888e",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_npc_hai_tac",
       "kind": "sprite_diorama",
       "emoji_key": "vg_npc_hai_tac",
       "target_rel_path": "assets/realm/enemies/vg_npc_hai_tac.webp",
-      "bytes": 59032,
-      "sha256_prefix": "8ff4d01cc839"
+      "bytes": 25684,
+      "sha256_prefix": "8ff4d01cc839",
+      "sha256": "fcb4c72e1d5a2402a2f61b25124ee59e3160d83d5ae2f243faede7a0c0c59632",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_mob_thu_hoang",
       "kind": "sprite_diorama",
       "emoji_key": "vg_mob_thu_hoang",
       "target_rel_path": "assets/realm/enemies/vg_mob_thu_hoang.webp",
-      "bytes": 53532,
-      "sha256_prefix": "b34fe2b4b6f7"
+      "bytes": 25196,
+      "sha256_prefix": "b34fe2b4b6f7",
+      "sha256": "8bf176ba0b503ce4724d02b7a15d5f4b451fd6a8633f1785b07c7d9d6e8bf406",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_mob_doc_mang",
@@ -1051,8 +1162,11 @@
       "kind": "sprite_diorama",
       "emoji_key": "vg_boss_ma_toc",
       "target_rel_path": "assets/realm/enemies/vg_boss_ma_toc.webp",
-      "bytes": 61892,
-      "sha256_prefix": "e935f5d4c178"
+      "bytes": 22038,
+      "sha256_prefix": "e935f5d4c178",
+      "sha256": "c349ed60c2a742e748c820a585b4e52293636d45dda95515d0528cd3e4d1a2dc",
+      "width": 256,
+      "height": 256
     },
     {
       "id": "vg_season_xuan",
@@ -1277,6 +1391,33 @@
       "target_rel_path": "assets/realm/tiles/vg_tile_20_ban_co.webp",
       "bytes": 65778,
       "sha256_prefix": "54955d638e43"
+    },
+    {
+      "id": "vg_bld_ruong_lua",
+      "kind": "sprite_diorama",
+      "target_rel_path": "assets/realm/buildings/vg_bld_ruong_lua.webp",
+      "bytes": 28562,
+      "sha256": "64b477c6681e80eedad8d8763551eba159702b595b3658e690591a81d77881cb",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "vg_bld_vuon_linh_qua",
+      "kind": "sprite_diorama",
+      "target_rel_path": "assets/realm/buildings/vg_bld_vuon_linh_qua.webp",
+      "bytes": 28470,
+      "sha256": "e3c68d0fd9500ded7d9d9186c3cb46a52fd897fda0ac993618aef718c08c0a9d",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "vg_bld_trai_gia_suc",
+      "kind": "sprite_diorama",
+      "target_rel_path": "assets/realm/buildings/vg_bld_trai_gia_suc.webp",
+      "bytes": 24082,
+      "sha256": "85f6af7e0ee21cc67c85a59fce061eca874a7a069d178868712b23d0ff510308",
+      "width": 256,
+      "height": 256
     }
   ]
 }

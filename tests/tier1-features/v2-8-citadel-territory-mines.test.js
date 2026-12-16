@@ -384,23 +384,45 @@ test('citadel_tiles schema & buildCitadelTileFacility support 4 slots (0..3), ci
     unrestReductionPct: 15,
   });
 
-  // Water supply rate: Well (steady) vs River / Lake / Oasis (high-volume non-steady) vs Ambient
-  assert.deepEqual(
-    computeWaterSupplyRate({ q: 296, r: 558, biomeId: 1, water: null }, [{ buildingId: 'bld_13_gieng_nuoc', buildingLevel: 3 }]),
-    { sourceKind: 'well', unitsPerHour: 30, steady: true },
+  // Water supply rate: Additive (natural tile/river + Giếng Mạch Ngầm + Bến Sông — never overwrites!)
+  const wellOnFertile = computeWaterSupplyRate(
+    { q: 296, r: 558, biomeId: 1, water: null },
+    [{ buildingId: 'bld_13_gieng_nuoc', buildingLevel: 3 }],
   );
-  assert.deepEqual(
-    computeWaterSupplyRate({ q: 400, r: 400, biomeId: 9, water: 'river' }, []),
-    { sourceKind: 'river', unitsPerHour: 120, steady: false },
+  assert.equal(wellOnFertile.sourceKind, 'well');
+  assert.equal(wellOnFertile.naturalTileWaterPerHour, 25);
+  assert.equal(wellOnFertile.wellBonusPerHour, 25);
+  assert.equal(wellOnFertile.unitsPerHour, 50);
+  assert.equal(wellOnFertile.waterPerHour, 50);
+  assert.equal(wellOnFertile.waterSourceLabel, 'Mạch Đất + Giếng Ngầm');
+  assert.equal(wellOnFertile.steady, true);
+
+  const riverOnly = computeWaterSupplyRate({ q: 400, r: 400, biomeId: 9, water: 'river' }, []);
+  assert.equal(riverOnly.sourceKind, 'river');
+  assert.equal(riverOnly.unitsPerHour, 120);
+  assert.equal(riverOnly.steady, false);
+  assert.equal(riverOnly.waterSourceLabel, 'Sông');
+
+  const riverWithWellAndDock = computeWaterSupplyRate(
+    { q: 400, r: 400, biomeId: 9, water: 'river' },
+    [
+      { buildingId: 'bld_13_gieng_nuoc', buildingLevel: 1 },
+      { buildingId: 'bld_14_ben_song', buildingLevel: 1 },
+    ],
   );
-  assert.deepEqual(
-    computeWaterSupplyRate({ q: 200, r: 720, biomeId: 10, water: 'oasis' }, []),
-    { sourceKind: 'oasis', unitsPerHour: 80, steady: false },
-  );
-  assert.deepEqual(
-    computeWaterSupplyRate({ q: 527, r: 538, biomeId: 9, water: null }, []),
-    { sourceKind: 'ambient', unitsPerHour: 25, steady: true },
-  );
+  assert.equal(riverWithWellAndDock.waterPerHour, 150);
+  assert.equal(riverWithWellAndDock.waterSourceLabel, 'Sông + Giếng Ngầm + Bến Sông');
+  assert.equal(riverWithWellAndDock.steady, true);
+
+  const oasisOnly = computeWaterSupplyRate({ q: 200, r: 720, biomeId: 10, water: 'oasis' }, []);
+  assert.equal(oasisOnly.sourceKind, 'oasis');
+  assert.equal(oasisOnly.unitsPerHour, 80);
+  assert.equal(oasisOnly.steady, false);
+
+  const ambientOnly = computeWaterSupplyRate({ q: 527, r: 538, biomeId: 9, water: null }, []);
+  assert.equal(ambientOnly.sourceKind, 'ambient');
+  assert.equal(ambientOnly.unitsPerHour, 25);
+  assert.equal(ambientOnly.steady, true);
 });
 
 test('Mines: 0 ATK/DEF 1.25x workers, clamp >=0, Monday UTC+7 idempotent reset, and Ancient/Wildlife respawn', async () => {
@@ -818,10 +840,11 @@ test('Fix Round 2: PG FOR UPDATE locks, 4-day auto-stage on current_stage=1, seq
     () => claimOrHarvestResourceNode({ node: { q: 300, r: 560, remaining_qty: 10 } }, 'u1', 300.5, 560, 2),
     /INVALID_COORDINATES/,
   );
-  assert.deepEqual(
-    computeWaterSupplyRate({ q: 296, r: 558, biomeId: 1, water: null }, [{ buildingId: 'bld_13_gieng_nuoc', buildingLevel: 0 }]),
-    { sourceKind: 'ambient', unitsPerHour: 25, steady: true },
-  );
+  const lv0WellWater = computeWaterSupplyRate({ q: 296, r: 558, biomeId: 1, water: null }, [{ buildingId: 'bld_13_gieng_nuoc', buildingLevel: 0 }]);
+  assert.equal(lv0WellWater.sourceKind, 'ambient');
+  assert.equal(lv0WellWater.unitsPerHour, 25);
+  assert.equal(lv0WellWater.wellBonusPerHour, 0);
+  assert.equal(lv0WellWater.steady, true);
 
   // Critical #2 & Important #3: upgradeCitadel combines current_stage=1 + starts_at 6d ago -> Stage 2, locks FOR UPDATE, guards level < $1
   const seasonStart = Date.UTC(2026, 11, 1, 0, 0, 0);

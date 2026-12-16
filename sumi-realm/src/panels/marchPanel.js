@@ -5,17 +5,20 @@
  * and 5 Independent Pets Squadron routed strictly through the 2-step Pet Permadeath modal.
  */
 
-import { BIOMES_DATA, hexDistance } from '../mapEngine.js';
+import { BIOMES_DATA, hexDistance } from '../mapEngine.js?v=290';
 import {
   el,
+  formatDurationMs,
+  formatPaceVi,
   formatViNumber,
+  humanizeItemName,
   makeMetricTile,
   makeNoticeBanner,
   makePanelCard,
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js';
+} from './panelDom.js?v=290';
 
 function isFiniteNumericInput(v) {
   if (v === null || v === undefined || typeof v === 'boolean') return false;
@@ -88,9 +91,152 @@ function clampInt(val, min, max) {
   return Math.max(min, Math.min(max, Math.floor(num)));
 }
 
+export function formatSurvivalDuration(hours) {
+  if (hours === null || hours === undefined || !Number.isFinite(Number(hours))) return 'Vô hạn';
+  const h = Math.max(0, Number(hours));
+  if (h <= 0.01) return '0p (Cạn!)';
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))}p`;
+  if (h < 24) {
+    let wholeH = Math.floor(h);
+    let remM = Math.round((h - wholeH) * 60);
+    if (remM >= 60) {
+      wholeH += 1;
+      remM = 0;
+    }
+    if (wholeH >= 24) return '1 ngày';
+    return remM > 0 ? `${wholeH}g ${String(remM).padStart(2, '0')}p` : `${wholeH}g`;
+  }
+  let days = Math.floor(h / 24);
+  let remH = Math.round(h % 24);
+  if (remH >= 24) {
+    days += 1;
+    remH = 0;
+  }
+  return remH > 0 ? `${days} ngày ${remH}g` : `${days} ngày`;
+}
+
+export function computeLiveMarchSupplyStatus(march, nowMs = Date.now(), worldCtx = {}) {
+  const m = march || {};
+  const missionType = String(m.missionType || m.mission_type || 'march');
+  if (missionType === 'pet_skirmish' || m.supplies?.isPetMarch) {
+    return {
+      isPetMarch: true,
+      totalUnits: 1,
+      foodTonsLeft: 0,
+      foodCapTons: 0,
+      waterTonsLeft: 0,
+      waterCapTons: 0,
+      foodHoursLeft: null,
+      waterHoursLeft: null,
+      rationHoursLeft: null,
+      survivalHoursLeft: null,
+      willRunOutBeforeEta: false,
+      isStarving: false,
+      isDehydrated: false,
+      survivingPct: 100,
+    };
+  }
+  const totalUnits = Math.max(
+    0,
+    Math.floor(Number(m.supplies?.totalUnits ?? m.totalUnits ?? Object.values(m.units || {}).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0)) || 0),
+  );
+  const season = String(worldCtx.season || 'spring');
+  const biomeId = Math.trunc(Number(worldCtx.biomeId ?? 1) || 1);
+  const winterFoodMult = season === 'winter' ? 1.25 : 1.0;
+  const summerWaterMult = season === 'summer' ? 1.2 : 1.0;
+  const biomeFoodMult = biomeId === 3 ? 1.25 : 1.0;
+  const biomeWaterMult = biomeId === 10 ? 2.5 : (biomeId === 4 ? 2.0 : 1.0);
+
+  const sup = (m.supplies && typeof m.supplies === 'object') ? m.supplies : null;
+  const foodCapTons = Number((sup?.foodCapTons ?? totalUnits) || 0);
+  const waterCapTons = Number((sup?.waterCapTons ?? Number((totalUnits * 0.1).toFixed(2))) || 0);
+  const foodTonsStart = Number((sup?.foodTonsStart ?? sup?.foodTonsLeft ?? foodCapTons) || 0);
+  const waterTonsStart = Number((sup?.waterTonsStart ?? sup?.waterTonsLeft ?? waterCapTons) || 0);
+  const foodBurnPerHour = sup?.foodBurnPerHour != null
+    ? Number(sup.foodBurnPerHour)
+    : (totalUnits > 0 ? (totalUnits / 72) * winterFoodMult * biomeFoodMult : 0);
+  const waterBurnPerHour = sup?.waterBurnPerHour != null
+    ? Number(sup.waterBurnPerHour)
+    : (totalUnits > 0 ? ((totalUnits * 0.1) / 48) * summerWaterMult * biomeWaterMult : 0);
+
+  const startedMs = sup?.suppliesStartedAt
+    ? Date.parse(sup.suppliesStartedAt)
+    : (m.startedAt ? Date.parse(m.startedAt) : nowMs);
+  const elapsedHours = Number.isFinite(startedMs) ? Math.max(0, (nowMs - startedMs) / 3_600_000) : 0;
+
+  const edibleGoodsTons = Math.max(0, Number(sup?.edibleGoodsTons || 0));
+  const eatTradeGoods = Boolean(sup?.eatTradeGoods);
+  const rawFoodLeft = foodTonsStart - elapsedHours * foodBurnPerHour;
+  const foodTonsLeft = Number(Math.max(0, rawFoodLeft).toFixed(2));
+  const waterTonsLeft = Number(Math.max(0, waterTonsStart - elapsedHours * waterBurnPerHour).toFixed(2));
+  const backupEdible = rawFoodLeft >= 0 ? edibleGoodsTons : Math.max(0, edibleGoodsTons + rawFoodLeft);
+  const effectiveFoodPool = foodTonsLeft + (eatTradeGoods ? backupEdible : 0);
+  const totalInitialFood = foodTonsStart + (eatTradeGoods ? edibleGoodsTons : 0);
+
+  const foodHoursLeft = foodBurnPerHour > 0 ? Number((effectiveFoodPool / foodBurnPerHour).toFixed(2)) : 999;
+  const waterHoursLeft = waterBurnPerHour > 0 ? Number((waterTonsLeft / waterBurnPerHour).toFixed(2)) : 999;
+  const rationHoursLeft = Number(Math.min(foodHoursLeft, waterHoursLeft).toFixed(2));
+
+  const starvedHoursSoFar = (foodBurnPerHour > 0 && effectiveFoodPool <= 0.0001)
+    ? Math.max(0, elapsedHours - totalInitialFood / foodBurnPerHour)
+    : 0;
+  const dehydratedHoursSoFar = (waterBurnPerHour > 0 && waterTonsLeft <= 0.0001)
+    ? Math.max(0, elapsedHours - waterTonsStart / waterBurnPerHour)
+    : 0;
+  const accruedAttrition = Math.min(1, starvedHoursSoFar * 0.01 + dehydratedHoursSoFar * 0.02);
+  const remLife = Math.max(0, 1 - accruedAttrition);
+
+  let survivalHoursLeft = 0;
+  if (remLife > 0) {
+    const minH = Math.min(foodHoursLeft, waterHoursLeft);
+    const maxH = Math.max(foodHoursLeft, waterHoursLeft);
+    const span = maxH - minH;
+    const singleRate = waterHoursLeft < foodHoursLeft ? 0.02 : 0.01;
+    if (span * singleRate >= remLife) {
+      survivalHoursLeft = minH + remLife / singleRate;
+    } else {
+      survivalHoursLeft = maxH + (remLife - span * singleRate) / 0.03;
+    }
+  }
+  survivalHoursLeft = Number(Math.max(0, survivalHoursLeft).toFixed(2));
+
+  const etaMs = m.etaAt ? Date.parse(m.etaAt) : nowMs;
+  const tripRemainingHours = Number.isFinite(etaMs) ? Math.max(0, (etaMs - nowMs) / 3_600_000) : 0;
+  const isStarving = totalUnits > 0 && effectiveFoodPool <= 0.001;
+  const isDehydrated = totalUnits > 0 && waterTonsLeft <= 0.001;
+  const willRunOutBeforeEta = totalUnits > 0 && rationHoursLeft < tripRemainingHours;
+
+  return {
+    isPetMarch: false,
+    totalUnits,
+    foodTonsLeft,
+    foodCapTons,
+    waterTonsLeft,
+    waterCapTons,
+    foodHoursLeft,
+    waterHoursLeft,
+    rationHoursLeft,
+    survivalHoursLeft,
+    tripRemainingHours,
+    willRunOutBeforeEta,
+    isStarving,
+    isDehydrated,
+    survivingPct: Math.round(remLife * 100),
+  };
+}
+
+export function formatMarchSupplySummaryText(sup) {
+  if (!sup) return '';
+  if (sup.isPetMarch) return 'Linh Thú Độc Lập • Tự rút lui khi HP <= 25%';
+  const statusTag = (sup.isStarving || sup.isDehydrated)
+    ? `ĐANG HAO QUÂN (${sup.survivingPct}%)`
+    : (sup.willRunOutBeforeEta ? 'Thiếu Lương/Nước tới đích!' : 'An toàn');
+  return `Lương: ${formatViNumber(sup.foodTonsLeft, 1)}/${formatViNumber(sup.foodCapTons, 1)}t (${formatSurvivalDuration(sup.foodHoursLeft)}) • Nước: ${formatViNumber(sup.waterTonsLeft, 1)}/${formatViNumber(sup.waterCapTons, 1)}t (${formatSurvivalDuration(sup.waterHoursLeft)}) • EST Sống: ${formatSurvivalDuration(sup.survivalHoursLeft)} (${statusTag})`;
+}
+
 /**
  * Computes march speed, locked 100/hex stack count, Lv.10 elite training bonus,
- * 3-compartment cargo caps, Linh Chu river speed, and tactical warnings.
+ * 3-compartment cargo caps, Linh Chu river speed, supply survival EST, and tactical warnings.
  */
 export function computeMarchPreview({
   origin,
@@ -184,14 +330,14 @@ export function computeMarchPreview({
     warnings.push({
       code: 'FOREST_DRIFT_ELF',
       tone: 'gold',
-      message: 'Rừng Elf (Vĩnh Diệp): 30% lạc ±60° khi hành quân ngoài Quan Đạo nếu thiếu Trinh Sát.',
+      message: 'Rừng Nguyên Sinh Vĩnh Diệp: 30% lạc ±60° khi hành quân ngoài Quan Đạo nếu thiếu Trinh Sát.',
     });
   } else if (bId === 6 && scoutCount <= 0 && mageCount <= 0) {
     hasForestDriftWarning = true;
     warnings.push({
       code: 'FOREST_DRIFT_FOX',
       tone: 'gold',
-      message: 'Rừng Cáo (Thanh Khâu): sương ảo gây lạc đường ±60° khi thiếu Trinh Sát hoặc Pháp Sư.',
+      message: 'Thanh Khâu Huyễn Cảnh: sương ảo gây lạc đường ±60° khi thiếu Trinh Sát hoặc Pháp Sư.',
     });
   }
 
@@ -222,11 +368,17 @@ export function computeMarchPreview({
     });
   }
 
-  if (season === 'winter' && (bId === 3 || bId === 14)) {
+  if (season === 'summer') {
+    warnings.push({
+      code: 'SUMMER_WATER_NOTE',
+      tone: 'gold',
+      message: 'Mùa Hạ: +20% tiêu hao nước sạch hành quân (nên mang thêm Nước Sạch).',
+    });
+  } else if (season === 'winter') {
     warnings.push({
       code: 'WINTER_FROST_NOTE',
       tone: 'azure',
-      message: 'Mùa Đông: Sông hồ đóng băng có thể vượt bộ (+25% tiêu hao lương giữ ấm).',
+      message: 'Mùa Đông: +25% tiêu hao lương thực giữ ấm & Sông hồ đóng băng có thể vượt bộ.',
     });
   }
 
@@ -235,6 +387,44 @@ export function computeMarchPreview({
       code: 'CARGO_OVERLOAD',
       tone: 'danger',
       message: 'Vượt tải trọng khoang hậu cần (3 khoang Lương / Nước / Hàng tách biệt).',
+    });
+  }
+
+  const workerSel = Math.max(0, Math.floor(Number(units?.worker || 0) || 0));
+  const workerMult = totalUnits > 0 ? (1 + 0.25 * (workerSel / totalUnits)) : 1;
+  const trainDrainMult = 1 - 0.01 * clampedEliteLv;
+  const winterFoodMult = season === 'winter' ? 1.25 : 1.0;
+  const summerWaterMult = season === 'summer' ? 1.2 : 1.0;
+  const biomeFoodMult = bId === 3 ? 1.25 : 1.0;
+  const biomeWaterMult = bId === 10 ? 2.5 : (bId === 4 ? 2.0 : 1.0);
+  const foodBurnPerHourRaw = totalUnits > 0
+    ? (totalUnits / 72) * trainDrainMult * winterFoodMult * biomeFoodMult * workerMult
+    : 0;
+  const waterBurnPerHourRaw = totalUnits > 0
+    ? ((totalUnits * 0.1) / 48) * trainDrainMult * summerWaterMult * biomeWaterMult * workerMult
+    : 0;
+  const foodBurnPerHour = Number(foodBurnPerHourRaw.toFixed(4));
+  const waterBurnPerHour = Number(waterBurnPerHourRaw.toFixed(4));
+  const foodHoursLeft = foodBurnPerHourRaw > 0 ? Number((safeFoodTons / foodBurnPerHourRaw).toFixed(2)) : 0;
+  const waterHoursLeft = waterBurnPerHourRaw > 0 ? Number((safeWaterTons / waterBurnPerHourRaw).toFixed(2)) : 0;
+  const rationHoursLeft = totalUnits > 0 ? Number(Math.min(foodHoursLeft, waterHoursLeft).toFixed(2)) : 0;
+  let survivalHoursLeft = 0;
+  if (totalUnits > 0) {
+    const minH = Math.min(foodHoursLeft, waterHoursLeft);
+    const maxH = Math.max(foodHoursLeft, waterHoursLeft);
+    const span = maxH - minH;
+    const singleRate = waterHoursLeft < foodHoursLeft ? 0.02 : 0.01;
+    survivalHoursLeft = span * singleRate >= 1
+      ? minH + 1 / singleRate
+      : maxH + (1 - span * singleRate) / 0.03;
+    survivalHoursLeft = Number(Math.max(0, survivalHoursLeft).toFixed(2));
+  }
+  const willRunOutBeforeEta = totalUnits > 0 && etaMinutes > 0 && rationHoursLeft < (etaMinutes / 60);
+  if (willRunOutBeforeEta) {
+    warnings.push({
+      code: 'LOW_SUPPLIES_FOR_ETA',
+      tone: 'gold',
+      message: `Lương/Nước chỉ đủ ${formatSurvivalDuration(rationHoursLeft)} (ngắn hơn EST hành quân) — quân sẽ hao hụt dọc đường!`,
     });
   }
 
@@ -258,6 +448,13 @@ export function computeMarchPreview({
     foodTons: safeFoodTons,
     waterTons: safeWaterTons,
     tradeTons: safeTradeTons,
+    foodBurnPerHour,
+    waterBurnPerHour,
+    foodHoursLeft,
+    waterHoursLeft,
+    rationHoursLeft,
+    survivalHoursLeft,
+    willRunOutBeforeEta,
     foodOver,
     waterOver,
     tradeOver,
@@ -273,9 +470,50 @@ export function computeMarchPreview({
 function formatEtaLabel(minutes) {
   if (minutes <= 0.1) return '0 phút';
   if (minutes < 60) return `${Math.round(minutes)} phút`;
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
-  return `${h}g ${String(m).padStart(2, '0')}p`;
+  let h = Math.floor(minutes / 60);
+  let m = Math.round(minutes % 60);
+  if (m >= 60) {
+    h += 1;
+    m = 0;
+  }
+  if (h >= 24) {
+    const days = Math.floor(h / 24);
+    const remH = h % 24;
+    return remH > 0 ? `${days} ngày ${remH}g` : `${days} ngày`;
+  }
+  return m > 0 ? `${h}g ${String(m).padStart(2, '0')}p` : `${h}g`;
+}
+
+const PET_TIER_FALLBACK_STATS = Object.freeze({
+  'Hồn Nguyên': { atk: 4200, def: 3100, hp: 28000 },
+  'Chân Thần': { atk: 3200, def: 2400, hp: 21000 },
+  'Tối Thượng': { atk: 2400, def: 1850, hp: 16000 },
+  'Thần Thoại': { atk: 1750, def: 1350, hp: 11500 },
+  'Tiên Phẩm': { atk: 1200, def: 960, hp: 8200 },
+});
+
+function resolvePetDisplayStats(pet) {
+  const tierStr = String(pet?.tier || '');
+  const matchedKey = Object.keys(PET_TIER_FALLBACK_STATS).find((k) => tierStr.includes(k));
+  const fb = PET_TIER_FALLBACK_STATS[matchedKey] || { atk: 1500, def: 1100, hp: 10000 };
+  const statsObj = pet?.stats && typeof pet.stats === 'object' ? pet.stats : {};
+  return {
+    atk: Math.max(0, Math.round(Number(pet?.atk ?? statsObj.atk ?? fb.atk) || fb.atk)),
+    def: Math.max(0, Math.round(Number(pet?.def ?? statsObj.def ?? fb.def) || fb.def)),
+    hp: Math.max(0, Math.round(Number(pet?.hp ?? pet?.maxHp ?? statsObj.hp ?? fb.hp) || fb.hp)),
+  };
+}
+
+function formatUnitBagSummary(bag) {
+  if (!bag || typeof bag !== 'object') return '';
+  const parts = [];
+  for (const [k, v] of Object.entries(bag)) {
+    const cnt = Math.max(0, Math.floor(Number(v) || 0));
+    if (cnt <= 0) continue;
+    const u = UNIT_MAP[k];
+    parts.push(`${u ? u.name : k}: ${formatViNumber(cnt)}`);
+  }
+  return parts.join(', ');
 }
 
 /**
@@ -300,6 +538,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
   };
   let eliteTrainLv = 0;
   let petTrainLv = 0;
+  let hasSyncedTrainLv = false;
   let wagonsCount = 1;
   let isRiverBoat = false;
   let foodTons = 80;
@@ -308,6 +547,11 @@ export function mountMarchPanel(containerEl, ctx = {}) {
   let notice = null;
 
   function syncDraftToLiveStock() {
+    if (state.authenticated && !hasSyncedTrainLv && (state.armyTrainLv != null || state.petTrainLv != null)) {
+      hasSyncedTrainLv = true;
+      eliteTrainLv = clampInt(state.armyTrainLv || 0, 0, MAX_ELITE_TRAIN_LV);
+      petTrainLv = clampInt(state.petTrainLv || 0, 0, MAX_ELITE_TRAIN_LV);
+    }
     if (!state.authenticated || !state.hasServerInventory || hasSyncedLiveDraft) return;
     hasSyncedLiveDraft = true;
     const owned = state.armyUnits || {};
@@ -370,14 +614,29 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       petTrainLv,
       wagonsCount,
       isRiverBoat,
-      foodTons,
-      waterTons,
+      foodTons: Math.min(foodTons, Object.values(draftUnits).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0)),
+      waterTons: Math.min(waterTons, Number((Object.values(draftUnits).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0) * 0.1).toFixed(2))),
       tradeTons,
       biomeId: targetBiomeId,
       season: state.season || 'spring',
       timeOfDay: state.timeOfDay || 'day',
       currentStage: stage,
     });
+    foodTons = Math.min(foodTons, preview.foodCap);
+    waterTons = Math.min(waterTons, preview.waterCap);
+
+    const composerBadge = el('span', {
+      className: `status-tag ${preview.totalUnits > 0 ? 'status-tag--gold' : ''} tnum`,
+      text: `${preview.totalUnits} Quân (${preview.requiredHexStacks} Ô)`,
+    });
+
+    const unitStatNodes = new Map();
+    const formatUnitStatsText = (u, trainLv, unlocked) => {
+      const atkVal = Math.round(u.atk * (1 + 0.01 * trainLv));
+      const defVal = Math.round(u.def * (1 + 0.01 * trainLv));
+      const effPace = u.basePaceMin * (1 - 0.01 * trainLv);
+      return `${formatPaceVi(effPace, 2)}p/ô • ATK ${atkVal} / DEF ${defVal}${unlocked ? '' : ` • Stage ${u.unlockStage}`}`;
+    };
 
     const troopRows = UNITS_DATA.map((u) => {
       const unlocked = stage >= u.unlockStage;
@@ -388,19 +647,21 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         : ownedQty;
       const inputMax = isLive ? Math.max(freeQty, val) : 800;
       const train10Label = formatSecShort((RECRUIT_SEC_PER_UNIT[u.id] || 20) * 10);
+      const handleUnitQtyUpdate = (rawVal) => {
+        draftUnits[u.id] = clampInt(rawVal, 0, isLive ? Math.max(freeQty, 0) : 800);
+        refreshLivePreview({ clampSupplyToCap: true });
+      };
       const numInput = el('input', {
         type: 'number',
-        className: 'panel-input panel-input--compact tnum',
+        className: 'panel-input panel-input--unit tnum',
         min: '0',
         max: String(Math.max(0, inputMax)),
         step: '5',
         value: String(val),
         disabled: !unlocked,
         ariaLabel: `Số lượng ${u.name}`,
-        onChange: (ev) => {
-          draftUnits[u.id] = clampInt(ev.target.value, 0, isLive ? Math.max(freeQty, 0) : 800);
-          render();
-        },
+        onInput: (ev) => handleUnitQtyUpdate(ev.target.value),
+        onChange: (ev) => handleUnitQtyUpdate(ev.target.value),
       });
       const recruitBtn = unlocked
         ? el('button', {
@@ -408,7 +669,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
             className: 'mini-recruit-btn tnum',
             dataset: { action: 'army-recruit', unitType: u.id },
             title: `Chiêu mộ +10 ${u.name} (${formatViNumber(u.costTl * 10)} Tri Linh • Huấn luyện ${train10Label})`,
-            text: `+10 (${formatViNumber(u.costTl * 10)} • ${train10Label})`,
+            text: `+10 (${formatViNumber(u.costTl * 10)} TL • ${train10Label})`,
             onClick: async () => {
               if (typeof ctx.onAction === 'function') {
                 const res = await ctx.onAction('army_recruit', {
@@ -423,28 +684,35 @@ export function mountMarchPanel(containerEl, ctx = {}) {
             },
           })
         : null;
+      const statSpan = el('span', {
+        className: 'unit-row-meta tnum',
+        text: formatUnitStatsText(u, eliteTrainLv, unlocked),
+      });
+      unitStatNodes.set(u.id, { node: statSpan, unit: u, unlocked });
+
       return el(
         'div',
-        { className: `unit-row${!unlocked ? ' is-locked' : ''}` },
-        makeSpriteThumb(u.codexId, u.name, { size: 26 }),
+        { className: `unit-row unit-row--card${!unlocked ? ' is-locked' : ''}` },
         el(
           'div',
-          { className: 'unit-row-info' },
-          el('strong', { text: u.name }),
-          el('span', {
-            className: 'unit-row-meta tnum',
-            text: `${String(u.basePaceMin).replace('.', ',')}p/ô • ATK ${u.atk}/DEF ${u.def}${unlocked ? '' : ` • Stage ${u.unlockStage}`}`,
-          }),
-        ),
-        el(
-          'div',
-          { className: 'unit-row-controls' },
+          { className: 'unit-row-top' },
+          makeSpriteThumb(u.codexId, u.name, { size: 32 }),
+          el('strong', { className: 'unit-row-name', text: u.name }),
           el('span', {
             className: `unit-owned-pill tnum${freeQty > 0 ? ' is-ready' : ' is-empty'}`,
             text: freeQty < ownedQty ? `Rảnh: ${freeQty}/${ownedQty}` : `Có: ${ownedQty}`,
           }),
-          recruitBtn,
-          numInput,
+        ),
+        el(
+          'div',
+          { className: 'unit-row-bottom' },
+          statSpan,
+          el(
+            'div',
+            { className: 'unit-row-controls' },
+            recruitBtn,
+            numInput,
+          ),
         ),
       );
     });
@@ -452,7 +720,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
     const armyTrainReadout = el('strong', { text: `+${preview.eliteTrainLv}% ATK/DEF • -${preview.eliteTrainLv}% Thời Gian` });
     const armyTrainLabel = el('span', { text: `Huấn Luyện Tinh Nhuệ Quân: Lv.${preview.eliteTrainLv}/10` });
     const petTrainLabel = el('span', { text: `Tốc Độ Linh Thú: Lv.${preview.petTrainLv}/10` });
-    const petTrainReadout = el('strong', { text: `Auto-Retreat ${String(preview.petAutoRetreatPaceMin).replace('.', ',')}p/ô` });
+    const petTrainReadout = el('strong', { text: `Tự rút ${String(preview.petAutoRetreatPaceMin).replace('.', ',')}p/ô` });
     const wagonLabel = el('span', { text: `Xe Thồ: ${preview.wagonsCount}/${MAX_WAGONS} (Có: ${ownedWagons})` });
     const wagonReadout = el('strong', { text: `+${preview.wagonsCount * 100}t Hàng • -${preview.wagonSpeedPenaltyPct}% Tốc` });
 
@@ -462,6 +730,8 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       text: preview.anyOverCapacity ? `${preview.distanceHexes} Ô • Quá Tải` : `${preview.distanceHexes} Ô`,
     });
     let latestPreview = preview;
+    let foodSlider = null;
+    let waterSlider = null;
     let tradeSlider = null;
 
     function computeLiveStockShortages(next) {
@@ -481,10 +751,10 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         issues.push('Chưa có Linh Chu trong bến (mở ở Stage 2 — 450 TL/thuyền).');
       }
       if (foodTons > ownedFood) {
-        issues.push(`Lương Thực mang theo (${foodTons}t) vượt kho Thành (${ownedFood}t).`);
+        issues.push(`Lương Thực mang theo (${formatViNumber(foodTons, 1)}t) vượt kho Thành (${ownedFood}t).`);
       }
       if (waterTons > ownedWater) {
-        issues.push(`Nước Sạch mang theo (${waterTons}t) vượt kho Thành (${ownedWater}t).`);
+        issues.push(`Nước Sạch mang theo (${formatViNumber(waterTons, 1)}t) vượt kho Thành (${ownedWater}t).`);
       }
       if (tradeTons > ownedCargoTotal) {
         issues.push(`Hàng Thương Mại (${tradeTons}t) vượt đặc sản hiện có trong kho (${ownedCargoTotal}t).`);
@@ -492,7 +762,18 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       return issues;
     }
 
-    function refreshLivePreview() {
+    function refreshLivePreview({ clampSupplyToCap = false } = {}) {
+      const curTotalUnits = Object.values(draftUnits).reduce((s, n) => s + Math.max(0, Math.floor(Number(n || 0))), 0);
+      const nextFoodCap = curTotalUnits;
+      const nextWaterCap = Number((curTotalUnits * 0.1).toFixed(2));
+      if (clampSupplyToCap) {
+        foodTons = Math.min(foodTons, nextFoodCap);
+        waterTons = Math.min(waterTons, nextWaterCap);
+      } else {
+        if (foodTons > nextFoodCap) foodTons = nextFoodCap;
+        if (waterTons > nextWaterCap) waterTons = nextWaterCap;
+      }
+
       const next = computeMarchPreview({
         origin,
         target,
@@ -512,20 +793,43 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       latestPreview = next;
       const stockIssues = computeLiveStockShortages(next);
 
+      setStatusBadge(
+        composerBadge,
+        `${next.totalUnits} Quân (${next.requiredHexStacks} Ô)`,
+        next.totalUnits > 0 ? 'gold' : 'neutral',
+      );
+      for (const { node, unit, unlocked } of unitStatNodes.values()) {
+        node.textContent = formatUnitStatsText(unit, next.eliteTrainLv, unlocked);
+      }
+
       armyTrainLabel.textContent = `Huấn Luyện Tinh Nhuệ Quân: Lv.${next.eliteTrainLv}/10`;
       armyTrainReadout.textContent = `+${next.eliteTrainLv}% ATK/DEF • -${next.eliteTrainLv}% Thời Gian`;
       petTrainLabel.textContent = `Tốc Độ Linh Thú: Lv.${next.petTrainLv}/10`;
-      petTrainReadout.textContent = `Auto-Retreat ${String(next.petAutoRetreatPaceMin).replace('.', ',')}p/ô`;
+      petTrainReadout.textContent = `Tự rút ${String(next.petAutoRetreatPaceMin).replace('.', ',')}p/ô`;
       wagonLabel.textContent = `Xe Thồ: ${next.wagonsCount}/${MAX_WAGONS} (Có: ${ownedWagons})`;
       wagonReadout.textContent = `+${next.wagonsCount * 100}t Hàng • -${next.wagonSpeedPenaltyPct}% Tốc`;
 
-      foodCargoReadout.textContent = `${formatViNumber(foodTons)}/${formatViNumber(next.foodCap, 1)}t (Kho ${formatViNumber(ownedFood)}t)`;
+      foodCargoReadout.textContent = `${formatViNumber(foodTons, 1)}/${formatViNumber(next.foodCap, 1)}t (Kho ${formatViNumber(ownedFood)}t)`;
       foodCargoReadout.className = (next.foodOver || (isLive && foodTons > ownedFood)) ? 'meta-v--danger' : '';
-      waterCargoReadout.textContent = `${formatViNumber(waterTons)}/${formatViNumber(next.waterCap, 1)}t (Kho ${formatViNumber(ownedWater)}t)`;
+      waterCargoReadout.textContent = `${formatViNumber(waterTons, 1)}/${formatViNumber(next.waterCap, 1)}t (Kho ${formatViNumber(ownedWater)}t)`;
       waterCargoReadout.className = (next.waterOver || (isLive && waterTons > ownedWater)) ? 'meta-v--danger' : '';
       tradeCargoReadout.textContent = `${formatViNumber(tradeTons)}/${formatViNumber(next.tradeCap, 1)}t (Kho ${formatViNumber(ownedCargoTotal)}t)`;
       tradeCargoReadout.className = (next.tradeOver || (isLive && tradeTons > ownedCargoTotal)) ? 'meta-v--danger' : '';
 
+      if (foodSlider) {
+        const fMax = String(Math.max(0, next.foodCap));
+        foodSlider.max = fMax;
+        foodSlider.setAttribute('max', fMax);
+        foodSlider.value = String(foodTons);
+        foodSlider.setAttribute('value', String(foodTons));
+      }
+      if (waterSlider) {
+        const wMax = String(Math.max(0, next.waterCap));
+        waterSlider.max = wMax;
+        waterSlider.setAttribute('max', wMax);
+        waterSlider.value = String(waterTons);
+        waterSlider.setAttribute('value', String(waterTons));
+      }
       if (tradeSlider) {
         const nextTradeMax = String(Math.max(10, Math.ceil(next.tradeCap * 1.25)));
         tradeSlider.max = nextTradeMax;
@@ -546,8 +850,10 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         el(
           'div',
           { className: 'dual-metric-grid tnum' },
-          makeMetricTile('Tốc Độ & ETA', `${String(next.effectivePaceMinPerHex).replace('.', ',')}p/ô • ${etaStr}`),
+          makeMetricTile('Tốc Độ & ETA', `${formatPaceVi(next.effectivePaceMinPerHex, 2)}p/ô • ${etaStr}`),
           makeMetricTile('Xe Thồ / Thủy Vận', isRiverBoat ? `Linh Chu (Có ${ownedBoats})` : `${next.wagonsCount}/3 (Có ${ownedWagons})`),
+          makeMetricTile('Đủ Lương / Nước', next.totalUnits > 0 ? formatSurvivalDuration(next.rationHoursLeft) : '0p', next.willRunOutBeforeEta ? 'danger' : 'gold'),
+          makeMetricTile('EST Sống Tối Đa', next.totalUnits > 0 ? formatSurvivalDuration(next.survivalHoursLeft) : '0p', next.willRunOutBeforeEta ? 'gold' : 'jade'),
         ),
         ...stockIssues.map((msg) => makeNoticeBanner(msg, 'danger')),
         ...next.warnings.map((w) => makeNoticeBanner(w.message, w.tone)),
@@ -611,12 +917,60 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       },
     });
 
+    const serverArmyTrainLv = clampInt(state.armyTrainLv ?? eliteTrainLv, 0, MAX_ELITE_TRAIN_LV);
+    const serverPetTrainLv = clampInt(state.petTrainLv ?? petTrainLv, 0, MAX_ELITE_TRAIN_LV);
+    const nextArmyTrainCost = (serverArmyTrainLv + 1) * 600;
+    const nextPetTrainCost = (serverPetTrainLv + 1) * 750;
+    const trainActionRow = el(
+      'div',
+      { className: 'panel-btn-row' },
+      el('button', {
+        type: 'button',
+        className: 'panel-btn panel-btn--ghost panel-btn--sm',
+        disabled: stage < 3 || serverArmyTrainLv >= MAX_ELITE_TRAIN_LV,
+        dataset: { action: 'train-army' },
+        text: stage < 3
+          ? 'Nâng Tinh Nhuệ Quân (Stage 3)'
+          : serverArmyTrainLv >= MAX_ELITE_TRAIN_LV
+            ? 'Tinh Nhuệ Quân Tối Đa Lv.10'
+            : `Nâng Quân Lv.${serverArmyTrainLv + 1} (${formatViNumber(nextArmyTrainCost)} TL)`,
+        onClick: async () => {
+          if (stage < 3 || serverArmyTrainLv >= MAX_ELITE_TRAIN_LV) return;
+          const res = await ctx.onAction?.('army_train', { target: 'army' });
+          if (res?.ok !== false) {
+            eliteTrainLv = Math.min(MAX_ELITE_TRAIN_LV, serverArmyTrainLv + 1);
+          }
+          if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+          render();
+        },
+      }),
+      el('button', {
+        type: 'button',
+        className: 'panel-btn panel-btn--ghost panel-btn--sm',
+        disabled: stage < 3 || serverPetTrainLv >= MAX_ELITE_TRAIN_LV,
+        dataset: { action: 'train-pet' },
+        text: stage < 3
+          ? 'Nâng Tốc Pet (Stage 3)'
+          : serverPetTrainLv >= MAX_ELITE_TRAIN_LV
+            ? 'Tốc Pet Tối Đa Lv.10'
+            : `Nâng Tốc Pet Lv.${serverPetTrainLv + 1} (${formatViNumber(nextPetTrainCost)} TL)`,
+        onClick: async () => {
+          if (stage < 3 || serverPetTrainLv >= MAX_ELITE_TRAIN_LV) return;
+          const res = await ctx.onAction?.('army_train', { target: 'pet' });
+          if (res?.ok !== false) {
+            petTrainLv = Math.min(MAX_ELITE_TRAIN_LV, serverPetTrainLv + 1);
+          }
+          if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+          render();
+        },
+      }),
+    );
+
     const composerCard = makePanelCard(
       {
         eyebrow: `XUẤT QUÂN TỪ (${origin.q}, ${origin.r}) → (${target.q}, ${target.r})`,
         title: `Đội Hình & Khóa Stack ${MAX_UNITS_PER_HEX}/Ô`,
-        badgeText: `${preview.totalUnits} Quân (${preview.requiredHexStacks} Ô)`,
-        badgeTone: preview.totalUnits > 0 ? 'gold' : 'neutral',
+        badgeNode: composerBadge,
       },
       el('div', { className: 'unit-list' }, ...troopRows),
       el(
@@ -631,6 +985,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         el('div', { className: 'slider-head tnum' }, petTrainLabel, petTrainReadout),
         petTrainRange,
       ),
+      trainActionRow,
     );
 
     const wagonSlider = el('input', {
@@ -713,14 +1068,14 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       text: `${formatViNumber(tradeTons)}/${formatViNumber(preview.tradeCap, 1)}t (Kho ${formatViNumber(ownedCargoTotal)}t)`,
     });
 
-    const makeCargoSlider = (label, curVal, capVal, readoutNode, aria, onChange) => {
+    const makeCargoSlider = (label, curVal, maxVal, stepVal, readoutNode, aria, onChange) => {
       const slider = el('input', {
         type: 'range',
         className: 'panel-range',
         min: '0',
-        max: String(Math.max(10, Math.ceil(capVal * 1.25))),
-        step: '1',
-        value: String(curVal),
+        max: String(Math.max(0, maxVal)),
+        step: String(stepVal),
+        value: String(Math.min(curVal, Math.max(0, maxVal))),
         ariaLabel: aria,
         onInput: (ev) => {
           onChange(Math.max(0, Number(ev.target.value) || 0));
@@ -736,9 +1091,11 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       return { wrap, slider };
     };
 
-    const foodCargoCtrl = makeCargoSlider('Khoang 1: Lương Thực', foodTons, preview.foodCap, foodCargoReadout, 'Tải trọng Lương Thực', (v) => { foodTons = v; });
-    const waterCargoCtrl = makeCargoSlider('Khoang 2: Nước Sạch', waterTons, preview.waterCap, waterCargoReadout, 'Tải trọng Nước Sạch', (v) => { waterTons = v; });
-    const tradeCargoCtrl = makeCargoSlider('Khoang 3: Hàng Thương Mại', tradeTons, preview.tradeCap, tradeCargoReadout, 'Tải trọng Hàng Thương Mại', (v) => { tradeTons = v; });
+    const foodCargoCtrl = makeCargoSlider('Khoang 1: Lương Thực', foodTons, preview.foodCap, 1, foodCargoReadout, 'Tải trọng Lương Thực', (v) => { foodTons = v; });
+    const waterCargoCtrl = makeCargoSlider('Khoang 2: Nước Sạch', waterTons, preview.waterCap, 0.5, waterCargoReadout, 'Tải trọng Nước Sạch', (v) => { waterTons = v; });
+    const tradeCargoCtrl = makeCargoSlider('Khoang 3: Hàng Thương Mại', tradeTons, Math.max(10, Math.ceil(preview.tradeCap * 1.25)), 1, tradeCargoReadout, 'Tải trọng Hàng Thương Mại', (v) => { tradeTons = v; });
+    foodSlider = foodCargoCtrl.slider;
+    waterSlider = waterCargoCtrl.slider;
     tradeSlider = tradeCargoCtrl.slider;
 
     refreshLivePreview();
@@ -782,24 +1139,40 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       const isInjured = Boolean(pet.injured);
       const isUnavailable = isDeployed || isExplorerBusy || isInjured;
       const statusText = isDeployed
-        ? 'XUẤT TRẬN'
+        ? 'Đang Xuất Trận'
         : isExplorerBusy
-          ? 'Bận /explorer'
+          ? 'Đang Đi Thám Hiểm'
           : isInjured
             ? 'Đang Thương'
-            : 'SINH TỬ';
+            : 'Đang Rảnh';
       const statusToneClass = isDeployed
         ? 'status-tag--gold'
-        : (isExplorerBusy || isInjured)
+        : isExplorerBusy
           ? 'status-tag--azure'
-          : 'status-tag--cinnabar';
+          : isInjured
+            ? 'status-tag--cinnabar'
+            : 'status-tag--jade';
       const btnText = isDeployed
         ? 'Đang Ngoài Bản Đồ'
         : isExplorerBusy
-          ? 'Đang Bận /explorer'
+          ? 'Đang Đi Thám Hiểm'
           : isInjured
             ? 'Đang Hồi Phục Thương Tích'
-            : 'Điều Pet Ra Trận (Sinh Tử)';
+            : 'Điều Linh Thú Ra Trận (Sinh Tử)';
+
+      const pStats = resolvePetDisplayStats(pet);
+      const petEtaMin = Number((latestPreview.distanceHexes * latestPreview.petAutoRetreatPaceMin).toFixed(2));
+      const petEtaStr = formatEtaLabel(petEtaMin);
+      const equipped = Array.isArray(pet.equippedItems) ? pet.equippedItems : [];
+      const gearChips = equipped.map((it) => {
+        const isSig = Boolean(it?.isSignature ?? it?.is_signature);
+        const itemLabel = humanizeItemName(it?.name || it?.label, isSig ? 'Chuyên Vũ Cứu Cực' : 'Pháp Bảo Chân Thần');
+        return el('span', {
+          className: `pet-gear-chip${isSig ? ' pet-gear-chip--safe' : ' pet-gear-chip--risk'}`,
+          title: isSig ? 'Cứu Cực — An toàn 100% khi tử trận' : 'Trang bị Chân Thần / Thần Thức — Mất nếu tử trận',
+          text: `${itemLabel}${isSig ? ' • Cứu Cực' : ''}`,
+        });
+      });
 
       const deployBtn = el('button', {
         type: 'button',
@@ -811,7 +1184,13 @@ export function mountMarchPanel(containerEl, ctx = {}) {
           if (!preview.petSquadronUnlocked || isUnavailable) return;
           if (typeof ctx.openPetPermadeathModal === 'function') {
             ctx.openPetPermadeathModal(
-              { ...pet, autoRetreatPaceMin: latestPreview.petAutoRetreatPaceMin },
+              {
+                ...pet,
+                autoRetreatPaceMin: latestPreview.petAutoRetreatPaceMin,
+                target,
+                targetName: `${targetBiome.name} (${target.q}, ${target.r})`,
+                etaLabel: petEtaStr,
+              },
               async (confirmedPayload) => {
                 if (typeof ctx.onAction === 'function') {
                   const res = await ctx.onAction('pet_deploy', {
@@ -835,14 +1214,27 @@ export function mountMarchPanel(containerEl, ctx = {}) {
           'div',
           { className: 'pet-card-head' },
           el('div', null,
-            el('strong', { text: pet.name }),
-            el('span', { className: 'pet-card-sub tnum', text: `${pet.tier} • Sức chứa ${pet.commanderCap || 600} Quân • Ví Bé ${formatViNumber(pet.wallet_lt || 0)} LT` }),
+            el('div', { className: 'pet-name-row' },
+              el('strong', { text: pet.name }),
+              el('span', { className: 'status-tag status-tag--gold', text: pet.tier || 'Thần Thú' }),
+            ),
+            el('span', {
+              className: 'pet-card-sub tnum',
+              text: `ATK ${formatViNumber(pStats.atk)} • DEF ${formatViNumber(pStats.def)} • HP ${formatViNumber(pStats.hp)} • Rút ${String(latestPreview.petAutoRetreatPaceMin).replace('.', ',')}p/ô`,
+            }),
+            el('span', {
+              className: 'pet-card-sub tnum',
+              text: `Sức chứa ${pet.commanderCap || 600} Quân • Ví Bé ${formatViNumber(pet.wallet_lt || 0)} LT`,
+            }),
           ),
           el('span', {
             className: `status-tag ${statusToneClass}`,
             text: statusText,
           }),
         ),
+        gearChips.length > 0
+          ? el('div', { className: 'pet-gear-list' }, ...gearChips)
+          : el('span', { className: 'ctrl-hint', text: 'Chưa mang Pháp Bảo / Chuyên Vũ nào.' }),
         deployBtn,
       );
     });
@@ -851,12 +1243,12 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       {
         eyebrow: '5 THẦN THÚ ĐỘC LẬP • STAGE 3+',
         title: 'Đội Hình Linh Thú Xuất Trận',
-        badgeText: `${pets.length} / 5 Pet`,
+        badgeText: `${pets.length} / 5 Linh Thú`,
         badgeTone: preview.petSquadronUnlocked ? 'cinnabar' : 'neutral',
       },
       !preview.petSquadronUnlocked
         ? makeNoticeBanner('Điều 5 Linh Thú độc lập mở khóa tại Stage 3 (Ngày 9+). Mọi xuất trận đều qua Khế Ước Sinh Tử 2 bước.', 'gold')
-        : makeNoticeBanner('Cảnh báo: Pet tử trận ngoài Cổ Tháp Mê Cung sẽ XÓA VĨNH VIỄN khỏi user_pets Discord (chỉ giữ Cứu Cực + Ví Bé).', 'danger'),
+        : makeNoticeBanner('Cảnh báo: Linh Thú tử trận ngoài Cổ Tháp Mê Cung sẽ XÓA VĨNH VIỄN khỏi kho Linh Thú Discord (chỉ giữ Chuyên Vũ Cứu Cực + Ví Bé LT).', 'danger'),
       el('div', { className: 'pet-list' }, ...petRows),
     );
 
@@ -891,6 +1283,10 @@ export function mountMarchPanel(containerEl, ctx = {}) {
                       ? `${m.harvestTarget.workers} Dân Công → Mỏ ${m.harvestTarget.rawName}`
                       : `${m.totalUnits || 0} Quân • ${fromTxt} → ${toTxt}`)));
               const pct = computeProgressPct(m.startedAt, m.etaAt);
+              const liveSup = computeLiveMarchSupplyStatus(m, Date.now(), { season: state.season || 'spring' });
+              const supToneClass = (liveSup.isStarving || liveSup.isDehydrated)
+                ? ' is-danger'
+                : (liveSup.willRunOutBeforeEta ? ' is-warn' : ' is-safe');
               return el(
                 'div',
                 { className: 'queue-row march-live-row' },
@@ -914,6 +1310,11 @@ export function mountMarchPanel(containerEl, ctx = {}) {
                     style: `width:${pct}%`,
                   }),
                 ),
+                el('div', {
+                  className: `march-supply-strip tnum${supToneClass}`,
+                  dataset: { marchSupplyId: String(m.march_id || '') },
+                  text: formatMarchSupplySummaryText(liveSup),
+                }),
                 el(
                   'div',
                   { className: 'queue-row-actions' },
@@ -1003,8 +1404,209 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         )
       : null;
 
+    const totalWounded = Object.values(state.woundedUnits || {}).reduce((s, n) => s + Math.max(0, Math.floor(Number(n || 0))), 0);
+    const woundedCard = totalWounded > 0
+      ? makePanelCard(
+          {
+            eyebrow: 'Y QUÁN HỒI THƯƠNG BINH',
+            title: 'Thương Binh Sau Chiến Trận',
+            badgeText: `${formatViNumber(totalWounded)} Thương Binh`,
+            badgeTone: 'cinnabar',
+          },
+          el('div', { className: 'panel-btn-row' },
+            el('button', {
+              type: 'button',
+              className: 'panel-btn panel-btn--jade panel-btn--sm',
+              dataset: { action: 'army-heal' },
+              text: `Chữa Trị ${formatViNumber(totalWounded)} Thương Binh (${formatViNumber(totalWounded * 12)} TL)`,
+              onClick: async () => {
+                const res = await ctx.onAction?.('army_heal', {});
+                if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                render();
+              },
+            }),
+          ),
+        )
+      : null;
+
+    const vassalState = state.vassalState || null;
+    const isVassal = Boolean(vassalState?.isVassal || vassalState?.overlordId || vassalState?.vassalLordId);
+    const overlordName = vassalState?.overlordName || vassalState?.overlordId || vassalState?.vassalLordId || 'Tông Chủ';
+    const tributePct = Number(vassalState?.tributePct ?? 15);
+    const rebelAtMs = vassalState?.rebellionEligibleAt ? Date.parse(vassalState.rebellionEligibleAt) : 0;
+    const rebelRemMs = Number.isFinite(rebelAtMs) && rebelAtMs > Date.now() ? (rebelAtMs - Date.now()) : 0;
+    const canRebelNow = vassalState?.canRebel === true || (isVassal && rebelRemMs <= 0 && Boolean(vassalState?.rebellionEligibleAt));
+    const myVassals = Array.isArray(vassalState?.vassals) ? vassalState.vassals : [];
+
+    const vassalCard = (isVassal || myVassals.length > 0)
+      ? makePanelCard(
+          {
+            eyebrow: 'CHƯ HẦU & TÔNG CHỦ • CỐNG NẠP 15%',
+            title: 'Quan Hệ Chư Hầu',
+            badgeText: isVassal
+              ? `Đang Làm Chư Hầu (-${tributePct}%)`
+              : `${myVassals.length} Chư Hầu (+15%)`,
+            badgeTone: isVassal ? 'cinnabar' : 'jade',
+          },
+          isVassal
+            ? el(
+                'div',
+                { className: 'panel-stack-inner' },
+                makeNoticeBanner(
+                  `Thành của bạn đang là Chư Hầu dưới quyền ${overlordName} (cống nạp ${tributePct}% sản lượng Tri Linh).${rebelRemMs > 0 ? ` Có thể Khởi Nghĩa sau ${formatDurationMs(rebelRemMs)}.` : ''}`,
+                  'danger',
+                ),
+                el(
+                  'div',
+                  { className: 'panel-btn-row' },
+                  el('button', {
+                    type: 'button',
+                    className: 'panel-btn panel-btn--danger panel-btn--sm',
+                    disabled: !canRebelNow,
+                    dataset: { action: 'vassal-rebel' },
+                    text: canRebelNow
+                      ? `Khởi Nghĩa Chống ${overlordName}`
+                      : `Khóa Chư Hầu (${rebelRemMs > 0 ? formatDurationMs(rebelRemMs) : '5 Ngày'})`,
+                    onClick: async () => {
+                      if (!canRebelNow) return;
+                      const res = await ctx.onAction?.('vassal_rebel', {});
+                      if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                      render();
+                    },
+                  }),
+                ),
+              )
+            : null,
+          myVassals.length > 0
+            ? el(
+                'div',
+                { className: 'queue-list' },
+                ...myVassals.map((v) => el(
+                  'div',
+                  { className: 'queue-row' },
+                  el('div', { className: 'queue-row-head' },
+                    el('strong', { className: 'queue-row-title', text: `${v.ownerName || 'Chư Hầu'} • ${v.citadelName || 'Thành'}` }),
+                    el('span', { className: 'status-tag status-tag--jade tnum', text: `+${v.tributePct ?? 15}% TL` }),
+                  ),
+                  el('div', { className: 'queue-row-actions' },
+                    el('span', { className: 'ctrl-hint tnum', text: Number.isFinite(Number(v.q)) ? `Tọa độ (${v.q}, ${v.r})` : 'Chư Hầu trực thuộc' }),
+                    Number.isFinite(Number(v.q)) && Number.isFinite(Number(v.r))
+                      ? el('button', {
+                          type: 'button',
+                          className: 'entity-mini-btn',
+                          text: 'Xem Map',
+                          onClick: () => ctx.onAction?.('focus_hex', { q: Number(v.q), r: Number(v.r), zoom: 20 }),
+                        })
+                      : null,
+                  ),
+                )),
+              )
+            : null,
+        )
+      : null;
+
+    const battleReports = Array.isArray(state.battleReports) ? state.battleReports : [];
+    const incomingHostiles = Array.isArray(state.incomingHostileMarches) ? state.incomingHostileMarches : [];
+    const renderBattleReportNode = (br) => {
+      const rType = String(br.type || br.kind || 'siege');
+      const badgeLabel = rType === 'bandit_ambush'
+        ? 'Sơn Tặc'
+        : (rType === 'pet_skirmish' || rType === 'pet_permadeath')
+          ? 'Linh Thú'
+          : 'Công Thành';
+      const badgeTone = rType === 'pet_permadeath' || rType === 'bandit_ambush'
+        ? 'cinnabar'
+        : (br.attackerWon === false ? 'gold' : 'jade');
+      const titleText = br.title
+        || (rType === 'pet_permadeath'
+          ? `SINH TỬ: ${br.petName || 'Linh Thú'} tử trận trước ${br.defenderName || 'Địch'}`
+          : rType === 'pet_skirmish'
+            ? `Giao Tranh Linh Thú: ${br.petName || 'Linh Thú'} (${br.petOutcome || 'Hoàn tất'})`
+            : rType === 'bandit_ambush'
+              ? `Sơn Tặc Phục Kích Đoàn Thương`
+              : `${br.attackerName || 'Công'} vs ${br.defenderName || 'Thủ'}: ${br.attackerWon ? 'THẮNG' : 'THẤT BẠI'}`);
+
+      const detailLines = [];
+      if (br.summary) detailLines.push(el('p', { className: 'battle-report-summary', text: br.summary }));
+      const atkBagStr = formatUnitBagSummary(br.attackerUnits);
+      const defBagStr = formatUnitBagSummary(br.defenderUnits);
+      if (atkBagStr) detailLines.push(el('div', { className: 'battle-report-line tnum', text: `Lực lượng Công: ${atkBagStr}` }));
+      if (defBagStr) detailLines.push(el('div', { className: 'battle-report-line tnum', text: `Lực lượng Thủ: ${defBagStr}` }));
+
+      const atkLoss = typeof br.attackerLosses === 'object' ? formatUnitBagSummary(br.attackerLosses) : (br.attackerLosses != null ? `${formatViNumber(br.attackerLosses)} lính` : null);
+      const defLoss = typeof br.defenderLosses === 'object' ? formatUnitBagSummary(br.defenderLosses) : (br.defenderLosses != null ? `${formatViNumber(br.defenderLosses)} lính` : null);
+      if (atkLoss || defLoss) {
+        detailLines.push(el('div', {
+          className: 'battle-report-line tnum',
+          text: `Tổn thất: Công ${atkLoss || '0'} • Thủ ${defLoss || '0'}`,
+        }));
+      }
+      const capturedTl = Number(br.spoilsCapturedTl ?? br.netSpoils ?? 0);
+      const burnedTl = Number(br.spoilsBurnedTl ?? 0);
+      if (capturedTl > 0 || burnedTl > 0) {
+        detailLines.push(el('div', {
+          className: 'battle-report-line battle-report-line--gold tnum',
+          text: `Chiến lợi phẩm: Thu +${formatViNumber(capturedTl)} TL${burnedTl > 0 ? ` • Đốt cháy 60%: ${formatViNumber(burnedTl)} TL` : ''}`,
+        }));
+      }
+      if (Number(br.stolenTl || 0) > 0) {
+        detailLines.push(el('div', {
+          className: 'battle-report-line battle-report-line--danger tnum',
+          text: `Bị Sơn Tặc cướp mất: -${formatViNumber(br.stolenTl)} TL`,
+        }));
+      }
+      if (br.vassalized) {
+        detailLines.push(el('div', {
+          className: 'battle-report-line battle-report-line--gold',
+          text: 'Kết quả chính trị: Đã thu phục làm Chư Hầu (+15% cống nạp)!',
+        }));
+      }
+      if (br.petName || br.petOutcome || rType === 'pet_permadeath') {
+        detailLines.push(el('div', {
+          className: 'battle-report-line tnum',
+          text: br.petOutcome
+            ? `Linh Thú ${br.petName || ''}: ${br.petOutcome}`
+            : `Bảo toàn Chuyên Vũ Cứu Cực (${(br.preservedSignatures || []).length}) + Ví Bé ${formatViNumber(br.refundedWalletLt || 0)} LT`,
+        }));
+      }
+
+      return el(
+        'details',
+        { className: 'battle-report-details' },
+        el(
+          'summary',
+          { className: 'battle-report-head' },
+          el('span', { className: `status-tag status-tag--${badgeTone}`, text: badgeLabel }),
+          el('strong', { className: 'queue-row-title', text: titleText }),
+        ),
+        el('div', { className: 'battle-report-body' }, ...detailLines),
+      );
+    };
+
+    const warStatusCard = (battleReports.length > 0 || incomingHostiles.length > 0)
+      ? makePanelCard(
+          {
+            eyebrow: 'RADAR & CHIẾN BÁO CHI TIẾT',
+            title: 'Tình Báo Chiến Trường',
+            badgeText: incomingHostiles.length > 0
+              ? `${incomingHostiles.length} Địch Tới Gần`
+              : `${battleReports.length} Chiến Báo`,
+            badgeTone: incomingHostiles.length > 0 ? 'cinnabar' : 'gold',
+          },
+          incomingHostiles.length > 0
+            ? makeNoticeBanner(`CẢNH BÁO RADAR: Phát hiện ${incomingHostiles.length} đoàn quân địch đang tiến công Thành Chính!`, 'danger')
+            : null,
+          battleReports.length > 0
+            ? el('div', { className: 'queue-list' }, ...battleReports.slice(0, 8).map(renderBattleReportNode))
+            : null,
+        )
+      : null;
+
     const nodes = [];
     if (notice) nodes.push(makeNoticeBanner(notice.message, notice.tone));
+    if (warStatusCard) nodes.push(warStatusCard);
+    if (vassalCard) nodes.push(vassalCard);
+    if (woundedCard) nodes.push(woundedCard);
     if (quickModalRow) nodes.push(quickModalRow);
     if (activeMarchesCard) nodes.push(activeMarchesCard);
     if (recruitQueueCard) nodes.push(recruitQueueCard);

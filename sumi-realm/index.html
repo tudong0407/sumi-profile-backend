@@ -8,8 +8,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles/tokens.css?v=286">
-  <link rel="stylesheet" href="./styles/app.css?v=287">
+  <link rel="stylesheet" href="./styles/tokens.css?v=290">
+  <link rel="stylesheet" href="./styles/app.css?v=290">
 </head>
 <body>
   <div class="grain-overlay" aria-hidden="true"></div>
@@ -56,6 +56,12 @@
           <path class="sfx-wave" d="M14 7a4.2 4.2 0 0 1 0 6M16.2 4.8a7.2 7.2 0 0 1 0 10.4"/>
         </svg>
         <span id="sfxToggleLabel">SFX</span>
+      </button>
+      <button type="button" class="mobile-only-btn" id="mobileLayersToggleBtn" aria-expanded="false" aria-controls="mapToolsBar" aria-label="Mở lớp hiển thị bản đồ">
+        <span>Lớp Map ▾</span>
+      </button>
+      <button type="button" class="mobile-only-btn mobile-only-btn--gold" id="mobileDrawerToggleBtn" aria-label="Mở bảng quản lý">
+        <span>Bảng</span>
       </button>
     </div>
 
@@ -178,6 +184,13 @@
               <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
                 <rect x="3" y="3" width="14" height="14" rx="2"/>
                 <circle cx="10" cy="10" r="2.2"/>
+              </svg>
+            </button>
+            <button type="button" class="zoom-btn zoom-btn--gold" id="btnReturnHome" aria-label="Về Thành Chính" title="Về Thành Chính">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                <path d="M3.5 9.5L10 4l6.5 5.5"/>
+                <path d="M5.5 8.5V16h9V8.5"/>
+                <path d="M8.5 16v-4h3v4"/>
               </svg>
             </button>
           </div>
@@ -362,7 +375,7 @@
 
   <div class="toast-pill" id="realmToast" role="status" aria-live="polite" hidden></div>
 
-  <script src="./manifest.js?v=286"></script>
-  <script type="module" src="./src/app.js?v=286"></script>
+  <script src="./manifest.js?v=290"></script>
+  <script type="module" src="./src/app.js?v=290"></script>
 </body>
 </html>

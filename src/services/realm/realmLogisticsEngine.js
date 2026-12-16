@@ -252,13 +252,55 @@ export function applyEliteTrainingLv10(unitTypeOrPet, trainLv = 0) {
   };
 }
 
+function roundCubeCoords(fx, fy, fz) {
+  let rx = Math.round(fx);
+  let ry = Math.round(fy);
+  let rz = Math.round(fz);
+  const dx = Math.abs(rx - fx);
+  const dy = Math.abs(ry - fy);
+  const dz = Math.abs(rz - fz);
+  if (dx > dy && dx > dz) rx = -ry - rz;
+  else if (dy > dz) ry = -rx - rz;
+  else rz = -rx - ry;
+  return [rx, ry, rz];
+}
+
+function expandHexSegment(a, b, maxSamples = 64) {
+  const dist = hexDistance(a.q, a.r, b.q, b.r);
+  if (dist <= 1) return [a, b];
+  const [ax, ay, az] = oddRToCube(a.q, a.r);
+  const [bx, by, bz] = oddRToCube(b.q, b.r);
+  const sampleCount = Math.min(dist, Math.max(4, maxSamples));
+  const out = [{ q: a.q, r: a.r }];
+  let prevQ = a.q;
+  let prevR = a.r;
+  for (let i = 1; i < sampleCount; i += 1) {
+    const t = i / sampleCount;
+    const [cx, , cz] = roundCubeCoords(
+      ax + (bx - ax) * t + 1e-6,
+      ay + (by - ay) * t + 1e-6,
+      az + (bz - az) * t - 2e-6,
+    );
+    const [hq, hr] = cubeToOddR(cx, cz);
+    if (hq !== prevQ || hr !== prevR) {
+      out.push({ q: hq, r: hr });
+      prevQ = hq;
+      prevR = hr;
+    }
+  }
+  if (prevQ !== b.q || prevR !== b.r) {
+    out.push({ q: b.q, r: b.r });
+  }
+  return out;
+}
+
 /**
  * Evaluates forest zig-zag drift (+-60 deg) in Biome 5 (Elf Forest, requires Scout)
  * and Biome 6 (Fox Illusion Forest, requires Mage or Scout) off Quan Đạo roads.
  */
 export function resolveForestDriftPath(hexPath, opts = {}) {
-  const steps = Array.isArray(hexPath) ? hexPath.map(normalizeHexCoord) : [];
-  if (steps.length === 0) {
+  const rawSteps = Array.isArray(hexPath) ? hexPath.map(normalizeHexCoord) : [];
+  if (rawSteps.length === 0) {
     return {
       driftedSteps: 0,
       extraHexes: 0,
@@ -272,6 +314,14 @@ export function resolveForestDriftPath(hexPath, opts = {}) {
     };
   }
 
+  const isSparseTwoPointLong = (
+    rawSteps.length === 2
+    && hexDistance(rawSteps[0].q, rawSteps[0].r, rawSteps[1].q, rawSteps[1].r) >= 4
+  );
+  const steps = isSparseTwoPointLong
+    ? expandHexSegment(rawSteps[0], rawSteps[1], 64)
+    : rawSteps;
+
   const { gridSize, seasonSeed, cfg } = resolveWorldContext(opts);
   const seedInt = normalizeSeedInt(seasonSeed);
   const respectRoads = opts.respectRoads !== false;
@@ -282,6 +332,7 @@ export function resolveForestDriftPath(hexPath, opts = {}) {
 
   const resolvedPath = [];
   const driftEvents = [];
+  const unguidedForestStepIndices = [];
   let unguidedStreak = 0;
   let driftedSteps = 0;
   let extraHexes = 0;
@@ -309,6 +360,7 @@ export function resolveForestDriftPath(hexPath, opts = {}) {
       continue;
     }
 
+    unguidedForestStepIndices.push({ index: i, stepBiomeId, resolvedIdx: resolvedPath.length - 1 });
     unguidedStreak += 1;
     if (unguidedStreak < interval) continue;
     unguidedStreak = 0;
@@ -334,6 +386,43 @@ export function resolveForestDriftPath(hexPath, opts = {}) {
     });
   }
 
+  // For expanded sparse 2-endpoint forest marches (>= 4 hexes through unguided Biome 5/6 off-road),
+  // guarantee at least 1 deterministic +-60° detour when >= 3 unguided forest hexes were crossed
+  // and no explicit forceRoll override suppressed it.
+  if (
+    isSparseTwoPointLong
+    && driftedSteps === 0
+    && unguidedForestStepIndices.length >= 3
+    && typeof opts.forceRoll !== 'function'
+  ) {
+    const midCandidate = unguidedForestStepIndices[Math.floor(unguidedForestStepIndices.length / 2)];
+    const midStep = steps[midCandidate.index];
+    const detour = pickForestDetourHex(steps, midCandidate.index, seedInt, gridSize, seasonSeed, cfg, opts);
+    if (detour) {
+      const insertAt = midCandidate.resolvedIdx + 1;
+      resolvedPath.splice(
+        insertAt,
+        0,
+        { q: detour.q, r: detour.r, isDetour: true, angleDeg: detour.angleDeg, biomeId: midCandidate.stepBiomeId },
+        { q: midStep.q, r: midStep.r, isDetourReturn: true },
+      );
+      driftedSteps = 1;
+      extraHexes = 2;
+      driftEvents.push({
+        stepIndex: midCandidate.index,
+        from: { q: midStep.q, r: midStep.r },
+        detour: { q: detour.q, r: detour.r },
+        angleDeg: detour.angleDeg,
+        biomeId: midCandidate.stepBiomeId,
+      });
+    }
+  }
+
+  // Keep compact 2-point resolvedPath for non-drifting sparse marches; preserve full multi-waypoint path on drift
+  const finalResolvedPath = (isSparseTwoPointLong && driftedSteps === 0)
+    ? rawSteps.map((s) => ({ q: s.q, r: s.r }))
+    : resolvedPath;
+
   const extraEtaMinutes = Number((extraHexes * paceMinPerHex).toFixed(4));
   const penaltyFrac = driftedSteps > 0
     ? Math.min(0.45, Math.max(0.05 * driftedSteps, extraHexes / Math.max(1, baseHexDistance)))
@@ -348,10 +437,12 @@ export function resolveForestDriftPath(hexPath, opts = {}) {
     waterPenaltyMult: foodPenaltyMult,
     baseHexDistance,
     totalHexDistance: baseHexDistance + extraHexes,
-    resolvedPath,
+    resolvedPath: finalResolvedPath,
     driftEvents,
   };
 }
+
+export const computeForestDriftPath = resolveForestDriftPath;
 
 /**
  * Resolves real UTC+7 Day/Night (06:00-18:00 day) and the 4-season cycle (3-4 days/season across 60 days).
@@ -614,13 +705,71 @@ function isWithinViewerLiveVision(q, r, tileBiomeId, isNight, sources) {
   return false;
 }
 
+function distToSegmentSq2D(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return (px - x1) * (px - x1) + (py - y1) * (py - y1);
+  let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const cx = x1 + t * dx;
+  const cy = y1 + t * dy;
+  return (px - cx) * (px - cx) + (py - cy) * (py - cy);
+}
+
+/**
+ * Checks whether `(q, r)` lies within any permanently cleared passed-through march corridor.
+ * Supports `[fromQ, fromR, toQ, toR, radius]` tuples or `{ fromQ, fromR, toQ, toR, radius }` objects.
+ */
+export function isHexInExploredCorridors(q, r, corridors = []) {
+  if (!Array.isArray(corridors) || corridors.length === 0) return false;
+  const pq = Number(q);
+  const pr = Number(r);
+  if (!Number.isFinite(pq) || !Number.isFinite(pr)) return false;
+  for (let i = 0; i < corridors.length; i += 1) {
+    const c = corridors[i];
+    if (!c) continue;
+    let q1;
+    let r1;
+    let q2;
+    let r2;
+    let rad;
+    if (Array.isArray(c) && c.length >= 4) {
+      q1 = Number(c[0]);
+      r1 = Number(c[1]);
+      q2 = Number(c[2]);
+      r2 = Number(c[3]);
+      rad = Number(c[4] ?? 7);
+    } else if (typeof c === 'object') {
+      q1 = Number(c.fromQ ?? c.q1);
+      r1 = Number(c.fromR ?? c.r1);
+      q2 = Number(c.toQ ?? c.q2);
+      r2 = Number(c.toR ?? c.r2);
+      rad = Number(c.radius ?? c.rad ?? 7);
+    } else {
+      continue;
+    }
+    if (!Number.isFinite(q1) || !Number.isFinite(r1) || !Number.isFinite(q2) || !Number.isFinite(r2)) continue;
+    const safeRad = Number.isFinite(rad) && rad > 0 ? rad : 7;
+    const minQ = q1 < q2 ? q1 : q2;
+    const maxQ = q1 > q2 ? q1 : q2;
+    const minR = r1 < r2 ? r1 : r2;
+    const maxR = r1 > r2 ? r1 : r2;
+    if (pq < minQ - safeRad || pq > maxQ + safeRad || pr < minR - safeRad || pr > maxR + safeRad) continue;
+    if (distToSegmentSq2D(pq, pr, q1, r1, q2, r2) <= safeRad * safeRad) return true;
+  }
+  return false;
+}
+
 /**
  * Resolves 3-layer Fog of War visibility (`0` mist silhouette, `1` explored terrain, `2` live vision)
- * keeping Capital, 20 Regional Trade Cities, and Quan Đạo roads permanently Layer 2.
+ * keeping Capital, 20 Regional Trade Cities, Quan Đạo roads, and passed-through corridors permanently Layer 2.
  */
 export function resolveFogVisibilityMap(viewerState = {}, tiles = [], opts = {}) {
   const { scale, seasonSeed, cfg } = resolveWorldContext(opts);
   const exploredSet = normalizeExploredSet(viewerState?.exploredSet ?? viewerState?.explored);
+  const exploredCorridors = Array.isArray(viewerState?.exploredCorridors) ? viewerState.exploredCorridors : [];
   const sources = collectViewerVisionSources(viewerState);
   const isNight = opts.isNight !== undefined
     ? Boolean(opts.isNight)
@@ -644,6 +793,7 @@ export function resolveFogVisibilityMap(viewerState = {}, tiles = [], opts = {})
 
     if (
       isAlwaysVisibleLandmark(q, r, scale, cfg) ||
+      isHexInExploredCorridors(q, r, exploredCorridors) ||
       isWithinViewerLiveVision(q, r, biomeId, isNight, sources)
     ) {
       const fullTile = (!Array.isArray(rawTile) && rawTile?.water !== undefined)

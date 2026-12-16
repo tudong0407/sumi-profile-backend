@@ -31,6 +31,29 @@ export function resolveActiveManifestMap() {
 }
 
 /**
+ * Formats a march pace (minutes per hex) rounded cleanly to at most 2 decimals in Vietnamese format.
+ */
+export function formatPaceVi(paceMin, maxDecimals = 2) {
+  const num = Number(paceMin);
+  if (!Number.isFinite(num)) return '0';
+  const factor = 10 ** Math.max(0, maxDecimals);
+  const rounded = Math.round(num * factor) / factor;
+  return rounded.toFixed(maxDecimals).replace(/\.?0+$/, (m) => (m.startsWith('.') ? '' : m)).replace('.', ',') || '0';
+}
+
+/**
+ * Ensures raw internal IDs (`bld_*`, `weapon_chan_than_*`, `sig_*`, `raw_*`, `ref_*`) never leak into UI.
+ */
+export function humanizeItemName(rawName, fallback = 'Vật Phẩm Huyền Bí') {
+  const clean = String(rawName || '').trim();
+  if (!clean) return fallback;
+  if (/^(?:bld|agr|weapon_chan_than|gem_unique|domain_than|soul_chan_than|sig|raw|ref)_[a-z0-9_]+$/i.test(clean)) {
+    return fallback;
+  }
+  return clean;
+}
+
+/**
  * Formats integer / decimal numbers cleanly with Vietnamese grouping.
  */
 export function formatViNumber(value, maxDecimals = 0) {
@@ -42,17 +65,31 @@ export function formatViNumber(value, maxDecimals = 0) {
   });
 }
 
+export const CODEX_FALLBACK_MAP = Object.freeze({
+  vg_bld_ruong_lua: 'vg_raw_01_lua_gao',
+  vg_bld_vuon_linh_qua: 'vg_raw_07_linh_nhan_qua',
+  vg_bld_trai_gia_suc: 'vg_raw_03_gia_suc',
+});
+
 /**
- * Formats a compact countdown duration from milliseconds.
+ * Formats a compact countdown duration from milliseconds (with clean 24g / 60p rollover).
  */
 export function formatDurationMs(ms) {
   const totalSec = Math.max(0, Math.floor(Number(ms || 0) / 1000));
   if (totalSec === 0) return 'Sẵn sàng';
-  const days = Math.floor(totalSec / 86400);
-  const hours = Math.floor((totalSec % 86400) / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  if (days > 0) return `${days}d ${String(hours).padStart(2, '0')}g`;
-  if (hours > 0) return `${hours}g ${String(mins).padStart(2, '0')}p`;
+  let days = Math.floor(totalSec / 86400);
+  let hours = Math.floor((totalSec % 86400) / 3600);
+  let mins = Math.floor((totalSec % 3600) / 60);
+  if (mins >= 60) {
+    hours += 1;
+    mins = 0;
+  }
+  if (hours >= 24) {
+    days += 1;
+    hours = 0;
+  }
+  if (days > 0) return hours > 0 ? `${days} ngày ${hours}g` : `${days} ngày`;
+  if (hours > 0) return mins > 0 ? `${hours}g ${String(mins).padStart(2, '0')}p` : `${hours}g`;
   return `${Math.max(1, mins)} phút`;
 }
 
@@ -157,17 +194,19 @@ export function setStatusBadge(badgeEl, text, tone = 'neutral') {
  */
 export function makeSpriteThumb(codexId, altText = '', opts = {}) {
   const size = Math.max(14, Math.min(96, Math.round(Number(opts?.size) || 32)));
-  const src = resolveRealmSpriteUrl(
-    codexId,
-    opts?.cdnBase || resolveActiveCdnBase(),
-    opts?.manifestMap ?? resolveActiveManifestMap(),
-  );
+  const cdnBase = opts?.cdnBase || resolveActiveCdnBase();
+  const manifestMap = opts?.manifestMap ?? resolveActiveManifestMap();
+  const src = resolveRealmSpriteUrl(codexId, cdnBase, manifestMap);
   if (!src) return null;
+
+  const fallbackId = opts?.fallbackCodexId || CODEX_FALLBACK_MAP[String(codexId || '').trim()] || null;
+  const fallbackSrc = fallbackId ? resolveRealmSpriteUrl(fallbackId, cdnBase, manifestMap) : null;
 
   const extraClass = opts?.className ? ` ${String(opts.className).trim()}` : '';
   let wrap = null;
   let img = null;
   let failedSync = false;
+  let triedFallback = false;
   img = el('img', {
     alt: String(altText || codexId || 'Biểu tượng Vạn Giới'),
     width: String(size),
@@ -175,8 +214,13 @@ export function makeSpriteThumb(codexId, altText = '', opts = {}) {
     loading: 'lazy',
     decoding: 'async',
     onError: (ev) => {
-      failedSync = true;
       const target = ev?.currentTarget || ev?.target || img;
+      if (!triedFallback && fallbackSrc && target && target.getAttribute?.('src') !== fallbackSrc) {
+        triedFallback = true;
+        target.setAttribute('src', fallbackSrc);
+        return;
+      }
+      failedSync = true;
       if (target) target.hidden = true;
       if (wrap?.classList) wrap.classList.add('is-fallback');
     },

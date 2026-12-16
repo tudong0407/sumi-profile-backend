@@ -12,6 +12,7 @@ import {
   CAPITAL_R,
   CITADEL_LEVELS,
   DEFAULT_CDN_BASE,
+  FACILITY_RENDER_META,
   RAW_ID_TO_CODEX_ID,
   RAW_RESOURCE_NAMES,
   computeCitadelHexes,
@@ -20,32 +21,51 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from './mapEngine.js?v=286';
+} from './mapEngine.js?v=290';
 import {
   el,
   formatDurationMs,
+  formatPaceVi,
   formatViNumber,
   makeMetricTile,
   makeNoticeBanner,
   makeSpriteThumb,
   setChildren,
-} from './panels/panelDom.js';
-import { createSfxEngine } from './sfxEngine.js?v=286';
+} from './panels/panelDom.js?v=290';
+import { createSfxEngine } from './sfxEngine.js?v=290';
 import {
   apiGet,
   apiPost,
   buildDiscordLoginUrl,
   fetchRealmSession,
   logoutRealmSession,
-} from './authClient.js';
-import { connectRealmHubWs } from './wsClient.js';
-import { mountPetPermadeathModal } from './panels/petPermadeathModal.js';
-import { mountDispatchModal } from './panels/dispatchModal.js?v=286';
-import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=286';
-import { mountMarchPanel } from './panels/marchPanel.js?v=286';
-import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=286';
-import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=286';
-import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js';
+} from './authClient.js?v=290';
+import { connectRealmHubWs } from './wsClient.js?v=290';
+import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=290';
+import { mountDispatchModal } from './panels/dispatchModal.js?v=290';
+import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=290';
+import {
+  computeLiveMarchSupplyStatus,
+  formatMarchSupplySummaryText,
+  formatSurvivalDuration,
+  mountMarchPanel,
+} from './panels/marchPanel.js?v=290';
+import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=290';
+import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=290';
+import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=290';
+import {
+  createSandboxFetchWrapper,
+  isSandboxModeEnabled,
+  mountSandboxHarness,
+  resolveSandboxAgentId,
+} from './panels/sandboxHarness.js?v=290';
+
+const WATER_LABELS_VI = Object.freeze({
+  river: 'Sông',
+  lake: 'Hồ',
+  sea: 'Biển',
+  oasis: 'Ốc Đảo',
+});
 
 const SEASON_VI_LABELS = Object.freeze({
   spring: 'Xuân',
@@ -112,7 +132,18 @@ export function createInitialDemoState() {
       { q: initCoord.q, r: initCoord.r, slotIndex: 0, facilityId: 'tuong_thanh', level: 2 },
       { q: initCoord.q, r: initCoord.r, slotIndex: 1, facilityId: 'gieng_nuoc', level: 2 },
       { q: initCoord.q, r: initCoord.r, slotIndex: 2, facilityId: 'an_ninh', level: 1 },
+      { q: initCoord.q + 1, r: initCoord.r, slotIndex: 0, facilityId: 'ruong_lua', level: 2 },
+      { q: initCoord.q + 1, r: initCoord.r, slotIndex: 1, facilityId: 'vuon_linh_qua', level: 1 },
+      { q: initCoord.q, r: initCoord.r + 1, slotIndex: 0, facilityId: 'trai_gia_suc', level: 1 },
+      { q: initCoord.q, r: initCoord.r + 1, slotIndex: 1, facilityId: 'lo_tinh_luyen', level: 2 },
+      { q: initCoord.q, r: initCoord.r + 1, slotIndex: 2, facilityId: 'kho_ham_bang', level: 1 },
+      { q: initCoord.q, r: initCoord.r + 1, slotIndex: 3, facilityId: 'thuong_mai', level: 1 },
+      { q: initCoord.q - 1, r: initCoord.r, slotIndex: 0, facilityId: 'thap_trinh_sat', level: 1 },
     ],
+    resourceNodes: [],
+    autoTradeRule: { minMult: 1.4, maxMult: 1.8 },
+    vassalState: { isVassal: false, overlordId: null, overlordName: null, tributePct: 0, rebellionEligibleAt: null, vassals: [] },
+    battleReports: [],
     watchtowers: [
       { q: 292, r: 555, label: 'Tháp Canh Tây' },
       { q: 301, r: 554, label: 'Tháp Canh Bắc' },
@@ -131,6 +162,7 @@ export function createInitialDemoState() {
         to: { q: 308, r: 550 },
         q: 302,
         r: 554,
+        totalUnits: 60,
         leadUnit: 'cavalry',
         isHostile: false,
       },
@@ -140,9 +172,14 @@ export function createInitialDemoState() {
         to: { q: 318, r: 552 },
         q: 309,
         r: 555,
+        totalUnits: 40,
         leadUnit: 'wagon',
         isHostile: false,
       },
+    ],
+    exploredCorridors: [
+      [296, 558, 302, 554, 7],
+      [296, 558, 309, 555, 7],
     ],
     pets: [
       {
@@ -222,7 +259,7 @@ export function createInitialDemoState() {
     ],
     commerceLevel: 3,
     alliances: { 1: true },
-    cityFavorability: { 1: 35, 16: 22, 8: 18, 0: 12 },
+    cityFavorability: { 1: 35, 16: 22, 8: 18, 0: 15 },
     armyUnits: {
       infantry: 80,
       cavalry: 60,
@@ -307,15 +344,32 @@ function computeLiveWorldClockClient(seasonStartedAt = null, nowMs = Date.now())
 function formatEta(minutes) {
   if (minutes <= 0.1) return 'Tại chỗ';
   if (minutes < 60) return `${Math.round(minutes)} phút`;
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
-  return `${h}g ${String(m).padStart(2, '0')}p`;
+  let h = Math.floor(minutes / 60);
+  let m = Math.round(minutes % 60);
+  if (m >= 60) {
+    h += 1;
+    m = 0;
+  }
+  if (h >= 24) {
+    const days = Math.floor(h / 24);
+    const remH = h % 24;
+    return remH > 0 ? `${days} ngày ${remH}g` : `${days} ngày`;
+  }
+  return m > 0 ? `${h}g ${String(m).padStart(2, '0')}p` : `${h}g`;
 }
 
 /**
  * Boots the unified Vạn Giới Chinh Đồ Web Portal application.
  */
 export async function bootRealmApp(opts = {}) {
+  const sandboxEnabled = isSandboxModeEnabled();
+  const sandboxAgentId = sandboxEnabled ? resolveSandboxAgentId() : null;
+  if (sandboxEnabled && typeof window !== 'undefined' && !window.__SUMI_REALM_API_BASE__ && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(window.location?.origin || '')) {
+    window.__SUMI_REALM_API_BASE__ = window.location.origin;
+  }
+  const activeFetchImpl = sandboxEnabled && !opts.fetchImpl
+    ? createSandboxFetchWrapper(globalThis.fetch, sandboxAgentId)
+    : opts.fetchImpl;
   const appState = createInitialDemoState();
   const hexCanvas = document.getElementById('hexCanvas');
   const minimapCanvas = document.getElementById('minimapCanvas');
@@ -405,7 +459,9 @@ export async function bootRealmApp(opts = {}) {
     foundingBannerEl.hidden = !(appState.authenticated && !appState.citadel);
   }
 
+  let lastPopoverTileInfo = null;
   function closeEntityPopover() {
+    lastPopoverTileInfo = null;
     if (entityPopoverEl) entityPopoverEl.hidden = true;
   }
   document.getElementById('closeEntityPopoverBtn')?.addEventListener('click', () => {
@@ -416,7 +472,9 @@ export async function bootRealmApp(opts = {}) {
   let toastTimer = null;
   function showToast(msg, tone = 'jade') {
     if (!toastEl) return;
-    toastEl.textContent = String(msg || '');
+    const cleanMsg = String(msg || '').trim();
+    if (!cleanMsg) return;
+    toastEl.textContent = cleanMsg;
     toastEl.dataset.tone = tone;
     toastEl.hidden = false;
     if (toastTimer !== null) clearTimeout(toastTimer);
@@ -424,6 +482,7 @@ export async function bootRealmApp(opts = {}) {
       toastEl.hidden = true;
       toastTimer = null;
     }, 4200);
+    if (typeof toastTimer?.unref === 'function') toastTimer.unref();
   }
 
   function syncStageBadge() {
@@ -525,15 +584,54 @@ export async function bootRealmApp(opts = {}) {
     const originQ = appState.citadel?.center_q ?? 296;
     const originR = appState.citadel?.center_r ?? 558;
     const dist = hexDistance(originQ, originR, tileInfo.q, tileInfo.r);
-    setTxt('inspDistance', `${dist} ô`);
-    setTxt('etaCav', formatEta(dist * 2.0));
-    setTxt('etaPet', formatEta(dist * 2.05));
-    setTxt('etaScout', formatEta(dist * 2.5));
-    setTxt('etaInf', formatEta(dist * 3.0));
-    setTxt('etaOther', formatEta(dist * 5.0));
+    const unifiedEtas = computeHexEtaSummary(dist, tileInfo);
+    setTxt('inspDistance', `${dist} ô${tileInfo.road ? ' • Quan Đạo' : ''}`);
+    setTxt('etaCav', unifiedEtas.cavFull);
+    setTxt('etaPet', unifiedEtas.petFull);
+    setTxt('etaScout', unifiedEtas.scoutFull);
+    setTxt('etaInf', unifiedEtas.infFull);
+    setTxt('etaOther', unifiedEtas.workerFull);
 
     renderEntityInteractions(tileInfo, biome, dist);
     refreshAllPanels();
+  }
+
+  function getCitadelHexBuildingsList(citCell, q, r) {
+    if (Array.isArray(citCell?.tileBuildings) && citCell.tileBuildings.length > 0) {
+      return citCell.tileBuildings;
+    }
+    const key = `${Math.trunc(Number(q))},${Math.trunc(Number(r))}`;
+    const out = [];
+    const seen = new Set();
+    const pushItem = (item) => {
+      if (!item || typeof item !== 'object') return;
+      const facKey = String(item.facilityKey || item.facilityId || item.buildingId || item.building_id || '').trim();
+      const meta = FACILITY_RENDER_META[facKey] || null;
+      const slot = Number(item.slot ?? item.slotIndex ?? item.slot_index ?? out.length);
+      if (seen.has(slot)) return;
+      seen.add(slot);
+      out.push({
+        slot,
+        name: item.name || meta?.name || 'Công Trình Thành',
+        level: Math.max(1, Math.floor(Number(item.level ?? item.buildingLevel ?? 1) || 1)),
+      });
+    };
+    const srcCit = citCell?.isMine
+      ? appState.citadel
+      : (appState.otherCitadels || []).find((c) => Number(c?.center_q ?? c?.q) === Number(citCell?.centerQ) && Number(c?.center_r ?? c?.r) === Number(citCell?.centerR));
+    const tilesObj = srcCit?.buildingsJson?.tiles || srcCit?.buildings_json?.tiles || null;
+    if (tilesObj && Array.isArray(tilesObj[key])) {
+      for (const item of tilesObj[key]) pushItem(item);
+    }
+    if (citCell?.isMine && Array.isArray(appState.facilities)) {
+      for (const f of appState.facilities) {
+        if (Number(f?.q) === Math.trunc(Number(q)) && Number(f?.r) === Math.trunc(Number(r))) {
+          pushItem(f);
+        }
+      }
+    }
+    out.sort((a, b) => a.slot - b.slot);
+    return out;
   }
 
   function resolveClickedCitadel(tileInfo) {
@@ -663,8 +761,17 @@ export async function bootRealmApp(opts = {}) {
         const stageW = Math.max(320, stageRect.width || 1092);
         const stageH = Math.max(260, stageRect.height || 800);
         const popW = Math.min(312, stageW - 24);
-        const popH = 210;
-        const left = Math.max(12, Math.min(stageW - popW - 12, Math.round(screenX + 14)));
+        const popH = 228;
+        const winW = typeof window !== 'undefined' ? Number(window.innerWidth || stageW) : stageW;
+        const drawerRectW = (drawerOpen && winW > 640 && inspectorPanelEl)
+          ? Math.max(320, Math.round(inspectorPanelEl.getBoundingClientRect?.().width || 392)) + 20
+          : 0;
+        const safeRightEdge = Math.max(popW + 24, stageW - drawerRectW - 14);
+        let desiredLeft = Math.round(screenX + 14);
+        if (desiredLeft + popW > safeRightEdge) {
+          desiredLeft = Math.round(screenX - popW - 14);
+        }
+        const left = Math.max(12, Math.min(safeRightEdge - popW, desiredLeft));
         const top = Math.max(58, Math.min(stageH - popH - 18, Math.round(screenY - 24)));
         entityPopoverEl.classList.add('is-anchored');
         entityPopoverEl.style.left = `${left}px`;
@@ -707,26 +814,46 @@ export async function bootRealmApp(opts = {}) {
 
   function formatShortEta(minutes) {
     const mins = Math.max(0, Math.round(Number(minutes) || 0));
-    if (mins <= 0) return '0p';
+    if (mins <= 0) return 'Tại chỗ';
     if (mins < 60) return `${mins}p`;
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
+    let h = Math.floor(mins / 60);
+    let m = mins % 60;
+    if (m >= 60) {
+      h += 1;
+      m = 0;
+    }
+    if (h >= 24) {
+      const days = Math.floor(h / 24);
+      const remH = h % 24;
+      return remH > 0 ? `${days} ngày ${remH}g` : `${days} ngày`;
+    }
     return m > 0 ? `${h}g ${String(m).padStart(2, '0')}p` : `${h}g`;
   }
 
   function computeHexEtaSummary(dist, tileInfo) {
     const d = Math.max(0, Number(dist) || 0);
     const roadMult = tileInfo?.road ? 0.65 : 1.0;
-    const infMin = d * 3.0 * roadMult;
     const cavMin = d * 2.0 * roadMult;
+    const petMin = d * 2.05 * roadMult;
+    const scoutMin = d * 2.5 * roadMult;
+    const infMin = d * 3.0 * roadMult;
     const workerMin = d * 5.0 * roadMult;
     return {
-      infMin,
       cavMin,
+      petMin,
+      scoutMin,
+      infMin,
       workerMin,
-      infLabel: formatShortEta(infMin),
       cavLabel: formatShortEta(cavMin),
+      petLabel: formatShortEta(petMin),
+      scoutLabel: formatShortEta(scoutMin),
+      infLabel: formatShortEta(infMin),
       workerLabel: formatShortEta(workerMin),
+      cavFull: formatEta(cavMin),
+      petFull: formatEta(petMin),
+      scoutFull: formatEta(scoutMin),
+      infFull: formatEta(infMin),
+      workerFull: formatEta(workerMin),
     };
   }
 
@@ -783,7 +910,19 @@ export async function bootRealmApp(opts = {}) {
     const regCity = resolveClickedRegionalCity(tileInfo);
     const marchCell = tileInfo?.marchCell || null;
     const isContextClick = tileInfo?.trigger === 'contextmenu';
-    const isMineClick = Boolean(tileInfo?.hasMine && (tileInfo?.fog ?? 2) === 2 && !citCell && !regCity);
+    const mineNode = tileInfo?.resourceNode || (
+      tileInfo?.hasMine && !tileInfo?.water && !tileInfo?.road && tileInfo?.biomeId !== 0 && !citCell && !regCity
+        ? {
+            q: tileInfo.q,
+            r: tileInfo.r,
+            rawId: biome.rawIds?.[0] || 'raw_16_khoang_tho_linh_thach',
+            isRareMine: Boolean(tileInfo.isRareMine),
+            remainingSupply: null,
+            maxSupply: null,
+          }
+        : null
+    );
+    const isMineClick = Boolean(mineNode && ((tileInfo?.fog ?? 2) === 2 || engine.getState().overlay === 'trade') && !citCell && !regCity);
     const eta = computeHexEtaSummary(dist, tileInfo);
     const sx = Number.isFinite(tileInfo?.screenX) ? tileInfo.screenX : null;
     const sy = Number.isFinite(tileInfo?.screenY) ? tileInfo.screenY : null;
@@ -801,12 +940,28 @@ export async function bootRealmApp(opts = {}) {
       openDrawer(tabKey);
     };
 
+    const rememberPopoverTile = () => {
+      lastPopoverTileInfo = {
+        q: tileInfo.q,
+        r: tileInfo.r,
+        trigger: tileInfo.trigger,
+        screenX: sx,
+        screenY: sy,
+        fog: tileInfo.fog,
+      };
+    };
+
     if (citCell?.isMine) {
+      rememberPopoverTile();
       const lv = Math.max(1, Math.min(8, Math.floor(Number(citCell.level || 1))));
       const lvMeta = CITADEL_LEVELS[lv] || CITADEL_LEVELS[1];
       const ownerName = citCell.ownerName || getMyOwnerName();
       const shieldMs = Math.max(0, Number(appState.newbieShieldRemainingMs || 0));
       const facCount = Array.isArray(appState.facilities) ? appState.facilities.length : 0;
+      const hexBuildings = getCitadelHexBuildingsList(citCell, tileInfo.q, tileInfo.r);
+      const hexDetailText = hexBuildings.length > 0
+        ? `Ô (${tileInfo.q}, ${tileInfo.r}): ${hexBuildings.map((b) => `${b.name} Lv.${b.level}`).join(', ')}`
+        : `Ô (${tileInfo.q}, ${tileInfo.r}): Đất trống (0/4 công trình)`;
       const citCodex = lv >= 6 ? 'vg_bld_thanh_lv8' : lv >= 3 ? 'vg_bld_thanh_lv4' : 'vg_bld_thanh_lv1';
       applyEntityView({
         eyebrow: `THÀNH CỦA BẠN • (${citCell.centerQ}, ${citCell.centerR})`,
@@ -816,10 +971,10 @@ export async function bootRealmApp(opts = {}) {
         codexId: citCodex,
         screenX: sx,
         screenY: sy,
-        sub: `Chủ: ${ownerName} • ${shieldMs > 0 ? `Khiên ${formatDurationMs(shieldMs)}` : 'Hết Khiên'}`,
+        sub: `Chủ: ${ownerName} • ${shieldMs > 0 ? `Khiên ${formatDurationMs(shieldMs)}` : 'Hết Khiên'} • ${hexDetailText}`,
         stats: [
           ['Phòng Thủ', `${formatViNumber(citCell.defPower ?? lvMeta.def)} DEF`, 'gold'],
-          ['Công Trình', `${facCount} Hạng Mục`, 'azure'],
+          ['Công Trình Ô Này', `${hexBuildings.length}/4 • Tổng ${facCount}`, 'azure'],
         ],
         makeActions: (mini) => [
           el('button', {
@@ -843,23 +998,30 @@ export async function bootRealmApp(opts = {}) {
             text: 'Xuất Quân',
             onClick: () => openTabFromPopover('march'),
           }),
-          el('button', {
-            type: 'button',
-            className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
-            dataset: { action: 'popover-open-inspector' },
-            text: 'Soi Ô',
-            onClick: () => openTabFromPopover('inspector'),
-          }),
-        ],
+          mini
+            ? el('button', {
+                type: 'button',
+                className: 'entity-mini-btn',
+                dataset: { action: 'popover-open-inspector' },
+                text: 'Soi Ô',
+                onClick: () => openTabFromPopover('inspector'),
+              })
+            : null,
+        ].filter(Boolean),
       });
       return;
     }
 
     if (citCell && !citCell.isMine) {
+      rememberPopoverTile();
       const lv = Math.max(1, Math.min(8, Math.floor(Number(citCell.level || 1))));
       const lvMeta = CITADEL_LEVELS[lv] || CITADEL_LEVELS[1];
       const shieldMs = citCell.shieldUntil ? Math.max(0, Date.parse(citCell.shieldUntil) - Date.now()) : 0;
       const ownerName = citCell.ownerName || 'Lãnh Chúa';
+      const hexBuildings = getCitadelHexBuildingsList(citCell, tileInfo.q, tileInfo.r);
+      const hexDetailText = hexBuildings.length > 0
+        ? ` • Ô (${tileInfo.q}, ${tileInfo.r}): ${hexBuildings.map((b) => `${b.name} Lv.${b.level}`).join(', ')}`
+        : '';
       const citCodex = lv >= 6 ? 'vg_bld_thanh_lv8' : lv >= 3 ? 'vg_bld_thanh_lv4' : 'vg_bld_thanh_lv1';
       applyEntityView({
         eyebrow: `THÀNH LÁNG GIỀNG • (${citCell.centerQ}, ${citCell.centerR})`,
@@ -869,7 +1031,7 @@ export async function bootRealmApp(opts = {}) {
         codexId: citCodex,
         screenX: sx,
         screenY: sy,
-        sub: `${citCell.name || 'Thành Chính'} • Cách ${dist} ô • EST Bộ ${eta.infLabel} | Kỵ ${eta.cavLabel}`,
+        sub: `${citCell.name || 'Thành Chính'} • Cách ${dist} ô • EST Bộ ${eta.infLabel} | Kỵ ${eta.cavLabel}${hexDetailText}`,
         stats: [
           ['Phòng Thủ', `${formatViNumber(citCell.defPower ?? lvMeta.def)} DEF`],
           ['Bảo Hộ', shieldMs > 0 ? `Khiên ${formatDurationMs(shieldMs)}` : 'Có Thể Đánh', shieldMs > 0 ? 'jade' : 'danger'],
@@ -879,36 +1041,40 @@ export async function bootRealmApp(opts = {}) {
             type: 'button',
             className: mini ? 'entity-mini-btn entity-mini-btn--gold' : 'panel-btn panel-btn--gold',
             dataset: { action: 'popover-attack-march' },
-            text: mini ? 'Công Thành' : 'Xuất Quân Tới Đây',
+            text: mini ? 'Công Thành' : 'Công Thành Địch',
             onClick: () => openDispatchModal({
-              missionType: 'attack',
+              missionType: 'siege',
               target: { q: citCell.centerQ, r: citCell.centerR, biomeId: tileInfo.biomeId, title: `Thành của ${ownerName}` },
             }),
           }),
           el('button', {
             type: 'button',
             className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
+            dataset: { action: 'popover-scout-citadel' },
             text: 'Trinh Sát',
             onClick: () => openDispatchModal({
               missionType: 'scout',
               target: { q: citCell.centerQ, r: citCell.centerR, biomeId: tileInfo.biomeId, title: `Trinh sát ${ownerName}` },
             }),
           }),
-          el('button', {
-            type: 'button',
-            className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
-            text: 'Soi Ô',
-            onClick: () => openTabFromPopover('inspector'),
-          }),
-        ],
+          mini
+            ? el('button', {
+                type: 'button',
+                className: 'entity-mini-btn',
+                text: 'Soi Ô',
+                onClick: () => openTabFromPopover('inspector'),
+              })
+            : null,
+        ].filter(Boolean),
       });
       return;
     }
 
     if (regCity) {
+      rememberPopoverTile();
       const topDemands = Array.isArray(regCity.demands) ? regCity.demands.slice(0, 3).join(', ') : '';
       applyEntityView({
-        eyebrow: regCity.isCapital ? 'ĐẾ ĐÔ TRUNG TÂM • 15×15' : `THÀNH THƯƠNG • ${regCity.regionName}`,
+        eyebrow: regCity.isCapital ? 'ĐẾ ĐÔ TRUNG TÂM • 169 Ô' : `THÀNH THƯƠNG • ${regCity.regionName}`,
         title: regCity.name,
         badgeText: regCity.faction,
         badgeTone: 'gold',
@@ -950,18 +1116,21 @@ export async function bootRealmApp(opts = {}) {
               target: { q: regCity.q, r: regCity.r, biomeId: regCity.biomeId, title: regCity.name },
             }),
           }),
-          el('button', {
-            type: 'button',
-            className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
-            text: 'Soi Ô',
-            onClick: () => openTabFromPopover('inspector'),
-          }),
-        ],
+          mini
+            ? el('button', {
+                type: 'button',
+                className: 'entity-mini-btn',
+                text: 'Soi Ô',
+                onClick: () => openTabFromPopover('inspector'),
+              })
+            : null,
+        ].filter(Boolean),
       });
       return;
     }
 
     if (appState.authenticated && !appState.citadel) {
+      rememberPopoverTile();
       const verdict = formatBasePlacementVerdict({
         q: tileInfo.q,
         r: tileInfo.r,
@@ -970,6 +1139,7 @@ export async function bootRealmApp(opts = {}) {
         seasonSeed: appState.seasonSeed,
         enforceLv8Reserve: true,
       });
+      const waterVi = tileInfo.water ? (WATER_LABELS_VI[tileInfo.water] || tileInfo.water) : biome.water;
       applyEntityView({
         eyebrow: `KHAI QUỐC LẬP THÀNH • (${tileInfo.q}, ${tileInfo.r})`,
         title: biome.name,
@@ -984,7 +1154,7 @@ export async function bootRealmApp(opts = {}) {
         notice: { message: verdict.label, tone: verdict.allowed ? 'jade' : 'danger' },
         stats: [
           ['Đất', tileInfo.water ? 'Mặt Nước' : biome.soil],
-          ['Nước', tileInfo.water || biome.water, 'azure'],
+          ['Nước', waterVi, 'azure'],
         ],
         makeActions: (mini) => [
           el('button', {
@@ -1002,22 +1172,40 @@ export async function bootRealmApp(opts = {}) {
               await handlePanelAction('citadel_place', { q: tileInfo.q, r: tileInfo.r });
             },
           }),
-          el('button', {
-            type: 'button',
-            className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
-            text: 'Soi Ô',
-            onClick: () => openTabFromPopover('inspector'),
-          }),
-        ],
+          mini
+            ? el('button', {
+                type: 'button',
+                className: 'entity-mini-btn',
+                text: 'Soi Ô',
+                onClick: () => openTabFromPopover('inspector'),
+              })
+            : null,
+        ].filter(Boolean),
       });
       return;
     }
 
     if (marchCell) {
+      rememberPopoverTile();
       const fromTxt = marchCell.from ? `(${marchCell.from.q}, ${marchCell.from.r})` : '?';
       const toTxt = marchCell.to ? `(${marchCell.to.q}, ${marchCell.to.r})` : '?';
       const isRet = marchCell.status === 'returning';
-      const remMs = marchCell.etaAt ? Math.max(0, Date.parse(marchCell.etaAt) - Date.now()) : 0;
+      const effNowMs = getEffectiveWorldNowMs();
+      const remMs = marchCell.etaAt ? Math.max(0, Date.parse(marchCell.etaAt) - effNowMs) : 0;
+      const sup = computeLiveMarchSupplyStatus(marchCell, effNowMs, { season: appState.season || 'spring', biomeId: tileInfo.biomeId });
+      const marchStats = sup.isPetMarch
+        ? [
+            ['Vị Trí & ETA', `(${tileInfo.q}, ${tileInfo.r}) • ${remMs > 0 ? formatDurationMs(remMs) : 'Đang nhập...'}`],
+            ['Trạng Thái Linh Thú', 'Linh Thú Độc Lập (Tự rút <=25% HP)', 'gold'],
+            ['Tốc Rút Lui', '2,05p/ô (tối đa 1,845p/ô)', 'azure'],
+            ['Khế Ước', 'Sinh Tử Thật', 'danger'],
+          ]
+        : [
+            ['Vị Trí & ETA', `(${tileInfo.q}, ${tileInfo.r}) • ${remMs > 0 ? formatDurationMs(remMs) : 'Đang nhập...'}`],
+            ['Lương Thực Còn', `${formatViNumber(sup.foodTonsLeft, 1)}/${formatViNumber(sup.foodCapTons, 1)}t (${formatSurvivalDuration(sup.foodHoursLeft)})`, sup.isStarving ? 'danger' : 'gold'],
+            ['Nước Sạch Còn', `${formatViNumber(sup.waterTonsLeft, 1)}/${formatViNumber(sup.waterCapTons, 1)}t (${formatSurvivalDuration(sup.waterHoursLeft)})`, sup.isDehydrated ? 'danger' : 'azure'],
+            ['EST Còn Sống', `${formatSurvivalDuration(sup.survivalHoursLeft)} (${(sup.isStarving || sup.isDehydrated) ? 'Đang Hao Quân!' : (sup.willRunOutBeforeEta ? 'Thiếu Lương/Nước!' : 'An Toàn')})`, (sup.isStarving || sup.isDehydrated) ? 'danger' : (sup.willRunOutBeforeEta ? 'gold' : 'jade')],
+          ];
       applyEntityView({
         eyebrow: marchCell.missionType === 'trade'
           ? 'ĐOÀN THƯƠNG GIAO DỊCH'
@@ -1032,10 +1220,7 @@ export async function bootRealmApp(opts = {}) {
         screenX: sx,
         screenY: sy,
         sub: `Tuyến: ${fromTxt} → ${toTxt}`,
-        stats: [
-          ['Vị Trí', `(${tileInfo.q}, ${tileInfo.r})`],
-          ['Còn Lại', remMs > 0 ? formatDurationMs(remMs) : 'Đang nhập...'],
-        ],
+        stats: marchStats,
         makeActions: (mini) => [
           !isRet && marchCell.march_id
             ? el('button', {
@@ -1054,21 +1239,25 @@ export async function bootRealmApp(opts = {}) {
             text: 'Xem Quân',
             onClick: () => openTabFromPopover('march'),
           }),
-          el('button', {
-            type: 'button',
-            className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
-            text: 'Soi Ô',
-            onClick: () => openTabFromPopover('inspector'),
-          }),
+          mini
+            ? el('button', {
+                type: 'button',
+                className: 'entity-mini-btn',
+                text: 'Soi Ô',
+                onClick: () => openTabFromPopover('inspector'),
+              })
+            : null,
         ].filter(Boolean),
       });
       return;
     }
 
     if (isMineClick) {
-      const rawId = biome.rawIds?.[0] || 'raw_16_khoang_tho_linh_thach';
-      const rawName = RAW_RESOURCE_NAMES[rawId] || rawId;
+      rememberPopoverTile();
+      const rawId = mineNode.rawId || biome.rawIds?.[0] || 'raw_16_khoang_tho_linh_thach';
+      const rawName = mineNode.rawName || RAW_RESOURCE_NAMES[rawId] || 'Khoáng Sản Cổ Đại';
       const rawCodexId = RAW_ID_TO_CODEX_ID[rawId] || biome.codexId;
+      const isRare = Boolean(mineNode.isRareMine || tileInfo.isRareMine);
       const ownedWorkers = Math.max(0, Math.floor(Number(appState.armyUnits?.worker || 0)));
       const freeWorkers = appState.authenticated && appState.availableUnits?.worker != null
         ? Math.max(0, Math.floor(Number(appState.availableUnits.worker)))
@@ -1082,16 +1271,19 @@ export async function bootRealmApp(opts = {}) {
           : freeWorkers <= 0
             ? 'Hết Dân Công Rảnh'
             : `Cử Dân Công (${freeWorkers})`;
+      const supplyText = mineNode.remainingSupply != null
+        ? (mineNode.maxSupply != null ? `${formatViNumber(mineNode.remainingSupply)} / ${formatViNumber(mineNode.maxSupply)}` : `${formatViNumber(mineNode.remainingSupply)} còn lại`)
+        : (isRare ? 'Trữ Lượng Hiếm' : 'Dồi Dào • Reset T2');
 
       applyEntityView({
-        eyebrow: `${tileInfo.isRareMine ? 'MỎ HIẾM CỔ ĐẠI' : 'MỎ TÀI NGUYÊN'} • (${tileInfo.q}, ${tileInfo.r})`,
+        eyebrow: `${isRare ? 'MỎ HIẾM CỔ ĐẠI' : 'MỎ TÀI NGUYÊN'} • (${tileInfo.q}, ${tileInfo.r})`,
         title: rawName,
-        badgeText: tileInfo.isRareMine ? 'Hiếm • Không Reset' : 'Reset Thứ 2',
-        badgeTone: tileInfo.isRareMine ? 'gold' : 'jade',
+        badgeText: isRare ? 'Hiếm • Không Reset' : 'Reset Thứ 2',
+        badgeTone: isRare ? 'gold' : 'jade',
         codexId: rawCodexId,
         screenX: sx,
         screenY: sy,
-        sub: `${biome.name} • Cách ${dist} ô • Khứ hồi: Đi ${eta.workerLabel} • Về ${eta.workerLabel}`,
+        sub: `${biome.name} • Cách ${dist} ô • Trữ lượng: ${supplyText} • EST Đi ${eta.workerLabel} • Về ${eta.workerLabel}`,
         stats: [
           ['Dân Công Rảnh', `${formatViNumber(freeWorkers)} / ${formatViNumber(ownedWorkers)}`, freeWorkers > 0 ? 'jade' : 'danger'],
           ['Kho Đang Có', `${formatViNumber(ownedRawQty)} thô`, 'gold'],
@@ -1108,7 +1300,7 @@ export async function bootRealmApp(opts = {}) {
               openDispatchModal({
                 missionType: 'harvest',
                 target: { q: tileInfo.q, r: tileInfo.r, biomeId: tileInfo.biomeId, title: `Mỏ ${rawName} (${tileInfo.q}, ${tileInfo.r})` },
-                harvestInfo: { rawId, rawName, isRareMine: Boolean(tileInfo.isRareMine) },
+                harvestInfo: { rawId, rawName, isRareMine: isRare },
               });
             },
           }),
@@ -1129,19 +1321,23 @@ export async function bootRealmApp(opts = {}) {
               target: { q: tileInfo.q, r: tileInfo.r, biomeId: tileInfo.biomeId, title: `${biome.name} (${tileInfo.q}, ${tileInfo.r})` },
             }),
           }),
-          el('button', {
-            type: 'button',
-            className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
-            text: 'Soi Ô',
-            onClick: () => openTabFromPopover('inspector'),
-          }),
-        ],
+          mini
+            ? el('button', {
+                type: 'button',
+                className: 'entity-mini-btn',
+                text: 'Soi Ô',
+                onClick: () => openTabFromPopover('inspector'),
+              })
+            : null,
+        ].filter(Boolean),
       });
       return;
     }
 
     if (isContextClick) {
+      rememberPopoverTile();
       const fogLabels = ['Sương Mù', 'Đã Khám Phá', 'Sáng Rõ'];
+      const waterVi = tileInfo.water ? (WATER_LABELS_VI[tileInfo.water] || tileInfo.water) : biome.water;
       applyEntityView({
         eyebrow: `Ô LỤC GIÁC • (${tileInfo.q}, ${tileInfo.r})`,
         title: biome.name,
@@ -1150,7 +1346,7 @@ export async function bootRealmApp(opts = {}) {
         codexId: biome.codexId,
         screenX: sx,
         screenY: sy,
-        sub: `${tileInfo.water ? 'Mặt Nước' : biome.soil} • ${tileInfo.water || biome.water} • Cách ${dist} ô`,
+        sub: `${tileInfo.water ? 'Mặt Nước' : biome.soil} • ${waterVi} • Cách ${dist} ô`,
         stats: [
           ['EST Bộ / Kỵ', `${eta.infLabel} / ${eta.cavLabel}`, 'gold'],
           ['EST Dân Công', eta.workerLabel, 'azure'],
@@ -1176,20 +1372,42 @@ export async function bootRealmApp(opts = {}) {
               target: { q: tileInfo.q, r: tileInfo.r, biomeId: tileInfo.biomeId, title: `Trinh sát (${tileInfo.q}, ${tileInfo.r})` },
             }),
           }),
-          el('button', {
-            type: 'button',
-            className: mini ? 'entity-mini-btn entity-mini-btn--jade' : 'panel-btn panel-btn--ghost',
-            dataset: { action: 'context-inspect-here' },
-            text: 'Soi Ô',
-            onClick: () => openTabFromPopover('inspector'),
-          }),
-        ],
+          mini
+            ? el('button', {
+                type: 'button',
+                className: 'entity-mini-btn entity-mini-btn--jade',
+                dataset: { action: 'context-inspect-here' },
+                text: 'Soi Ô',
+                onClick: () => openTabFromPopover('inspector'),
+              })
+            : null,
+        ].filter(Boolean),
       });
       return;
     }
 
     closeEntityPopover();
     if (inspEntitySlot) inspEntitySlot.hidden = true;
+  }
+
+  function refreshOpenPopoverIfVisible() {
+    if (!entityPopoverEl || entityPopoverEl.hidden || !lastPopoverTileInfo) return;
+    const saved = lastPopoverTileInfo;
+    const tile = getTileData(saved.q, saved.r, appState.seasonSeed);
+    const biome = BIOMES_DATA[tile.biomeId] || BIOMES_DATA[1];
+    const originQ = appState.citadel?.center_q ?? 296;
+    const originR = appState.citadel?.center_r ?? 558;
+    const dist = hexDistance(originQ, originR, tile.q, tile.r);
+    suppressNextSelectSfx = true;
+    renderEntityInteractions({
+      ...tile,
+      biome,
+      fog: engine.getFogLevel ? engine.getFogLevel(tile.q, tile.r) : (saved.fog ?? 2),
+      resourceNode: engine.findResourceNodeAtHex ? engine.findResourceNodeAtHex(tile.q, tile.r) : null,
+      trigger: saved.trigger,
+      screenX: saved.screenX,
+      screenY: saved.screenY,
+    }, biome, dist);
   }
 
   const cdnBase = (typeof window !== 'undefined' && window.__SUMI_REALM_CDN_BASE__) || DEFAULT_CDN_BASE;
@@ -1204,7 +1422,10 @@ export async function bootRealmApp(opts = {}) {
     initialCenter: { q: appState.citadel.center_q, r: appState.citadel.center_r },
     initialHexSize: 22,
     onSelectHex: renderInspector,
-    onMapInteract: () => closeEntityPopover(),
+    onMapInteract: () => {
+      closeEntityPopover();
+      closeMobileLayersPopover();
+    },
     onTelemetry: ({ coords, fps, lod }) => {
       if (teleCoords) teleCoords.textContent = `(${coords.q}, ${coords.r})`;
       if (teleFps) teleFps.textContent = `${fps} FPS`;
@@ -1230,6 +1451,7 @@ export async function bootRealmApp(opts = {}) {
           workersCount: dispatchPayload.units?.worker || 1,
           units: dispatchPayload.units,
           wagonsCount: dispatchPayload.wagonsCount || 0,
+          cargo: dispatchPayload.cargo || null,
           rawId: dispatchPayload.harvestInfo?.rawId,
           rawName: dispatchPayload.harvestInfo?.rawName,
           etaMinutes: dispatchPayload.etaMinutes,
@@ -1247,19 +1469,23 @@ export async function bootRealmApp(opts = {}) {
           wagonsCount: dispatchPayload.wagonsCount || 0,
           isRiverBoat: Boolean(dispatchPayload.isRiverBoat),
           useLinhChu: Boolean(dispatchPayload.useLinhChu),
+          cargo: dispatchPayload.cargo || null,
           origin: dispatchPayload.origin,
           target: dispatchPayload.target,
           etaMinutes: dispatchPayload.etaMinutes,
         });
       }
       return handlePanelAction('march_dispatch', {
+        missionType: dispatchPayload.missionType || 'march',
         marchType: dispatchPayload.missionType || 'march',
+        confirmBreakShield: dispatchPayload.confirmBreakShield === true,
         origin: dispatchPayload.origin,
         target: dispatchPayload.target,
         units: dispatchPayload.units,
         wagonsCount: dispatchPayload.wagonsCount || 0,
         isRiverBoat: Boolean(dispatchPayload.isRiverBoat),
         useLinhChu: Boolean(dispatchPayload.useLinhChu),
+        cargo: dispatchPayload.cargo || null,
         etaMinutes: dispatchPayload.etaMinutes,
       });
     });
@@ -1269,6 +1495,27 @@ export async function bootRealmApp(opts = {}) {
     const guestSuffix = appState.authenticated
       ? ''
       : ' (Chế độ mô phỏng — Đăng nhập Discord để lưu thật)';
+
+    if (actionType === 'focus_hex') {
+      const fq = Number(payload.q);
+      const fr = Number(payload.r);
+      const zoom = Number(payload.zoom || 22);
+      if (Number.isFinite(fq) && Number.isFinite(fr)) {
+        sfx.play('ui_click');
+        const tile = getTileData(fq, fr, appState.seasonSeed);
+        appState.selectedHex = { q: fq, r: fr };
+        appState.selectedTile = {
+          ...tile,
+          biome: BIOMES_DATA[tile.biomeId],
+          fog: engine.getFogLevel ? engine.getFogLevel(fq, fr) : 2,
+          inNoBaseCore: isInsideNoBaseCore(fq, fr),
+        };
+        suppressNextSelectSfx = true;
+        engine.flyToHex(fq, fr, zoom);
+        refreshAllPanels();
+      }
+      return { ok: true };
+    }
 
     if (actionType === 'march_focus') {
       const livePos = engine.getMarchLiveCoords?.(payload.marchId);
@@ -1288,15 +1535,20 @@ export async function bootRealmApp(opts = {}) {
         citadel_place: '/api/realm/citadel/place',
         citadel_upgrade: '/api/realm/citadel/upgrade',
         citadel_facility: '/api/realm/citadel/facility',
+        citadel_farm_harvest: '/api/realm/citadel/farm-harvest',
         march_dispatch: '/api/realm/marches/dispatch',
         march_recall: '/api/realm/marches/recall',
-        pet_deploy: '/api/realm/marches/dispatch',
+        pet_deploy: '/api/realm/pets/deploy',
         army_recruit: '/api/realm/army/recruit',
+        army_train: '/api/realm/army/train',
+        army_heal: '/api/realm/army/heal',
+        vassal_rebel: '/api/realm/vassal/rebel',
         mine_harvest: '/api/realm/mine/harvest',
         goods_refine: '/api/realm/refine',
         trade_dispatch: '/api/realm/trade/dispatch',
         trade_sell: '/api/realm/trade/sell',
         trade_auto_rule: '/api/realm/trade/auto-rule',
+        trade_gift: '/api/realm/trade/gift',
         trade_alliance: '/api/realm/trade/alliance',
         labyrinth_raid: '/api/realm/labyrinth/raid',
         labyrinth_gate: '/api/realm/labyrinth/gate-town',
@@ -1322,13 +1574,13 @@ export async function bootRealmApp(opts = {}) {
         try {
           const serverRes = await apiPost(apiPath, payload, {
             idempotencyKey: idemKey,
-            fetchImpl: opts.fetchImpl,
+            fetchImpl: activeFetchImpl,
           });
           if (serverRes?.state) {
             hydrateLiveRealmState(serverRes);
           } else {
             try {
-              const freshState = await apiGet('/api/realm/state', { fetchImpl: opts.fetchImpl });
+              const freshState = await apiGet('/api/realm/state', { fetchImpl: activeFetchImpl });
               if (freshState && typeof freshState === 'object') {
                 hydrateLiveRealmState(freshState);
               }
@@ -1341,6 +1593,8 @@ export async function bootRealmApp(opts = {}) {
             citadel_upgrade: `Đã nâng cấp Thành Chính lên Lv.${appState.citadel?.level || payload.targetLevel || 2}!`,
             citadel_facility: 'Đã xây công trình trên ô lãnh thổ thành công!',
             march_dispatch: 'Đã xuất quân hành quân thành công!',
+            trade_gift: 'Đã gửi Lễ Vật Ngoại Giao (+5 Thiện Cảm)!',
+            trade_auto_rule: 'Đã lưu Quy Tắc Auto-Trade thành công!',
             bridge_deposit: 'Đã nạp Linh Thạch → Tri Linh nội bộ thành công!',
             bridge_convert: 'Đã quy đổi Tri Linh → Linh Thạch thành công!',
             shop_buy: 'Đã mua vật phẩm Shop Web thành công!',
@@ -1364,6 +1618,7 @@ export async function bootRealmApp(opts = {}) {
             } else {
               refreshAllPanels();
             }
+            refreshOpenPopoverIfVisible();
           }
           return { ok: true, message: okMsg, serverRes };
         } catch (err) {
@@ -1408,12 +1663,42 @@ export async function bootRealmApp(opts = {}) {
         message = `Đã xây công trình tại Ô ${payload.slotIndex + 1} (${payload.q}, ${payload.r})${guestSuffix}`;
         break;
       }
+      case 'citadel_farm_harvest': {
+        appState.foodStock = Number(appState.foodStock || 0) + 28;
+        appState.waterStock = Number(appState.waterStock || 0) + 25;
+        appState.warehouse ||= { items: {}, raw: {}, refined: {}, wagons: 0, boats: 0 };
+        appState.warehouse.raw ||= {};
+        appState.warehouse.raw.raw_01_lua_gao = (appState.warehouse.raw.raw_01_lua_gao || 0) + 18;
+        appState.warehouse.raw.raw_03_gia_suc = (appState.warehouse.raw.raw_03_gia_suc || 0) + 14;
+        message = `Đã thu hoạch nông trại & mạch nước: +28 Lương, +25 Nước${guestSuffix}`;
+        break;
+      }
+      case 'army_train': {
+        const isPet = payload.target === 'pet';
+        if (isPet) appState.petTrainLv = Math.min(10, Number(appState.petTrainLv || 0) + 1);
+        else appState.armyTrainLv = Math.min(10, Number(appState.armyTrainLv || 0) + 1);
+        message = isPet
+          ? `Đã nâng Tốc Rút Lui Pet lên Lv.${appState.petTrainLv}/10${guestSuffix}`
+          : `Đã nâng Huấn Luyện Tinh Nhuệ Quân lên Lv.${appState.armyTrainLv}/10${guestSuffix}`;
+        break;
+      }
+      case 'army_heal': {
+        appState.woundedUnits = {};
+        message = `Y Quán đã chữa trị toàn bộ thương binh${guestSuffix}`;
+        break;
+      }
+      case 'vassal_rebel': {
+        appState.vassalState = { vassalLordId: null, tributePct: 0, canRebel: false, vassalsCount: 0 };
+        message = `Đã khởi nghĩa thoát thân phận Chư Hầu${guestSuffix}`;
+        break;
+      }
       case 'march_dispatch': {
         const isRiverBoat = Boolean(payload.isRiverBoat);
         const leadUnit = deriveLeadUnit(payload);
         const nowMs = Date.now();
         const durMs = Math.max(15_000, Math.round(Number(payload.etaMinutes || 1) * 60_000));
         const totalU = Object.values(payload.units || {}).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0);
+        const hasScoutUnit = Number(payload.units?.scout || 0) > 0 || payload.marchType === 'scout';
         appState.marches.push({
           march_id: `demo_${nowMs}`,
           missionType: payload.marchType || 'march',
@@ -1425,6 +1710,7 @@ export async function bootRealmApp(opts = {}) {
           startedAt: new Date(nowMs).toISOString(),
           etaAt: new Date(nowMs + durMs).toISOString(),
           leadUnit,
+          hasScout: hasScoutUnit,
           totalUnits: totalU,
           isRiverBoat,
           isHostile: false,
@@ -1558,8 +1844,27 @@ export async function bootRealmApp(opts = {}) {
         break;
       }
       case 'trade_auto_rule':
-        message = `Đã lưu biên độ Auto-Trade ${payload.minMult}×–${payload.maxMult}×${guestSuffix}`;
+        appState.autoTradeRule = {
+          minMult: Number(payload.minMult || 1.4),
+          maxMult: Number(payload.maxMult || 1.8),
+        };
+        message = `Đã lưu biên độ Auto-Trade ${appState.autoTradeRule.minMult}×–${appState.autoTradeRule.maxMult}×${guestSuffix}`;
         break;
+      case 'trade_gift': {
+        const giftCost = 300;
+        if (appState.economy.pureTl < giftCost) {
+          return { ok: false, message: 'Không đủ 300 Tri Linh để tặng Lễ Vật Ngoại Giao.' };
+        }
+        const bKey = String(payload.biomeId ?? 1);
+        appState.economy.pureTl -= giftCost;
+        appState.economy.nonBridgeableTl = Math.max(0, Number(appState.economy.nonBridgeableTl || 0) - giftCost);
+        appState.economy.weeklySpentTl += giftCost;
+        appState.cityFavorability ||= {};
+        const prevFav = Number(appState.cityFavorability[bKey] ?? 15);
+        appState.cityFavorability[bKey] = Math.min(100, prevFav + 5);
+        message = `Đã tặng Lễ Vật Ngoại Giao (+5 Thiện Cảm → ${appState.cityFavorability[bKey]} điểm)${guestSuffix}`;
+        break;
+      }
       case 'trade_alliance':
         if (payload.contractType === 'alliance') {
           appState.alliances[String(payload.biomeId)] = true;
@@ -1581,7 +1886,11 @@ export async function bootRealmApp(opts = {}) {
         if (reward > 0) {
           appState.economy.pureTl += reward;
           appState.economy.weeklyGrossTl += reward;
-          appState.labyrinth.lastChestClaimedAt = Date.now();
+          const nowMs = Date.now();
+          appState.labyrinth.lastChestClaimedAt = nowMs;
+          appState.labyrinth.chestOnCooldown = true;
+          appState.labyrinth.chestCooldownRemainingMs = 7 * 86_400_000;
+          appState.labyrinth.nextChestAvailableAt = new Date(nowMs + 7 * 86_400_000).toISOString();
         }
         message = reward > 0
           ? `Chinh phục Mê Cung & nhận Rương +${reward.toLocaleString('vi-VN')} TL (Vòng Tay Hồi Sinh bảo hộ)${guestSuffix}`
@@ -1653,6 +1962,7 @@ export async function bootRealmApp(opts = {}) {
         engine.triggerHexPulse?.(appState.citadel.center_q, appState.citadel.center_r);
       }
       refreshAllPanels();
+      refreshOpenPopoverIfVisible();
     }
     playActionSfx(actionType);
     showToast(message, 'jade');
@@ -1691,9 +2001,12 @@ export async function bootRealmApp(opts = {}) {
       myCitadel: appState.citadel
         ? { ...appState.citadel, ownerName, ownerLabel: ownerName }
         : null,
+      myFacilities: appState.facilities || [],
       citadels: appState.otherCitadels || [],
       watchtowers: appState.watchtowers || [],
       marches: appState.marches || [],
+      resourceNodes: appState.resourceNodes || [],
+      exploredCorridors: appState.exploredCorridors || [],
     });
   }
 
@@ -1706,15 +2019,39 @@ export async function bootRealmApp(opts = {}) {
     bridge: 'panelSlotBridge',
   };
 
+  const mapToolsBarEl = document.getElementById('mapToolsBar');
+  const mobileLayersToggleBtn = document.getElementById('mobileLayersToggleBtn');
+  const mobileDrawerToggleBtn = document.getElementById('mobileDrawerToggleBtn');
+
+  function closeMobileLayersPopover() {
+    if (!mapToolsBarEl) return;
+    mapToolsBarEl.classList.remove('is-mobile-open');
+    mobileLayersToggleBtn?.setAttribute('aria-expanded', 'false');
+    mobileLayersToggleBtn?.classList.remove('is-active');
+  }
+
+  mobileLayersToggleBtn?.addEventListener('click', () => {
+    sfx.play('ui_click');
+    const next = !mapToolsBarEl?.classList.contains('is-mobile-open');
+    mapToolsBarEl?.classList.toggle('is-mobile-open', next);
+    mobileLayersToggleBtn.setAttribute('aria-expanded', String(next));
+    mobileLayersToggleBtn.classList.toggle('is-active', next);
+  });
+
   function syncDrawerQuickButtons() {
     document.querySelectorAll('[data-drawer-open]').forEach((btn) => {
       const active = drawerOpen && btn.dataset.drawerOpen === activeRailKey;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
+    if (mobileDrawerToggleBtn) {
+      mobileDrawerToggleBtn.classList.toggle('is-active', drawerOpen);
+      mobileDrawerToggleBtn.setAttribute('aria-pressed', String(drawerOpen));
+    }
   }
 
   function openDrawer(key) {
+    closeMobileLayersPopover();
     drawerOpen = true;
     inspectorPanelEl?.classList.add('is-open');
     mapWorkspaceEl?.classList.add('is-drawer-open');
@@ -1728,6 +2065,15 @@ export async function bootRealmApp(opts = {}) {
     mapWorkspaceEl?.classList.remove('is-drawer-open');
     syncDrawerQuickButtons();
   }
+
+  mobileDrawerToggleBtn?.addEventListener('click', () => {
+    sfx.play('ui_click');
+    if (drawerOpen) {
+      closeDrawer();
+    } else {
+      openDrawer(activeRailKey || 'citadel');
+    }
+  });
 
   function activateRailTab(key, { open = true } = {}) {
     activeRailKey = key || 'inspector';
@@ -1777,6 +2123,9 @@ export async function bootRealmApp(opts = {}) {
     if (dispatchModal.isOpen()) {
       sfx.play('ui_click');
       dispatchModal.close();
+    } else if (mapToolsBarEl?.classList.contains('is-mobile-open')) {
+      sfx.play('ui_click');
+      closeMobileLayersPopover();
     } else if (entityPopoverEl && !entityPopoverEl.hidden) {
       sfx.play('ui_click');
       closeEntityPopover();
@@ -1787,7 +2136,19 @@ export async function bootRealmApp(opts = {}) {
   };
   document.addEventListener?.('keydown', onEscapeKey);
 
-  // Zoom Controls
+  // Zoom & Quick Return Home Controls
+  document.getElementById('btnReturnHome')?.addEventListener('click', () => {
+    sfx.play('ui_click');
+    if (appState.citadel) {
+      const cq = Number(appState.citadel.center_q ?? 296);
+      const cr = Number(appState.citadel.center_r ?? 558);
+      engine.flyToHex(cq, cr, 22);
+      engine.triggerHexPulse?.(cq, cr);
+    } else {
+      openDrawer('citadel');
+      showToast('Bạn chưa lập Thành Chính — chọn 1 ô đất phù hợp trên bản đồ để đặt thành!', 'gold');
+    }
+  });
   document.getElementById('zoomInBtn')?.addEventListener('click', () => {
     sfx.play('ui_click');
     engine.zoomBy(1.35);
@@ -1802,11 +2163,68 @@ export async function bootRealmApp(opts = {}) {
   });
 
   let liveClockTimer = null;
+  let activeOverlayMode = 'terrain';
+
+  function updateMapLegend(mode = activeOverlayMode) {
+    const legendEl = document.getElementById('mapLegend');
+    if (!legendEl || typeof document === 'undefined') return;
+    const isWinter = appState.season === 'winter';
+    const waterLabel = isWinter ? 'Sông Băng' : 'Sông / Hồ';
+    const itemsByMode = {
+      terrain: [
+        { swatch: 'swatch--crimson', text: 'Đất Sắc Đỏ' },
+        { swatch: 'swatch--ochre', text: 'Đất Nâu Bồi' },
+        { swatch: 'swatch--frost', text: 'Băng Tuyết' },
+        { swatch: 'swatch--river', text: waterLabel, spanId: 'legendWaterText' },
+        { swatch: 'swatch--road', text: 'Đường Mòn' },
+        { swatch: 'swatch--capital', text: 'Đế Đô 169 Ô' },
+      ],
+      political: [
+        { swatch: 'swatch--capital', text: 'Thành Của Bạn' },
+        { swatch: 'swatch--cinnabar', text: 'Thành Người Khác' },
+        { swatch: 'swatch--jade', text: 'Vùng Đồng Minh' },
+        { swatch: 'swatch--crimson', text: 'Vùng Cấm Đế Đô' },
+        { swatch: 'swatch--frost', text: 'Sương Mù' },
+      ],
+      logistics: [
+        { swatch: 'swatch--soil-s', text: 'Đất Hạng S (1,3×)' },
+        { swatch: 'swatch--soil-a', text: 'Đất Hạng A (1,15×)' },
+        { swatch: 'swatch--soil-b', text: 'Đất Hạng B (1,0×)' },
+        { swatch: 'swatch--soil-d', text: 'Đất Hạng D (0,6×)' },
+        { swatch: 'swatch--river', text: isWinter ? 'Sông Băng' : 'Mạch Nước', spanId: 'legendWaterText' },
+        { swatch: 'swatch--road', text: 'Đường Hành Quân' },
+      ],
+      trade: [
+        { swatch: 'swatch--capital', text: 'Đế Đô (Thuế 12%/3%)' },
+        { swatch: 'swatch--jade', text: 'Chợ Thiện Cảm Cao' },
+        { swatch: 'swatch--ochre', text: '20 Thành Thị Thương' },
+        { swatch: 'swatch--road', text: 'Tuyến Giao Thương' },
+      ],
+    };
+    const items = itemsByMode[mode] || itemsByMode.terrain;
+    setChildren(
+      legendEl,
+      items.map((it) => {
+        const sw = el('i', { className: `swatch ${it.swatch}` });
+        const labelNode = it.spanId ? el('span', { id: it.spanId, text: it.text }) : document.createTextNode(it.text);
+        return el('span', { className: 'legend-item' }, [sw, labelNode]);
+      }),
+    );
+  }
+
+  function getEffectiveWorldNowMs() {
+    const serverClockMs = Number(appState.worldClock?.serverNowMs || 0);
+    const clockSkewMs = serverClockMs > 0 && Number(appState._clockHydratedAtMs || 0) > 0
+      ? (serverClockMs - appState._clockHydratedAtMs)
+      : 0;
+    return Date.now() + clockSkewMs;
+  }
 
   function applyWorldClockUi() {
     const isLive = appState.authenticated === true;
+    const effectiveNowMs = getEffectiveWorldNowMs();
     const liveClock = isLive
-      ? computeLiveWorldClockClient(appState.seasonMeta?.starts_at || null)
+      ? computeLiveWorldClockClient(appState.seasonMeta?.starts_at || null, effectiveNowMs)
       : null;
 
     if (isLive && liveClock) {
@@ -1817,8 +2235,7 @@ export async function bootRealmApp(opts = {}) {
       engine.setFogEnabled(true);
     }
 
-    const legWater = document.getElementById('legendWaterText');
-    if (legWater) legWater.textContent = appState.season === 'winter' ? 'Sông Băng' : 'Sông / Hồ';
+    updateMapLegend(activeOverlayMode);
 
     const clockBadge = document.getElementById('worldClockBadge');
     if (clockBadge) {
@@ -1852,6 +2269,8 @@ export async function bootRealmApp(opts = {}) {
     appState.facilities = Array.isArray(src.facilities) ? src.facilities : [];
     appState.watchtowers = Array.isArray(src.watchtowers) ? src.watchtowers : [];
     appState.marches = Array.isArray(src.marches) ? src.marches : [];
+    appState.resourceNodes = Array.isArray(src.resourceNodes) ? src.resourceNodes : [];
+    appState.exploredCorridors = Array.isArray(src.exploredCorridors) ? src.exploredCorridors : [];
     appState.pets = Array.isArray(src.pets) ? src.pets : [];
     appState.hasServerInventory = Boolean(src.armyUnits && typeof src.armyUnits === 'object');
     appState.armyUnits = (src.armyUnits && typeof src.armyUnits === 'object')
@@ -1884,8 +2303,24 @@ export async function bootRealmApp(opts = {}) {
         }
       : { items: {}, raw: {}, refined: {}, rawTotal: 0, refinedTotal: 0, wagons: 0, boats: 0 };
     appState.harvestCooldownRemainingMs = Math.max(0, Math.floor(Number(src.harvestCooldownRemainingMs || 0)));
+    appState.farmHarvestCooldownRemainingMs = Math.max(0, Math.floor(Number(src.farmHarvestCooldownRemainingMs || 0)));
     appState.alliances = (src.alliances && typeof src.alliances === 'object') ? src.alliances : {};
     appState.cityFavorability = (src.cityFavorability && typeof src.cityFavorability === 'object') ? src.cityFavorability : {};
+    if (src.autoTradeRule && typeof src.autoTradeRule === 'object') {
+      appState.autoTradeRule = {
+        minMult: Number(src.autoTradeRule.minMult ?? 1.4),
+        maxMult: Number(src.autoTradeRule.maxMult ?? 1.8),
+      };
+    }
+    if (src.commerceLevel != null) appState.commerceLevel = Number(src.commerceLevel || 0);
+    if (src.armyTrainLv != null) appState.armyTrainLv = Math.max(0, Math.min(10, Math.floor(Number(src.armyTrainLv || 0))));
+    if (src.petTrainLv != null) appState.petTrainLv = Math.max(0, Math.min(10, Math.floor(Number(src.petTrainLv || 0))));
+    appState.vassalState = (src.vassalState && typeof src.vassalState === 'object') ? src.vassalState : null;
+    appState.battleReports = Array.isArray(src.battleReports) ? src.battleReports : [];
+    appState.incomingHostileMarches = Array.isArray(src.incomingHostileMarches) ? src.incomingHostileMarches : [];
+    appState.woundedUnits = (src.woundedUnits && typeof src.woundedUnits === 'object') ? { ...src.woundedUnits } : {};
+    appState.worldClock = (src.worldClock && typeof src.worldClock === 'object') ? { ...src.worldClock } : null;
+    appState._clockHydratedAtMs = Date.now();
     appState.labyrinth = (src.labyrinth && typeof src.labyrinth === 'object')
       ? src.labyrinth
       : { lastChestClaimedAt: null, isOpen: false, pendingRevenueTl: 0 };
@@ -1918,6 +2353,11 @@ export async function bootRealmApp(opts = {}) {
         appState.season = src.worldClock.season;
       }
     }
+    if (Object.keys(src).length > 0 && appState.authenticated) {
+      restSyncHealthy = true;
+      consecutiveFetchErrors = 0;
+      syncConnectionPill();
+    }
     applyWorldClockUi();
     syncFoundingBanner();
     syncResourceHud();
@@ -1928,10 +2368,13 @@ export async function bootRealmApp(opts = {}) {
     btn.addEventListener('click', () => {
       sfx.play('ui_click');
       const mode = btn.dataset.overlay;
+      activeOverlayMode = mode || 'terrain';
       document.querySelectorAll('[data-overlay]').forEach((b) => b.classList.toggle('is-active', b === btn));
       const miniLbl = document.getElementById('minimapOverlayLabel');
       if (miniLbl) miniLbl.textContent = overlayLabels[mode] || 'Địa Hình';
-      engine.setOverlay(mode);
+      engine.setOverlay(activeOverlayMode);
+      updateMapLegend(activeOverlayMode);
+      closeMobileLayersPopover();
     });
   });
 
@@ -1972,6 +2415,7 @@ export async function bootRealmApp(opts = {}) {
 
   // Boot initial map & inspector (quiet initial boot)
   syncEngineFromState();
+  updateMapLegend(activeOverlayMode);
   renderInspector(appState.selectedTile);
   engine.start();
 
@@ -1983,12 +2427,34 @@ export async function bootRealmApp(opts = {}) {
   if (loginBtn) loginBtn.href = buildDiscordLoginUrl();
 
   let wsCtrl = null;
-  const wsLabels = {
-    open: 'Trực tuyến',
-    connecting: 'Đang nối',
-    reconnecting: 'Thử lại',
-    closed: 'Đã ngắt',
-  };
+  let wsStatus = 'offline';
+  let restSyncHealthy = false;
+  let consecutiveFetchErrors = 0;
+
+  function syncConnectionPill() {
+    if (!appState.authenticated) {
+      if (wsPill) wsPill.dataset.wsState = 'offline';
+      if (wsText) wsText.textContent = 'Khách';
+      return;
+    }
+    if (consecutiveFetchErrors >= 2) {
+      if (wsPill) wsPill.dataset.wsState = 'reconnecting';
+      if (wsText) wsText.textContent = 'Thử lại';
+      return;
+    }
+    if (wsStatus === 'open' || restSyncHealthy) {
+      if (wsPill) wsPill.dataset.wsState = 'open';
+      if (wsText) wsText.textContent = 'Trực tuyến';
+      return;
+    }
+    if (wsStatus === 'connecting') {
+      if (wsPill) wsPill.dataset.wsState = 'connecting';
+      if (wsText) wsText.textContent = 'Đang nối';
+      return;
+    }
+    if (wsPill) wsPill.dataset.wsState = 'reconnecting';
+    if (wsText) wsText.textContent = 'Thử lại';
+  }
 
   const shellApi = {
     engine,
@@ -2005,7 +2471,7 @@ export async function bootRealmApp(opts = {}) {
   let autoSettleInFlight = false;
 
   function tickLiveCountdowns() {
-    const nowMs = Date.now();
+    const nowMs = getEffectiveWorldNowMs();
     document.querySelectorAll?.('[data-countdown-until]')?.forEach?.((node) => {
       const until = node.dataset?.countdownUntil;
       if (!until) return;
@@ -2024,6 +2490,13 @@ export async function bootRealmApp(opts = {}) {
         bar.style.width = `${pct}%`;
       }
     });
+    document.querySelectorAll?.('[data-march-supply-id]')?.forEach?.((node) => {
+      const mid = node.dataset?.marchSupplyId;
+      const m = (appState.marches || []).find((x) => String(x?.march_id || '') === String(mid || ''));
+      if (!m) return;
+      const liveSup = computeLiveMarchSupplyStatus(m, nowMs, { season: appState.season || 'spring' });
+      node.textContent = formatMarchSupplySummaryText(liveSup);
+    });
 
     if (!appState.authenticated || autoSettleInFlight || nowMs - lastAutoSettlePullMs < 3500) return;
     const anyDue = (appState.marches || []).some((m) => m?.etaAt && Date.parse(m.etaAt) <= nowMs)
@@ -2032,15 +2505,19 @@ export async function bootRealmApp(opts = {}) {
     if (anyDue) {
       autoSettleInFlight = true;
       lastAutoSettlePullMs = nowMs;
-      apiGet('/api/realm/state', { fetchImpl: opts.fetchImpl })
+      apiGet('/api/realm/state', { fetchImpl: activeFetchImpl })
         .then((fresh) => {
           if (fresh && typeof fresh === 'object') {
             hydrateLiveRealmState(fresh);
             syncEngineFromState();
             refreshAllPanels();
+            refreshOpenPopoverIfVisible();
           }
         })
-        .catch(() => {})
+        .catch(() => {
+          consecutiveFetchErrors += 1;
+          syncConnectionPill();
+        })
         .finally(() => {
           autoSettleInFlight = false;
         });
@@ -2059,7 +2536,7 @@ export async function bootRealmApp(opts = {}) {
 
   async function bootSession() {
     if (opts.skipAutoNetwork) return;
-    const session = await fetchRealmSession({ fetchImpl: opts.fetchImpl });
+    const session = await fetchRealmSession({ fetchImpl: activeFetchImpl });
     if (session.authenticated && session.user) {
       appState.authenticated = true;
       appState.mode = 'live';
@@ -2070,10 +2547,12 @@ export async function bootRealmApp(opts = {}) {
       if (logoutBtn) logoutBtn.hidden = false;
 
       try {
-        const liveRes = await apiGet('/api/realm/state', { fetchImpl: opts.fetchImpl });
+        const liveRes = await apiGet('/api/realm/state', { fetchImpl: activeFetchImpl });
         hydrateLiveRealmState(liveRes);
       } catch {
+        consecutiveFetchErrors += 1;
         hydrateLiveRealmState({});
+        syncConnectionPill();
       }
       syncEngineFromState();
       if (appState.citadel) {
@@ -2084,6 +2563,7 @@ export async function bootRealmApp(opts = {}) {
         renderInspector(appState.selectedTile);
       }
       refreshAllPanels();
+      refreshOpenPopoverIfVisible();
       if (liveClockTimer !== null) clearInterval(liveClockTimer);
       if (typeof setInterval === 'function') {
         liveClockTimer = setInterval(() => {
@@ -2106,19 +2586,22 @@ export async function bootRealmApp(opts = {}) {
           {
             userId: session.user.id,
             onStatusChange: (status) => {
-              if (wsPill) wsPill.dataset.wsState = status;
-              if (wsText) wsText.textContent = wsLabels[status] || status;
+              wsStatus = status;
+              syncConnectionPill();
             },
           },
         );
         shellApi.ws = wsCtrl;
       } catch {
-        if (wsPill) wsPill.dataset.wsState = 'closed';
-        if (wsText) wsText.textContent = 'Ngoại tuyến';
+        wsStatus = 'closed';
+        syncConnectionPill();
       }
     } else {
       appState.authenticated = false;
       appState.mode = 'guest_preview';
+      wsStatus = 'offline';
+      restSyncHealthy = false;
+      consecutiveFetchErrors = 0;
       if (liveClockTimer !== null) {
         clearInterval(liveClockTimer);
         liveClockTimer = null;
@@ -2130,8 +2613,7 @@ export async function bootRealmApp(opts = {}) {
       }
       if (loginBtn) loginBtn.hidden = session.configured === false;
       if (logoutBtn) logoutBtn.hidden = true;
-      if (wsPill) wsPill.dataset.wsState = 'offline';
-      if (wsText) wsText.textContent = 'Khách';
+      syncConnectionPill();
       applyWorldClockUi();
       syncFoundingBanner();
     }
@@ -2161,7 +2643,7 @@ export async function bootRealmApp(opts = {}) {
 
   logoutBtn?.addEventListener('click', async () => {
     try {
-      await logoutRealmSession({ fetchImpl: opts.fetchImpl });
+      await logoutRealmSession({ fetchImpl: activeFetchImpl });
     } catch {
       // Ignore network errors on logout
     }
@@ -2179,12 +2661,39 @@ export async function bootRealmApp(opts = {}) {
 
   await bootSession();
 
+  let sandboxCtrl = null;
+  if (sandboxEnabled) {
+    sandboxCtrl = mountSandboxHarness({
+      agentId: sandboxAgentId,
+      appState,
+      fetchImpl: activeFetchImpl,
+      showToast,
+      refreshLiveState: async () => {
+        try {
+          const fresh = await apiGet('/api/realm/state', { fetchImpl: activeFetchImpl });
+          if (fresh && typeof fresh === 'object') {
+            hydrateLiveRealmState(fresh);
+            syncEngineFromState();
+            if (appState.selectedTile) renderInspector(appState.selectedTile);
+            refreshAllPanels();
+            refreshOpenPopoverIfVisible();
+            syncStageBadge();
+          }
+        } catch {
+          consecutiveFetchErrors += 1;
+          syncConnectionPill();
+        }
+      },
+    });
+  }
+
   return {
     engine,
     appState,
     activateRailTab,
     openPetPermadeathModal,
     destroy() {
+      sandboxCtrl?.destroy?.();
       if (toastTimer !== null) {
         clearTimeout(toastTimer);
         toastTimer = null;

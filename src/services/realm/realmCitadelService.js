@@ -5,6 +5,7 @@
  * 4-slot/hex Civic Life facilities, Civic Unrest, Water Supply Rate, and Nutrition Resonance.
  */
 
+import crypto from 'node:crypto';
 import {
   REALM_CONSTANTS,
   CITADEL_LEVELS,
@@ -18,9 +19,66 @@ import {
   hexDistance,
   getTile,
 } from './realmWorldEngine.js';
-import { grantStarterTriLinhInTx } from './realmBridgeAndShopService.js';
+import {
+  grantStarterTriLinhInTx,
+  planInternalTriLinhDebit,
+  unwrapPlayerMeta,
+} from './realmBridgeAndShopService.js';
+import { getVnMondayWeekKey } from './realmMineService.js';
 
 const MS_PER_DAY = 86_400_000;
+
+export const CITADEL_UPGRADE_COSTS = Object.freeze({
+  2: 600,
+  3: 1200,
+  4: 2400,
+  5: 4200,
+  6: 7000,
+  7: 11000,
+  8: 16500,
+});
+
+export function computeCitadelUpgradeCostTl(currentLevel, targetLevel) {
+  const fromLv = Math.max(1, Math.min(8, Math.floor(Number(currentLevel || 1))));
+  const toLv = Math.max(fromLv, Math.min(8, Math.floor(Number(targetLevel || fromLv))));
+  let total = 0;
+  for (let lv = fromLv + 1; lv <= toLv; lv += 1) {
+    total += Number(CITADEL_UPGRADE_COSTS[lv] || 0);
+  }
+  return total;
+}
+
+const AGRICULTURE_BUILDING_BY_ID = Object.freeze({
+  agr_01_ruong_lua: Object.freeze({
+    id: 'agr_01_ruong_lua',
+    codexId: 'vg_raw_01_lua_gao',
+    name: 'Linh Điền Ruộng Lúa',
+    sub: 'Nông Nghiệp',
+    unlockStage: 1,
+    maxLevel: 10,
+    baseCostTl: 320,
+  }),
+  agr_02_vuon_linh_qua: Object.freeze({
+    id: 'agr_02_vuon_linh_qua',
+    codexId: 'vg_raw_07_linh_nhan_qua',
+    name: 'Vườn Rau & Linh Quả',
+    sub: 'Nông Nghiệp',
+    unlockStage: 1,
+    maxLevel: 10,
+    baseCostTl: 380,
+  }),
+  agr_03_trai_gia_suc: Object.freeze({
+    id: 'agr_03_trai_gia_suc',
+    codexId: 'vg_raw_03_gia_suc',
+    name: 'Trại Chăn Nuôi Gia Súc',
+    sub: 'Chăn Nuôi',
+    unlockStage: 1,
+    maxLevel: 10,
+    baseCostTl: 420,
+  }),
+});
+
+export { AGRICULTURE_BUILDING_BY_ID };
 
 const FACILITY_BUILDING_MAP = Object.freeze({
   security: 'bld_05_an_ninh',
@@ -35,6 +93,9 @@ const FACILITY_BUILDING_MAP = Object.freeze({
   ben_song: 'bld_14_ben_song',
   trai_luyen_binh: 'bld_17_trai_luyen_binh',
   lo_tinh_luyen: 'bld_18_lo_tinh_luyen',
+  ruong_lua: 'agr_01_ruong_lua',
+  vuon_linh_qua: 'agr_02_vuon_linh_qua',
+  trai_gia_suc: 'agr_03_trai_gia_suc',
 });
 
 const BUILDING_TO_FACILITY = Object.freeze({
@@ -50,6 +111,9 @@ const BUILDING_TO_FACILITY = Object.freeze({
   bld_14_ben_song: 'ben_song',
   bld_17_trai_luyen_binh: 'trai_luyen_binh',
   bld_18_lo_tinh_luyen: 'lo_tinh_luyen',
+  agr_01_ruong_lua: 'ruong_lua',
+  agr_02_vuon_linh_qua: 'vuon_linh_qua',
+  agr_03_trai_gia_suc: 'trai_gia_suc',
 });
 
 const CITADEL_STAGE_GATE_BY_LEVEL = Object.freeze({
@@ -257,8 +321,9 @@ export function getSeasonStageState(seasonStartedAt, nowMs = Date.now()) {
  */
 export function getPlayerShieldState(playerRow, nowMs = Date.now()) {
   const now = toMs(nowMs, Date.now());
+  const cleanMeta = unwrapPlayerMeta(playerRow?.meta);
   const brokenEarly = Boolean(
-    playerRow?.newbie_shield_broken || playerRow?.meta?.newbie_shield_broken,
+    playerRow?.newbie_shield_broken || cleanMeta.newbie_shield_broken,
   );
   const expiresAtMs = toMs(playerRow?.newbie_shield_until, 0) || 0;
   const remainingMs = brokenEarly ? 0 : Math.max(0, expiresAtMs - now);
@@ -308,17 +373,24 @@ export async function breakNewbieShieldOnPvp(tx, userId, { confirmed = false, no
       err.code = 'PLAYER_NOT_FOUND';
       throw err;
     }
+    const nextShieldMeta = {
+      ...unwrapPlayerMeta(existing.meta),
+      newbie_shield_broken: true,
+      newbie_shield_broken_at: nowIso,
+    };
     const updRes = await tx.query(
       `UPDATE realm.players
-       SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('newbie_shield_broken', true, 'newbie_shield_broken_at', $1::text),
+       SET newbie_shield_until = $2::timestamptz,
+           meta = $1::jsonb,
            updated_at = $2::timestamptz
        WHERE player_id = $3
        RETURNING *;`,
-      [nowIso, nowIso, existing.player_id],
+      [JSON.stringify(nextShieldMeta), nowIso, existing.player_id],
     );
     const updated = updRes?.rows?.[0] || {
       ...existing,
-      meta: { ...(existing.meta || {}), newbie_shield_broken: true, newbie_shield_broken_at: nowIso },
+      newbie_shield_until: nowIso,
+      meta: nextShieldMeta,
     };
     return {
       userId: uid,
@@ -342,8 +414,9 @@ export async function breakNewbieShieldOnPvp(tx, userId, { confirmed = false, no
     }
   }
   player.newbie_shield_broken = true;
+  player.newbie_shield_until = nowIso;
   player.meta = {
-    ...(player.meta || {}),
+    ...unwrapPlayerMeta(player.meta),
     newbie_shield_broken: true,
     newbie_shield_broken_at: nowIso,
   };
@@ -511,7 +584,7 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
          def_power, stability, water_stock, food_stock, auto_defend,
          buildings_json, inventory_json, placed_at, updated_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, 1000, 1000, $9, 100, 200, 200, TRUE, '{}'::jsonb, '{}'::jsonb, $10::timestamptz, $11::timestamptz)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, 1000, 1000, $9, 100, 200, 200, TRUE, jsonb_build_object('last_farm_accrual_at', $10::text), '{}'::jsonb, $10::timestamptz, $11::timestamptz)
        RETURNING *;`,
       [
         citadelId,
@@ -600,7 +673,7 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
       water_stock: 200,
       food_stock: 200,
       auto_defend: true,
-      buildings_json: {},
+      buildings_json: { last_farm_accrual_at: nowIso },
       inventory_json: {},
       placed_at: nowIso,
       updated_at: nowIso,
@@ -744,6 +817,80 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
     ? Math.min(nextMaxHp, Math.max(0, Number(citadel.hp) + maxHpDelta))
     : nextMaxHp;
 
+  const costTl = computeCitadelUpgradeCostTl(currentLevel, rawTarget);
+  const weekKey = getVnMondayWeekKey(now);
+  const seasonId = String(citadel.season_id || opts.seasonId || 'season_1');
+  let newTriLinh = null;
+  let newPvpSpoilsTl = null;
+
+  if (costTl > 0 && opts.chargeTriLinh !== false) {
+    if (isPgTx(tx)) {
+      const pRes = citadel.player_id
+        ? await tx.query(`SELECT * FROM realm.players WHERE player_id = $1 LIMIT 1 FOR UPDATE;`, [String(citadel.player_id)])
+        : await tx.query(`SELECT * FROM realm.players WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`, [seasonId, uid]);
+      const playerRow = pRes?.rows?.[0] || null;
+      if (!playerRow && opts.requireTriLinh === true) {
+        const err = new Error(`PLAYER_NOT_FOUND: Không tìm thấy hồ sơ người chơi để nâng cấp Thành.`);
+        err.code = 'PLAYER_NOT_FOUND';
+        throw err;
+      }
+      if (playerRow && (playerRow.tri_linh !== undefined || opts.requireTriLinh === true)) {
+        const debit = planInternalTriLinhDebit(playerRow, costTl, {
+          weekKey,
+          reasonLabel: `nâng cấp Thành Chính lên Lv.${rawTarget}`,
+        });
+        const updP = await tx.query(
+          `UPDATE realm.players
+           SET pvp_spoils_tl = pvp_spoils_tl - $1,
+               tri_linh = tri_linh - $2,
+               meta = $3::jsonb,
+               updated_at = $4::timestamptz
+           WHERE player_id = $5 AND pvp_spoils_tl >= $1 AND tri_linh >= $2
+           RETURNING tri_linh, pvp_spoils_tl;`,
+          [debit.pvpSpent, debit.pureSpent, JSON.stringify(debit.nextMeta), nowIso, playerRow.player_id],
+        );
+        if (!updP?.rows?.length) {
+          const err = new Error(`INSUFFICIENT_TRI_LINH: Không đủ Tri Linh để nâng cấp Thành Chính lên Lv.${rawTarget}.`);
+          err.code = 'INSUFFICIENT_TRI_LINH';
+          throw err;
+        }
+        newTriLinh = Number(updP.rows[0].tri_linh ?? debit.nextPureTl);
+        newPvpSpoilsTl = Number(updP.rows[0].pvp_spoils_tl ?? debit.nextPvpTl);
+        await tx.query(
+          `INSERT INTO realm.economy_ledger (
+             ledger_id, season_id, player_id, tx_type, tl_delta, lt_delta, is_pvp_spoils, meta, created_at
+           )
+           VALUES ($1, $2, $3, 'citadel_upgrade', $4, 0, $5, $6::jsonb, $7::timestamptz);`,
+          [
+            `cit_upg_${citadel.citadel_id}_lv${rawTarget}_${now}_${crypto.randomUUID().slice(0, 6)}`,
+            seasonId,
+            playerRow.player_id,
+            -costTl,
+            debit.pvpSpent > 0 && debit.pureSpent === 0,
+            JSON.stringify({ fromLevel: currentLevel, toLevel: rawTarget, pvpSpent: debit.pvpSpent, pureSpent: debit.pureSpent }),
+            nowIso,
+          ],
+        );
+      }
+    } else {
+      const playerRow = findMockPlayer(tx, uid);
+      if (playerRow && (playerRow.tri_linh !== undefined || opts.requireTriLinh === true)) {
+        const debit = planInternalTriLinhDebit(playerRow, costTl, {
+          weekKey,
+          reasonLabel: `nâng cấp Thành Chính lên Lv.${rawTarget}`,
+        });
+        playerRow.tri_linh = debit.nextPureTl;
+        if (playerRow.pvp_spoils_tl !== undefined || debit.pvpSpent > 0) {
+          playerRow.pvp_spoils_tl = debit.nextPvpTl;
+        }
+        playerRow.meta = debit.nextMeta;
+        playerRow.updated_at = nowIso;
+        newTriLinh = debit.nextPureTl;
+        newPvpSpoilsTl = debit.nextPvpTl;
+      }
+    }
+  }
+
   let updatedRow;
   if (isPgTx(tx)) {
     const updRes = await tx.query(
@@ -773,11 +920,16 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
 
   return {
     ...updatedRow,
+    ok: true,
     level: rawTarget,
     hexes,
     def_power: lvMeta.def,
     aura_radius: lvMeta.aura,
     garrison_cap: lvMeta.garrison,
+    costTl,
+    upgradeCostTl: rawTarget < 8 ? CITADEL_UPGRADE_COSTS[rawTarget + 1] : null,
+    ...(newTriLinh !== null ? { newTriLinh, newPvpSpoilsTl } : {}),
+    message: `Đã nâng cấp Thành Chính lên Lv.${rawTarget} (${hexes.length} ô lãnh thổ${costTl > 0 ? ` • -${costTl.toLocaleString('vi-VN')} TL` : ''})!`,
   };
 }
 
@@ -822,7 +974,7 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
     throw err;
   }
 
-  const buildingMeta = BUILDING_BY_ID[buildingId];
+  const buildingMeta = BUILDING_BY_ID[buildingId] || AGRICULTURE_BUILDING_BY_ID[buildingId];
   let explicitStage = null;
   if (opts.seasonStage !== undefined && opts.seasonStage !== null) {
     explicitStage = Math.floor(Number(opts.seasonStage));
@@ -862,6 +1014,79 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
   const isCore = iq === hydrated.center_q && ir === hydrated.center_r;
   const seasonId = String(hydrated.season_id || opts.seasonId || 'season_1');
   const tileKey = `${hydrated.citadel_id}:${iq}:${ir}:slot${slot}`;
+  const baseCostTl = Math.max(0, Math.floor(Number(buildingMeta.baseCostTl ?? 400)));
+  const costTl = Math.max(0, Math.round(baseCostTl * buildingLevel));
+  const weekKey = getVnMondayWeekKey(now);
+  let newTriLinh = null;
+  let newPvpSpoilsTl = null;
+
+  if (costTl > 0 && opts.chargeTriLinh !== false) {
+    if (isPgTx(tx)) {
+      const pRes = hydrated.player_id
+        ? await tx.query(`SELECT * FROM realm.players WHERE player_id = $1 LIMIT 1 FOR UPDATE;`, [String(hydrated.player_id)])
+        : await tx.query(`SELECT * FROM realm.players WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`, [seasonId, uid]);
+      const playerRow = pRes?.rows?.[0] || null;
+      if (!playerRow && opts.requireTriLinh === true) {
+        const err = new Error('PLAYER_NOT_FOUND: Không tìm thấy hồ sơ người chơi để xây công trình.');
+        err.code = 'PLAYER_NOT_FOUND';
+        throw err;
+      }
+      if (playerRow && (playerRow.tri_linh !== undefined || opts.requireTriLinh === true)) {
+        const debit = planInternalTriLinhDebit(playerRow, costTl, {
+          weekKey,
+          reasonLabel: `xây dựng ${buildingMeta.name}`,
+        });
+        const updP = await tx.query(
+          `UPDATE realm.players
+           SET pvp_spoils_tl = pvp_spoils_tl - $1,
+               tri_linh = tri_linh - $2,
+               meta = $3::jsonb,
+               updated_at = $4::timestamptz
+           WHERE player_id = $5 AND pvp_spoils_tl >= $1 AND tri_linh >= $2
+           RETURNING tri_linh, pvp_spoils_tl;`,
+          [debit.pvpSpent, debit.pureSpent, JSON.stringify(debit.nextMeta), nowIso, playerRow.player_id],
+        );
+        if (!updP?.rows?.length) {
+          const err = new Error(`INSUFFICIENT_TRI_LINH: Không đủ Tri Linh để xây dựng ${buildingMeta.name}.`);
+          err.code = 'INSUFFICIENT_TRI_LINH';
+          throw err;
+        }
+        newTriLinh = Number(updP.rows[0].tri_linh ?? debit.nextPureTl);
+        newPvpSpoilsTl = Number(updP.rows[0].pvp_spoils_tl ?? debit.nextPvpTl);
+        await tx.query(
+          `INSERT INTO realm.economy_ledger (
+             ledger_id, season_id, player_id, tx_type, tl_delta, lt_delta, is_pvp_spoils, meta, created_at
+           )
+           VALUES ($1, $2, $3, 'citadel_facility_build', $4, 0, $5, $6::jsonb, $7::timestamptz);`,
+          [
+            `fac_${hydrated.citadel_id}_${iq}_${ir}_s${slot}_${now}_${crypto.randomUUID().slice(0, 6)}`,
+            seasonId,
+            playerRow.player_id,
+            -costTl,
+            debit.pvpSpent > 0 && debit.pureSpent === 0,
+            JSON.stringify({ buildingId, facilityType, q: iq, r: ir, slotIndex: slot, buildingLevel, pvpSpent: debit.pvpSpent, pureSpent: debit.pureSpent }),
+            nowIso,
+          ],
+        );
+      }
+    } else {
+      const playerRow = findMockPlayer(tx, uid);
+      if (playerRow && (playerRow.tri_linh !== undefined || opts.requireTriLinh === true)) {
+        const debit = planInternalTriLinhDebit(playerRow, costTl, {
+          weekKey,
+          reasonLabel: `xây dựng ${buildingMeta.name}`,
+        });
+        playerRow.tri_linh = debit.nextPureTl;
+        if (playerRow.pvp_spoils_tl !== undefined || debit.pvpSpent > 0) {
+          playerRow.pvp_spoils_tl = debit.nextPvpTl;
+        }
+        playerRow.meta = debit.nextMeta;
+        playerRow.updated_at = nowIso;
+        newTriLinh = debit.nextPureTl;
+        newPvpSpoilsTl = debit.nextPvpTl;
+      }
+    }
+  }
 
   if (isPgTx(tx)) {
     const res = await tx.query(
@@ -883,6 +1108,7 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
     const row = res?.rows?.[0] || {};
     return {
       ...row,
+      ok: true,
       tile_key: row.tile_key || tileKey,
       q: iq,
       r: ir,
@@ -892,12 +1118,17 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
       slot_role: facilityType,
       buildingId,
       building_id: buildingId,
+      buildingName: buildingMeta.name,
       buildingLevel,
       building_level: buildingLevel,
+      costTl,
+      ...(newTriLinh !== null ? { newTriLinh, newPvpSpoilsTl } : {}),
+      message: `Đã xây dựng ${buildingMeta.name} Lv.${buildingLevel} tại Ô ${slot + 1} (${iq}, ${ir})${costTl > 0 ? ` (-${costTl.toLocaleString('vi-VN')} TL)` : ''}!`,
     };
   }
 
   const record = {
+    ok: true,
     tile_key: tileKey,
     season_id: seasonId,
     citadel_id: hydrated.citadel_id,
@@ -909,9 +1140,13 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
     slot_role: facilityType,
     buildingId,
     building_id: buildingId,
+    buildingName: buildingMeta.name,
     buildingLevel,
     building_level: buildingLevel,
     is_core: isCore,
+    costTl,
+    ...(newTriLinh !== null ? { newTriLinh, newPvpSpoilsTl } : {}),
+    message: `Đã xây dựng ${buildingMeta.name} Lv.${buildingLevel} tại Ô ${slot + 1} (${iq}, ${ir})${costTl > 0 ? ` (-${costTl.toLocaleString('vi-VN')} TL)` : ''}!`,
     updated_at: nowIso,
   };
 
@@ -1033,34 +1268,80 @@ export function evaluateNutritionResonance(foodGroupsPresent, hasSpiritFruit = f
 }
 
 /**
- * Computes hourly water supply rate and steadiness for Rivers/Lakes/Oases vs Wells vs Ambient Soil.
+ * Computes additive hourly water supply rate and steadiness:
+ * `waterPerHour = naturalTileWaterPerHour + wellBonusPerHour + riverDockBonusPerHour`.
+ * Giếng Mạch Ngầm NEVER overwrites natural river/fertile soil water!
  */
 export function computeWaterSupplyRate(tile, facilities = []) {
   const water = tile?.water || null;
+  const biomeId = Number(tile?.biomeId ?? tile?.biome_id ?? 1);
+  const soilScore = Number(tile?.soilScore ?? BIOMES_BY_ID[biomeId]?.soilScore ?? 1);
+
+  let naturalTileWaterPerHour;
+  let baseSourceKind;
+  let baseLabel;
+  let baseSteady;
+
   if (water === 'river' || water === 'lake') {
-    return { sourceKind: water, unitsPerHour: 120, steady: false };
-  }
-  if (water === 'oasis') {
-    return { sourceKind: 'oasis', unitsPerHour: 80, steady: false };
+    naturalTileWaterPerHour = 120;
+    baseSourceKind = water;
+    baseLabel = water === 'river' ? 'Sông' : 'Hồ';
+    baseSteady = false;
+  } else if (water === 'oasis') {
+    naturalTileWaterPerHour = 80;
+    baseSourceKind = 'oasis';
+    baseLabel = 'Ốc Đảo';
+    baseSteady = false;
+  } else {
+    naturalTileWaterPerHour = soilScore >= 4 ? 25 : (soilScore >= 2 ? 12 : 5);
+    baseSourceKind = 'ambient';
+    baseLabel = 'Mạch Đất';
+    baseSteady = true;
   }
 
-  let wellLv = 0;
+  let wellBonusPerHour = 0;
+  let riverDockBonusPerHour = 0;
+  const isRiverOrLakeBiome = (
+    water === 'river'
+    || water === 'lake'
+    || biomeId === 8
+    || biomeId === 9
+    || biomeId === 14
+    || Boolean(tile?.nearWater)
+  );
+
   for (const f of facilities || []) {
     if (!f) continue;
-    const bid = f.buildingId || f.building_id;
-    const role = f.slotRole || f.slot_role || f.facilityType;
-    if (bid === 'bld_13_gieng_nuoc' || role === 'well') {
-      wellLv += Math.max(0, Math.floor(Number(f.buildingLevel ?? f.building_level ?? f.level ?? 1) || 0));
+    const bid = String(f.buildingId || f.building_id || f.facilityId || '');
+    const role = String(f.slotRole || f.slot_role || f.facilityType || '');
+    const lv = Math.max(0, Math.floor(Number(f.buildingLevel ?? f.building_level ?? f.level ?? 1) || 0));
+    if (lv <= 0) continue;
+    if (bid === 'bld_13_gieng_nuoc' || bid === 'gieng_nuoc' || role === 'well' || role === 'gieng_nuoc') {
+      wellBonusPerHour += 15 + 5 * (lv - 1);
+    } else if (bid === 'bld_14_ben_song' || bid === 'ben_song' || role === 'ben_song') {
+      if (isRiverOrLakeBiome) {
+        riverDockBonusPerHour += 15 * lv;
+      }
     }
   }
-  if (wellLv > 0) {
-    return { sourceKind: 'well', unitsPerHour: 15 + 5 * wellLv, steady: true };
-  }
 
-  const soilScore = Number(tile?.soilScore ?? BIOMES_BY_ID[tile?.biomeId]?.soilScore ?? 1);
+  const waterPerHour = naturalTileWaterPerHour + wellBonusPerHour + riverDockBonusPerHour;
+  const labelParts = [baseLabel];
+  if (wellBonusPerHour > 0) labelParts.push('Giếng Ngầm');
+  if (riverDockBonusPerHour > 0) labelParts.push('Bến Sông');
+  const waterSourceLabel = labelParts.join(' + ');
+
+  const sourceKind = water ? baseSourceKind : (wellBonusPerHour > 0 ? 'well' : 'ambient');
+  const steady = wellBonusPerHour > 0 ? true : baseSteady;
+
   return {
-    sourceKind: 'ambient',
-    unitsPerHour: soilScore >= 4 ? 25 : (soilScore >= 2 ? 12 : 5),
-    steady: true,
+    sourceKind,
+    unitsPerHour: waterPerHour,
+    waterPerHour,
+    naturalTileWaterPerHour,
+    wellBonusPerHour,
+    riverDockBonusPerHour,
+    waterSourceLabel,
+    steady,
   };
 }

@@ -5,7 +5,7 @@
  * from Signature Cứu Cực relics & Ví Bé LT preserved 100% safe.
  */
 
-import { el, formatViNumber } from './panelDom.js';
+import { el, formatViNumber, humanizeItemName } from './panelDom.js?v=290';
 
 export const PERMADEATH_CONFIRM_PHRASE = 'XÁC NHẬN SINH TỬ';
 
@@ -43,10 +43,11 @@ export function buildPermadeathChecklist(equippedItems = [], options = {}) {
   for (const raw of list) {
     if (!raw || typeof raw !== 'object') continue;
     const itemId = String(raw.item_id ?? raw.itemId ?? raw.id ?? '').trim();
-    const name = String(raw.name ?? raw.label ?? itemId ?? 'Trang Bị').trim();
-    const category = String(raw.category ?? raw.slot ?? 'relic').trim();
     const isUnique = Boolean(raw.is_unique ?? raw.isUnique);
-    const isSignature = raw.is_signature === true;
+    const isSignature = raw.is_signature === true || raw.isSignature === true;
+    const category = String(raw.category ?? raw.slot ?? 'relic').trim();
+    const rawLabel = String(raw.name ?? raw.label ?? itemId ?? 'Trang Bị').trim();
+    const name = humanizeItemName(rawLabel, isSignature ? 'Chuyên Vũ Cứu Cực' : formatCategoryVi(category));
 
     if (isSignature) {
       preservedSafe.push({
@@ -90,6 +91,8 @@ export function buildPermadeathChecklist(equippedItems = [], options = {}) {
       returnsToGachaPool: isPetUnique,
       autoRetreatPaceMin,
       cavalryChaseHexes,
+      targetName: options.targetName || (options.target ? `Ô (${options.target.q}, ${options.target.r})` : null),
+      etaLabel: options.etaLabel || null,
     },
   };
 }
@@ -198,6 +201,19 @@ export function mountPetPermadeathModal(backdropEl, opts = {}) {
 
     const bodyChildren = [stepPills];
 
+    if (petSummary.targetName || petSummary.etaLabel) {
+      bodyChildren.push(
+        el(
+          'div',
+          { className: 'modal-rule-callout tnum' },
+          el('strong', { text: 'Mục Tiêu Xuất Trận: ' }),
+          el('span', {
+            text: `${petSummary.targetName || 'Bản đồ Vạn Giới'}${petSummary.etaLabel ? ` • EST Hành Quân: ${petSummary.etaLabel}` : ''}`,
+          }),
+        ),
+      );
+    }
+
     if (currentStep === 1) {
       const autoRetreatBanner = el(
         'div',
@@ -239,8 +255,8 @@ export function mountPetPermadeathModal(backdropEl, opts = {}) {
         el('p', {
           className: 'risk-pet-warning',
           text: petSummary.returnsToGachaPool
-            ? `Bản thể Pet "${petSummary.petName}" (Unique 1/1) sẽ bị XÓA khỏi user_pets Discord và trả lại Gacha ngoài Mê Cung Slime.`
-            : `Bản thể Pet "${petSummary.petName}" sẽ bị XÓA VĨNH VIỄN khỏi user_pets Discord nếu chết ngoài Mê Cung Slime.`,
+            ? `Bản thể Linh Thú "${petSummary.petName}" (Unique 1/1) sẽ bị XÓA khỏi kho Linh Thú Discord và trả lại Gacha nếu tử trận ngoài Cổ Tháp Mê Cung.`
+            : `Bản thể Linh Thú "${petSummary.petName}" sẽ bị XÓA VĨNH VIỄN khỏi kho Linh Thú Discord nếu chết ngoài Cổ Tháp Mê Cung.`,
         }),
         el('ul', { className: 'risk-list' }, ...destroyedRows),
       );
@@ -326,11 +342,23 @@ export function mountPetPermadeathModal(backdropEl, opts = {}) {
         },
       });
 
+      const formatPhraseHint = (chk) => {
+        if (chk.valid) return { cls: 'field-hint tnum field-hint--jade', text: 'Khế ước hợp lệ — sẵn sàng điều Linh Thú xuất trận.' };
+        if (typedValue.trim().length > 0 && !chk.phraseMatched) {
+          return {
+            cls: 'field-hint tnum field-hint--danger',
+            text: `Cụm từ chưa khớp! Vui lòng gõ chính xác có dấu: "${PERMADEATH_CONFIRM_PHRASE}".`,
+          };
+        }
+        return {
+          cls: 'field-hint tnum',
+          text: `Nhập chính xác "${PERMADEATH_CONFIRM_PHRASE}" và đánh dấu xác nhận.`,
+        };
+      };
+      const initHint = formatPhraseHint(checkState);
       const phraseStatus = el('p', {
-        className: `field-hint tnum${checkState.valid ? ' field-hint--jade' : ''}`,
-        text: checkState.valid
-          ? 'Khế ước hợp lệ — sẵn sàng điều Linh Thú xuất trận.'
-          : `Nhập chính xác "${PERMADEATH_CONFIRM_PHRASE}" và đánh dấu xác nhận.`,
+        className: initHint.cls,
+        text: initHint.text,
       });
 
       const refreshStep2Validation = () => {
@@ -339,11 +367,10 @@ export function mountPetPermadeathModal(backdropEl, opts = {}) {
           acknowledgedRisk: ackChecked,
           typedPhrase: typedValue,
         });
+        const hint = formatPhraseHint(nextCheck);
         submitBtn.disabled = !nextCheck.valid;
-        phraseStatus.className = `field-hint tnum${nextCheck.valid ? ' field-hint--jade' : ''}`;
-        phraseStatus.textContent = nextCheck.valid
-          ? 'Khế ước hợp lệ — sẵn sàng điều Linh Thú xuất trận.'
-          : `Nhập chính xác "${PERMADEATH_CONFIRM_PHRASE}" và đánh dấu xác nhận.`;
+        phraseStatus.className = hint.cls;
+        phraseStatus.textContent = hint.text;
       };
 
       const ackInput = el('input', {
@@ -362,7 +389,7 @@ export function mountPetPermadeathModal(backdropEl, opts = {}) {
         { className: 'check-row', for: 'permadeathAckInput' },
         ackInput,
         el('span', {
-          text: 'Tôi hiểu rõ rủi ro chết vĩnh viễn (Permadeath) ngoài Mê Cung Slime và chịu hoàn toàn trách nhiệm khi xuất trận.',
+          text: 'Tôi hiểu rõ rủi ro chết vĩnh viễn (Permadeath) ngoài Cổ Tháp Mê Cung và chịu hoàn toàn trách nhiệm khi xuất trận.',
         }),
       );
 
@@ -468,6 +495,9 @@ export function mountPetPermadeathModal(backdropEl, opts = {}) {
       walletLt: currentPet.wallet_lt ?? currentPet.walletLt ?? 0,
       autoRetreatPaceMin: currentPet.autoRetreatPaceMin ?? 2.05,
       cavalryChaseHexes: currentPet.cavalryChaseHexes ?? 100,
+      target: currentPet.target || null,
+      targetName: currentPet.targetName || null,
+      etaLabel: currentPet.etaLabel || null,
     });
     confirmCallback = onConfirm;
     currentStep = 1;

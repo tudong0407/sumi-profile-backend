@@ -876,7 +876,7 @@ test('Fix Round 1: ARIA kebab-case serialization, live slider max/badges, Pet bu
     assert.equal(busyPetBtn.disabled, true);
     busyPetBtn.click();
     assert.equal(doc.getElementById('modalSlotPermadeath').hidden, true);
-    assert.equal(marchSlot.textContent.includes('Bận /explorer'), true);
+    assert.equal(marchSlot.textContent.includes('Thám Hiểm'), true);
 
     const injuredMarch = doc.createElement('div');
     let modalOpenedForInjured = false;

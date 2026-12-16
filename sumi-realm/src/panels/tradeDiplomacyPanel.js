@@ -4,7 +4,7 @@
  * Auto-Trade price band editor, 4h manual negotiation countdown, and Stage 2+ Diplomacy & Mercenaries.
  */
 
-import { BIOMES_DATA, RAW_RESOURCE_NAMES, hexDistance } from '../mapEngine.js';
+import { BIOMES_DATA, RAW_RESOURCE_NAMES, hexDistance } from '../mapEngine.js?v=290';
 import {
   el,
   formatViNumber,
@@ -12,7 +12,9 @@ import {
   makeNoticeBanner,
   makePanelCard,
   makeSpriteThumb,
-} from './panelDom.js';
+  setChildren,
+  setStatusBadge,
+} from './panelDom.js?v=290';
 
 export const REFINED_GOODS_CATALOG = Object.freeze([
   { id: 'ref_01_luong_kho', codexId: 'vg_ref_01_luong_kho', rawId: 'raw_01_lua_gao', name: 'Lương Khô Quân Nhu', sub: 'Quân Nhu', tier: 1, basePriceTl: 34 },
@@ -234,13 +236,15 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
   if (!containerEl) return { update() {}, destroy() {} };
 
   let state = ctx.state || {};
-  let selectedBiomeId = 16; // Bạch Kim Khoáng Mạch (1.7x Lương Khô)
+  let selectedBiomeId = null;
+  let userPickedBiome = false;
   let selectedItemId = 'ref_01_luong_kho';
   let sellQty = 20;
   let refineItemId = 'ref_13_tra_tinh_tam';
   let refineQty = 10;
   let minMult = 1.4;
   let maxMult = 1.8;
+  let autoRuleHydrated = false;
   let testOfferMult = 1.55;
   let mercCount = 10;
   let notice = null;
@@ -269,8 +273,17 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
     const mins = Math.max(0, Math.round(Number(minutes) || 0));
     if (mins <= 0) return '0p';
     if (mins < 60) return `${mins}p`;
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
+    let h = Math.floor(mins / 60);
+    let m = mins % 60;
+    if (m >= 60) {
+      h += 1;
+      m = 0;
+    }
+    if (h >= 24) {
+      const days = Math.floor(h / 24);
+      const remH = h % 24;
+      return remH > 0 ? `${days} ngày ${remH}g` : `${days} ngày`;
+    }
     return m > 0 ? `${h}g ${String(m).padStart(2, '0')}p` : `${h}g`;
   }
 
@@ -280,11 +293,38 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
     const stage = Math.max(1, Math.min(4, Math.floor(Number(state.currentStage || 1))));
     const alliances = state.alliances || {};
     const favorabilityMap = state.cityFavorability || {};
-    const isAllied = Boolean(alliances[String(selectedBiomeId)]);
-    const favorability = Number(favorabilityMap[String(selectedBiomeId)] ?? (selectedBiomeId === 1 ? 25 : 15));
     const commerceLevel = Number(state.commerceLevel ?? 2);
     const rawStock = state.warehouse?.raw || {};
     const refStock = state.warehouse?.refined || {};
+
+    if (!autoRuleHydrated && state.autoTradeRule && typeof state.autoTradeRule === 'object') {
+      const srvMin = Number(state.autoTradeRule.minMult);
+      const srvMax = Number(state.autoTradeRule.maxMult);
+      if (Number.isFinite(srvMin) && Number.isFinite(srvMax) && srvMin >= 1.0 && srvMax <= 2.5 && srvMin <= srvMax) {
+        minMult = srvMin;
+        maxMult = srvMax;
+        autoRuleHydrated = true;
+      }
+    }
+
+    const originCoord = state.citadel
+      ? { q: Number(state.citadel.center_q), r: Number(state.citadel.center_r) }
+      : { q: 296, r: 558 };
+
+    // Sort all 20 Trade Cities + Đế Đô by nearest distance from player's Citadel
+    const sortedCities = BIOMES_DATA.map((b) => ({
+      biome: b,
+      dist: hexDistance(originCoord.q, originCoord.r, b.cx, b.cy),
+    })).sort((a, b) => a.dist - b.dist || a.biome.id - b.biome.id);
+
+    if (!userPickedBiome && (selectedBiomeId === null || selectedBiomeId === undefined)) {
+      selectedBiomeId = sortedCities[0]?.biome?.id ?? 1;
+    }
+    if (selectedBiomeId === null || selectedBiomeId === undefined) selectedBiomeId = 1;
+
+    const isAllied = Boolean(alliances[String(selectedBiomeId)]);
+    const favorability = Number(favorabilityMap[String(selectedBiomeId)] ?? 15);
+    const hasMerchantPass = Boolean(Number(refStock.ref_35_thuong_bai_hoang_kim || 0) > 0);
 
     // Auto-focus refining recipe onto a raw material the player actually owns if current one has 0
     const curRefRecipe = GOOD_MAP[refineItemId] || REFINED_GOODS_CATALOG[0];
@@ -297,7 +337,6 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
     }
     const activeRefineGood = GOOD_MAP[refineItemId] || REFINED_GOODS_CATALOG[0];
     const ownedRawForRecipe = Math.max(0, Math.floor(Number(rawStock[activeRefineGood.rawId] || 0)));
-    const refineFeeTl = Math.max(1, Math.ceil(activeRefineGood.basePriceTl * 0.12)) * refineQty;
 
     const rawEntries = Object.entries(rawStock).filter(([, v]) => Number(v) > 0);
     const refEntries = Object.entries(refStock).filter(([, v]) => Number(v) > 0);
@@ -334,6 +373,48 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
     );
     refineSelect.value = refineItemId;
 
+    const refineFeeTileSlot = el('div', null);
+    const refineSubmitBtn = el('button', {
+      type: 'button',
+      className: 'panel-btn panel-btn--jade',
+      dataset: { action: 'goods-refine' },
+      text: 'Tinh Luyện',
+      onClick: async () => {
+        const feeTl = Math.max(1, Math.ceil(activeRefineGood.basePriceTl * 0.12)) * refineQty;
+        if (ownedRawForRecipe < refineQty) return;
+        if (typeof ctx.onAction === 'function') {
+          const res = await ctx.onAction('goods_refine', {
+            refinedItemId: activeRefineGood.id,
+            rawId: activeRefineGood.rawId,
+            itemName: activeRefineGood.name,
+            qty: refineQty,
+            feeTl,
+          });
+          if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+          render();
+        }
+      },
+    });
+
+    function refreshRefineLive() {
+      const feeTl = Math.max(1, Math.ceil(activeRefineGood.basePriceTl * 0.12)) * refineQty;
+      const canNow = ownedRawForRecipe >= refineQty;
+      const estSec = Math.max(15, (activeRefineGood.tier >= 4 ? 75 : activeRefineGood.tier === 3 ? 45 : activeRefineGood.tier === 2 ? 25 : 15) * refineQty);
+      const estLabel = estSec < 60 ? `${estSec}s` : `${Math.floor(estSec / 60)}p ${String(estSec % 60).padStart(2, '0')}s`;
+      setChildren(
+        refineFeeTileSlot,
+        makeMetricTile(
+          'Nguyên Liệu / Phí Lò',
+          `Có ${formatViNumber(ownedRawForRecipe)}/${refineQty} • -${formatViNumber(feeTl)} TL`,
+          canNow ? 'jade' : 'danger',
+        ),
+      );
+      refineSubmitBtn.disabled = !canNow;
+      refineSubmitBtn.textContent = canNow
+        ? `Tinh Luyện +${refineQty} ${activeRefineGood.name} (${estLabel})`
+        : `Thiếu ${RAW_RESOURCE_NAMES[activeRefineGood.rawId] || 'Nguyên Liệu Thô'} (${ownedRawForRecipe}/${refineQty})`;
+    }
+
     const refineQtyInput = el('input', {
       type: 'number',
       id: 'refineQtyInput',
@@ -341,15 +422,18 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
       min: '1',
       max: '200',
       value: String(refineQty),
+      onInput: (ev) => {
+        refineQty = Math.max(1, Math.min(200, Math.floor(Number(ev.target.value) || 1)));
+        refreshRefineLive();
+      },
       onChange: (ev) => {
         refineQty = Math.max(1, Math.min(200, Math.floor(Number(ev.target.value) || 1)));
-        render();
+        ev.target.value = String(refineQty);
+        refreshRefineLive();
       },
     });
+    refreshRefineLive();
 
-    const canRefineNow = ownedRawForRecipe >= refineQty;
-    const estRefineSec = Math.max(15, (activeRefineGood.tier >= 4 ? 75 : activeRefineGood.tier === 3 ? 45 : activeRefineGood.tier === 2 ? 25 : 15) * refineQty);
-    const estRefineLabel = estRefineSec < 60 ? `${estRefineSec}s` : `${Math.floor(estRefineSec / 60)}p ${String(estRefineSec % 60).padStart(2, '0')}s`;
     const refineQueue = Array.isArray(state.refineQueue) ? state.refineQueue : [];
     const refineQueueBlock = refineQueue.length > 0
       ? el(
@@ -363,7 +447,7 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
               el(
                 'div',
                 { className: 'queue-row-head' },
-                el('strong', { className: 'queue-row-title', text: `Đang luyện +${job.qty} ${job.itemName || job.refinedItemId}` }),
+                el('strong', { className: 'queue-row-title', text: `Đang luyện +${job.qty} ${job.itemName || GOOD_MAP[job.refinedItemId]?.name || 'Đặc Sản'}` }),
                 el('span', {
                   className: 'queue-countdown tnum',
                   dataset: { countdownUntil: job.readyAt || '' },
@@ -405,70 +489,34 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
           el('label', { className: 'field-label', for: 'refineQtyInput', text: 'Số Lượng Tinh Luyện' }),
           refineQtyInput,
         ),
-        makeMetricTile(
-          'Nguyên Liệu / Phí Lò',
-          `Có ${formatViNumber(ownedRawForRecipe)}/${refineQty} • -${formatViNumber(refineFeeTl)} TL`,
-          canRefineNow ? 'jade' : 'danger',
-        ),
+        refineFeeTileSlot,
       ),
-      el('div', { className: 'panel-btn-row' },
-        el('button', {
-          type: 'button',
-          className: 'panel-btn panel-btn--jade',
-          disabled: !canRefineNow,
-          dataset: { action: 'goods-refine' },
-          text: canRefineNow
-            ? `Tinh Luyện +${refineQty} ${activeRefineGood.name} (${estRefineLabel})`
-            : `Thiếu ${RAW_RESOURCE_NAMES[activeRefineGood.rawId] || 'Nguyên Liệu Thô'} (${ownedRawForRecipe}/${refineQty})`,
-          onClick: async () => {
-            if (!canRefineNow) return;
-            if (typeof ctx.onAction === 'function') {
-              const res = await ctx.onAction('goods_refine', {
-                refinedItemId: activeRefineGood.id,
-                rawId: activeRefineGood.rawId,
-                itemName: activeRefineGood.name,
-                qty: refineQty,
-                feeTl: refineFeeTl,
-              });
-              if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
-              render();
-            }
-          },
-        }),
-      ),
+      el('div', { className: 'panel-btn-row' }, refineSubmitBtn),
     );
 
-    const quote = computeTradeQuote({
-      biomeId: selectedBiomeId,
-      refinedItemId: selectedItemId,
-      qty: sellQty,
-      commerceLevel,
-      isAllied,
-    });
     const destBiome = BIOMES_DATA[selectedBiomeId] || BIOMES_DATA[1];
-    const originCoord = state.citadel
-      ? { q: state.citadel.center_q, r: state.citadel.center_r }
-      : { q: 296, r: 558 };
     const cityDist = hexDistance(originCoord.q, originCoord.r, destBiome.cx, destBiome.cy);
     const caravanEtaLabel = formatShortEta(cityDist * 3.1);
     const ownedSelectedGood = Math.max(0, Math.floor(Number(refStock[selectedItemId] ?? (isLive ? 0 : 40))));
-    const lacksGoodsLive = isLive && ownedSelectedGood < sellQty;
+    const selectedGood = GOOD_MAP[selectedItemId] || REFINED_GOODS_CATALOG[0];
+    const cityCodexId = selectedBiomeId === 0 ? 'vg_capital_thien_do' : 'vg_bld_thanh_thuong';
 
     const citySelect = el(
       'select',
       {
         className: 'panel-select',
         id: 'tradeCitySelect',
-        ariaLabel: 'Chọn Thành Thương vùng',
+        ariaLabel: 'Chọn Thành Thương vùng (xếp theo gần nhất)',
         onChange: (ev) => {
+          userPickedBiome = true;
           selectedBiomeId = Math.max(0, Math.min(20, Math.floor(Number(ev.target.value) || 0)));
           render();
         },
       },
-      ...BIOMES_DATA.map((b) => el('option', {
+      ...sortedCities.map(({ biome: b, dist }) => el('option', {
         value: String(b.id),
         selected: b.id === selectedBiomeId ? 'selected' : null,
-        text: `${b.id === 0 ? 'Đế Đô' : `Vùng ${b.id}`}: ${b.city} (${b.faction})`,
+        text: `${b.id === 0 ? 'Đế Đô' : `Vùng ${b.id}`}: ${b.city} (${b.faction}) • Cách ${dist} ô`,
       })),
     );
     citySelect.value = String(selectedBiomeId);
@@ -495,6 +543,88 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
     );
     itemSelect.value = selectedItemId;
 
+    const tradeBadge = el('span', { className: 'status-tag tnum', text: '' });
+    const tradeLiveBody = el('div', { className: 'panel-stack-inner' });
+    let latestQuote = null;
+
+    function refreshTradeLive() {
+      const qQuote = computeTradeQuote({
+        biomeId: selectedBiomeId,
+        refinedItemId: selectedItemId,
+        qty: sellQty,
+        commerceLevel,
+        isAllied,
+        hasMerchantPass,
+      });
+      latestQuote = qQuote;
+      const lacksGoods = isLive && ownedSelectedGood < sellQty;
+      setStatusBadge(
+        tradeBadge,
+        qQuote.isHighDemand ? `Giá Cao ${qQuote.multiplier}×` : `Cơ Bản ${qQuote.multiplier}×`,
+        qQuote.isHighDemand ? 'jade' : 'neutral',
+      );
+      const imperialTaxBanner = selectedBiomeId === 0
+        ? makeNoticeBanner(
+            isAllied || hasMerchantPass
+              ? 'Thuế Giao Dịch Đế Đô: 3% (đã kích hoạt ưu đãi Đồng Minh / Thương Bài Hoàng Kim).'
+              : 'Thuế Giao Dịch Đế Đô: 12% (chưa ký Đồng Minh — giảm xuống còn 3% khi ký Đồng Minh hoặc sở hữu Thương Bài Hoàng Kim).',
+            isAllied || hasMerchantPass ? 'jade' : 'gold',
+          )
+        : null;
+      setChildren(
+        tradeLiveBody,
+        imperialTaxBanner,
+        lacksGoods
+          ? makeNoticeBanner(`Kho hiện chỉ có ${ownedSelectedGood}/${sellQty} ${selectedGood.name}. Hãy khai thác mỏ & tinh luyện ở Lò phía trên trước khi giao thương!`, 'gold')
+          : null,
+        el('div', { className: 'dual-metric-grid tnum' },
+          makeMetricTile('Đơn Giá Thực Nhận', `${formatViNumber(qQuote.unitPriceTl)} TL`),
+          makeMetricTile('Tổng Tri Linh Sạch', `+${formatViNumber(qQuote.totalPureTl)} TL`, 'jade'),
+        ),
+        el('div', { className: 'panel-btn-row' },
+          el('button', {
+            type: 'button',
+            className: 'panel-btn panel-btn--gold',
+            disabled: lacksGoods,
+            dataset: { action: 'trade-dispatch' },
+            text: lacksGoods
+              ? `Chưa Đủ Hàng (${ownedSelectedGood}/${sellQty})`
+              : `Cử Đoàn Thương Bán (+${formatViNumber(qQuote.totalPureTl)} TL • Đi ${caravanEtaLabel})`,
+            onClick: async () => {
+              if (lacksGoods || !latestQuote) return;
+              if (typeof ctx.openDispatchModal === 'function') {
+                ctx.openDispatchModal({
+                  missionType: 'trade',
+                  target: {
+                    q: destBiome.cx,
+                    r: destBiome.cy,
+                    biomeId: selectedBiomeId,
+                    title: latestQuote.cityName,
+                  },
+                  tradeInfo: {
+                    biomeId: selectedBiomeId,
+                    cityName: latestQuote.cityName,
+                    refinedItemId: selectedItemId,
+                    itemName: selectedGood.name,
+                    qty: sellQty,
+                    unitPriceTl: latestQuote.unitPriceTl,
+                    totalPureTl: latestQuote.totalPureTl,
+                    multiplier: latestQuote.multiplier,
+                  },
+                });
+                return;
+              }
+              if (typeof ctx.onAction === 'function') {
+                const res = await ctx.onAction('trade_send_caravan', { biomeId: selectedBiomeId });
+                if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                render();
+              }
+            },
+          }),
+        ),
+      );
+    }
+
     const qtyInput = el('input', {
       type: 'number',
       id: 'tradeQtyInput',
@@ -502,25 +632,28 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
       min: '1',
       max: '500',
       value: String(sellQty),
+      onInput: (ev) => {
+        sellQty = Math.max(1, Math.min(500, Math.floor(Number(ev.target.value) || 1)));
+        refreshTradeLive();
+      },
       onChange: (ev) => {
         sellQty = Math.max(1, Math.min(500, Math.floor(Number(ev.target.value) || 1)));
-        render();
+        ev.target.value = String(sellQty);
+        refreshTradeLive();
       },
     });
-
-    const selectedGood = GOOD_MAP[selectedItemId] || REFINED_GOODS_CATALOG[0];
-    const cityCodexId = selectedBiomeId === 0 ? 'vg_capital_thien_do' : 'vg_bld_thanh_thuong';
+    refreshTradeLive();
+    const quote = latestQuote;
 
     const tradeCard = makePanelCard(
       {
         eyebrow: `BƯỚC 3 • CÁCH ${cityDist} Ô • EST ĐOÀN THƯƠNG ~${caravanEtaLabel}`,
         title: 'Thương Hội 20 Thành Thương & Đế Đô',
         iconNode: makeSpriteThumb(cityCodexId, quote.cityName, { size: 36 }),
-        badgeText: quote.isHighDemand ? `Giá Cao ${quote.multiplier}×` : `Cơ Bản ${quote.multiplier}×`,
-        badgeTone: quote.isHighDemand ? 'jade' : 'neutral',
+        badgeNode: tradeBadge,
       },
       el('div', { className: 'field-group' },
-        el('label', { className: 'field-label', for: 'tradeCitySelect', text: 'Thành Thương Đích' }),
+        el('label', { className: 'field-label', for: 'tradeCitySelect', text: 'Thành Thương Đích (Xếp Từ Gần Nhất)' }),
         citySelect,
       ),
       el('div', { className: 'field-group' },
@@ -542,63 +675,48 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
         el('label', { className: 'field-label', for: 'tradeQtyInput', text: 'Số Lượng Giao Dịch' }),
         qtyInput,
       ),
-      lacksGoodsLive
-        ? makeNoticeBanner(`Kho hiện chỉ có ${ownedSelectedGood}/${sellQty} ${selectedGood.name}. Hãy khai thác mỏ & tinh luyện ở Lò phía trên trước khi giao thương!`, 'gold')
-        : null,
-      el('div', { className: 'dual-metric-grid tnum' },
-        makeMetricTile('Đơn Giá Thực Nhận', `${formatViNumber(quote.unitPriceTl)} TL`),
-        makeMetricTile('Tổng Tri Linh Sạch', `+${formatViNumber(quote.totalPureTl)} TL`, 'jade'),
-      ),
-      el('div', { className: 'panel-btn-row' },
-        el('button', {
-          type: 'button',
-          className: 'panel-btn panel-btn--gold',
-          disabled: lacksGoodsLive,
-          dataset: { action: 'trade-dispatch' },
-          text: lacksGoodsLive
-            ? `Chưa Đủ Hàng (${ownedSelectedGood}/${sellQty})`
-            : `Cử Đoàn Thương Bán (+${formatViNumber(quote.totalPureTl)} TL • Đi ${caravanEtaLabel})`,
-          onClick: async () => {
-            if (lacksGoodsLive) return;
-            if (typeof ctx.openDispatchModal === 'function') {
-              ctx.openDispatchModal({
-                missionType: 'trade',
-                target: {
-                  q: destBiome.cx,
-                  r: destBiome.cy,
-                  biomeId: selectedBiomeId,
-                  title: quote.cityName,
-                },
-                tradeInfo: {
-                  biomeId: selectedBiomeId,
-                  cityName: quote.cityName,
-                  refinedItemId: selectedItemId,
-                  itemName: selectedGood.name,
-                  qty: sellQty,
-                  unitPriceTl: quote.unitPriceTl,
-                  totalPureTl: quote.totalPureTl,
-                  multiplier: quote.multiplier,
-                },
-              });
-              return;
-            }
-            if (typeof ctx.onAction === 'function') {
-              const res = await ctx.onAction('trade_send_caravan', { biomeId: selectedBiomeId });
-              if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
-              render();
-            }
-          },
-        }),
-      ),
+      tradeLiveBody,
     );
 
-    const bandResult = evaluateAutoTradeBand({ minMult, maxMult, offerMult: testOfferMult });
+    const autoBadge = el('span', { className: 'status-tag tnum', text: '' });
+    const autoFeedbackSlot = el('div', { className: 'panel-stack-inner' });
+    const autoSaveBtn = el('button', {
+      type: 'button',
+      className: 'panel-btn panel-btn--gold',
+      dataset: { action: 'trade-auto-rule' },
+      text: stage < 2 ? 'Mở Ở Stage 2 (Ngày 5+)' : 'Lưu Quy Tắc Auto-Trade',
+      onClick: async () => {
+        const curBand = evaluateAutoTradeBand({ minMult, maxMult, offerMult: testOfferMult });
+        if (stage < 2 || curBand.decision === 'INVALID_BAND') return;
+        if (typeof ctx.onAction === 'function') {
+          const res = await ctx.onAction('trade_auto_rule', { biomeId: selectedBiomeId, minMult, maxMult });
+          if (res?.ok !== false) autoRuleHydrated = true;
+          if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+          render();
+        }
+      },
+    });
+
+    function refreshAutoLive() {
+      const bandResult = evaluateAutoTradeBand({ minMult, maxMult, offerMult: testOfferMult });
+      setStatusBadge(
+        autoBadge,
+        bandResult.decision === 'AUTO_ACCEPT' ? 'Tự Khớp' : bandResult.decision === 'AUTO_REJECT' ? 'Từ Chối' : 'Lỗi Dải',
+        bandResult.accepted ? 'jade' : 'cinnabar',
+      );
+      setChildren(
+        autoFeedbackSlot,
+        makeNoticeBanner(bandResult.reason, bandResult.accepted ? 'jade' : 'danger'),
+      );
+      autoSaveBtn.disabled = stage < 2 || bandResult.decision === 'INVALID_BAND';
+    }
+    refreshAutoLive();
+
     const autoCard = makePanelCard(
       {
         eyebrow: 'STAGE 2+ • TỰ ĐỘNG KHỚP LỆNH',
         title: 'Biên Độ Auto-Trade & Hạn 4 Giờ',
-        badgeText: bandResult.decision === 'AUTO_ACCEPT' ? 'Tự Khớp' : bandResult.decision === 'AUTO_REJECT' ? 'Từ Chối' : 'Lỗi Dải',
-        badgeTone: bandResult.accepted ? 'jade' : 'cinnabar',
+        badgeNode: autoBadge,
       },
       el('div', { className: 'dual-metric-grid' },
         el('div', { className: 'field-group' },
@@ -611,9 +729,15 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
             min: '1.0',
             max: '2.5',
             value: String(minMult),
+            onInput: (ev) => {
+              minMult = Number(ev.target.value);
+              autoRuleHydrated = true;
+              refreshAutoLive();
+            },
             onChange: (ev) => {
               minMult = Number(ev.target.value);
-              render();
+              autoRuleHydrated = true;
+              refreshAutoLive();
             },
           }),
         ),
@@ -627,9 +751,15 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
             min: '1.0',
             max: '2.5',
             value: String(maxMult),
+            onInput: (ev) => {
+              maxMult = Number(ev.target.value);
+              autoRuleHydrated = true;
+              refreshAutoLive();
+            },
             onChange: (ev) => {
               maxMult = Number(ev.target.value);
-              render();
+              autoRuleHydrated = true;
+              refreshAutoLive();
             },
           }),
         ),
@@ -644,31 +774,19 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
           min: '0.5',
           max: '3.0',
           value: String(testOfferMult),
+          onInput: (ev) => {
+            testOfferMult = Number(ev.target.value);
+            refreshAutoLive();
+          },
           onChange: (ev) => {
             testOfferMult = Number(ev.target.value);
-            render();
+            refreshAutoLive();
           },
         }),
       ),
-      makeNoticeBanner(bandResult.reason, bandResult.accepted ? 'jade' : 'danger'),
+      autoFeedbackSlot,
       makeNoticeBanner('Thương Lượng Thủ Công: Phải phản hồi trong 04:00:00 trước khi thương nhân bỏ đi (-5 Uy Tín, -10 Thiện Cảm).', 'gold'),
-      el('div', { className: 'panel-btn-row' },
-        el('button', {
-          type: 'button',
-          className: 'panel-btn panel-btn--gold',
-          disabled: stage < 2 || bandResult.decision === 'INVALID_BAND',
-          dataset: { action: 'trade-auto-rule' },
-          text: stage < 2 ? 'Mở Ở Stage 2 (Ngày 5+)' : 'Lưu Quy Tắc Auto-Trade',
-          onClick: async () => {
-            if (stage < 2 || bandResult.decision === 'INVALID_BAND') return;
-            if (typeof ctx.onAction === 'function') {
-              const res = await ctx.onAction('trade_auto_rule', { biomeId: selectedBiomeId, minMult, maxMult });
-              if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
-              render();
-            }
-          },
-        }),
-      ),
+      el('div', { className: 'panel-btn-row' }, autoSaveBtn),
     );
 
     const merc = MERCENARY_BY_BIOME[selectedBiomeId] || {
@@ -691,13 +809,26 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
       stage < 2
         ? makeNoticeBanner('Ký Đồng Minh & Hợp Đồng Dài Hạn mở khóa tại Stage 2 (Ngày 5+). Cần ≥ 20 Thiện Cảm.', 'gold')
         : (!isAllied && favorability < 20)
-          ? makeNoticeBanner(`Thiện cảm hiện tại ${favorability}/20. Cần giao thương thêm hoặc trả phí để đạt ≥ 20.`, 'gold')
+          ? makeNoticeBanner(`Thiện cảm hiện tại ${favorability}/20. Giao thương thêm hoặc Tặng Lễ (+5 Thiện Cảm • 300 TL) để đạt ≥ 20.`, 'gold')
           : null,
       el('div', { className: 'dual-metric-grid tnum' },
         makeMetricTile('Lính Đánh Thuê Vùng', `${merc.unitLabel} (${merc.tier})`),
         makeMetricTile(`Chi Phí Thuê ${mercCount} Lính`, `${formatViNumber(mercCostTl)} TL`, 'gold'),
       ),
       el('div', { className: 'panel-btn-row' },
+        el('button', {
+          type: 'button',
+          className: 'panel-btn panel-btn--gold panel-btn--sm',
+          dataset: { action: 'trade-gift' },
+          text: 'Tặng Lễ (+5 Thiện Cảm • 300 TL)',
+          onClick: async () => {
+            if (typeof ctx.onAction === 'function') {
+              const res = await ctx.onAction('trade_gift', { biomeId: selectedBiomeId });
+              if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+              render();
+            }
+          },
+        }),
         el('button', {
           type: 'button',
           className: 'panel-btn panel-btn--jade',
@@ -744,6 +875,7 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
 
   return {
     selectBiome(biomeId) {
+      userPickedBiome = true;
       const nextId = Math.max(0, Math.min(20, Math.floor(Number(biomeId) || 0)));
       selectedBiomeId = nextId;
       render();
