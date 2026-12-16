@@ -43,15 +43,27 @@ import {
 import {
   DOMAIN_ENERGY_HARD_CAP,
   combineModifierMaps,
+  resolveSideModifiers,
   initDomainBattleState,
   processTurnDomainPhase,
   applyVampireDomainVeinBurn,
+  syncVampireModeShockState,
 } from '../../src/services/battleEngine/domainEngine.js';
+import {
+  computeEffectiveDefPiercePct,
+  computeEffectiveShieldPiercePct,
+  applyHeal,
+  addShield,
+} from '../../src/services/battleEngine/haxEngine.js';
 import {
   GENESIS_SKILL_REGISTRY,
   getTierRank,
   getCombatantSignatureGenesisList,
+  initGenesisBattleState,
+  resetTurnGenesisBudgets,
+  triggerGenesisPostDamage,
 } from '../../src/services/battleEngine/genesisEngine.js';
+import { getProfileData } from '../../src/services/profileService.js';
 import {
   getActiveSignatureRelicUltimates,
 } from '../../src/services/battleEngine/ultimateEngine.js';
@@ -882,4 +894,245 @@ test('6. Unified /quaytran (73 Wish Pets / 219 Public Cứu Cực Items), /autor
   assert.match(fullSql, /rpc_claim_signature_domain_drop/i);
   const dryOut = execFileSync(process.execPath, [path.join(WORKTREE_ROOT, 'scripts/migrate_v3_0_vampire_domains.mjs'), '--dry-run'], { encoding: 'utf8' });
   assert.match(dryOut, /DRY-RUN|dry-run/i);
+});
+
+test('7. Review Fix Round 1 Regressions: #74 reactive counter, 0 Huyết Vực keySet collisions, tiered domain pierce caps, clean genesis state & /profile parity', async () => {
+  // 7a. Critical #1: #74 u_huyet_co_nuong_vampire reactive onPostDamage fires live when attacked
+  const coNuong = await compileFullHnUnit('u_huyet_co_nuong_vampire', 'defender');
+  const attacker = await compileFullHnUnit('thien_hoa_chuc_phuc_angel', 'attacker');
+  initGenesisBattleState([attacker], [coNuong], { mode: 'pvp' });
+  const prevAtkHp = attacker.currentHp;
+  const postEvents = triggerGenesisPostDamage(
+    coNuong,
+    attacker,
+    { damage: 5000, hpLoss: 5000, nullified: false, isCrit: false },
+    mkSeededRng(17),
+    { turnNumber: 2, fastMode: false, allies: [attacker], enemies: [coNuong] },
+  );
+  assert.ok(
+    postEvents.some((e) => e.actor === coNuong.id && /Bỉ Ngạn Huyết Vụ Phản Kích/.test(String(e.skill || ''))),
+    `Expected Bỉ Ngạn Huyết Vụ Phản Kích reactive counter event, got: ${JSON.stringify(postEvents)}`,
+  );
+  assert.ok(attacker.currentHp < prevAtkHp, 'Reactive counter must deal real Genesis damage to attacker');
+
+  // 7b. Important #2: Zero keySet collisions across ALL 15 Huyết Vực & all mythic/V3.0 domains/senses/realms
+  const domKeyFn = (d) => `B:${Object.keys(d.buffs || {}).sort().join(',')}|D:${Object.keys(d.debuffs || {}).sort().join(',')}`;
+  const senseKeyFn = (s) => Object.keys(s.extra_buffs || {}).sort().join(',');
+  const realmKeyFn = (r) => Object.keys(r.extra_debuffs || {}).sort().join(',');
+
+  const checkNoCollisions = (label, allItems, keyFn, idField) => {
+    const byKey = new Map();
+    for (const x of allItems) {
+      if (x.rarity_key !== 'mythic' && x.rarity_key !== 'cuu_cuc') continue;
+      const k = keyFn(x);
+      if (!byKey.has(k)) byKey.set(k, []);
+      byKey.get(k).push(x[idField]);
+    }
+    for (const v of allItems.filter((x) => x.is_signature_domain)) {
+      const k = keyFn(v);
+      const matches = byKey.get(k) || [];
+      assert.equal(matches.length, 1, `${label} keySet collision for ${v[idField]} (${k}): ${matches.join(', ')}`);
+    }
+  };
+  checkNoCollisions('DOMAINS', cat.DOMAIN_CATALOG, domKeyFn, 'domain_id');
+  checkNoCollisions('SENSES', cat.DIVINE_SENSE_CATALOG, senseKeyFn, 'sense_id');
+  checkNoCollisions('REALMS', cat.DIVINE_REALM_CATALOG, realmKeyFn, 'realm_id');
+
+  // 7c. Important #3: resolveSideModifiers() exports isCuuCucDomain/isV30PlusDomain & haxEngine enforces tiered pierce caps (0.45/0.40 < 0.52/0.48 < 0.55/0.52 < 0.60/0.60)
+  const mkDomSide = (domainObj) => ({
+    hasDomain: true,
+    activated: true,
+    energy: 10,
+    maxEnergy: 10,
+    domain: {
+      name: domainObj.name || 'Test Domain',
+      element: domainObj.element || 'Thánh Vực',
+      buffs: { defPiercePct: 0.90, shieldPiercePct: 0.90 },
+      debuffs: {},
+      ...domainObj,
+    },
+    sense: null,
+    realm: null,
+    eqBonuses: { buffBonusPct: 0, debuffBonusPct: 0 },
+  });
+  const modStd = resolveSideModifiers(mkDomSide({ domain_id: 'domain_mythic_1' }), null);
+  const modV30 = resolveSideModifiers(mkDomSide({ domain_id: 'domain_v30_u_1', is_v30_domain: true }), null);
+  const modCuuCuc = resolveSideModifiers(mkDomSide({ domain_id: 'sig_domain_nu_so', rarity_key: 'cuu_cuc', is_cuu_cuc_domain: true }), null);
+  const modFuyumi = resolveSideModifiers(mkDomSide({ domain_id: 'domain_fuyumi_cuu_vi_hong_mong', is_exclusive_fuyumi: true }), null);
+
+  assert.equal(modStd.isCuuCucDomain, false);
+  assert.equal(modStd.isV30PlusDomain, false);
+  assert.equal(modV30.isV30PlusDomain, true);
+  assert.equal(modV30.isCuuCucDomain, false);
+  assert.equal(modCuuCuc.isCuuCucDomain, true);
+  assert.equal(modCuuCuc.isV30PlusDomain, true);
+
+  const probePierce = (ownMod) => {
+    const dummy = { id: 'p', state: {}, domainRuntime: { own: ownMod, incomingDebuffs: {} } };
+    const defP = computeEffectiveDefPiercePct(dummy, { includeActorPassives: false }).defPiercePct;
+    const shP = computeEffectiveShieldPiercePct(dummy, null, { includeActorPassives: false }).shieldPiercePct;
+    return { defP, shP };
+  };
+  const pStd = probePierce(modStd);
+  const pV30 = probePierce(modV30);
+  const pCuuCuc = probePierce(modCuuCuc);
+  const pFuyumi = probePierce(modFuyumi);
+
+  const assertNear = (actual, expected, msg) => assert.ok(Math.abs(actual - expected) < 1e-9, `${msg}: got ${actual}, expected ${expected}`);
+  assertNear(pStd.defP, 0.45, 'Standard domain DEF pierce cap');
+  assertNear(pStd.shP, 0.40, 'Standard domain Shield pierce cap');
+  assertNear(pV30.defP, 0.52, 'V3.0 domain DEF pierce cap');
+  assertNear(pV30.shP, 0.48, 'V3.0 domain Shield pierce cap');
+  assertNear(pCuuCuc.defP, 0.55, 'Cuu Cuc domain DEF pierce cap');
+  assertNear(pCuuCuc.shP, 0.52, 'Cuu Cuc domain Shield pierce cap');
+  assertNear(pFuyumi.defP, 0.60, 'Fuyumi domain DEF pierce cap');
+  assertNear(pFuyumi.shP, 0.60, 'Fuyumi domain Shield pierce cap');
+
+  // 7d. Important #4 + Minor #7: applyHeal/addShield/syncVampireModeShockState before initGenesisBattleState NEVER create a partial state.genesis stub
+  const freshVamp = await compileFullHnUnit('huyet_to_nu_so_vampire', 'attacker');
+  const freshFoe = await compileFullHnUnit('thanh_linh_angel', 'defender');
+  freshFoe.currentHp = Math.floor(freshFoe.maxHp * 0.5);
+  assert.equal(freshFoe.state.genesis, null);
+  applyHeal(freshFoe, 5000);
+  addShield(freshFoe, 8000);
+  syncVampireModeShockState(freshVamp, [freshFoe], 4, null, {});
+  // Even if onGenesisHealApplied legitimately called getOrCreateGenesisState, it MUST be a complete object (never a partial `{ flags: {} }` stub)
+  if (freshFoe.state.genesis !== null) {
+    assert.ok(typeof freshFoe.state.genesis.cooldowns === 'object' && freshFoe.state.genesis.cooldowns !== null, 'state.genesis must have complete cooldowns');
+    assert.ok(typeof freshFoe.state.genesis.triggerCounts === 'object' && freshFoe.state.genesis.triggerCounts !== null, 'state.genesis must have complete triggerCounts');
+    assert.ok(Array.isArray(freshFoe.state.genesis.extraHitsQueue), 'state.genesis must have complete extraHitsQueue');
+    assert.ok(freshFoe.state.genesis.baseMaxHp > 0, 'state.genesis must have valid baseMaxHp');
+    assert.equal(freshFoe.state.genesis.flags?._vampRawHeal, undefined);
+    assert.equal(freshFoe.state.genesis.flags?._vampRawShield, undefined);
+    assert.equal(freshFoe.state.genesis.flags?._vampModeShockHealBlock, undefined);
+  }
+  // And on a fresh unit where Mode Shock blocks before any genesis hook runs, state.genesis stays strictly null!
+  const untouchedFoe = await compileFullHnUnit('thanh_thu_angel', 'defender');
+  assert.equal(untouchedFoe.state.genesis, null);
+  syncVampireModeShockState(freshVamp, [untouchedFoe], 4, null, {});
+  assert.equal(applyHeal(untouchedFoe, 5000), 0);
+  assert.equal(untouchedFoe.state.genesis, null, 'syncVampireModeShockState + blocked applyHeal must NOT stub state.genesis');
+
+  assert.ok(freshFoe.state._vampRawHeal >= 5000);
+  assert.ok(freshFoe.state._vampRawShield >= 8000);
+  assert.equal(freshFoe.state._vampModeShockHealBlock, true);
+  assert.equal(applyHeal(freshFoe, 10000), 0, '_vampModeShockHealBlock must block heals directly on state');
+
+  initGenesisBattleState([freshVamp], [freshFoe], { mode: 'pvp' });
+  assert.ok(freshFoe.state.genesis && typeof freshFoe.state.genesis.cooldowns === 'object', 'initGenesisBattleState must populate cooldowns');
+  assert.ok(Array.isArray(freshFoe.state.genesis.extraHitsQueue), 'initGenesisBattleState must populate extraHitsQueue');
+  assert.ok(freshFoe.state.genesis.baseMaxHp > 0, 'initGenesisBattleState must populate baseMaxHp');
+
+  resetTurnGenesisBudgets([freshVamp, freshFoe], 2);
+  assert.equal(freshFoe.state._vampRawHeal, 0, 'resetTurnGenesisBudgets must reset _vampRawHeal once per turn');
+  assert.equal(freshFoe.state._vampRawShield, 0, 'resetTurnGenesisBudgets must reset _vampRawShield once per turn');
+
+  // 7e. Important #5: /profile Display & Stat Parity for Vampire wearing Angel Universal Relic + 3/3 Huyết Vực Cứu Cực
+  const profUid = '990000000000000099';
+  const angelCat = cat.V26_SIGNATURE_RELICS.find((r) => r.is_angel_universal_relic && r.item_type === 'weapon');
+  assert.ok(angelCat && angelCat.is_angel_universal_relic, 'Must find a Gen-2 Angel Universal weapon relic');
+  const angelRelicId = angelCat.item_id;
+
+  const mkQueryChain = (rows, isSingle = false) => {
+    const chain = {
+      _rows: rows,
+      select() { return chain; },
+      eq(col, val) {
+        chain._rows = chain._rows.filter((r) => String(r[col]) === String(val));
+        return chain;
+      },
+      order() { return chain; },
+      limit(n) { chain._rows = chain._rows.slice(0, n); return chain; },
+      single() {
+        return Promise.resolve(chain._rows.length ? { data: chain._rows[0], error: null } : { data: null, error: { code: 'PGRST116' } });
+      },
+      maybeSingle() {
+        return Promise.resolve({ data: chain._rows[0] || null, error: null });
+      },
+      then(resolve, reject) {
+        return Promise.resolve({ data: chain._rows, error: null }).then(resolve, reject);
+      },
+    };
+    return chain;
+  };
+  const buildProfileSb = (withHuyetVuc) => ({
+    from(table) {
+      const dataMap = {
+        users: [{ user_id: profUid, username: 'VampTest', level: 100, exp: 0, linh_thach: 100000, max_role_slots: 3 }],
+        user_pets: [{
+          pet_id: 7001,
+          user_id: profUid,
+          pet_type: 'huyet_to_nu_so_vampire',
+          pet_name: 'Huyết Tổ - Nữ Sơ Chân Tổ Hoàng',
+          element: 'Hỗn Độn',
+          pet_rarity: 'Tối Thượng',
+          level: 100,
+          star: 10,
+          atk: 20000,
+          def: 15000,
+          spd: 15000,
+          enchant_grade: 'S',
+          is_active: true,
+          is_evolved: true,
+          is_hon_nguyen: true,
+        }],
+        v_user_equipped_items: [{
+          user_id: profUid,
+          item_id: angelRelicId,
+          item_name: angelCat.item_name,
+          item_type: 'weapon',
+          slot: 'weapon',
+          rarity: 'Cứu Cực',
+          element: angelCat.element,
+          is_signature: true,
+          signature_stage: 3,
+          signature_refine: 5,
+          enchant_grade: 'S',
+          quantity: 1,
+          bonus_atk: angelCat.bonus_atk,
+          bonus_def: angelCat.bonus_def,
+          bonus_spd: angelCat.bonus_spd,
+          bonus_hp: angelCat.bonus_hp,
+        }],
+        user_pet_items: [{ user_id: profUid, item_id: angelRelicId, is_evolved: false, signature_stage: 3, signature_refine: 5 }],
+        user_pet_phap_tuong: [],
+        user_roles: [],
+        user_domains: withHuyetVuc
+          ? [
+              { user_id: profUid, entity_kind: 'domain', entity_id: 'sig_domain_nu_so', quantity: 1, is_equipped: true, is_signature_domain: true, signature_stage: 3, signature_refine: 5, enchant_grade: 'S' },
+              { user_id: profUid, entity_kind: 'sense', entity_id: 'sig_sense_nu_so', quantity: 1, is_equipped: true, is_signature_domain: true, signature_stage: 3, signature_refine: 5, enchant_grade: 'S' },
+              { user_id: profUid, entity_kind: 'realm', entity_id: 'sig_realm_nu_so', quantity: 1, is_equipped: true, is_signature_domain: true, signature_stage: 3, signature_refine: 5, enchant_grade: 'S' },
+            ]
+          : [],
+        explorer_expeditions: [],
+        user_quanli_profiles: [],
+        user_wish_buffs: [],
+      };
+      return mkQueryChain([...(dataMap[table] || [])]);
+    },
+  });
+
+  const profNoDom = await getProfileData(profUid, { supabase: buildProfileSb(false) });
+  const profWithDom = await getProfileData(profUid, { supabase: buildProfileSb(true) });
+
+  // Vampire wearing Angel Universal relic must show [70% Huyết Tộc] copy, NEVER 1.14x Angel Universal copy
+  const wEq = profWithDom.pet.equipment.weapon;
+  assert.equal(wEq.signature_vampire_damped, true);
+  assert.equal(wEq.signature_seal_label, cat.VAMPIRE_PHAP_BAO_DAMP_LABEL);
+  assert.ok(wEq.item_name.includes(cat.VAMPIRE_PHAP_BAO_DAMP_LABEL), `Expected damp label on weapon name, got: ${wEq.item_name}`);
+  assert.ok(wEq.hax_description.includes('70%'), `Expected 70% Vampire damp copy, got: ${wEq.hax_description}`);
+  assert.ok(!wEq.hax_description.includes('1.14'), `Must NOT leak Angel 1.14x copy onto Vampire profile: ${wEq.hax_description}`);
+  assert.ok(!wEq.hax_description.includes('Thiên Thần Vạn Tương'), `Must NOT leak Angel Universal copy onto Vampire profile: ${wEq.hax_description}`);
+
+  // Vampire wearing 3/3 Huyết Vực Cứu Cực must include Huyết Vực bonus_atk/def/spd/hp & power on /profile
+  const domAtkSum = (profWithDom.domain_loadout.domain.bonus_atk || 0)
+    + (profWithDom.domain_loadout.sense.bonus_atk || 0)
+    + (profWithDom.domain_loadout.realm.bonus_atk || 0);
+  assert.ok(domAtkSum > 0, 'Enriched Huyết Vực Cứu Cực must carry positive Stage3xR5xS bonus_atk on /profile');
+  assert.equal(profWithDom.pet.atk - profNoDom.pet.atk, domAtkSum, '/profile pet.atk must include Vampire Huyết Vực bonus_atk');
+  assert.ok(profWithDom.pet.bonus_hp > profNoDom.pet.bonus_hp, '/profile pet.bonus_hp must include Vampire Huyết Vực bonus_hp');
+  assert.equal(profWithDom.signature_set_bonus.tier, 'signature_domain_3', '/profile must activate 3/3 Huyết Vực Set Bonus');
+  assert.equal(profWithDom.signature_set_bonus.statBonusPct, 45);
+  assert.equal(profWithDom.signature_set_bonus.bondResonancePct, 20);
+  assert.ok(profWithDom.pet.power > profNoDom.pet.power * 1.5, '/profile pet.power must reflect Huyết Vực stats + 3/3 Set Bonus');
 });

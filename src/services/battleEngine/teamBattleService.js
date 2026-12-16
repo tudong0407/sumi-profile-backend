@@ -14,6 +14,7 @@ import {
   isVampireHuyetVucSide,
   applyVampireDomainVeinBurn,
   syncVampireModeShockState,
+  syncDomainModifiersAndMaxHp,
 } from './domainEngine.js';
 import { isVampirePetType } from '../../data/v30VampireCatalog.js';
 import { createInitialCombatState } from './statsCompiler.js';
@@ -1101,7 +1102,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           const onHitNotes = attackPhase.applyOnHitEffects();
           for (const hn of onHitNotes) pushSubStep('on_hit', hn);
         }
-        if (!damageRecv.nullified && striker.id !== defender.id && isVampirePetType(striker.petType) && striker.currentHp > 0) {
+        if (!damageRecv.nullified && striker.id !== defender.id && isVampirePetType(striker.petType) && striker.currentHp > 0 && (striker.state?.haxLockedTurns || 0) === 0) {
           const hasBurnOrPoison = Boolean(defender.state?.burnTurns > 0 || defender.state?.poisonActive);
           if (attackPhase.isCrit || hasBurnOrPoison) {
             const strikerSide = striker.side === 'A' ? domainState.attacker : domainState.defender;
@@ -1116,6 +1117,11 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
                 pushSubStep('on_hit', `Bào -${burnRes.drained} Linh Mạch địch${burnRes.brokeEnemyDomain ? ' (Vỡ Vực → Mode Shock!)' : ''}`);
               }
               if (burnRes.brokeEnemyDomain) {
+                syncDomainModifiersAndMaxHp(leaderA, leaderB, domainState, [], turn, gCtxOpts);
+                const runtimeA = leaderA.domainRuntime || { own: {}, incomingDebuffs: {}, side: domainState.attacker };
+                const runtimeB = leaderB.domainRuntime || { own: {}, incomingDebuffs: {}, side: domainState.defender };
+                for (const u of teamA) u.domainRuntime = u === leaderA ? runtimeA : cloneDomainRuntime(runtimeA);
+                for (const u of teamB) u.domainRuntime = u === leaderB ? runtimeB : cloneDomainRuntime(runtimeB);
                 const oppTeam = striker.side === 'A' ? teamB : teamA;
                 const allyTeam = striker.side === 'A' ? teamA : teamB;
                 for (const u of allyTeam) syncVampireModeShockState(u, oppTeam, turn, null, gCtxOpts);

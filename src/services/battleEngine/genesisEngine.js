@@ -64,10 +64,8 @@ function runVampireBloodTaxTurnEnd(ctx, cfg = {}) {
     if (!foe || foe.currentHp <= 0) continue;
     if (isLaw2Superior(foe, actor, { mode: ctx.mode, dungeonRules: ctx.dungeonRules })) continue;
     const fg = getOrCreateGenesisState(foe);
-    const rawH = Number(fg.flags._vampRawHeal || 0);
-    const rawS = Number(fg.flags._vampRawShield || 0);
-    fg.flags._vampRawHeal = 0;
-    fg.flags._vampRawShield = 0;
+    const rawH = Number(foe.state?._vampRawHeal || 0);
+    const rawS = Number(foe.state?._vampRawShield || 0);
 
     const isSustain = (rawH >= foe.maxHp * 0.08)
       || (rawS >= foe.maxHp * 0.22)
@@ -384,6 +382,10 @@ export function resetTurnGenesisBudgets(units = [], turnNumber = 1) {
     const u = list[i];
     if (!u) continue;
     ensureTurnLossTracker(u, turnNumber);
+    if (u.state) {
+      u.state._vampRawHeal = 0;
+      u.state._vampRawShield = 0;
+    }
   }
 }
 
@@ -4553,6 +4555,7 @@ const DEFENDER_REACTIVE_POST_PETS = new Set([
   'doa_lac_angel',
   'thien_hoa_chuc_phuc_angel',
   'hoang_tho_thach_vuong_elf',
+  'u_huyet_co_nuong_vampire',
 ]);
 
 export function triggerGenesisPostDamage(target, attacker, postCtx = {}, rng = Math.random, opts = {}) {

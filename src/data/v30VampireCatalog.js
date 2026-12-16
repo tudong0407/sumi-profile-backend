@@ -16,10 +16,11 @@
 
 import {
   VAMPIRE_PHAP_BAO_SIG_MULT,
+  VAMPIRE_PHAP_BAO_DAMP_LABEL,
   buildVampireSignatureDomainsFromSpecs,
 } from './signatureRelicBuilder.js';
 
-export { VAMPIRE_PHAP_BAO_SIG_MULT };
+export { VAMPIRE_PHAP_BAO_SIG_MULT, VAMPIRE_PHAP_BAO_DAMP_LABEL };
 
 // =========================================================================
 // 1. DANH SÁCH ID & HELPER NHẬN DIỆN TỘC VAMPIRE
@@ -579,8 +580,8 @@ export const V30_VAMPIRE_SIG_DOMAIN_SPECS = [
     },
     realmConfig: {
       debuff_boost_pct: 0.36,
-      extra_debuffs: { maxHpCutPct: 0.18, enemyShieldCapReductionPct: 0.31, defReductionPct: 0.26 },
-      desc: '+36% Debuff Vực, Cắt 18% Trần HP, giảm 31% Trần Khiên địch & phá 26% DEF địch.',
+      extra_debuffs: { critTakenBonusPct: 0.26, defReductionPct: 0.26, enemyShieldCapReductionPct: 0.31 },
+      desc: '+36% Debuff Vực, tăng +26% ST Bạo Kích nhận vào, phá 26% DEF & giảm 31% Trần Khiên địch.',
     },
     dUlt: { name: 'Tinh Huyết Thánh Trận Phán', atkRatio: 1.38, burnPct: 0.08, lifestealUltPct: 0.27 },
     rUlt: { name: 'Tu Viện Tinh Huyết Hộ Giáp', shieldPct: 0.30, healPct: 0.18, cleanseAll: true },
@@ -620,13 +621,13 @@ export const V30_VAMPIRE_SIG_DOMAIN_SPECS = [
       bonus_energy: 8,
       buff_boost_pct: 0.25,
       clash_resist_chance: 0.79,
-      extra_buffs: { trueDmgResistPct: 0.16, reflectResistPct: 0.20, dotResistPct: 0.16 },
-      desc: '+8 Linh Mạch, +25% Buff Vực, 79% Kháng Mạch, +16% Kháng ST Chuẩn, +20% Kháng Phản & +16% Kháng DoT.',
+      extra_buffs: { dodgeBonusPct: 0.08, reflectResistPct: 0.20, trueDmgResistPct: 0.16 },
+      desc: '+8 Linh Mạch, +25% Buff Vực, 79% Kháng Mạch, +8% Né tránh, +20% Kháng Phản & +16% Kháng ST Chuẩn.',
     },
     realmConfig: {
       debuff_boost_pct: 0.35,
-      extra_debuffs: { dotMaxHpPct: 0.095, maxHpCutPct: 0.17, enemyShieldCapReductionPct: 0.28 },
-      desc: '+35% Debuff Vực, Phệ Hồn 9.5% MaxHP/hiệp, Cắt 17% Trần HP & giảm 28% Trần Khiên địch.',
+      extra_debuffs: { accuracyDownPct: 0.12, maxHpCutPct: 0.17, enemyShieldCapReductionPct: 0.28 },
+      desc: '+35% Debuff Vực, Giảm 12% Chính Xác, Cắt 17% Trần HP & giảm 28% Trần Khiên địch.',
     },
     dUlt: { name: 'Bỉ Ngạn Huyễn Huyết Phán', atkRatio: 1.34, poisonPct: 0.075, lifestealUltPct: 0.24 },
     rUlt: { name: 'Bỉ Ngạn Huyết Hoa Hộ Màn', shieldPct: 0.28, healPct: 0.17, cleanseAll: true },

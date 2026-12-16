@@ -31,6 +31,7 @@ import {
   isVampireHuyetVucSide,
   applyVampireDomainVeinBurn,
   syncVampireModeShockState,
+  syncDomainModifiersAndMaxHp,
 } from './domainEngine.js';
 import { isVampirePetType } from '../../data/v30VampireCatalog.js';
 import { getCombatantV13HaxList } from './v13HaxRegistry.js';
@@ -1703,7 +1704,7 @@ function executeHit({
         for (const hn of onHitNotes) pushSubStep('on_hit', hn);
       }
     }
-    if (!damageRecv.nullified && !selfHit && isVampirePetType(actor.petType) && actor.currentHp > 0) {
+    if (!damageRecv.nullified && !selfHit && isVampirePetType(actor.petType) && actor.currentHp > 0 && (actor.state?.haxLockedTurns || 0) === 0) {
       const hasBurnOrPoison = Boolean(target.state?.burnTurns > 0 || target.state?.poisonActive);
       if (attackPhase.isCrit || hasBurnOrPoison) {
         const actorSide = actor.domainRuntime?.side || null;
@@ -1718,6 +1719,16 @@ function executeHit({
             pushSubStep('on_hit', `Bào -${burnRes.drained} Linh Mạch địch${burnRes.brokeEnemyDomain ? ' (Vỡ Vực → Mode Shock!)' : ''}`);
           }
           if (burnRes.brokeEnemyDomain) {
+            if (attacker?.domainRuntime?.side && defender?.domainRuntime?.side) {
+              syncDomainModifiersAndMaxHp(
+                attacker,
+                defender,
+                { attacker: attacker.domainRuntime.side, defender: defender.domainRuntime.side },
+                [],
+                turnNumber,
+                gCtxOpts,
+              );
+            }
             syncVampireModeShockState(actor, [target], turnNumber, null, { ...gCtxOpts, fastMode });
           }
         }

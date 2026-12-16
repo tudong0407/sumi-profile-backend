@@ -343,7 +343,10 @@ export function computeEffectiveDefPiercePct(actor, opts = {}) {
 
   const domDefPierce = Number(actorDomOwn.defPiercePct || 0);
   if (domDefPierce > 0) {
-    const domDefCap = actor?.domainRuntime?.own?.isExclusiveFuyumi ? 0.60 : DEF_PIERCE_TIER_CAPS.standard;
+    const ownDom = actor?.domainRuntime?.own;
+    const domDefCap = ownDom?.isExclusiveFuyumi
+      ? 0.60
+      : (ownDom?.isCuuCucDomain ? 0.55 : (ownDom?.isV30PlusDomain ? 0.52 : DEF_PIERCE_TIER_CAPS.standard));
     factors.push(Math.min(domDefCap, domDefPierce));
   }
 
@@ -421,7 +424,10 @@ export function computeEffectiveShieldPiercePct(actor, target = null, opts = {})
   }
 
   if (Number(actorDomOwn.shieldPiercePct || 0) > 0) {
-    const domShieldCap = actor?.domainRuntime?.own?.isExclusiveFuyumi ? 0.60 : SHIELD_PIERCE_TIER_CAPS.standard;
+    const ownDom = actor?.domainRuntime?.own;
+    const domShieldCap = ownDom?.isExclusiveFuyumi
+      ? 0.60
+      : (ownDom?.isCuuCucDomain ? 0.52 : (ownDom?.isV30PlusDomain ? 0.48 : SHIELD_PIERCE_TIER_CAPS.standard));
     factors.push(Math.min(domShieldCap, Number(actorDomOwn.shieldPiercePct)));
   }
   if (Number(forcedShieldPiercePct || 0) > 0) {
@@ -862,12 +868,10 @@ export function getDotResistance(target) {
 export function applyHeal(combatant, rawHeal) {
   if (!combatant || combatant.currentHp <= 0) return 0;
   if (rawHeal > 0 && combatant.state) {
-    if (!combatant.state.genesis) combatant.state.genesis = { flags: {} };
-    if (!combatant.state.genesis.flags) combatant.state.genesis.flags = {};
-    combatant.state.genesis.flags._vampRawHeal = (combatant.state.genesis.flags._vampRawHeal || 0) + Number(rawHeal);
+    combatant.state._vampRawHeal = (combatant.state._vampRawHeal || 0) + Number(rawHeal);
   }
   if (combatant.state?.dungeonNoHeal) return 0;
-  if (combatant.state?.genesis?.flags?._vampModeShockHealBlock === true) return 0;
+  if (combatant.state?._vampModeShockHealBlock === true) return 0;
   const g = combatant.state?.genesis;
   const lawHealMult = Math.max(0, Number(g?.lowerHealMult ?? 1));
   const peacockCut = Math.max(0.10, 1 - Number(g?.healGainReductionPct || 0));
@@ -1130,9 +1134,7 @@ const MAX_SHIELD_RATIO = 2.0;
 export function addShield(target, amount, opts = {}) {
   if (!target || (target.state?.antiShieldTurns || 0) > 0) return 0;
   if (amount > 0 && target.state) {
-    if (!target.state.genesis) target.state.genesis = { flags: {} };
-    if (!target.state.genesis.flags) target.state.genesis.flags = {};
-    target.state.genesis.flags._vampRawShield = (target.state.genesis.flags._vampRawShield || 0) + Number(amount);
+    target.state._vampRawShield = (target.state._vampRawShield || 0) + Number(amount);
   }
   const g = target.state?.genesis;
   const lawShieldMult = Math.max(0, Number(g?.lowerShieldMult ?? 1));

@@ -32,6 +32,10 @@ import {
   DIVINE_REALM_BY_ID,
   SIGNATURE_WRONG_PET_LABEL,
   SIGNATURE_OFF_OWNER_LABEL,
+  VAMPIRE_PHAP_BAO_DAMP_LABEL,
+  isVampirePetType,
+  isVampireSignatureDomainItem,
+  isVampireSignatureDomainOffOwner,
   normalizeSignatureStage,
   normalizeSignatureRefine,
   isSignatureRelicItem,
@@ -911,9 +915,10 @@ export async function getProfileData(userId, overrides = {}) {
               const isSigItem = Boolean(catEquip?.is_signature || item.is_signature || isSignatureRelicItem(item.item_id));
               const sigStage = isSigItem ? normalizeSignatureStage(item.signature_stage ?? sigStageRow?.signature_stage ?? 1) : 0;
               const sigRefine = isSigItem ? normalizeSignatureRefine(item.signature_refine ?? sigStageRow?.signature_refine ?? 1) : 0;
-              const sigOffOwner = isSigItem && Boolean(pet?.pet_type && isSignatureRelicOffOwner(item.item_id, pet.pet_type));
+              const isVampireWearer = isVampirePetType(pet?.pet_type);
+              const sigOffOwner = isSigItem && (isVampireWearer || Boolean(pet?.pet_type && isSignatureRelicOffOwner(item.item_id, pet.pet_type)));
               const isFuyumiOffOwner = sigOffOwner && Boolean(catEquip?.is_exclusive_fuyumi);
-              const isAngelUniversalSig = Boolean(catEquip?.is_angel_universal_relic || item.is_angel_universal_relic) && !Boolean(catEquip?.is_exclusive_fuyumi);
+              const isAngelUniversalSig = !isVampireWearer && Boolean(catEquip?.is_angel_universal_relic || item.is_angel_universal_relic) && !Boolean(catEquip?.is_exclusive_fuyumi);
               const sigStats = isSigItem ? getSignatureRelicStageStats(catEquip || item, sigStage, sigOffOwner, sigRefine, pet?.pet_type) : null;
               const isEquipEvolved = !isSigItem && Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
               const wEvo = isEquipEvolved ? (ALL_EQUIP_EVOLUTIONS[item.item_id] || null) : null;
@@ -928,12 +933,16 @@ export async function getProfileData(userId, overrides = {}) {
               const baseItemName = wEvo ? wEvo.evolved_name : (catEquip?.item_name || item.item_name);
               const sigOffOwnerDesc = isFuyumiOffOwner
                 ? `${SIGNATURE_OFF_OWNER_LABEL} Trấn Bảo độc quyền Cửu Vĩ Hồng Hồ — giữ 100% chỉ số Dạng 1 × Tinh Luyện, khóa HAX/Ultimate/Genesis/Set khi đeo khác chủ.`
-                : (isAngelUniversalSig
-                  ? `${SIGNATURE_OFF_OWNER_LABEL} [Thiên Thần Vạn Tương] Đeo khác chủ nhân: hưởng 1.14× chỉ số Dạng 1 × Tinh Luyện và giữ 100% HAX Bậc 1 (2–3 món kích hoạt Set +8% SPD & +6% Toàn Chỉ Số; Dạng 2/3 & Ultimate/Genesis mở cho chủ nhân).`
-                  : `${SIGNATURE_OFF_OWNER_LABEL} Đeo khác chủ nhân: giữ 100% chỉ số Dạng 1 × Tinh Luyện và nội tại HAX Bậc 1 (tắt Ultimate/Genesis/Set Chuyên Vũ).`);
+                : (isVampireWearer
+                  ? `${VAMPIRE_PHAP_BAO_DAMP_LABEL} Huyết Tộc đeo Pháp Bảo Cứu Cực hưởng đúng 70% chỉ số & HAX Bậc 1 (0% Set Pháp Bảo; Huyết Vực Cứu Cực giữ 100%).`
+                  : (isAngelUniversalSig
+                    ? `${SIGNATURE_OFF_OWNER_LABEL} [Thiên Thần Vạn Tương] Đeo khác chủ nhân: hưởng 1.14× chỉ số Dạng 1 × Tinh Luyện và giữ 100% HAX Bậc 1 (2–3 món kích hoạt Set +8% SPD & +6% Toàn Chỉ Số; Dạng 2/3 & Ultimate/Genesis mở cho chủ nhân).`
+                    : `${SIGNATURE_OFF_OWNER_LABEL} Đeo khác chủ nhân: giữ 100% chỉ số Dạng 1 × Tinh Luyện và nội tại HAX Bậc 1 (tắt Ultimate/Genesis/Set Chuyên Vũ).`));
               equipment[slotKey] = {
                 item_id: item.item_id,
-                item_name: sigOffOwner ? `${baseItemName} ${SIGNATURE_OFF_OWNER_LABEL}` : baseItemName,
+                item_name: isSigItem && isVampireWearer
+                  ? `${baseItemName} ${VAMPIRE_PHAP_BAO_DAMP_LABEL}`
+                  : (sigOffOwner ? `${baseItemName} ${SIGNATURE_OFF_OWNER_LABEL}` : baseItemName),
                 item_type: item.item_type || catEquip?.item_type || slotKey,
                 slot: slotKey,
                 file: isSigItem ? getSignatureRelicAssetPath(item.item_id, sigStage) : (wEvo?.evo_image_file || catEquip?.file || item.file || null),
@@ -945,14 +954,17 @@ export async function getProfileData(userId, overrides = {}) {
                 element: catEquip?.element || item.element,
                 is_evolved: isEquipEvolved,
                 is_signature: isSigItem,
-                is_angel_universal_relic: isAngelUniversalSig,
+                is_angel_universal_relic: Boolean(catEquip?.is_angel_universal_relic || item.is_angel_universal_relic),
                 signature_pet_type: catEquip?.signature_pet_type || null,
                 signature_stage: isSigItem ? sigStage : undefined,
                 signature_effective_stage: isSigItem ? (sigOffOwner ? 1 : sigStage) : undefined,
                 signature_refine: isSigItem ? sigRefine : undefined,
                 signature_off_owner: sigOffOwner,
+                signature_vampire_damped: isSigItem && isVampireWearer,
                 signature_dormant: false,
-                signature_seal_label: sigOffOwner ? SIGNATURE_OFF_OWNER_LABEL : null,
+                signature_seal_label: isSigItem && isVampireWearer
+                  ? VAMPIRE_PHAP_BAO_DAMP_LABEL
+                  : (sigOffOwner ? SIGNATURE_OFF_OWNER_LABEL : null),
                 signature_stats_applied: isSigItem,
                 evolved_at: item.evolved_at || evolvedRow?.evolved_at || null,
                 evo_stats_applied: Boolean(wEvo),
@@ -982,6 +994,77 @@ export async function getProfileData(userId, overrides = {}) {
               bonusHp += effHp;
             }
           }
+        }
+
+        // Biên dịch Domain Loadout (Linh Vực / Thần Thức / Thần Cảnh) TRƯỚC petData để đồng bộ chỉ số Huyết Vực Cứu Cực với statsCompiler!
+        const isBusyDomain = (row) => busyDomainIds.has(String(row?.entity_id)) && Number(row?.quantity || 1) <= 1;
+        const availDomains = (equippedDomains || []).filter((d) => !isBusyDomain(d));
+        const dRow = availDomains.find((d) => d.entity_kind === 'domain');
+        const sRow = availDomains.find((d) => d.entity_kind === 'sense');
+        const rRow = availDomains.find((d) => d.entity_kind === 'realm');
+        const mergeDomainRow = (meta, row, kind) => {
+          if (!meta) return null;
+          const isSigDom = isVampireSignatureDomainItem(meta) || Boolean(row?.is_signature_domain);
+          if (!isSigDom) {
+            return {
+              ...meta,
+              quantity: Number(row?.quantity || 1),
+            };
+          }
+          const domId = meta.domain_id || meta.sense_id || meta.realm_id || row?.entity_id || '';
+          const rawStage = normalizeSignatureStage(row?.signature_stage || 1);
+          const effRefine = normalizeSignatureRefine(row?.signature_refine || 1);
+          const grade = normalizeEnchantGrade(row?.enchant_grade || 'D');
+          const enchantMult = getEnchantMultiplier(grade);
+          const isOffOwner = isVampireSignatureDomainOffOwner(domId || meta, pet?.pet_type || '');
+          const effStage = isOffOwner ? 1 : rawStage;
+          const stageStats = getSignatureRelicStageStats(meta, rawStage, isOffOwner, effRefine, pet?.pet_type || '');
+          const effAtk = stageStats ? Math.round(stageStats.bonus_atk * enchantMult) : 0;
+          const effDef = stageStats ? Math.round(stageStats.bonus_def * enchantMult) : 0;
+          const effSpd = stageStats ? Math.round(stageStats.bonus_spd * enchantMult) : 0;
+          const effHp = stageStats ? Math.round(stageStats.bonus_hp * enchantMult) : 0;
+          const effCrit = stageStats ? Number(stageStats.bonus_crit || 0) : 0;
+          return {
+            ...meta,
+            entity_kind: kind,
+            quantity: Number(row?.quantity || 1),
+            is_signature: true,
+            is_signature_domain: true,
+            isCuuCucDomain: true,
+            rarity: 'Cứu Cực',
+            rarity_key: 'cuu_cuc',
+            display_rarity_key: 'cuu_cuc',
+            signature_stage: rawStage,
+            signature_effective_stage: effStage,
+            signature_refine: effRefine,
+            signature_off_owner: isOffOwner,
+            enchant_grade: grade,
+            enchant_applied: true,
+            file: getSignatureRelicAssetPath(domId, rawStage) || meta.file || null,
+            bonus_atk: effAtk,
+            bonus_def: effDef,
+            bonus_spd: effSpd,
+            bonus_hp: effHp,
+            bonus_crit: effCrit,
+          };
+        };
+        const domainLoadout = {
+          domain: dRow?.entity_id
+            ? mergeDomainRow(DOMAIN_BY_ID[dRow.entity_id], dRow, 'domain')
+            : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('domain_fuyumi_cuu_vi_hong_mong') ? (DOMAIN_BY_ID.domain_fuyumi_cuu_vi_hong_mong || null) : null),
+          sense: sRow?.entity_id
+            ? mergeDomainRow(DIVINE_SENSE_BY_ID[sRow.entity_id], sRow, 'sense')
+            : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('sense_fuyumi_thai_thuong_hong_ho') ? (DIVINE_SENSE_BY_ID.sense_fuyumi_thai_thuong_hong_ho || null) : null),
+          realm: rRow?.entity_id
+            ? mergeDomainRow(DIVINE_REALM_BY_ID[rRow.entity_id], rRow, 'realm')
+            : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('realm_fuyumi_van_co_tuyet_diet') ? (DIVINE_REALM_BY_ID.realm_fuyumi_van_co_tuyet_diet || null) : null),
+        };
+        for (const domPiece of [domainLoadout.domain, domainLoadout.sense, domainLoadout.realm]) {
+          if (!domPiece || !domPiece.is_signature_domain) continue;
+          bonusAtk += Number(domPiece.bonus_atk) || 0;
+          bonusDef += Number(domPiece.bonus_def) || 0;
+          bonusSpd += Number(domPiece.bonus_spd) || 0;
+          bonusHp += Number(domPiece.bonus_hp) || 0;
         }
 
         // Ghép married data & Buff Tiên Lữ
@@ -1042,6 +1125,7 @@ export async function getProfileData(userId, overrides = {}) {
             name: petIsHonNguyen && hnMeta ? hnMeta.hon_nguyen_name : pet.pet_name,
             type: pet.pet_type,
             pet_type: pet.pet_type,
+            is_vampire: isVampirePetType(pet.pet_type),
             is_evolved: petIsEvolved,
             evolved_at: pet.evolved_at || null,
             is_hon_nguyen: petIsHonNguyen,
@@ -1148,39 +1232,6 @@ export async function getProfileData(userId, overrides = {}) {
           petData.discontent = effD;
           petData.discontent_penalty_pct = discPenPct;
         }
-
-        const isBusyDomain = (row) => busyDomainIds.has(String(row?.entity_id)) && Number(row?.quantity || 1) <= 1;
-        const availDomains = (equippedDomains || []).filter((d) => !isBusyDomain(d));
-        const dRow = availDomains.find((d) => d.entity_kind === 'domain');
-        const sRow = availDomains.find((d) => d.entity_kind === 'sense');
-        const rRow = availDomains.find((d) => d.entity_kind === 'realm');
-        const mergeDomainRow = (meta, row) => {
-          if (!meta) return null;
-          const isSigDom = Boolean(meta.is_signature_domain || row?.is_signature_domain);
-          return {
-            ...meta,
-            quantity: Number(row?.quantity || 1),
-            ...(isSigDom
-              ? {
-                  is_signature_domain: true,
-                  signature_stage: normalizeSignatureStage(row?.signature_stage || 1),
-                  signature_refine: normalizeSignatureRefine(row?.signature_refine || 1),
-                  enchant_grade: normalizeEnchantGrade(row?.enchant_grade || 'D'),
-                }
-              : {}),
-          };
-        };
-        const domainLoadout = {
-          domain: dRow?.entity_id
-            ? mergeDomainRow(DOMAIN_BY_ID[dRow.entity_id], dRow)
-            : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('domain_fuyumi_cuu_vi_hong_mong') ? (DOMAIN_BY_ID.domain_fuyumi_cuu_vi_hong_mong || null) : null),
-          sense: sRow?.entity_id
-            ? mergeDomainRow(DIVINE_SENSE_BY_ID[sRow.entity_id], sRow)
-            : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('sense_fuyumi_thai_thuong_hong_ho') ? (DIVINE_SENSE_BY_ID.sense_fuyumi_thai_thuong_hong_ho || null) : null),
-          realm: rRow?.entity_id
-            ? mergeDomainRow(DIVINE_REALM_BY_ID[rRow.entity_id], rRow)
-            : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('realm_fuyumi_van_co_tuyet_diet') ? (DIVINE_REALM_BY_ID.realm_fuyumi_van_co_tuyet_diet || null) : null),
-        };
 
         baseProfile = {
           user_id: user.user_id,

@@ -374,9 +374,7 @@ export function syncVampireModeShockState(actor, enemies, turnNumber = 1, events
     if (!foe || foe.currentHp <= 0) continue;
     if (isLaw2Superior(foe, actor, opts)) continue;
     if (!foe.state) foe.state = {};
-    if (!foe.state.genesis) foe.state.genesis = { flags: {} };
-    if (!foe.state.genesis.flags) foe.state.genesis.flags = {};
-    foe.state.genesis.flags._vampModeShockHealBlock = true;
+    foe.state._vampModeShockHealBlock = true;
   }
 
   if (newlyTriggered && Array.isArray(events) && !opts?.fastMode) {
@@ -524,6 +522,8 @@ export function resolveSideModifiers(mySide, enemySide) {
       daoApTurnsLeft: 0,
       daoApScale: 1.0,
       isExclusiveFuyumi: false,
+      isCuuCucDomain: false,
+      isV30PlusDomain: false,
       buffs: {},
       debuffsOnEnemy: {},
     };
@@ -587,6 +587,8 @@ export function resolveSideModifiers(mySide, enemySide) {
     daoApTurnsLeft: daoApActive ? mySide.daoApActiveTurns : 0,
     daoApScale: daoApBaseScale,
     isExclusiveFuyumi: isFuyumi,
+    isCuuCucDomain,
+    isV30PlusDomain,
     buffs: combineModifierMaps(mySide.domain.buffs, mySide.sense?.extra_buffs, buffScale, 1.0, capOpts),
     debuffsOnEnemy: debuffScale > 0
       ? combineModifierMaps(mySide.domain.debuffs, mySide.realm?.extra_debuffs, debuffScale, daoApBaseScale, capOpts)
@@ -594,7 +596,7 @@ export function resolveSideModifiers(mySide, enemySide) {
   };
 }
 
-function syncDomainModifiersAndMaxHp(attacker, defender, domainState, events, turnNumber = 1, opts = {}) {
+export function syncDomainModifiersAndMaxHp(attacker, defender, domainState, events, turnNumber = 1, opts = {}) {
   const atkMod = resolveSideModifiers(domainState.attacker, domainState.defender);
   const defMod = resolveSideModifiers(domainState.defender, domainState.attacker);
 
