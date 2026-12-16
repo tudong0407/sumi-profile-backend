@@ -200,8 +200,14 @@ function createDailyModesMockSupabase(seed = {}) {
     }
 
     async function exec() {
-      if (tables.delayOnTable && tables.delayOnTable === tableName && (!tables.delayOnAction || tables.delayOnAction === action)) {
-        await new Promise((resolve) => setTimeout(resolve, Number(tables.delayMs || 15)));
+      const firstRow = Array.isArray(writePayload) ? writePayload[0] : writePayload;
+      if (
+        tables.delayOnTable
+        && tables.delayOnTable === tableName
+        && (!tables.delayOnAction || tables.delayOnAction === action)
+        && (typeof tables.delayPredicate !== 'function' || tables.delayPredicate(firstRow, action, tableName))
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, Number(tables.delayMs || 25)));
       }
       if (tables.throwOnTable && tables.throwOnTable === tableName) {
         const msg = tables.throwMessage || `Mock DB error on ${tableName}`;
@@ -870,29 +876,49 @@ test('6. Express router smoke test for all 8 /api/v30/{truytinh,batdiep}/* endpo
       lifetime_lt: 1200,
       lifetime_turns: 12,
     });
-    // Add async delay on upsert to expose any unlocked hub-reset clobbering
+    // Targeted delay ONLY on hub rollover upsert (`turns_used_today === 0`), while action upserts
+    // (`turns_used_today > 0`) execute in 0ms. An unlocked hub would wake after 25ms and clobber
+    // the committed action back to `turns_used_today === 0`.
+    let ttDelayedHubUpserts = 0;
     db._tables.delayOnTable = 'user_truytinh_state';
     db._tables.delayOnAction = 'upsert';
-    db._tables.delayMs = 20;
+    db._tables.delayMs = 25;
+    db._tables.delayPredicate = (payload) => {
+      if (payload?.turns_used_today === 0) {
+        ttDelayedHubUpserts += 1;
+        return true;
+      }
+      return false;
+    };
     const [ttHubRace, ttObsRace] = await Promise.all([
       getTruytinhHub(rolloverUid, { now: nextMidnight, rng: createSeededRng(501) }),
       observeTruytinh(rolloverUid, 'thu_tinh_vong', { now: nextMidnight, rng: createSeededRng(502) }),
     ]);
     assert.equal(ttHubRace.success, true);
     assert.equal(ttObsRace.success, true);
+    assert.equal(ttDelayedHubUpserts, 1, 'Expected targeted 25ms delay to fire on /truytinh hub rollover upsert');
     const ttAfter = db._tables.user_truytinh_state.get(rolloverUid);
     assert.equal(ttAfter.daily_date, '2026-12-17');
     assert.equal(ttAfter.turns_used_today, 1, 'Hub rollover must NEVER clobber concurrent observeTruytinh turn!');
     assert.equal(ttAfter.lifetime_turns, 9);
     assert.ok(ttAfter.tinh_huy > 100, 'Hub rollover must NEVER clobber newly earned tinh_huy!');
 
+    let bdDelayedHubUpserts = 0;
     db._tables.delayOnTable = 'user_batdiep_state';
+    db._tables.delayPredicate = (payload) => {
+      if (payload?.turns_used_today === 0) {
+        bdDelayedHubUpserts += 1;
+        return true;
+      }
+      return false;
+    };
     const [bdHubRace, bdCatchRace] = await Promise.all([
       getBatdiepHub(rolloverUid, { now: nextMidnight, rng: createSeededRng(601) }),
       catchBatdiep(rolloverUid, 'vot_nhe', { now: nextMidnight, rng: createSeededRng(602) }),
     ]);
     assert.equal(bdHubRace.success, true);
     assert.equal(bdCatchRace.success, true);
+    assert.equal(bdDelayedHubUpserts, 1, 'Expected targeted 25ms delay to fire on /batdiep hub rollover upsert');
     const bdAfter = db._tables.user_batdiep_state.get(rolloverUid);
     assert.equal(bdAfter.daily_date, '2026-12-17');
     assert.equal(bdAfter.turns_used_today, 1, 'Hub rollover must NEVER clobber concurrent catchBatdiep turn!');
@@ -900,6 +926,7 @@ test('6. Express router smoke test for all 8 /api/v30/{truytinh,batdiep}/* endpo
     assert.ok(bdAfter.phan_tien > 120, 'Hub rollover must NEVER clobber newly earned phan_tien!');
     db._tables.delayOnTable = null;
     db._tables.delayOnAction = null;
+    db._tables.delayPredicate = null;
 
     // DB & infra failure sanitization check on HTTP endpoint (must NEVER leak internal DB/network error text)
     for (const rawInternalMsg of [
