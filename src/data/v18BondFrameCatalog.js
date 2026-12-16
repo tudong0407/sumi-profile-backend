@@ -123,6 +123,22 @@ export const PET_BOND_FRAME_PET_TYPES = [
   'doa_lac_angel',
   'thanh_thu_angel',
   'tinh_khong_angel',
+  // Ver 3.0 — 15 Linh Thú Nhân Hình Gen-2 (5 Angel + 5 Elf + 5 Thú Nhân)
+  'canh_kim_than_su_angel',
+  'thanh_moc_sinh_menh_angel',
+  'hai_trieu_thien_su_angel',
+  'thien_hoa_chuc_phuc_angel',
+  'hon_don_so_nguyen_angel',
+  'canh_kim_tinh_linh_elf',
+  'co_moc_u_lam_elf',
+  'tan_hoa_tro_tan_elf',
+  'hoang_tho_thach_vuong_elf',
+  'thien_quang_doa_lac_elf',
+  'quang_minh_linh_loc_co',
+  'vinh_da_huyen_mieu_co',
+  'hu_khong_ngan_diep_co',
+  'hon_don_thai_co_long_co',
+  'cuu_thien_loi_ung_co',
 ];
 
 export function buildV18BondAvatarFrames(petByType = {}) {

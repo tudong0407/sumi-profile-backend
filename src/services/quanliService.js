@@ -5229,4 +5229,4 @@ export async function adminUpdateQuanliUser(userId, body = {}) {
   });
 }
 
-export { getCurrentQuanliSeason, getQuanliWeekKey, getQuanliVnDateKey };
+export { getCurrentQuanliSeason, getQuanliWeekKey, getQuanliVnDateKey, PET_TASTE_BY_TYPE, PET_SPECIES_BY_TYPE, GUESTBOOK_ENTRIES };

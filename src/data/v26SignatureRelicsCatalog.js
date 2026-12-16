@@ -18,6 +18,7 @@
 
 import { buildSignatureCatalogFromSpecs } from './signatureRelicBuilder.js';
 import { V27_SIGNATURE_OWNER_SPECS, SIGNATURE_ANGEL_OFF_OWNER_STAT_MULT } from './v27SignatureRelicsCatalog.js';
+import { V30_GEN2_SIGNATURE_OWNER_SPECS } from './v30Gen2PetsCatalog.js';
 
 export const FUYUMI_LEGACY_TRU_TIEN_IDS = Object.freeze([
   'weapon_mythic_1',
@@ -1046,7 +1047,7 @@ const SIGNATURE_OWNER_SPECS = [
 //   soul base:   atk=480  (S3=682 >= +39.2%), def=420 (S3=596 >= +38.6%), spd=515 (S3=731 >= +39.2%), hp=0, crit=14
 // Fuyumi exclusive 3/3 gets +5% sovereign edge above public Cứu Cực!
 
-const ALL_SIGNATURE_OWNER_SPECS = [...SIGNATURE_OWNER_SPECS, ...V27_SIGNATURE_OWNER_SPECS];
+const ALL_SIGNATURE_OWNER_SPECS = [...SIGNATURE_OWNER_SPECS, ...V27_SIGNATURE_OWNER_SPECS, ...V30_GEN2_SIGNATURE_OWNER_SPECS];
 const builtAllSignatures = buildSignatureCatalogFromSpecs(ALL_SIGNATURE_OWNER_SPECS, 0);
 
 export const V26_SIGNATURE_RELICS = builtAllSignatures.relics;

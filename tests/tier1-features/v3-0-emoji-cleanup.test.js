@@ -234,13 +234,15 @@ test('2. test_signature_stage_1_2_3_preserve_distinct_hd_webp_paths_after_emoji_
   const customEmojis = JSON.parse(fs.readFileSync(CUSTOM_EMOJIS_PATH, 'utf8'));
   reloadEmojiMap();
 
-  // V26_SIGNATURE_RELICS contains all 162 relics (123 Pack 2 + 39 V27_SIGNATURE_RELICS)
+  // Pre-Task-12 live collapsed signature relics in custom_emojis.json = 162 (123 Pack 2 + 39 V27; 45 V3.0 Gen-2 use placeholder fallbacks until Task 12 upload)
   const allSignatureRelics = [
     ...new Map(
-      [...V26_SIGNATURE_RELICS, ...V27_SIGNATURE_RELICS].map((r) => [r.item_id, r]),
+      [...V26_SIGNATURE_RELICS, ...V27_SIGNATURE_RELICS]
+        .filter((r) => !r.is_v30_gen2)
+        .map((r) => [r.item_id, r]),
     ).values(),
   ];
-  assert.equal(allSignatureRelics.length, 162, 'Expected exact 162 existing Cứu Cực signature relics');
+  assert.equal(allSignatureRelics.length, 162, 'Expected exact 162 existing pre-Task-12 Cứu Cực signature relics');
 
   const s3IdSet = new Set();
   for (const relic of allSignatureRelics) {

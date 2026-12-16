@@ -361,18 +361,18 @@ test('3. Angel SPD-Scaled HAX in Unit Hooks, 1v1 (simulateBattle) & 3v3 (simulat
   assert.ok(all3v3Text.length > 0);
 });
 
-test('4. Angel Universal Off-Owner Signature Relics (1.14x stats, 2/3 Set +8% SPD & +6% All Stats, Stage 2/3 Lock, 53/159/162 Pool)', async () => {
+test('4. Angel Universal Off-Owner Signature Relics (1.14x stats, 2/3 Set +8% SPD & +6% All Stats, Stage 2/3 Lock, 68/204/207 Pool)', async () => {
   assert.equal(v27Sig.V27_SIGNATURE_RELICS.length, 39);
   assert.equal(v27Sig.V27_ANGEL_SIGNATURE_RELICS.length, 15);
-  assert.equal(cat.V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size, 53);
-  assert.equal(cat.V26_PUBLIC_SIGNATURE_RELICS.length, 159);
+  assert.equal(cat.V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size, 68);
+  assert.equal(cat.V26_PUBLIC_SIGNATURE_RELICS.length, 204);
   assert.equal(cat.V26_FUYUMI_SIGNATURE_RELICS.length, 3);
-  assert.equal(cat.V26_SIGNATURE_RELICS.length, 162);
+  assert.equal(cat.V26_SIGNATURE_RELICS.length, 207);
   assert.equal(cat.SIGNATURE_ANGEL_OFF_OWNER_STAT_MULT, 1.14);
 
   const summary = getSignatureRelicCatalogSummary();
-  assert.equal(summary.total, 162);
-  assert.equal(summary.public_total, 159);
+  assert.equal(summary.total, 207);
+  assert.equal(summary.public_total, 204);
   assert.equal(summary.fuyumi_exclusive_total, 3);
 
   // Public wishlist validation accepts both new Angel and Ver 2.7 Kemo/Elf pets, excludes cuu_vi_hong_ho

@@ -95,7 +95,7 @@ function mean(arr, fn = (x) => x) {
 test('1. 30 Pure Chân Thần Weapons (3 × 10 elements), 30 evolutions, HAX wiring, Stage-3 sig >= 1.35x & Batch 4 parity', async () => {
   assert.ok(Array.isArray(cat.V30_NEW_WEAPONS), 'V30_NEW_WEAPONS must be exported from catalog.js');
   assert.equal(cat.V30_NEW_WEAPONS.length, 30, 'Expected exactly 30 new Ver 3.0 weapons');
-  assert.equal(cat.EQUIPMENT_CATALOG.length, 556, 'EQUIPMENT_CATALOG must be 556 (526 + 30)');
+  assert.equal(cat.EQUIPMENT_CATALOG.length, 601, 'EQUIPMENT_CATALOG must be 601 (526 + 30 + 45 Gen-2 Signature Relics)');
 
   assert.ok(cat.V30_WEAPON_EVOLUTIONS && typeof cat.V30_WEAPON_EVOLUTIONS === 'object');
   assert.equal(Object.keys(cat.V30_WEAPON_EVOLUTIONS).length, 30, 'V30_WEAPON_EVOLUTIONS must have 30 entries');

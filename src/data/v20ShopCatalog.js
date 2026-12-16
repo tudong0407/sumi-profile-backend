@@ -12,6 +12,7 @@
 
 import { PET_CATALOG, PET_BY_TYPE } from './catalog.js';
 import { V20_MERCHANT_AVATAR_FRAMES } from './v18BondFrameCatalog.js';
+import { V30_GEN2_SPECIES_MAP, V30_GEN2_TASTE_PROFILES } from './v30Gen2PetsCatalog.js';
 import { getRuntimeConfig } from '../services/runtimeConfigService.js';
 
 export const SPECIES_TAGS_11 = [
@@ -286,6 +287,8 @@ export const EXPLICIT_SPECIES_BY_PET_TYPE = {
   doa_lac_angel: 'phoenix_bird',
   thanh_thu_angel: 'phoenix_bird',
   tinh_khong_angel: 'phoenix_bird',
+  // Ver 3.0 — 15 Linh Thú Nhân Hình Gen-2 (5 Angel + 5 Elf + 5 Thú Nhân)
+  ...V30_GEN2_SPECIES_MAP,
 };
 
 export function resolvePetSpeciesTag(pet) {
@@ -1063,6 +1066,8 @@ export const KEMO_TASTE_OVERRIDES = {
   tu_nguc_phan_quyet_elf: { top3: ['night_bazaar', 'bbq_meat', 'nail_salon'], staple: 'night_bazaar', hated: ['flower_tea'] },
   thai_thuc_doa_quang_elf: { top3: ['spa_fashion', 'flower_tea', 'hot_spring'], staple: 'spa_fashion', hated: ['bbq_meat'] },
   hoang_tuyen_bi_ngan_elf: { top3: ['hot_spring', 'hotpot_herbal', 'flower_tea'], staple: 'flower_tea', hated: ['ice_cream'] },
+  // Ver 3.0 — 15 Linh Thú Nhân Hình Gen-2 (5 Angel + 5 Elf + 5 Thú Nhân)
+  ...V30_GEN2_TASTE_PROFILES,
 };
 
 export function getPetShopAffinity(pet, shop, seasonId = 'spring') {

@@ -13,6 +13,7 @@
  */
 
 import { PET_BY_TYPE, FUYUMI_USER_ID, normalizeRarityKey } from '../../data/catalog.js';
+import { V30_GEN2_GENESIS_BY_PET } from '../../data/v30Gen2PetsCatalog.js';
 import {
   V26_SIGNATURE_BY_ID,
   normalizeSignatureStage,
@@ -3161,6 +3162,555 @@ const RAW_GENESIS_SKILLS = [
       }
     },
   },
+
+  // =========================================================================
+  // VER 3.0 GEN-2 HUMANOID PETS (15/15 UNIQUE 1-OF-1 GENESIS SKILLS)
+  // =========================================================================
+
+  // #55 (Gen-2 Angel 1 — Kim DPS): canh_kim_than_su_angel
+  {
+    ...V30_GEN2_GENESIS_BY_PET.canh_kim_than_su_angel,
+    onBattleStart(ctx) {
+      const { actor, scale, log } = ctx;
+      actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 2);
+      actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.16);
+      ctx.shield(actor, actor.maxHp * scale(0.14, 'selfShield'), 'Bạch Kim Thánh Kiếm Khiên');
+      log('Canh Kim Thánh Kiếm Tiên Chế');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      const spdLead = Math.max(0, getEffectiveCombatSpd(actor) - getEffectiveCombatSpd(target));
+      if (spdLead > 0) {
+        hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.22, 'selfStat'));
+        hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.22, 'selfStat'));
+        const bladeTrue = Math.min(Math.floor(actor.atk * 0.72), Math.floor(spdLead * scale(0.36, 'enemyDmg')));
+        hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + bladeTrue;
+      }
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      const effSpd = getEffectiveCombatSpd(actor);
+      const targets = enemies.filter((e) => e && e.currentHp > 0).slice(0, 2);
+      for (const foe of targets) {
+        const arc = Math.min(Math.floor(actor.atk * 0.90), Math.floor(effSpd * scale(0.28, 'enemyDmg')));
+        if (arc > 0) ctx.dealGenesisDmg(foe, arc, 'true', 'Canh Kim Thánh Kiếm Hồ Quang');
+      }
+    },
+  },
+
+  // #56 (Gen-2 Angel 2 — Mộc Support): thanh_moc_sinh_menh_angel
+  {
+    ...V30_GEN2_GENESIS_BY_PET.thanh_moc_sinh_menh_angel,
+    onBattleStart(ctx) {
+      const { allies, scale, log } = ctx;
+      const g = getOrCreateGenesisState(ctx.actor);
+      g.flags.edenRebirthUsed = false;
+      for (const ally of allies) {
+        if (!ally || ally.currentHp <= 0) continue;
+        ctx.cleanse(ally, 1);
+        ctx.shield(ally, ally.maxHp * scale(0.14, 'selfShield'), 'Sinh Mệnh Eden Khiên');
+      }
+      log('Thanh Mộc Eden Khai Vườn Thánh');
+    },
+    onTurnStart(ctx) {
+      const { actor, allies, scale } = ctx;
+      const effSpd = getEffectiveCombatSpd(actor);
+      const lowest = allies
+        .filter((a) => a && a.currentHp > 0)
+        .sort((a, b) => (a.currentHp / Math.max(1, a.maxHp)) - (b.currentHp / Math.max(1, b.maxHp)))[0];
+      if (lowest) {
+        const healAmt = Math.min(Math.floor(lowest.maxHp * 0.12), Math.floor(effSpd * scale(0.40, 'selfHeal')));
+        const shAmt = Math.min(Math.floor(lowest.maxHp * 0.16), Math.floor(effSpd * scale(0.52, 'selfShield')));
+        ctx.cleanse(lowest, 1);
+        if (healAmt > 0) ctx.heal(lowest, healAmt, 'Eden Tốc Dược');
+        if (shAmt > 0) ctx.shield(lowest, shAmt);
+      }
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { actor, scale } = ctx;
+      if (Number(actor.shield || 0) > 0 && Number(dmgCtx.damage || 0) > 0) {
+        const cut = Math.min(0.22, scale(0.18, 'selfDr'));
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+      }
+    },
+    onFatalCheck(ctx) {
+      const { actor, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.edenRebirthUsed) return null;
+      g.flags.edenRebirthUsed = true;
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.26, scale(0.22, 'selfHeal'))));
+      actor.currentHp = revHp;
+      ctx.shield(actor, Math.min(Math.floor(actor.maxHp * 0.20), Math.floor(getEffectiveCombatSpd(actor) * 0.55)));
+      log('Eden Sinh Mệnh Phục Sinh (22% HP)');
+      return { survived: true, hp: revHp, label: 'Thanh Mộc Eden Phục Sinh' };
+    },
+  },
+
+  // #57 (Gen-2 Angel 3 — Thủy Control/Hybrid): hai_trieu_thien_su_angel
+  {
+    ...V30_GEN2_GENESIS_BY_PET.hai_trieu_thien_su_angel,
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Ngân Hà Triều Khiên');
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0) {
+          ctx.applyDebuff(foe, 'spd', 'gen_v30_tidal_drag', 0.14, 2);
+        }
+      }
+      log('Ngân Hà Triều Tịch Giáng Lâm');
+    },
+    onTurnStart(ctx) {
+      const { actor, turnNumber, log } = ctx;
+      if (turnNumber % 2 === 0) {
+        actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 1);
+        actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.14);
+        const lmRes = addDomainEnergy(actor, 1);
+        if (lmRes.added > 0) log(`+${lmRes.added} Triều Tịch Linh Mạch`);
+      }
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      const victim = enemies.find((e) => e && e.currentHp > 0);
+      if (!victim) return;
+      const effSpd = getEffectiveCombatSpd(actor);
+      if (Number(victim.shield || 0) > 0) {
+        const erode = Math.floor(Number(victim.shield) * Math.min(0.25, scale(0.18, 'enemyDmg')));
+        if (erode > 0) {
+          victim.shield = Math.max(0, Number(victim.shield) - erode);
+          log(`Bào Mòn Khiên -${erode.toLocaleString('vi-VN')}`);
+        }
+      }
+      const waveDmg = Math.min(Math.floor(actor.atk * 1.05), Math.floor(effSpd * scale(0.34, 'enemyDmg')));
+      if (waveDmg > 0) ctx.dealGenesisDmg(victim, waveDmg, 'true', 'Sóng Triều Ngân Hà');
+    },
+  },
+
+  // #58 (Gen-2 Angel 4 — Hỏa Counter/Revive): thien_hoa_chuc_phuc_angel
+  {
+    ...V30_GEN2_GENESIS_BY_PET.thien_hoa_chuc_phuc_angel,
+    onBattleStart(ctx) {
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.pyreRebirthUsed = false;
+      g.reflectResistBonus = Math.max(g.reflectResistBonus, scale(0.18, 'selfDr'));
+      ctx.shield(actor, actor.maxHp * scale(0.12, 'selfShield'), 'Xích Dực Hỏa Khiên');
+      log('Thiên Hỏa Thánh Hoàng Khai Dực');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      ctx.applyBurn(target, 'gen_v30_thien_hoa_burn', {
+        pct: 0.05,
+        turns: 2,
+        mode: 'max',
+        ignoresShield: false,
+        label: 'Thiên Hỏa Chúc Phúc',
+      });
+      const fireTrue = Math.min(Math.floor(actor.atk * 0.75), Math.floor(getEffectiveCombatSpd(actor) * scale(0.30, 'enemyDmg')));
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + fireTrue;
+    },
+    onPostDamage(ctx, postCtx) {
+      const { actor, target, scale } = ctx;
+      if (!postCtx?.isDefenderCounterCheck || !target || target.currentHp <= 0) return;
+      const rawCtr = Math.min(Math.floor(actor.atk * 0.95), Math.floor(getEffectiveCombatSpd(actor) * scale(0.38, 'enemyDmg')));
+      if (rawCtr > 0) ctx.dealGenesisDmg(target, rawCtr, 'true', 'Xích Dực Hỏa Phản');
+      ctx.applyDebuff(target, 'healRed', 'gen_v30_thien_hoa_scorch', 0.26, 2);
+    },
+    onFatalCheck(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.pyreRebirthUsed) return null;
+      g.flags.pyreRebirthUsed = true;
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.24, scale(0.20, 'selfHeal'))));
+      actor.currentHp = revHp;
+      const victim = enemies.find((e) => e && e.currentHp > 0);
+      if (victim) {
+        const burst = Math.min(Math.floor(actor.atk * 0.95), Math.floor(getEffectiveCombatSpd(actor) * scale(0.35, 'enemyDmg')));
+        if (burst > 0) ctx.dealGenesisDmg(victim, burst, 'true', 'Xích Diệm Niết Bàn Bộc Phát');
+      }
+      log('Thiên Hỏa Niết Bàn (20% HP)');
+      return { survived: true, hp: revHp, label: 'Thiên Hỏa Niết Bàn Tái Sinh' };
+    },
+  },
+
+  // #59 (Gen-2 Angel 5 — Hỗn Độn Hybrid): hon_don_so_nguyen_angel
+  {
+    ...V30_GEN2_GENESIS_BY_PET.hon_don_so_nguyen_angel,
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Sơ Nguyên Thiên Cân Khiên');
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0) {
+          ctx.applyDebuff(foe, 'spd', 'gen_v30_primordial_drag', 0.12, 2);
+        }
+      }
+      log('Sơ Nguyên Sáng Thế Khai Cân');
+    },
+    onTurnStart(ctx) {
+      const { actor, turnNumber, log } = ctx;
+      if (turnNumber % 2 === 0) {
+        actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 1);
+        actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.14);
+        const lmRes = addDomainEnergy(actor, 1);
+        if (lmRes.added > 0) log(`+${lmRes.added} Sơ Nguyên Linh Mạch`);
+      }
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, scale } = ctx;
+      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.20, 'selfStat'));
+      const chaosTrue = Math.min(Math.floor(actor.atk * 0.72), Math.floor(getEffectiveCombatSpd(actor) * scale(0.26, 'enemyDmg')));
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + chaosTrue;
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      const victim = enemies.find((e) => e && e.currentHp > 0);
+      if (!victim) return;
+      const effSpd = getEffectiveCombatSpd(actor);
+      const hpRatio = victim.maxHp > 0 ? victim.currentHp / victim.maxHp : 1;
+      const mult = hpRatio <= 0.40 ? 1.45 : 1.0;
+      const dmg = Math.min(Math.floor(actor.atk * 1.18 * mult), Math.floor(effSpd * scale(0.38, 'enemyDmg') * mult));
+      if (dmg > 0) ctx.dealGenesisDmg(victim, dmg, 'true', mult > 1 ? 'Sơ Nguyên Phán Quyết (×1.45)' : 'Sơ Nguyên Thiên Cân');
+    },
+  },
+
+  // #60 (Gen-2 Elf 1 — Kim Armor-Shred): canh_kim_tinh_linh_elf
+  {
+    ...V30_GEN2_GENESIS_BY_PET.canh_kim_tinh_linh_elf,
+    onBattleStart(ctx) {
+      const { enemies, log } = ctx;
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0) {
+          ctx.applyDebuff(foe, 'def', 'gen_v30_blade_prison_start', 0.14, 2);
+        }
+      }
+      log('Vạn Kiếm Lồng Giam Khắc Ấn');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.20, 'selfStat'));
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.22, 'enemyDmg'));
+      ctx.applyDebuff(target, 'def', 'gen_v30_blade_prison_hit', 0.14, 2);
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      const victim = enemies.find((e) => e && e.currentHp > 0);
+      if (!victim) return;
+      const hasDefDown = Boolean(victim.state?.defDebuffTurns > 0 || (victim.state?.debuffSources?.def && Object.keys(victim.state.debuffSources.def).length > 0));
+      const mult = hasDefDown ? 1.35 : 1.0;
+      const dmg = Math.min(Math.floor(actor.atk * 1.10 * mult), Math.floor(victim.maxHp * scale(0.08, 'enemyDmg') * mult));
+      if (dmg > 0) ctx.dealGenesisDmg(victim, dmg, 'true', hasDefDown ? 'Kiếm Ngục Nghiền Ép (×1.35)' : 'Kiếm Ngục Lồng Giam');
+    },
+  },
+
+  // #61 (Gen-2 Elf 2 — Mộc Poison Drain): co_moc_u_lam_elf
+  {
+    ...V30_GEN2_GENESIS_BY_PET.co_moc_u_lam_elf,
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      ctx.shield(actor, actor.maxHp * scale(0.14, 'selfShield'), 'U Lâm Độc Căn Khiên');
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0) {
+          ctx.applyPoison(foe, 'gen_v30_briar_start', { pct: 0.06, turns: 3, label: 'U Lâm Độc Căn' });
+        }
+      }
+      log('Vĩnh Hằng Độc Căn Khai Mầm');
+    },
+    onTurnStart(ctx) {
+      const { actor, scale } = ctx;
+      ctx.cleanse(actor, 1);
+      ctx.heal(actor, actor.maxHp * scale(0.08, 'selfHeal'), 'U Lâm Dưỡng Căn');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      ctx.applyDebuff(target, 'healRed', 'gen_v30_briar_rot', 0.26, 2);
+      if (target.state?.poisonActive) {
+        const drain = Math.min(Math.floor(actor.atk * 0.90), Math.floor(target.maxHp * scale(0.07, 'enemyDmg')));
+        hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + drain;
+        ctx.shield(actor, Math.floor(drain * 0.70), 'Độc Căn Hấp Thuẫn');
+      } else {
+        ctx.applyPoison(target, 'gen_v30_briar_hit', { pct: 0.06, turns: 2, label: 'U Lâm Độc Hoa' });
+      }
+    },
+  },
+
+  // #62 (Gen-2 Elf 3 — Hỏa Ash Detonation): tan_hoa_tro_tan_elf
+  {
+    ...V30_GEN2_GENESIS_BY_PET.tan_hoa_tro_tan_elf,
+    onBattleStart(ctx) {
+      const { actor, enemies, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.ashRebirthUsed = false;
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0) {
+          ctx.applyBurn(foe, 'gen_v30_ash_start', { pct: 0.05, turns: 3, mode: 'max', ignoresShield: false, label: 'Hỏa Tẫn Tro Tàn' });
+        }
+      }
+      log('Dư Tẫn Bạo Viêm Khai Hỏa');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      hitCtx.ignoreEnemyDmgRedPct = Math.max(hitCtx.ignoreEnemyDmgRedPct || 0, scale(0.16, 'selfStat'));
+      if (Number(target.state?.burnTurns || 0) > 0) {
+        const detonate = Math.min(Math.floor(actor.atk * 0.85), Math.floor(target.maxHp * scale(0.06, 'enemyDmg')));
+        hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + detonate;
+      }
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      const burning = enemies.find((e) => e && e.currentHp > 0 && Number(e.state?.burnTurns || 0) > 0);
+      if (!burning) return;
+      const rawDrain = Math.min(Math.floor(actor.atk * 0.90), Math.floor(burning.maxHp * scale(0.06, 'enemyDmg')));
+      const res = ctx.dealGenesisDmg(burning, rawDrain, 'true', 'Dư Tẫn Hút Viêm');
+      if (res.hpLoss > 0) ctx.heal(actor, Math.floor(res.hpLoss * 0.55), 'Tro Tàn Tái Nhiên');
+    },
+    onFatalCheck(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.ashRebirthUsed) return null;
+      g.flags.ashRebirthUsed = true;
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.24, scale(0.20, 'selfHeal'))));
+      actor.currentHp = revHp;
+      const foe = enemies.find((e) => e && e.currentHp > 0);
+      if (foe) {
+        const ashBlast = Math.min(Math.floor(actor.atk * 0.95), Math.floor(foe.maxHp * scale(0.08, 'enemyDmg')));
+        if (ashBlast > 0) ctx.dealGenesisDmg(foe, ashBlast, 'true', 'Bạo Tẫn Phục Sinh');
+      }
+      log('Tàn Hỏa Tro Tàn Tái Sinh (20% HP)');
+      return { survived: true, hp: revHp, label: 'Tàn Hỏa Tro Tàn Phục Sinh' };
+    },
+  },
+
+  // #63 (Gen-2 Elf 4 — Thổ Obsidian Fortress): hoang_tho_thach_vuong_elf
+  {
+    ...V30_GEN2_GENESIS_BY_PET.hoang_tho_thach_vuong_elf,
+    onBattleStart(ctx) {
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.antiPierceTurns = 99;
+      g.flags.antiPierceCutPct = Math.max(Number(g.flags.antiPierceCutPct || 0), 0.26);
+      ctx.shield(actor, actor.maxHp * scale(0.18, 'selfShield'), 'Trọng Uyên Hắc Thạch Khiên');
+      log('Hoàng Thổ Trọng Uyên Bất Động');
+    },
+    onTurnStart(ctx) {
+      const { actor, scale } = ctx;
+      const fort = Math.min(Math.floor(actor.maxHp * 0.14), Math.floor(Number(actor.def || 0) * scale(0.45, 'selfShield')));
+      if (fort > 0) ctx.shield(actor, fort, 'Hắc Thạch Gia Cố');
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { scale } = ctx;
+      if (Number(dmgCtx.damage || 0) > 0) {
+        const cut = Math.min(0.22, scale(0.16, 'selfDr'));
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+      }
+    },
+    onPostDamage(ctx, postCtx) {
+      const { actor, target, scale } = ctx;
+      if (!postCtx?.isDefenderCounterCheck || !target || target.currentHp <= 0) return;
+      const quake = Math.min(Math.floor(actor.atk * 0.95), Math.floor(Number(actor.def || 0) * scale(0.28, 'enemyDmg')));
+      if (quake > 0) ctx.dealGenesisDmg(target, quake, 'true', 'Trọng Uyên Địa Chấn Phản');
+    },
+  },
+
+  // #64 (Gen-2 Elf 5 — Quang Fallen Sun Judge): thien_quang_doa_lac_elf
+  {
+    ...V30_GEN2_GENESIS_BY_PET.thien_quang_doa_lac_elf,
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      ctx.shield(actor, actor.maxHp * scale(0.14, 'selfShield'), 'Nhật Thực Quang Khiên');
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0) {
+          ctx.applyDebuff(foe, 'acc', 'gen_v30_eclipse_blind', 0.16, 2);
+        }
+      }
+      log('Nhật Thực Đoạn Pháp Khai Ấn');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, scale } = ctx;
+      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.22, 'selfStat'));
+      hitCtx.forcedDodgeIgnore = true;
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.20, 'enemyDmg'));
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      const alive = enemies.filter((e) => e && e.currentHp > 0);
+      if (alive.length === 0) return;
+      const target = alive.sort((a, b) => (Number(b.shield || 0) + (b.state?.atkStacks || 0) * 500) - (Number(a.shield || 0) + (a.state?.atkStacks || 0) * 500))[0];
+      const dmg = Math.min(Math.floor(actor.atk * 1.15), Math.floor(target.maxHp * scale(0.09, 'enemyDmg')));
+      if (dmg > 0) ctx.dealGenesisDmg(target, dmg, 'true', 'Nhật Thực Đoạn Pháp Trừng Phạt');
+    },
+  },
+
+  // #65 (Gen-2 Kemo 1 — Quang Radiant Stag): quang_minh_linh_loc_co
+  {
+    ...V30_GEN2_GENESIS_BY_PET.quang_minh_linh_loc_co,
+    onBattleStart(ctx) {
+      const { allies, scale, log } = ctx;
+      const g = getOrCreateGenesisState(ctx.actor);
+      g.flags.stagSanctuarySaveUsed = false;
+      for (const ally of allies) {
+        if (!ally || ally.currentHp <= 0) continue;
+        ctx.cleanse(ally, 1);
+        ctx.shield(ally, ally.maxHp * scale(0.16, 'selfShield'), 'Thánh Giác Quang Khiên');
+      }
+      log('Quang Minh Thánh Giác Tịnh Thế');
+    },
+    onTurnStart(ctx) {
+      const { allies, scale } = ctx;
+      const lowest = allies
+        .filter((a) => a && a.currentHp > 0)
+        .sort((a, b) => (a.currentHp / Math.max(1, a.maxHp)) - (b.currentHp / Math.max(1, b.maxHp)))[0];
+      if (lowest) {
+        ctx.cleanse(lowest, 1);
+        ctx.heal(lowest, lowest.maxHp * scale(0.09, 'selfHeal'), 'Thánh Giác Tịnh Dược');
+      }
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { scale } = ctx;
+      if (Number(dmgCtx.damage || 0) > 0) {
+        const cut = Math.min(0.20, scale(0.14, 'selfDr'));
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+      }
+    },
+    onFatalCheck(ctx) {
+      const { actor, turnNumber, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.stagSanctuarySaveUsed) return null;
+      g.flags.stagSanctuarySaveUsed = true;
+      const keepHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.24, scale(0.20, 'selfHeal'))));
+      actor.currentHp = keepHp;
+      actor.state.isImmortalTurns = Math.max(actor.state.isImmortalTurns || 0, 1);
+      actor.state.immortalGrantedTurn = turnNumber;
+      log('Thánh Giác Thủ Hộ (20% HP • 1h Bất Tử)');
+      return { survived: true, hp: keepHp, label: 'Thánh Giác Tịnh Thế Bất Tử' };
+    },
+  },
+
+  // #66 (Gen-2 Kemo 2 — Ám Night Cat Assassin): vinh_da_huyen_mieu_co
+  {
+    ...V30_GEN2_GENESIS_BY_PET.vinh_da_huyen_mieu_co,
+    onBattleStart(ctx) {
+      const { actor, log } = ctx;
+      actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 2);
+      actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.14);
+      actor.state.dodgeBuffTurns = Math.max(actor.state.dodgeBuffTurns || 0, 2);
+      actor.state.dodgeBuffPct = Math.max(actor.state.dodgeBuffPct || 0, 0.16);
+      log('Vĩnh Dạ Huyền Miêu Ẩn Ảnh');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.20, 'selfStat'));
+      const lowBonus = (target.maxHp > 0 && target.currentHp / target.maxHp <= 0.50) ? 1.35 : 1.0;
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.22, 'enemyDmg') * lowBonus);
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { actor, scale } = ctx;
+      if (dmgCtx.isCrit && Number(dmgCtx.damage || 0) > 0) {
+        const cut = Math.min(0.24, scale(0.18, 'selfDr'));
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        ctx.heal(actor, actor.maxHp * scale(0.08, 'selfHeal'), 'Cửu Mệnh Nguyệt Ấn');
+      }
+    },
+  },
+
+  // #67 (Gen-2 Kemo 3 — Hư Không Astral Butterfly): hu_khong_ngan_diep_co
+  {
+    ...V30_GEN2_GENESIS_BY_PET.hu_khong_ngan_diep_co,
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      ctx.shield(actor, actor.maxHp * scale(0.14, 'selfShield'), 'Ngân Điệp Huyễn Khiên');
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0) {
+          ctx.applyDebuff(foe, 'atk', 'gen_v30_mirage_atk_down', 0.14, 2);
+        }
+      }
+      log('Ngân Điệp Đảo Ảnh Khai Kính');
+    },
+    onTurnStart(ctx) {
+      const { actor, enemies, turnNumber, scale, log } = ctx;
+      if (turnNumber % 2 === 0) {
+        const lmRes = addDomainEnergy(actor, 1);
+        if (lmRes.added > 0) log(`+${lmRes.added} Tinh Điệp Linh Mạch`);
+        const shielded = enemies.find((e) => e && e.currentHp > 0 && Number(e.shield || 0) > 0);
+        if (shielded) {
+          const stolen = Math.floor(Number(shielded.shield) * Math.min(0.22, scale(0.16, 'enemyDmg')));
+          if (stolen > 0) {
+            shielded.shield = Math.max(0, Number(shielded.shield) - stolen);
+            ctx.shield(actor, stolen, 'Đoạt Khiên Ngân Điệp');
+          }
+        }
+      }
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, scale } = ctx;
+      hitCtx.forcedDodgeIgnore = true;
+      const voidTrue = Math.min(Math.floor(actor.atk * 0.72), Math.floor(getEffectiveCombatSpd(actor) * scale(0.18, 'enemyDmg')));
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + voidTrue;
+    },
+  },
+
+  // #68 (Gen-2 Kemo 4 — Hỗn Độn Primordial Dragon): hon_don_thai_co_long_co
+  {
+    ...V30_GEN2_GENESIS_BY_PET.hon_don_thai_co_long_co,
+    onBattleStart(ctx) {
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.reflectResistBonus = Math.max(g.reflectResistBonus, scale(0.18, 'selfDr'));
+      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Thái Cổ Long Lân Khiên');
+      log('Hỗn Độn Long Mạch Thức Tỉnh');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.18, 'selfStat'));
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.20, 'enemyDmg'));
+      if (target && Number(target.shield || 0) > 0) {
+        const erode = Math.floor(Number(target.shield) * Math.min(0.20, scale(0.14, 'enemyDmg')));
+        if (erode > 0) target.shield = Math.max(0, Number(target.shield) - erode);
+      }
+    },
+    onTurnEnd(ctx) {
+      const { actor, scale } = ctx;
+      ctx.heal(actor, actor.maxHp * scale(0.06, 'selfHeal'), 'Hỗn Độn Long Mạch Hồi Phục');
+    },
+  },
+
+  // #69 (Gen-2 Kemo 5 — Lôi Thunder Falcon): cuu_thien_loi_ung_co
+  {
+    ...V30_GEN2_GENESIS_BY_PET.cuu_thien_loi_ung_co,
+    onBattleStart(ctx) {
+      const { actor, log } = ctx;
+      actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 2);
+      actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.14);
+      log('Cửu Thiên Lôi Ưng Phong Lôi Tiên Chế');
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      const spdLead = Math.max(0, getEffectiveCombatSpd(actor) - getEffectiveCombatSpd(target));
+      if (spdLead > 0) {
+        hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.18, 'selfStat'));
+        const boltTrue = Math.min(Math.floor(actor.atk * 0.65), Math.floor(spdLead * scale(0.26, 'enemyDmg')));
+        hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + boltTrue;
+      }
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      const effSpd = getEffectiveCombatSpd(actor);
+      const targets = enemies.filter((e) => e && e.currentHp > 0).slice(0, 2);
+      for (const foe of targets) {
+        const gale = Math.min(Math.floor(actor.atk * 0.85), Math.floor(effSpd * scale(0.24, 'enemyDmg')));
+        if (gale > 0) ctx.dealGenesisDmg(foe, gale, 'true', 'Lôi Dực Xung Kích');
+      }
+    },
+  },
 ];
 
 export const GENESIS_SKILL_REGISTRY = Object.freeze(
@@ -3700,6 +4250,8 @@ const DEFENDER_REACTIVE_POST_PETS = new Set([
   'dao_tri_bach_nga_co',
   'linh_tieu_ngan_hac_co',
   'doa_lac_angel',
+  'thien_hoa_chuc_phuc_angel',
+  'hoang_tho_thach_vuong_elf',
 ]);
 
 export function triggerGenesisPostDamage(target, attacker, postCtx = {}, rng = Math.random, opts = {}) {

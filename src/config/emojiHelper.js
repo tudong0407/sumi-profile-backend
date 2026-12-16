@@ -11,6 +11,7 @@ import { ROLE_SLUG_BY_ID, ROLE_RARITY_KEY_BY_ID } from '../data/v24RoleSlugs.js'
 import { V26_PLACEHOLDER_EMOJI_FALLBACKS } from '../data/v26DongPhuCatalog.js';
 import { V27_PLACEHOLDER_EMOJI_FALLBACKS } from '../data/v27ExpansionCatalog.js';
 import { V30_PLACEHOLDER_EMOJI_FALLBACKS } from '../data/v30ItemsAndDomainsCatalog.js';
+import { V30_GEN2_PLACEHOLDER_EMOJI_FALLBACKS } from '../data/v30Gen2PetsCatalog.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -129,6 +130,12 @@ export function getEmojiEntry(name) {
     || (key.startsWith('su_') ? V30_PLACEHOLDER_EMOJI_FALLBACKS[key.slice('su_'.length)] : '');
   if (v30FallbackKey && emojiMap[v30FallbackKey]) {
     return emojiMap[v30FallbackKey];
+  }
+
+  const v30Gen2FallbackKey = V30_GEN2_PLACEHOLDER_EMOJI_FALLBACKS[key]
+    || (key.startsWith('su_') ? V30_GEN2_PLACEHOLDER_EMOJI_FALLBACKS[key.slice('su_'.length)] : '');
+  if (v30Gen2FallbackKey && emojiMap[v30Gen2FallbackKey]) {
+    return emojiMap[v30Gen2FallbackKey];
   }
 
   return null;

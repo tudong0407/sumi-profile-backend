@@ -482,7 +482,7 @@ test('4. sig_soul_* baseline scaling: Stage 3 sig_soul_* >= 1.35x max evolved Ch
   }
 
   const allSigSouls = cat.EQUIPMENT_CATALOG.filter((e) => e.is_signature && e.item_type === 'soul');
-  assert.equal(allSigSouls.length, 54, 'Expected 54 signature souls across V2.6 (41) + V2.7 (13)');
+  assert.equal(allSigSouls.length, 69, 'Expected 69 signature souls across V2.6 (41) + V2.7 (13) + V3.0 Gen-2 (15)');
 
   for (const sig of allSigSouls) {
     const s3 = cat.getSignatureRelicStageStats(sig, 3, false);

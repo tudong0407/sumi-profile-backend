@@ -194,11 +194,11 @@ test('3. [RT1-01] onDodgeAtkBuffMax fixed to decimal caps 0.40 & 0.48 across all
   }
 });
 
-test('4. ACID Migration SQL, 162 pet_items seed before Fuyumi grant, zero item_type on user_pet_items, 0 emojis', () => {
+test('4. ACID Migration SQL, 207 pet_items seed before Fuyumi grant, zero item_type on user_pet_items, 0 emojis', () => {
   assert.equal(typeof mig.buildSignatureCatalogSeedSql, 'function', 'buildSignatureCatalogSeedSql must be exported');
 
   const seedStmts = mig.buildSignatureCatalogSeedSql();
-  assert.equal(seedStmts.length, 162, 'Expected 162 pet_items seed statements (123 v2.6 + 39 v2.7)');
+  assert.equal(seedStmts.length, 207, 'Expected 207 pet_items seed statements (123 v2.6 + 39 v2.7 + 45 v3.0 Gen-2)');
   for (const stmt of seedStmts) {
     assert.match(stmt, /INSERT\s+INTO\s+public\.pet_items\s*\(/i);
     assert.match(stmt, /ON\s+CONFLICT\s*\(item_id\)\s+DO\s+UPDATE\s+SET/i);
@@ -249,12 +249,12 @@ test('4. ACID Migration SQL, 162 pet_items seed before Fuyumi grant, zero item_t
   assert.match(fullSql, /SIGNATURE_RELIC_ALREADY_MAX_REFINE/);
   assert.match(fullSql, /ON\s+CONFLICT\s*\(user_id,\s*item_id\)\s+WHERE\s*\(item_id::text\s+LIKE\s+'sig_%'\)\s+DO\s+UPDATE\s+SET/i);
 
-  // 7. All 162 pet_items seeds appear BEFORE Fuyumi user_pet_items insert
+  // 7. All 207 pet_items seeds appear BEFORE Fuyumi user_pet_items insert
   const petItemsMatches = fullSql.match(/INSERT\s+INTO\s+public\.pet_items\s*\(/gi) || [];
-  assert.equal(petItemsMatches.length, 162, 'Full migration must contain all 162 pet_items seed upserts');
+  assert.equal(petItemsMatches.length, 207, 'Full migration must contain all 207 pet_items seed upserts');
   const lastSeedIdx = fullSql.lastIndexOf('INSERT INTO public.pet_items');
   const fuyumiGrantIdx = fullSql.indexOf("'fuyumi_exclusive'");
-  assert.ok(lastSeedIdx > 0 && fuyumiGrantIdx > lastSeedIdx, 'All 162 pet_items seeds MUST run before Fuyumi grant');
+  assert.ok(lastSeedIdx > 0 && fuyumiGrantIdx > lastSeedIdx, 'All 207 pet_items seeds MUST run before Fuyumi grant');
 
   // 8. ZERO illegal item_type in ANY INSERT INTO public.user_pet_items
   const upiInserts = fullSql.match(/INSERT\s+INTO\s+public\.user_pet_items\s*\([^)]+\)/gi) || [];

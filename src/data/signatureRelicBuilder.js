@@ -263,10 +263,12 @@ export function buildSignatureCatalogFromSpecs(specs = [], idxOffset = 0) {
     const idx = idxOffset + localIdx;
     const isExcl = Boolean(spec.excl);
     const isAngelUniversal = Boolean(spec.isAngel || spec.is_angel_universal_relic);
+    const isV30Gen2 = Boolean(spec.isV30Gen2 || spec.generation === 2);
+    const relicSlug = String(spec.relicSlug || spec.pet).trim();
     const triplet = [
       {
         slot: 'weapon',
-        item_id: `sig_weapon_${spec.pet}`,
+        item_id: spec.weaponId || `sig_weapon_${relicSlug}`,
         item_name: spec.weaponName,
         hax_skill: spec.wSkill,
         hax_description: spec.wDesc,
@@ -277,7 +279,7 @@ export function buildSignatureCatalogFromSpecs(specs = [], idxOffset = 0) {
       },
       {
         slot: 'gem',
-        item_id: `sig_gem_${spec.pet}`,
+        item_id: spec.gemId || `sig_gem_${relicSlug}`,
         item_name: spec.gemName,
         hax_skill: spec.gSkill,
         hax_description: spec.gDesc,
@@ -288,7 +290,7 @@ export function buildSignatureCatalogFromSpecs(specs = [], idxOffset = 0) {
       },
       {
         slot: 'soul',
-        item_id: `sig_soul_${spec.pet}`,
+        item_id: spec.soulId || `sig_soul_${relicSlug}`,
         item_name: spec.soulName,
         hax_skill: spec.sSkill,
         hax_description: spec.sDesc,
@@ -339,6 +341,7 @@ export function buildSignatureCatalogFromSpecs(specs = [], idxOffset = 0) {
         is_unique: false,
         is_signature: true,
         is_angel_universal_relic: isAngelUniversal,
+        ...(isV30Gen2 ? { is_v30_gen2: true, generation: 2 } : {}),
         signature_pet_type: spec.pet,
         owner_pet_id: spec.pet,
         owner_pet_name: spec.petName,

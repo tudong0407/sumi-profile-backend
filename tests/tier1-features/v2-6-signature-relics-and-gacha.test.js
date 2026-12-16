@@ -241,12 +241,12 @@ function createInMemorySupabase(seed = {}) {
   };
 }
 
-test('1. 162 Signature Relics include all 123 Pack 2 relics (159 public + 3 Fuyumi exclusive) & old Tru Tien remains drop_rate: 0', () => {
-  assert.equal(cat.V26_SIGNATURE_RELICS.length, 162, 'Expected 162 Signature Relics');
-  assert.equal(cat.V26_PUBLIC_SIGNATURE_RELICS.length, 159, 'Expected 159 public Signature Relics');
+test('1. 207 Signature Relics include all 123 Pack 2 relics (204 public + 3 Fuyumi exclusive) & old Tru Tien remains drop_rate: 0', () => {
+  assert.equal(cat.V26_SIGNATURE_RELICS.length, 207, 'Expected 207 Signature Relics');
+  assert.equal(cat.V26_PUBLIC_SIGNATURE_RELICS.length, 204, 'Expected 204 public Signature Relics');
   assert.equal(cat.V26_FUYUMI_SIGNATURE_RELICS.length, 3, 'Expected 3 Fuyumi exclusive Signature Relics');
-  assert.equal(cat.V26_SIGNATURE_OWNER_PET_IDS.size, 54, 'Expected 54 owner Pets');
-  assert.equal(cat.V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size, 53, 'Expected 53 public owner Pets');
+  assert.equal(cat.V26_SIGNATURE_OWNER_PET_IDS.size, 69, 'Expected 69 owner Pets');
+  assert.equal(cat.V26_PUBLIC_SIGNATURE_OWNER_PET_IDS.size, 68, 'Expected 68 public owner Pets');
 
   // Verify 1:1 parity against Pack 2 Art Prompt JSON (369 prompts = 123 x 3 stages)
   const pack = JSON.parse(fs.readFileSync(PACK2_JSON_PATH, 'utf8'));
@@ -720,7 +720,7 @@ test('5. Đài Quay Trấn math, 0.0065% Luck immunity, Hard Pity 9,580, owned-p
 
   const catSummary = getSignatureRelicCatalogSummary({ ownerPetId: 'cuu_vi_hong_ho' });
   assert.equal(catSummary.total, 3);
-  assert.equal(catSummary.public_total, 159);
+  assert.equal(catSummary.public_total, 204);
   assert.equal(catSummary.fuyumi_exclusive_total, 3);
 });
 

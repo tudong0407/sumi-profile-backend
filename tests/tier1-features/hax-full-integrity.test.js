@@ -108,9 +108,9 @@ function makeUnit(overrides = {}) {
   return { ...base, ...overrides, state: { ...st, ...(overrides.state || {}) } };
 }
 
-test('1. 100% Pet (274), Equipment (556 = 394 + 162 Signature Relics) & Domain (126) IDs are wired in V13/V20/V26/V27/V30 registry or engine code', () => {
-  assert.equal(cat.PET_CATALOG.length, 274, 'Expected 274 pets in PET_CATALOG');
-  assert.equal(cat.EQUIPMENT_CATALOG.length, 556, 'Expected 556 items in EQUIPMENT_CATALOG (394 + 162 Signature Relics)');
+test('1. 100% Pet (289), Equipment (601 = 394 + 207 Signature Relics) & Domain (126) IDs are wired in V13/V20/V26/V27/V30 registry or engine code', () => {
+  assert.equal(cat.PET_CATALOG.length, 289, 'Expected 289 pets in PET_CATALOG');
+  assert.equal(cat.EQUIPMENT_CATALOG.length, 601, 'Expected 601 items in EQUIPMENT_CATALOG (394 + 207 Signature Relics)');
   assert.equal(cat.DOMAIN_CATALOG.length, 126, 'Expected 126 domains in DOMAIN_CATALOG');
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
@@ -611,7 +611,7 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
     'addLinhMach', 'drainEnemyCurrHpPct', 'ignoreDmgRed', 'sustainedAura',
   ]);
   const evoEntries = Object.entries(cat.ALL_PET_EVOLUTIONS);
-  assert.equal(evoEntries.length, 133, 'Expected 133 total pet evolutions (40 V1.7 + 50 V2.0 + 10 V2.6 + 33 V2.7)');
+  assert.equal(evoEntries.length, 148, 'Expected 148 total pet evolutions (40 V1.7 + 50 V2.0 + 10 V2.6 + 33 V2.7 + 15 V3.0 Gen-2)');
   for (const [id, evo] of evoEntries) {
     const eff = evo?.ultimate?.effect || {};
     for (const key of Object.keys(eff)) {
@@ -950,12 +950,12 @@ test('10. Specialized Shield (Anti-DoT, 5 Type Shields, DEF-to-Shield-DR, invers
   assert.ok(hd3v3.teamB[0].currentHp < hd3v3.teamB[0].maxHp - 1200, 'Hon Don 60% DEF pierce must apply in 3v3');
 });
 
-test('11. Genesis 54-skill 1-of-1 uniqueness (names, descriptions, distinct handler identities), zero Windows Unicode emoji, and live 1v1 & 3v3 execution', async () => {
+test('11. Genesis 69-skill 1-of-1 uniqueness (names, descriptions, distinct handler identities), zero Windows Unicode emoji, and live 1v1 & 3v3 execution', async () => {
   const evoHnIds = Object.keys(V20_HON_NGUYEN_EVOLUTIONS);
-  assert.equal(evoHnIds.length, 53, 'V20_HON_NGUYEN_EVOLUTIONS must contain 53 evolved Hon Nguyen pets (30 V2.0 + 10 V2.6 + 13 V2.7)');
+  assert.equal(evoHnIds.length, 68, 'V20_HON_NGUYEN_EVOLUTIONS must contain 68 evolved Hon Nguyen pets (30 V2.0 + 10 V2.6 + 13 V2.7 + 15 V3.0 Gen-2)');
   const allHnIds = [...evoHnIds, 'cuu_vi_hong_ho'];
-  assert.equal(allHnIds.length, 54);
-  assert.equal(Object.keys(GENESIS_SKILL_REGISTRY).length, 54, 'GENESIS_SKILL_REGISTRY must contain exactly 54 entries');
+  assert.equal(allHnIds.length, 69);
+  assert.equal(Object.keys(GENESIS_SKILL_REGISTRY).length, 69, 'GENESIS_SKILL_REGISTRY must contain exactly 69 entries');
   const seenSkillNames = new Set();
   const seenSkillDescs = new Set();
   const seenHandlerFns = new Map();
@@ -1030,9 +1030,9 @@ test('13. 1v1 vs 3v3 & _fastMode parity (hasHax, shield logs, zero [0] truncatio
   assert.ok(sim1.winner && typeof fast1.attackerWon === 'boolean' && fast1.turnCount >= 1);
 });
 
-test('14. /quanli 274-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 100.0%, zero extra V13_PET_HAX keys, and Discontent Ignore-NPC parity', async () => {
+test('14. /quanli 289-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 100.0%, zero extra V13_PET_HAX keys, and Discontent Ignore-NPC parity', async () => {
   const allPets = Object.keys(cat.PET_CATALOG || {});
-  assert.equal(allPets.length, 274);
+  assert.equal(allPets.length, 289);
   for (const pid of allPets) {
     const speciesTag = shopCat.resolvePetSpeciesTag(cat.PET_CATALOG[pid]);
     assert.ok(speciesTag && shopCat.SPECIES_TAGS_11.includes(speciesTag), `Missing /quanli speciesTag for ${pid}`);
