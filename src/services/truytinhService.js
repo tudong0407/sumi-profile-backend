@@ -466,6 +466,8 @@ async function fetchUserAndPetLevel(db, uid, opts = {}) {
       .select('level')
       .eq('user_id', uid)
       .eq('is_active', true)
+      .order('level', { ascending: false })
+      .limit(1)
       .maybeSingle();
     if (activePet && Number.isFinite(Number(activePet.level))) {
       petLevel = Math.max(1, Math.floor(Number(activePet.level)));
@@ -517,7 +519,7 @@ async function persistTruytinhState(db, state, nowIso) {
 
 function validateUserIdOrErr(userId) {
   const uid = sanitizeUserId(userId);
-  if (!uid || !/^[0-9]{15,22}$/.test(uid)) {
+  if (!uid || !/^[0-9]{17,20}$/.test(uid)) {
     return {
       ok: false,
       response: buildDiscordResult({
@@ -560,76 +562,78 @@ export async function getTruytinhHub(userId, opts = {}) {
   const todayKey = getVnDateKey(now);
   const rng = resolveRng(opts);
 
-  const user = await fetchUserAndPetLevel(db, uid, opts);
-  if (!user) {
-    return buildDiscordResult({
-      success: false,
-      status: 404,
-      error: 'USER_NOT_FOUND',
-      title: `${uiEm('ui_cross')} KHÔNG TÌM THẤY HỒ SƠ TU SĨ`,
-      description: '• Không thể khởi tạo hoặc đọc hồ sơ người chơi.',
-      color: '#ef4444',
+  return withGlobalUserLock(uid, async () => {
+    const user = await fetchUserAndPetLevel(db, uid, opts);
+    if (!user) {
+      return buildDiscordResult({
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        title: `${uiEm('ui_cross')} KHÔNG TÌM THẤY HỒ SƠ TU SĨ`,
+        description: '• Không thể khởi tạo hoặc đọc hồ sơ người chơi.',
+        color: '#ef4444',
+      });
+    }
+
+    const { state, needsPersist } = await fetchTruytinhState(db, uid, todayKey, nowIso, rng);
+    if (needsPersist) {
+      await persistTruytinhState(db, state, nowIso);
+    }
+
+    const multInfo = computeTruytinhInternalMultiplier({
+      toolTier: state.tool_tier,
+      codexCount: state.codex_unlocked.length,
+      playerLevel: user.level,
+      petLevel: user.petLevel,
     });
-  }
+    const toolMeta = TRUYTINH_TOOL_BY_TIER[state.tool_tier];
+    const nextTier = TRUYTINH_TOOL_BY_TIER[state.tool_tier + 1] || null;
+    const omen = TRUYTINH_OMEN_BY_ID[state.current_omen] || TRUYTINH_OMENS[0];
+    const jarStatus = computeJarStatus(state, nowMs, multInfo.multiplier);
+    const turnsRemaining = Math.max(0, TRUYTINH_DAILY_TURNS - state.turns_used_today);
+    const ltEm = em('su_linhthach', '[LT]');
 
-  const { state, needsPersist } = await fetchTruytinhState(db, uid, todayKey, nowIso, rng);
-  if (needsPersist) {
-    await persistTruytinhState(db, state, nowIso);
-  }
+    const quadProgress = TRUYTINH_QUADRANTS.map((q) => {
+      const unlockedInQuad = state.codex_unlocked.filter((id) => TRUYTINH_CONSTELLATION_BY_ID[id]?.quadrant === q.id).length;
+      return `${q.name.split(' ').slice(-2).join(' ')} ${unlockedInQuad}/7`;
+    }).join(' • ');
 
-  const multInfo = computeTruytinhInternalMultiplier({
-    toolTier: state.tool_tier,
-    codexCount: state.codex_unlocked.length,
-    playerLevel: user.level,
-    petLevel: user.petLevel,
-  });
-  const toolMeta = TRUYTINH_TOOL_BY_TIER[state.tool_tier];
-  const nextTier = TRUYTINH_TOOL_BY_TIER[state.tool_tier + 1] || null;
-  const omen = TRUYTINH_OMEN_BY_ID[state.current_omen] || TRUYTINH_OMENS[0];
-  const jarStatus = computeJarStatus(state, nowMs, multInfo.multiplier);
-  const turnsRemaining = Math.max(0, TRUYTINH_DAILY_TURNS - state.turns_used_today);
-  const ltEm = em('su_linhthach', '[LT]');
+    const lines = [
+      `• ${v30Em('tt_kinh_tinh_ban')} **Kính Tinh Bàn:** **${toolMeta.name}** *(Bậc ${state.tool_tier}/5 • Mở từ Lv.${DAILY_MODE_UNLOCK_LEVEL} • Vốn ${DAILY_MODE_INITIAL_CAPITAL_LT} LT)*`,
+      `\u00A0\u00A0↳ **Hệ số nội bộ:** **${multInfo.multiplier.toFixed(3)}x** *(Trần cứng ${DAILY_MODE_MAX_MULT.toFixed(3)}x • Bỏ qua 100% %LT Role ngoài)*`,
+      `\u00A0\u00A0↳ **Tinh Huy hiện có:** **${state.tinh_huy.toLocaleString('vi-VN')}** ${v30Em('tt_tinh_huy')} ${nextTier ? `*(Cần **${nextTier.cost_tinh_huy.toLocaleString('vi-VN')}** Tinh Huy lên Bậc ${nextTier.tier} — 0 LT)*` : '*(Đã đạt Bậc tối đa)*'}`,
+      `• ${v30Em(omen.emoji_key)} **Thiên Tượng Hiện Tại:** **${omen.name}** *(Lượt hôm nay: **${turnsRemaining}/${TRUYTINH_DAILY_TURNS}**)*`,
+      `\u00A0\u00A0↳ *${omen.hint}*`,
+      `• ${v30Em('tt_binh_luu_ly')} **Bình Lưu Ly Thu Tinh:** **${jarStatus.hoursCapped.toFixed(1)}/${TRUYTINH_JAR_CAP_HOURS} giờ** ${jarStatus.ready ? `${uiEm('ui_check')} **Sẵn sàng thu** *(+${jarStatus.previewLt.toLocaleString('vi-VN')} ${ltEm} • +${jarStatus.previewTinhHuy} Tinh Huy)*` : `${uiEm('ui_clock_timer')} *Còn ${formatDurationShortVi(jarStatus.remainingToMinMs)} để thu tối thiểu 1g*`}`,
+      `• ${em('su_wiki_scroll', '[Do Giam]')} **Nhị Thập Bát Tú Đồ Giám:** **${state.codex_unlocked.length}/28** tinh tú *(Mốc thưởng: ${multInfo.milestonesReached}/4)*`,
+      `\u00A0\u00A0↳ ${quadProgress}`,
+      `• ${uiEm('ui_bulb_tip')} **Reset ngày:** 00:00 UTC+7 *(Linh Thạch hiện có: **${user.linh_thach.toLocaleString('vi-VN')}** ${ltEm})*`,
+    ];
 
-  const quadProgress = TRUYTINH_QUADRANTS.map((q) => {
-    const unlockedInQuad = state.codex_unlocked.filter((id) => TRUYTINH_CONSTELLATION_BY_ID[id]?.quadrant === q.id).length;
-    return `${q.name.split(' ').slice(-2).join(' ')} ${unlockedInQuad}/7`;
-  }).join(' • ');
-
-  const lines = [
-    `• ${v30Em('tt_kinh_tinh_ban')} **Kính Tinh Bàn:** **${toolMeta.name}** *(Bậc ${state.tool_tier}/5 • Mở từ Lv.${DAILY_MODE_UNLOCK_LEVEL} • Vốn ${DAILY_MODE_INITIAL_CAPITAL_LT} LT)*`,
-    `\u00A0\u00A0↳ **Hệ số nội bộ:** **${multInfo.multiplier.toFixed(3)}x** *(Trần cứng ${DAILY_MODE_MAX_MULT.toFixed(3)}x • Bỏ qua 100% %LT Role ngoài)*`,
-    `\u00A0\u00A0↳ **Tinh Huy hiện có:** **${state.tinh_huy.toLocaleString('vi-VN')}** ${v30Em('tt_tinh_huy')} ${nextTier ? `*(Cần **${nextTier.cost_tinh_huy.toLocaleString('vi-VN')}** Tinh Huy lên Bậc ${nextTier.tier} — 0 LT)*` : '*(Đã đạt Bậc tối đa)*'}`,
-    `• ${v30Em(omen.emoji_key)} **Thiên Tượng Hiện Tại:** **${omen.name}** *(Lượt hôm nay: **${turnsRemaining}/${TRUYTINH_DAILY_TURNS}**)*`,
-    `\u00A0\u00A0↳ *${omen.hint}*`,
-    `• ${v30Em('tt_binh_luu_ly')} **Bình Lưu Ly Thu Tinh:** **${jarStatus.hoursCapped.toFixed(1)}/${TRUYTINH_JAR_CAP_HOURS} giờ** ${jarStatus.ready ? `${uiEm('ui_check')} **Sẵn sàng thu** *(+${jarStatus.previewLt.toLocaleString('vi-VN')} ${ltEm} • +${jarStatus.previewTinhHuy} Tinh Huy)*` : `${uiEm('ui_clock_timer')} *Còn ${formatDurationShortVi(jarStatus.remainingToMinMs)} để thu tối thiểu 1g*`}`,
-    `• ${em('su_wiki_scroll', '[Do Giam]')} **Nhị Thập Bát Tú Đồ Giám:** **${state.codex_unlocked.length}/28** tinh tú *(Mốc thưởng: ${multInfo.milestonesReached}/4)*`,
-    `\u00A0\u00A0↳ ${quadProgress}`,
-    `• ${uiEm('ui_bulb_tip')} **Reset ngày:** 00:00 UTC+7 *(Linh Thạch hiện có: **${user.linh_thach.toLocaleString('vi-VN')}** ${ltEm})*`,
-  ];
-
-  return buildDiscordResult({
-    success: true,
-    status: 200,
-    title: `${v30Em('tt_kinh_tinh_ban')} QUAN TINH TRÍCH NGUYỆT — /TRUYTINH`,
-    description: lines.join('\n'),
-    color: '#6366f1',
-    footer: `Ngày ${todayKey} (UTC+7) • Trần nội bộ ${DAILY_MODE_MAX_MULT.toFixed(3)}x • 0% Role %LT`,
-    components: buildTruytinhComponents(state, jarStatus),
-    extra: {
-      user_id: uid,
-      day_key: todayKey,
-      internal_multiplier: multInfo.multiplier,
-      internal_breakdown: multInfo.breakdown,
-      current_omen: omen,
-      jar: jarStatus,
-      linh_thach: user.linh_thach,
-      state: {
-        ...state,
-        turns_remaining: turnsRemaining,
-        codex_count: state.codex_unlocked.length,
-        codex_total: TRUYTINH_CONSTELLATIONS.length,
+    return buildDiscordResult({
+      success: true,
+      status: 200,
+      title: `${v30Em('tt_kinh_tinh_ban')} QUAN TINH TRÍCH NGUYỆT — /TRUYTINH`,
+      description: lines.join('\n'),
+      color: '#6366f1',
+      footer: `Ngày ${todayKey} (UTC+7) • Trần nội bộ ${DAILY_MODE_MAX_MULT.toFixed(3)}x • 0% Role %LT`,
+      components: buildTruytinhComponents(state, jarStatus),
+      extra: {
+        user_id: uid,
+        day_key: todayKey,
+        internal_multiplier: multInfo.multiplier,
+        internal_breakdown: multInfo.breakdown,
+        current_omen: omen,
+        jar: jarStatus,
+        linh_thach: user.linh_thach,
+        state: {
+          ...state,
+          turns_remaining: turnsRemaining,
+          codex_count: state.codex_unlocked.length,
+          codex_total: TRUYTINH_CONSTELLATIONS.length,
+        },
       },
-    },
+    });
   });
 }
 
@@ -748,10 +752,16 @@ export async function observeTruytinh(userId, actionInput, opts = {}) {
     try {
       await persistTruytinhState(db, nextState, nowIso);
     } catch (persistErr) {
-      await adjustUserLinhThachAtomic(uid, -reward.ltGained, {
+      const rbRes = await adjustUserLinhThachAtomic(uid, -reward.ltGained, {
         client: db,
         reason: 'truytinh_reward_rollback',
-      }).catch(() => {});
+      }).catch((rbErr) => {
+        console.error('[TruyTinh] CRITICAL rollback failed (observe):', uid, reward.ltGained, rbErr?.message || rbErr);
+        return { ok: false };
+      });
+      if (!rbRes?.ok) {
+        console.error('[TruyTinh] CRITICAL rollback failed (observe):', uid, reward.ltGained, rbRes?.error || 'UNKNOWN');
+      }
       throw persistErr;
     }
 
@@ -906,10 +916,16 @@ export async function claimTruytinhJar(userId, opts = {}) {
     try {
       await persistTruytinhState(db, nextState, nowIso);
     } catch (persistErr) {
-      await adjustUserLinhThachAtomic(uid, -jarReward.ltGained, {
+      const rbRes = await adjustUserLinhThachAtomic(uid, -jarReward.ltGained, {
         client: db,
         reason: 'truytinh_reward_rollback',
-      }).catch(() => {});
+      }).catch((rbErr) => {
+        console.error('[TruyTinh] CRITICAL rollback failed (claimJar):', uid, jarReward.ltGained, rbErr?.message || rbErr);
+        return { ok: false };
+      });
+      if (!rbRes?.ok) {
+        console.error('[TruyTinh] CRITICAL rollback failed (claimJar):', uid, jarReward.ltGained, rbRes?.error || 'UNKNOWN');
+      }
       throw persistErr;
     }
 

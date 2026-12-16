@@ -170,6 +170,8 @@ function createDailyModesMockSupabase(seed = {}) {
     const filters = [];
     let action = 'select';
     let writePayload = null;
+    let orderCol = null;
+    let orderAsc = true;
     let limitCount = null;
     let isSingle = false;
     let isMaybeSingle = false;
@@ -178,6 +180,7 @@ function createDailyModesMockSupabase(seed = {}) {
       select() { return builder; },
       eq(col, val) { filters.push({ op: 'eq', col, val }); return builder; },
       is(col, val) { filters.push({ op: 'is', col, val }); return builder; },
+      order(col, opts = {}) { orderCol = col; orderAsc = opts?.ascending !== false; return builder; },
       limit(n) { limitCount = Number(n); return builder; },
       insert(payload) { action = 'insert'; writePayload = payload; return builder; },
       upsert(payload) { action = 'upsert'; writePayload = payload; return builder; },
@@ -197,11 +200,22 @@ function createDailyModesMockSupabase(seed = {}) {
     }
 
     async function exec() {
+      if (tables.delayOnTable && tables.delayOnTable === tableName && (!tables.delayOnAction || tables.delayOnAction === action)) {
+        await new Promise((resolve) => setTimeout(resolve, Number(tables.delayMs || 15)));
+      }
       if (tables.throwOnTable && tables.throwOnTable === tableName) {
-        return { data: null, error: { code: 'MOCK_ERR', message: `Mock DB error on ${tableName}` } };
+        const msg = tables.throwMessage || `Mock DB error on ${tableName}`;
+        return { data: null, error: { code: 'MOCK_ERR', message: msg } };
       }
       if (action === 'select') {
         let rows = getRows(tableName).filter(matchesFilters);
+        if (orderCol) {
+          rows.sort((a, b) => {
+            if (a[orderCol] === b[orderCol]) return 0;
+            const cmp = a[orderCol] > b[orderCol] ? 1 : -1;
+            return orderAsc ? cmp : -cmp;
+          });
+        }
         if (limitCount !== null && Number.isFinite(limitCount)) rows = rows.slice(0, limitCount);
         if (isSingle) {
           if (rows.length === 0) return { data: null, error: { code: 'PGRST116', message: 'Not found' } };
@@ -685,13 +699,14 @@ test('6. Express router smoke test for all 8 /api/v30/{truytinh,batdiep}/* endpo
     const base = `http://127.0.0.1:${port}`;
     const authHeaders = { 'content-type': 'application/json', 'x-api-key': 'v30-task4-test-key' };
 
-    // Unauthorized POST blocked with 401
+    // Unauthorized POST blocked with 401 + Cache-Control: no-store
     const unauth = await fetch(`${base}/api/v30/truytinh/observe`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ userId: uid, action: 'thu_tinh_vong' }),
     });
     assert.equal(unauth.status, 401);
+    assert.equal(unauth.headers.get('cache-control'), 'no-store');
 
     // 1. GET /api/v30/truytinh/hub/:userId
     const r1 = await fetch(`${base}/api/v30/truytinh/hub/${uid}`);
@@ -823,15 +838,92 @@ test('6. Express router smoke test for all 8 /api/v30/{truytinh,batdiep}/* endpo
     assert.equal(exhaustedCount, 2);
     assert.equal(db._tables.user_truytinh_state.get(raceUid).turns_used_today, 8);
 
-    // DB failure sanitization check on HTTP endpoint
-    db._tables.throwOnTable = 'user_truytinh_state';
-    const errRes = await fetch(`${base}/api/v30/truytinh/hub/${uid}`);
-    assert.equal(errRes.status, 500);
-    const errJson = await errRes.json();
-    assert.equal(errJson.success, false);
-    assert.equal(errJson.error, 'TRUYTINH_HUB_FAILED');
-    assertCleanDiscordPayload(errJson, 'HTTP truytinh/hub 500');
+    // Concurrent Hub + Action UTC+7 midnight rollover regression test (must serialize via withGlobalUserLock -> zero lost updates!)
+    const rolloverUid = '555666777888999111';
+    const prevDay = '2026-12-16';
+    const nextMidnight = new Date('2026-12-16T17:05:00.000Z'); // 2026-12-17 00:05 UTC+7
+    db._tables.users.set(rolloverUid, { user_id: rolloverUid, username: 'MidnightRacer', level: 50, linh_thach: 0 });
+    db._tables.user_truytinh_state.set(rolloverUid, {
+      user_id: rolloverUid,
+      tool_tier: 2,
+      tinh_huy: 100,
+      daily_date: prevDay,
+      turns_used_today: 8,
+      current_omen: 'sao_bang',
+      jar_started_at: past14h,
+      jar_claims_today: 2,
+      codex_unlocked: ['giac_moc_giao'],
+      lifetime_lt: 1000,
+      lifetime_turns: 8,
+    });
+    db._tables.user_batdiep_state.set(rolloverUid, {
+      user_id: rolloverUid,
+      net_tier: 2,
+      phan_tien: 120,
+      daily_date: prevDay,
+      turns_used_today: 12,
+      current_rhythm: 'dau_nhuy',
+      chime_1_started_at: past14h,
+      chime_2_started_at: past14h,
+      chime_claims_today: 4,
+      codex_unlocked: ['bd_xuan_dao_hoa'],
+      lifetime_lt: 1200,
+      lifetime_turns: 12,
+    });
+    // Add async delay on upsert to expose any unlocked hub-reset clobbering
+    db._tables.delayOnTable = 'user_truytinh_state';
+    db._tables.delayOnAction = 'upsert';
+    db._tables.delayMs = 20;
+    const [ttHubRace, ttObsRace] = await Promise.all([
+      getTruytinhHub(rolloverUid, { now: nextMidnight, rng: createSeededRng(501) }),
+      observeTruytinh(rolloverUid, 'thu_tinh_vong', { now: nextMidnight, rng: createSeededRng(502) }),
+    ]);
+    assert.equal(ttHubRace.success, true);
+    assert.equal(ttObsRace.success, true);
+    const ttAfter = db._tables.user_truytinh_state.get(rolloverUid);
+    assert.equal(ttAfter.daily_date, '2026-12-17');
+    assert.equal(ttAfter.turns_used_today, 1, 'Hub rollover must NEVER clobber concurrent observeTruytinh turn!');
+    assert.equal(ttAfter.lifetime_turns, 9);
+    assert.ok(ttAfter.tinh_huy > 100, 'Hub rollover must NEVER clobber newly earned tinh_huy!');
+
+    db._tables.delayOnTable = 'user_batdiep_state';
+    const [bdHubRace, bdCatchRace] = await Promise.all([
+      getBatdiepHub(rolloverUid, { now: nextMidnight, rng: createSeededRng(601) }),
+      catchBatdiep(rolloverUid, 'vot_nhe', { now: nextMidnight, rng: createSeededRng(602) }),
+    ]);
+    assert.equal(bdHubRace.success, true);
+    assert.equal(bdCatchRace.success, true);
+    const bdAfter = db._tables.user_batdiep_state.get(rolloverUid);
+    assert.equal(bdAfter.daily_date, '2026-12-17');
+    assert.equal(bdAfter.turns_used_today, 1, 'Hub rollover must NEVER clobber concurrent catchBatdiep turn!');
+    assert.equal(bdAfter.lifetime_turns, 13);
+    assert.ok(bdAfter.phan_tien > 120, 'Hub rollover must NEVER clobber newly earned phan_tien!');
+    db._tables.delayOnTable = null;
+    db._tables.delayOnAction = null;
+
+    // DB & infra failure sanitization check on HTTP endpoint (must NEVER leak internal DB/network error text)
+    for (const rawInternalMsg of [
+      'Mock DB error on user_truytinh_state',
+      'connect ECONNREFUSED 127.0.0.1:5435',
+    ]) {
+      db._tables.throwOnTable = 'user_truytinh_state';
+      db._tables.throwMessage = rawInternalMsg;
+      const errRes = await fetch(`${base}/api/v30/truytinh/hub/${uid}`);
+      assert.equal(errRes.status, 500);
+      const errJson = await errRes.json();
+      assert.equal(errJson.success, false);
+      assert.equal(errJson.error, 'TRUYTINH_HUB_FAILED');
+      for (const field of ['message', 'description', 'body_text']) {
+        const val = String(errJson[field] || '');
+        assert.ok(!val.includes('Mock DB error'), `HTTP 500 ${field} leaked Mock DB error`);
+        assert.ok(!val.includes('user_truytinh_state'), `HTTP 500 ${field} leaked table name`);
+        assert.ok(!val.includes('ECONNREFUSED'), `HTTP 500 ${field} leaked ECONNREFUSED`);
+        assert.ok(!val.includes('127.0.0.1:5435'), `HTTP 500 ${field} leaked internal port`);
+      }
+      assertCleanDiscordPayload(errJson, 'HTTP truytinh/hub 500');
+    }
     db._tables.throwOnTable = null;
+    db._tables.throwMessage = null;
   } finally {
     await new Promise((resolve) => server.close(resolve));
     __resetTruytinhTestStore();

@@ -64,6 +64,7 @@ function requireBackendApiKey(req, res, next) {
   const a = Buffer.from(configuredKey, 'utf8');
   const b = Buffer.from(provided, 'utf8');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    res.set('Cache-Control', 'no-store');
     return res.status(401).json({
       success: false,
       error: 'Unauthorized',
@@ -103,14 +104,13 @@ function sendV30BotGhostJson(req, res, result, defaults = {}) {
   return res.status(httpStatus).json(enriched);
 }
 
-function sendV30CatchError(req, res, errorCode, err, errTitle) {
-  const safeMessage = sanitizeMsg(String(err?.message || '')) || PUBLIC_DB_ERROR_FALLBACK;
+function sendV30CatchError(req, res, errorCode, _err, errTitle) {
   return sendV30BotGhostJson(req, res, {
     success: false,
     status: 500,
     error: errorCode,
-    message: safeMessage,
-    description: safeMessage,
+    message: PUBLIC_DB_ERROR_FALLBACK,
+    description: PUBLIC_DB_ERROR_FALLBACK,
   }, { err: errTitle || `${uiEm('ui_warn')} LỖI HỆ THỐNG` });
 }
 

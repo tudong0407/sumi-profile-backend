@@ -508,6 +508,8 @@ async function fetchUserAndPetLevel(db, uid, opts = {}) {
       .select('level')
       .eq('user_id', uid)
       .eq('is_active', true)
+      .order('level', { ascending: false })
+      .limit(1)
       .maybeSingle();
     if (activePet && Number.isFinite(Number(activePet.level))) {
       petLevel = Math.max(1, Math.floor(Number(activePet.level)));
@@ -560,7 +562,7 @@ async function persistBatdiepState(db, state, nowIso) {
 
 function validateUserIdOrErr(userId) {
   const uid = sanitizeUserId(userId);
-  if (!uid || !/^[0-9]{15,22}$/.test(uid)) {
+  if (!uid || !/^[0-9]{17,20}$/.test(uid)) {
     return {
       ok: false,
       response: buildDiscordResult({
@@ -604,82 +606,84 @@ export async function getBatdiepHub(userId, opts = {}) {
   const rng = resolveRng(opts);
   const season = getCurrentBatdiepSeason(now, opts.seasonOverride);
 
-  const user = await fetchUserAndPetLevel(db, uid, opts);
-  if (!user) {
-    return buildDiscordResult({
-      success: false,
-      status: 404,
-      error: 'USER_NOT_FOUND',
-      title: `${uiEm('ui_cross')} KHÔNG TÌM THẤY HỒ SƠ TU SĨ`,
-      description: '• Không thể khởi tạo hoặc đọc hồ sơ người chơi.',
-      color: '#ef4444',
+  return withGlobalUserLock(uid, async () => {
+    const user = await fetchUserAndPetLevel(db, uid, opts);
+    if (!user) {
+      return buildDiscordResult({
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        title: `${uiEm('ui_cross')} KHÔNG TÌM THẤY HỒ SƠ TU SĨ`,
+        description: '• Không thể khởi tạo hoặc đọc hồ sơ người chơi.',
+        color: '#ef4444',
+      });
+    }
+
+    const { state, needsPersist } = await fetchBatdiepState(db, uid, todayKey, nowIso, rng);
+    if (needsPersist) {
+      await persistBatdiepState(db, state, nowIso);
+    }
+
+    const multInfo = computeBatdiepInternalMultiplier({
+      netTier: state.net_tier,
+      codexCount: state.codex_unlocked.length,
+      playerLevel: user.level,
+      petLevel: user.petLevel,
     });
-  }
+    const netMeta = BATDIEP_NET_BY_TIER[state.net_tier];
+    const nextTier = BATDIEP_NET_BY_TIER[state.net_tier + 1] || null;
+    const rhythm = BATDIEP_RHYTHM_BY_ID[state.current_rhythm] || BATDIEP_RHYTHMS[0];
+    const chimeStatus = computeChimeSlotsStatus(state, nowMs, multInfo.multiplier);
+    const turnsRemaining = Math.max(0, BATDIEP_DAILY_TURNS - state.turns_used_today);
+    const ltEm = em('su_linhthach', '[LT]');
 
-  const { state, needsPersist } = await fetchBatdiepState(db, uid, todayKey, nowIso, rng);
-  if (needsPersist) {
-    await persistBatdiepState(db, state, nowIso);
-  }
+    const seasonProgress = BATDIEP_SEASONS.map((s) => {
+      const cnt = state.codex_unlocked.filter((id) => BATDIEP_BUTTERFLY_BY_ID[id]?.season === s.id).length;
+      return `${s.short_name.replace('Mùa ', '')} ${cnt}/10`;
+    }).join(' • ');
 
-  const multInfo = computeBatdiepInternalMultiplier({
-    netTier: state.net_tier,
-    codexCount: state.codex_unlocked.length,
-    playerLevel: user.level,
-    petLevel: user.petLevel,
-  });
-  const netMeta = BATDIEP_NET_BY_TIER[state.net_tier];
-  const nextTier = BATDIEP_NET_BY_TIER[state.net_tier + 1] || null;
-  const rhythm = BATDIEP_RHYTHM_BY_ID[state.current_rhythm] || BATDIEP_RHYTHMS[0];
-  const chimeStatus = computeChimeSlotsStatus(state, nowMs, multInfo.multiplier);
-  const turnsRemaining = Math.max(0, BATDIEP_DAILY_TURNS - state.turns_used_today);
-  const ltEm = em('su_linhthach', '[LT]');
+    const chimeSummary = chimeStatus.slots
+      .map((s) => `Chuông #${s.slot}: **${s.hoursCapped.toFixed(1)}/${BATDIEP_CHIME_CAP_HOURS}g**${s.ready ? ' (Sẵn sàng)' : ''}`)
+      .join(' • ');
 
-  const seasonProgress = BATDIEP_SEASONS.map((s) => {
-    const cnt = state.codex_unlocked.filter((id) => BATDIEP_BUTTERFLY_BY_ID[id]?.season === s.id).length;
-    return `${s.short_name.replace('Mùa ', '')} ${cnt}/10`;
-  }).join(' • ');
+    const lines = [
+      `• ${v30Em('bd_vot_to_tien')} **Vợt Tơ Tiên:** **${netMeta.name}** *(Bậc ${state.net_tier}/5 • Mở từ Lv.${DAILY_MODE_UNLOCK_LEVEL} • Vốn ${DAILY_MODE_INITIAL_CAPITAL_LT} LT)*`,
+      `\u00A0\u00A0↳ **Hệ số nội bộ:** **${multInfo.multiplier.toFixed(3)}x** *(Trần cứng ${DAILY_MODE_MAX_MULT.toFixed(3)}x • Bỏ qua 100% %LT Role ngoài)*`,
+      `\u00A0\u00A0↳ **Phấn Tiên hiện có:** **${state.phan_tien.toLocaleString('vi-VN')}** ${v30Em('bd_phan_tien')} ${nextTier ? `*(Cần **${nextTier.cost_phan_tien.toLocaleString('vi-VN')}** Phấn Tiên lên Bậc ${nextTier.tier} — 0 LT)*` : '*(Đã đạt Bậc tối đa)*'}`,
+      `• ${v30Em(season.emoji_key)} **Mùa Hoa Hiện Tại:** **${season.name}** *(${season.short_name} • Lượt hôm nay: **${turnsRemaining}/${BATDIEP_DAILY_TURNS}**)*`,
+      `\u00A0\u00A0↳ **Nhịp Cánh Linh Điệp:** **${rhythm.name}** — *${rhythm.hint}*`,
+      `• ${v30Em('bd_chuong_gio')} **Song Chuông Gió Dẫn Điệp (2 Ô • Trần 6g/Ô):** ${chimeStatus.anyReady ? `${uiEm('ui_check')} **+${chimeStatus.totalPreviewLt.toLocaleString('vi-VN')}** ${ltEm} & **+${chimeStatus.totalPreviewPhanTien} Phấn Tiên**` : `${uiEm('ui_clock_timer')} *Còn ${formatDurationShortVi(chimeStatus.minRemainingMs)}*`}`,
+      `\u00A0\u00A0↳ ${chimeSummary}`,
+      `• ${em('su_wiki_scroll', '[Diep Pho]')} **Bách Trùng Điệp Phổ:** **${state.codex_unlocked.length}/40** linh điệp *(Mốc thưởng: ${multInfo.milestonesReached}/4)*`,
+      `\u00A0\u00A0↳ ${seasonProgress}`,
+      `• ${uiEm('ui_bulb_tip')} **Reset ngày:** 00:00 UTC+7 *(Linh Thạch hiện có: **${user.linh_thach.toLocaleString('vi-VN')}** ${ltEm})*`,
+    ];
 
-  const chimeSummary = chimeStatus.slots
-    .map((s) => `Chuông #${s.slot}: **${s.hoursCapped.toFixed(1)}/${BATDIEP_CHIME_CAP_HOURS}g**${s.ready ? ' (Sẵn sàng)' : ''}`)
-    .join(' • ');
-
-  const lines = [
-    `• ${v30Em('bd_vot_to_tien')} **Vợt Tơ Tiên:** **${netMeta.name}** *(Bậc ${state.net_tier}/5 • Mở từ Lv.${DAILY_MODE_UNLOCK_LEVEL} • Vốn ${DAILY_MODE_INITIAL_CAPITAL_LT} LT)*`,
-    `\u00A0\u00A0↳ **Hệ số nội bộ:** **${multInfo.multiplier.toFixed(3)}x** *(Trần cứng ${DAILY_MODE_MAX_MULT.toFixed(3)}x • Bỏ qua 100% %LT Role ngoài)*`,
-    `\u00A0\u00A0↳ **Phấn Tiên hiện có:** **${state.phan_tien.toLocaleString('vi-VN')}** ${v30Em('bd_phan_tien')} ${nextTier ? `*(Cần **${nextTier.cost_phan_tien.toLocaleString('vi-VN')}** Phấn Tiên lên Bậc ${nextTier.tier} — 0 LT)*` : '*(Đã đạt Bậc tối đa)*'}`,
-    `• ${v30Em(season.emoji_key)} **Mùa Hoa Hiện Tại:** **${season.name}** *(${season.short_name} • Lượt hôm nay: **${turnsRemaining}/${BATDIEP_DAILY_TURNS}**)*`,
-    `\u00A0\u00A0↳ **Nhịp Cánh Linh Điệp:** **${rhythm.name}** — *${rhythm.hint}*`,
-    `• ${v30Em('bd_chuong_gio')} **Song Chuông Gió Dẫn Điệp (2 Ô • Trần 6g/Ô):** ${chimeStatus.anyReady ? `${uiEm('ui_check')} **+${chimeStatus.totalPreviewLt.toLocaleString('vi-VN')}** ${ltEm} & **+${chimeStatus.totalPreviewPhanTien} Phấn Tiên**` : `${uiEm('ui_clock_timer')} *Còn ${formatDurationShortVi(chimeStatus.minRemainingMs)}*`}`,
-    `\u00A0\u00A0↳ ${chimeSummary}`,
-    `• ${em('su_wiki_scroll', '[Diep Pho]')} **Bách Trùng Điệp Phổ:** **${state.codex_unlocked.length}/40** linh điệp *(Mốc thưởng: ${multInfo.milestonesReached}/4)*`,
-    `\u00A0\u00A0↳ ${seasonProgress}`,
-    `• ${uiEm('ui_bulb_tip')} **Reset ngày:** 00:00 UTC+7 *(Linh Thạch hiện có: **${user.linh_thach.toLocaleString('vi-VN')}** ${ltEm})*`,
-  ];
-
-  return buildDiscordResult({
-    success: true,
-    status: 200,
-    title: `${v30Em(season.emoji_key)} BÁCH HOA BỘ ĐIỆP — /BATDIEP`,
-    description: lines.join('\n'),
-    color: season.color || '#ec4899',
-    footer: `Ngày ${todayKey} (UTC+7) • ${season.short_name} • Trần nội bộ ${DAILY_MODE_MAX_MULT.toFixed(3)}x • 0% Role %LT`,
-    components: buildBatdiepComponents(state, chimeStatus),
-    extra: {
-      user_id: uid,
-      day_key: todayKey,
-      season,
-      current_rhythm: rhythm,
-      internal_multiplier: multInfo.multiplier,
-      internal_breakdown: multInfo.breakdown,
-      chimes: chimeStatus,
-      linh_thach: user.linh_thach,
-      state: {
-        ...state,
-        turns_remaining: turnsRemaining,
-        codex_count: state.codex_unlocked.length,
-        codex_total: BATDIEP_BUTTERFLIES.length,
+    return buildDiscordResult({
+      success: true,
+      status: 200,
+      title: `${v30Em(season.emoji_key)} BÁCH HOA BỘ ĐIỆP — /BATDIEP`,
+      description: lines.join('\n'),
+      color: season.color || '#ec4899',
+      footer: `Ngày ${todayKey} (UTC+7) • ${season.short_name} • Trần nội bộ ${DAILY_MODE_MAX_MULT.toFixed(3)}x • 0% Role %LT`,
+      components: buildBatdiepComponents(state, chimeStatus),
+      extra: {
+        user_id: uid,
+        day_key: todayKey,
+        season,
+        current_rhythm: rhythm,
+        internal_multiplier: multInfo.multiplier,
+        internal_breakdown: multInfo.breakdown,
+        chimes: chimeStatus,
+        linh_thach: user.linh_thach,
+        state: {
+          ...state,
+          turns_remaining: turnsRemaining,
+          codex_count: state.codex_unlocked.length,
+          codex_total: BATDIEP_BUTTERFLIES.length,
+        },
       },
-    },
+    });
   });
 }
 
@@ -800,10 +804,16 @@ export async function catchBatdiep(userId, actionInput, opts = {}) {
     try {
       await persistBatdiepState(db, nextState, nowIso);
     } catch (persistErr) {
-      await adjustUserLinhThachAtomic(uid, -reward.ltGained, {
+      const rbRes = await adjustUserLinhThachAtomic(uid, -reward.ltGained, {
         client: db,
         reason: 'batdiep_reward_rollback',
-      }).catch(() => {});
+      }).catch((rbErr) => {
+        console.error('[BatDiep] CRITICAL rollback failed (catch):', uid, reward.ltGained, rbErr?.message || rbErr);
+        return { ok: false };
+      });
+      if (!rbRes?.ok) {
+        console.error('[BatDiep] CRITICAL rollback failed (catch):', uid, reward.ltGained, rbRes?.error || 'UNKNOWN');
+      }
       throw persistErr;
     }
 
@@ -965,10 +975,16 @@ export async function claimBatdiepChime(userId, opts = {}) {
     try {
       await persistBatdiepState(db, nextState, nowIso);
     } catch (persistErr) {
-      await adjustUserLinhThachAtomic(uid, -chimeReward.ltGained, {
+      const rbRes = await adjustUserLinhThachAtomic(uid, -chimeReward.ltGained, {
         client: db,
         reason: 'batdiep_reward_rollback',
-      }).catch(() => {});
+      }).catch((rbErr) => {
+        console.error('[BatDiep] CRITICAL rollback failed (claimChime):', uid, chimeReward.ltGained, rbErr?.message || rbErr);
+        return { ok: false };
+      });
+      if (!rbRes?.ok) {
+        console.error('[BatDiep] CRITICAL rollback failed (claimChime):', uid, chimeReward.ltGained, rbRes?.error || 'UNKNOWN');
+      }
       throw persistErr;
     }
 
