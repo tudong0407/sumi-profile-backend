@@ -46,7 +46,7 @@ test('v2.8 catalog & world geometry enforce 900x900, 169-hex circular capital & 
   assert.equal(REALM_CONSTANTS.CAPITAL_HEX_RADIUS, 7);
   assert.equal(REALM_CONSTANTS.NO_BASE_HALF, 125);
   assert.equal(REALM_CONSTANTS.MIN_CITADEL_SPACING, 12);
-  assert.equal(REALM_CONSTANTS.STAGE_INTERVAL_DAYS, 4);
+  assert.equal(REALM_CONSTANTS.STAGE_INTERVAL_DAYS, 3);
   assert.equal(REALM_CONSTANTS.NEWBIE_SHIELD_DAYS, 5);
   assert.equal(REALM_CONSTANTS.SYNC_RETENTION_HOURS, 6);
   assert.equal(REALM_CONSTANTS.SEASON_DAYS, 60);

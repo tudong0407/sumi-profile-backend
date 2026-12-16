@@ -17,7 +17,7 @@ export const REALM_CONSTANTS = Object.freeze({
   CAPITAL_HEX_RADIUS: 7,
   NO_BASE_HALF: 125,
   MIN_CITADEL_SPACING: 12,
-  STAGE_INTERVAL_DAYS: 4,
+  STAGE_INTERVAL_DAYS: 3,
   NEWBIE_SHIELD_DAYS: 5,
   SYNC_RETENTION_HOURS: 6,
   SEASON_DAYS: 60,
@@ -41,6 +41,218 @@ export const CITADEL_LEVELS = Object.freeze({
   6: Object.freeze({ level: 6, hexes: 15, garrison: 490, def: 735, aura: 20 }),
   7: Object.freeze({ level: 7, hexes: 17, garrison: 545, def: 820, aura: 22 }),
   8: Object.freeze({ level: 8, hexes: 19, garrison: 600, def: 900, aura: 24 }),
+});
+
+/**
+ * 4 Season Stages (3 days / 72h per stage: N1–N3, N4–N6, N7–N9, N10+).
+ */
+export const STAGE_ROADMAP_DEFS = Object.freeze([
+  Object.freeze({
+    stage: 1,
+    title: 'Stage 1 • Khai Quốc',
+    shortTitle: 'Khai Quốc',
+    daysLabel: 'N1–N3',
+    citadelMaxLevel: 3,
+    summary: 'Thành Lv.1–3, Nông Trại, Mỏ Tài Nguyên, Lò Tinh Luyện & quân cơ bản.',
+  }),
+  Object.freeze({
+    stage: 2,
+    title: 'Stage 2 • Thương Đạo',
+    shortTitle: 'Thương Đạo',
+    daysLabel: 'N4–N6',
+    citadelMaxLevel: 5,
+    summary: 'Thành Lv.4–5, Nội Chính Đời Sống, Đồng Minh, Auto-Trade, Bến Sông & Cổ Tháp Mê Cung.',
+  }),
+  Object.freeze({
+    stage: 3,
+    title: 'Stage 3 • Tinh Nhuệ',
+    shortTitle: 'Tinh Nhuệ',
+    daysLabel: 'N7–N9',
+    citadelMaxLevel: 7,
+    summary: 'Thành Lv.6–7, Giáo Trường Tinh Nhuệ, Công Thành PvP & điều 5 Linh Thú độc lập.',
+  }),
+  Object.freeze({
+    stage: 4,
+    title: 'Stage 4 • Đế Đô Quyết Chiến',
+    shortTitle: 'Đế Đô Quyết Chiến',
+    daysLabel: 'N10+',
+    citadelMaxLevel: 8,
+    summary: 'Thành Lv.8 (19 Ô), Tranh Bá Vạn Giới Thiên Đô & Triều Cường Cuối Mùa.',
+  }),
+]);
+
+/**
+ * Phase 3.0A Realistic Citadel Lv.2..8 Upgrade Requirements.
+ * Every material ID matches REFINED_GOOD_BY_ID and every building ID matches
+ * BUILDINGS_CATALOG or AGRICULTURE_BUILDING_BY_ID verbatim.
+ */
+export const CITADEL_UPGRADE_REQUIREMENTS = Object.freeze({
+  2: Object.freeze({
+    targetLevel: 2,
+    minStage: 1,
+    triLinh: 600,
+    materials: Object.freeze({
+      ref_19_vat_lieu_tuong: 6,
+    }),
+    requiredFacilities: Object.freeze([]),
+    requiredAnyFacilities: Object.freeze([
+      Object.freeze({
+        key: 'any_farm_or_well',
+        label: 'Nông Trại hoặc Giếng Mạch Ngầm',
+        buildingIds: Object.freeze([
+          'agr_01_ruong_lua',
+          'agr_02_vuon_linh_qua',
+          'agr_03_trai_gia_suc',
+          'bld_13_gieng_nuoc',
+        ]),
+        minCount: 1,
+      }),
+    ]),
+    minNutritionGroups: 0,
+    requireFruit: false,
+    minStability: 0,
+    maxUnrestLevel: null,
+  }),
+  3: Object.freeze({
+    targetLevel: 3,
+    minStage: 1,
+    triLinh: 1200,
+    materials: Object.freeze({
+      ref_19_vat_lieu_tuong: 12,
+      ref_21_go_dong_xe: 8,
+    }),
+    requiredFacilities: Object.freeze([
+      'bld_09_tuong_thanh',
+      'bld_18_lo_tinh_luyen',
+    ]),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 2,
+    requireFruit: false,
+    minStability: 0,
+    maxUnrestLevel: null,
+  }),
+  4: Object.freeze({
+    targetLevel: 4,
+    minStage: 2,
+    triLinh: 2400,
+    materials: Object.freeze({
+      ref_19_vat_lieu_tuong: 20,
+      ref_21_go_dong_xe: 12,
+      ref_20_da_khac_an: 10,
+    }),
+    requiredFacilities: Object.freeze([
+      'bld_09_tuong_thanh',
+      'bld_12_kho_ham_bang',
+      'bld_10_thap_trinh_sat',
+    ]),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 3,
+    requireFruit: false,
+    minStability: 0,
+    maxUnrestLevel: null,
+  }),
+  5: Object.freeze({
+    targetLevel: 5,
+    minStage: 2,
+    triLinh: 4200,
+    materials: Object.freeze({
+      ref_19_vat_lieu_tuong: 30,
+      ref_20_da_khac_an: 20,
+      ref_17_thep_tinh_luyen: 15,
+    }),
+    requiredFacilities: Object.freeze([
+      'bld_09_tuong_thanh',
+      'bld_12_kho_ham_bang',
+      'bld_10_thap_trinh_sat',
+      'bld_05_an_ninh',
+      'bld_06_thuong_mai',
+    ]),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 3,
+    requireFruit: false,
+    minStability: 75,
+    maxUnrestLevel: null,
+  }),
+  6: Object.freeze({
+    targetLevel: 6,
+    minStage: 3,
+    triLinh: 7000,
+    materials: Object.freeze({
+      ref_19_vat_lieu_tuong: 45,
+      ref_20_da_khac_an: 32,
+      ref_17_thep_tinh_luyen: 25,
+    }),
+    requiredFacilities: Object.freeze([
+      'bld_09_tuong_thanh',
+      'bld_12_kho_ham_bang',
+      'bld_10_thap_trinh_sat',
+      'bld_05_an_ninh',
+      'bld_06_thuong_mai',
+      'bld_07_giai_tri',
+      'bld_08_san_xuat',
+      'bld_11_benh_vien',
+    ]),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 3,
+    requireFruit: true,
+    minStability: 80,
+    maxUnrestLevel: null,
+  }),
+  7: Object.freeze({
+    targetLevel: 7,
+    minStage: 3,
+    triLinh: 11000,
+    materials: Object.freeze({
+      ref_19_vat_lieu_tuong: 65,
+      ref_20_da_khac_an: 48,
+      ref_17_thep_tinh_luyen: 40,
+      ref_27_thach_tinh_luyen: 12,
+    }),
+    requiredFacilities: Object.freeze([
+      'bld_09_tuong_thanh',
+      'bld_12_kho_ham_bang',
+      'bld_10_thap_trinh_sat',
+      'bld_05_an_ninh',
+      'bld_06_thuong_mai',
+      'bld_07_giai_tri',
+      'bld_08_san_xuat',
+      'bld_11_benh_vien',
+      'bld_17_trai_luyen_binh',
+    ]),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 3,
+    requireFruit: true,
+    minStability: 85,
+    maxUnrestLevel: null,
+  }),
+  8: Object.freeze({
+    targetLevel: 8,
+    minStage: 4,
+    triLinh: 16500,
+    materials: Object.freeze({
+      ref_19_vat_lieu_tuong: 90,
+      ref_20_da_khac_an: 70,
+      ref_17_thep_tinh_luyen: 60,
+      ref_27_thach_tinh_luyen: 25,
+      ref_43_hong_mong_linh_loi: 5,
+    }),
+    requiredFacilities: Object.freeze([
+      'bld_09_tuong_thanh',
+      'bld_12_kho_ham_bang',
+      'bld_10_thap_trinh_sat',
+      'bld_05_an_ninh',
+      'bld_06_thuong_mai',
+      'bld_07_giai_tri',
+      'bld_08_san_xuat',
+      'bld_11_benh_vien',
+      'bld_17_trai_luyen_binh',
+    ]),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 3,
+    requireFruit: true,
+    minStability: 90,
+    maxUnrestLevel: 10,
+  }),
 });
 
 /**

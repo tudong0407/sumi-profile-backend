@@ -27,6 +27,8 @@ import {
   upgradeCitadel,
   buildCitadelTileFacility,
   getSeasonStageState,
+  buildSeasonStageTimeline,
+  evaluateCitadelUpgradeReadiness,
   getPlayerShieldState,
   breakNewbieShieldOnPvp,
   computeWaterSupplyRate,
@@ -602,9 +604,14 @@ function sanitizeRealmErrorMessageVi(code, rawMsg) {
     const FALLBACK_VI = {
       STAGE_LOCKED: stageNum ? `Tính năng này mở khóa tại Stage ${stageNum}.` : 'Tính năng này chưa mở khóa ở giai đoạn hiện tại.',
       FACILITY_STAGE_LOCKED: stageNum ? `Công trình này mở khóa tại Stage ${stageNum}.` : 'Công trình này chưa mở khóa ở giai đoạn hiện tại.',
-      STAGE_LOCKED_FOR_DIPLOMACY: 'Ngoại giao & Đồng Minh Thành Thương mở khóa tại Stage 2 (Ngày 5+).',
-      STAGE_LOCKED_FOR_LABYRINTH: 'Cổ Tháp Mê Cung mở khóa tại Stage 2 (Ngày 5+).',
-      LABYRINTH_STAGE_LOCKED: 'Cổ Tháp Mê Cung mở khóa tại Stage 2 (Ngày 5+).',
+      STAGE_LOCKED_FOR_DIPLOMACY: 'Ngoại giao & Đồng Minh Thành Thương mở khóa tại Stage 2 (Ngày 4+).',
+      STAGE_LOCKED_FOR_LABYRINTH: 'Cổ Tháp Mê Cung mở khóa tại Stage 2 (Ngày 4+).',
+      LABYRINTH_STAGE_LOCKED: 'Cổ Tháp Mê Cung mở khóa tại Stage 2 (Ngày 4+).',
+      INSUFFICIENT_UPGRADE_MATERIALS: 'Chưa đủ vật liệu tinh luyện trong kho để nâng cấp Thành Chính.',
+      MISSING_PREREQUISITE_FACILITY: 'Chưa xây đủ công trình điều kiện để nâng cấp Thành Chính.',
+      INSUFFICIENT_NUTRITION_RESONANCE: 'Chưa đạt yêu cầu Cộng Hưởng Dinh Dưỡng để nâng cấp Thành Chính.',
+      INSUFFICIENT_CITADEL_STABILITY: 'Chỉ số Ổn Định Nội Thành chưa đạt yêu cầu để nâng cấp.',
+      EXCEEDS_MAX_UNREST: 'Bất An nội thành quá cao — cần ổn định dân tâm trước khi nâng cấp.',
       INSUFFICIENT_CITY_FAVORABILITY: 'Thiện cảm Thành Thương chưa đủ 20 điểm để ký Đồng Minh. Hãy giao thương hoặc tặng lễ vật!',
       PET_NOT_OWNED_FOR_LABYRINTH: 'Linh Thú này không thuộc sở hữu của bạn.',
       PET_BUSY_CANNOT_GUARD_LABYRINTH: 'Linh Thú đang bận hành quân hoặc thám hiểm, chưa thể trấn giữ Mê Cung.',
@@ -695,6 +702,7 @@ function sendMappedRealmError(res, err) {
     ok: false,
     error: mapped.error,
     message: mapped.message,
+    ...(err?.readiness ? { readiness: err.readiness } : {}),
   });
 }
 
@@ -1609,13 +1617,8 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
   const seasonState = getSeasonAndDaylightState(nowMs, {
     ...(season?.starts_at ? { seasonStartedAt: season.starts_at } : {}),
   });
-  const stageState = season?.starts_at
-    ? getSeasonStageState(season.starts_at, nowMs)
-    : { stage: 1 };
-  const currentStage = Math.max(
-    1,
-    Math.min(4, Math.max(Number(season?.current_stage || 1), Number(stageState?.stage || 1))),
-  );
+  const stageTimeline = buildSeasonStageTimeline(season, nowMs);
+  const currentStage = stageTimeline.currentStage;
   const worldClock = {
     timeOfDay: seasonState.isNight ? 'night' : 'day',
     isNight: Boolean(seasonState.isNight),
@@ -3080,6 +3083,7 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
   const petTrainLv = Math.max(0, Math.min(10, Math.floor(Number(player?.pet_train_lv || 0))));
 
   let enrichedCitadel = null;
+  let upgradeReadiness = null;
   let waterPerHour = 0;
   let waterSourceLabel = 'Mạch Đất';
   if (citadel) {
@@ -3098,12 +3102,25 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
     );
     waterPerHour = waterSupply.waterPerHour;
     waterSourceLabel = waterSupply.waterSourceLabel;
+    upgradeReadiness = evaluateCitadelUpgradeReadiness(
+      {
+        citadel: { ...citadel, level: citLv, foodGroups: nutrition.foodGroups, hasSpiritFruit: nutrition.hasSpiritFruit },
+        player,
+        facilities,
+        inventory: rawInv,
+        foodGroups: nutrition.foodGroups,
+        hasSpiritFruit: nutrition.hasSpiritFruit,
+      },
+      stageTimeline,
+      { nowMs },
+    );
     enrichedCitadel = {
       ...citadel,
       ownerName: myOwnerName || citadel.name || 'Thành Chính',
       foodGroups: nutrition.foodGroups,
       hasSpiritFruit: nutrition.hasSpiritFruit,
       upgradeCostTl,
+      upgradeReadiness,
       buildings_json: mergedBuildingsJson,
       buildingsJson: mergedBuildingsJson,
       waterPerHour,
@@ -3136,6 +3153,8 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
     },
     season,
     currentStage,
+    stageTimeline,
+    upgradeReadiness,
     worldClock,
     player,
     citadel: enrichedCitadel,
@@ -3450,7 +3469,7 @@ export function mountRealmRoutes(app, deps = {}) {
       const stageState = season?.starts_at ? getSeasonStageState(season.starts_at, nowMs) : { stage: 1 };
       const currentStage = Math.max(Number(season?.current_stage || 1), Number(stageState.stage || 1));
       if (currentStage < 3) {
-        const err = new Error('STAGE_LOCKED: Huấn Luyện Tinh Nhuệ Lv.1–10 mở khóa ở Stage 3 (Ngày 9+).');
+        const err = new Error('STAGE_LOCKED: Huấn Luyện Tinh Nhuệ Lv.1–10 mở khóa ở Stage 3 (Ngày 7+).');
         err.code = 'STAGE_LOCKED';
         throw err;
       }
@@ -3671,7 +3690,7 @@ export function mountRealmRoutes(app, deps = {}) {
       const stageState = season?.starts_at ? getSeasonStageState(season.starts_at, nowMs) : { stage: 1 };
       const currentStage = Math.max(Number(season?.current_stage || 1), Number(stageState.stage || 1));
       if (currentStage < 3) {
-        const err = new Error('STAGE_LOCKED: Điều 5 Linh Thú độc lập ra trận mở khóa ở Stage 3 (Ngày 9+).');
+        const err = new Error('STAGE_LOCKED: Điều 5 Linh Thú độc lập ra trận mở khóa ở Stage 3 (Ngày 7+).');
         err.code = 'STAGE_LOCKED';
         throw err;
       }
@@ -3831,7 +3850,7 @@ export function mountRealmRoutes(app, deps = {}) {
         const stageState = season?.starts_at ? getSeasonStageState(season.starts_at, nowMs) : { stage: 1 };
         const currentStage = Math.max(Number(season?.current_stage || 1), Number(stageState.stage || 1));
         if (currentStage < 3) {
-          const err = new Error('Công Thành & Xâm Lược mở khóa ở Stage 3 (Ngày 9+).');
+          const err = new Error('Công Thành & Xâm Lược mở khóa ở Stage 3 (Ngày 7+).');
           err.code = 'STAGE_LOCKED';
           throw err;
         }

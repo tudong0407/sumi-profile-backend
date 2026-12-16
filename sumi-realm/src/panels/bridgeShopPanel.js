@@ -14,7 +14,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=294';
+} from './panelDom.js?v=295';
 
 export const OPERATING_FLOOR_RATIO = 0.70;
 export const PVP_LOOT_BURN_RATIO = 0.60;

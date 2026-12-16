@@ -4,7 +4,7 @@
  * Auto-Trade price band editor, 4h manual negotiation countdown, and Stage 2+ Diplomacy & Mercenaries.
  */
 
-import { BIOMES_DATA, RAW_RESOURCE_NAMES, hexDistance } from '../mapEngine.js?v=294';
+import { BIOMES_DATA, RAW_RESOURCE_NAMES, hexDistance } from '../mapEngine.js?v=295';
 import {
   el,
   formatViNumber,
@@ -14,7 +14,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=294';
+} from './panelDom.js?v=295';
 
 export const REFINED_GOODS_CATALOG = Object.freeze([
   { id: 'ref_01_luong_kho', codexId: 'vg_ref_01_luong_kho', rawId: 'raw_01_lua_gao', name: 'Lương Khô Quân Nhu', sub: 'Quân Nhu', tier: 1, basePriceTl: 34 },
@@ -241,6 +241,7 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
   let selectedItemId = 'ref_01_luong_kho';
   let sellQty = 20;
   let refineItemId = 'ref_13_tra_tinh_tam';
+  let userPickedRefineItem = false;
   let refineQty = 10;
   let minMult = 1.4;
   let maxMult = 1.8;
@@ -326,9 +327,9 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
     const favorability = Number(favorabilityMap[String(selectedBiomeId)] ?? 15);
     const hasMerchantPass = Boolean(Number(refStock.ref_35_thuong_bai_hoang_kim || 0) > 0);
 
-    // Auto-focus refining recipe onto a raw material the player actually owns if current one has 0
+    // Auto-focus refining recipe onto a raw material the player actually owns only if not explicitly picked
     const curRefRecipe = GOOD_MAP[refineItemId] || REFINED_GOODS_CATALOG[0];
-    if (Number(rawStock[curRefRecipe.rawId] || 0) <= 0) {
+    if (!userPickedRefineItem && Number(rawStock[curRefRecipe.rawId] || 0) <= 0) {
       const ownedRawKey = Object.keys(rawStock).find((k) => Number(rawStock[k] || 0) > 0);
       if (ownedRawKey) {
         const matchGood = REFINED_GOODS_CATALOG.find((g) => g.rawId === ownedRawKey);
@@ -358,6 +359,7 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
         id: 'refineItemSelect',
         ariaLabel: 'Chọn công thức tinh luyện đặc sản',
         onChange: (ev) => {
+          userPickedRefineItem = true;
           refineItemId = String(ev.target.value);
           render();
         },
@@ -684,7 +686,7 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
       type: 'button',
       className: 'panel-btn panel-btn--gold',
       dataset: { action: 'trade-auto-rule' },
-      text: stage < 2 ? 'Mở Ở Stage 2 (Ngày 5+)' : 'Lưu Quy Tắc Auto-Trade',
+      text: stage < 2 ? 'Mở Ở Stage 2 (Ngày 4+)' : 'Lưu Quy Tắc Auto-Trade',
       onClick: async () => {
         const curBand = evaluateAutoTradeBand({ minMult, maxMult, offerMult: testOfferMult });
         if (stage < 2 || curBand.decision === 'INVALID_BAND') return;
@@ -807,7 +809,7 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
         badgeTone: isAllied ? 'jade' : 'neutral',
       },
       stage < 2
-        ? makeNoticeBanner('Ký Đồng Minh & Hợp Đồng Dài Hạn mở khóa tại Stage 2 (Ngày 5+). Cần ≥ 20 Thiện Cảm.', 'gold')
+        ? makeNoticeBanner('Ký Đồng Minh & Hợp Đồng Dài Hạn mở khóa tại Stage 2 (Ngày 4+). Cần ≥ 20 Thiện Cảm.', 'gold')
         : (!isAllied && favorability < 20)
           ? makeNoticeBanner(`Thiện cảm hiện tại ${favorability}/20. Giao thương thêm hoặc Tặng Lễ (+5 Thiện Cảm • 300 TL) để đạt ≥ 20.`, 'gold')
           : null,
@@ -879,6 +881,22 @@ export function mountTradeDiplomacyPanel(containerEl, ctx = {}) {
       const nextId = Math.max(0, Math.min(20, Math.floor(Number(biomeId) || 0)));
       selectedBiomeId = nextId;
       render();
+    },
+    selectRefineItem(itemId) {
+      const cleanId = String(itemId || '').trim();
+      if (!Object.hasOwn(GOOD_MAP, cleanId)) return false;
+      userPickedRefineItem = true;
+      refineItemId = cleanId;
+      notice = {
+        message: `Đã chọn công thức tinh luyện ${GOOD_MAP[cleanId].name} (cần ${RAW_RESOURCE_NAMES[GOOD_MAP[cleanId].rawId] || GOOD_MAP[cleanId].rawId}).`,
+        tone: 'gold',
+      };
+      render();
+      const selEl = containerEl.querySelector?.('#refineItemSelect');
+      if (selEl && typeof selEl.scrollIntoView === 'function') {
+        try { selEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+      }
+      return true;
     },
     update(nextState) {
       if (nextState) state = nextState;

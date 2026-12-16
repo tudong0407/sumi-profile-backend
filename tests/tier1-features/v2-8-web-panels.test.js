@@ -1522,7 +1522,7 @@ test('Live Hotfix: authenticated mode locks Fog/Day-Night/4-Seasons to real serv
     assert.equal(app.appState.otherCitadels.length, 0);
     assert.equal(app.appState.pets.length, 0);
     assert.equal(app.appState.marches.length, 0);
-    assert.equal(doc.getElementById('seasonStageBadge').textContent, 'VER 2.8 • STAGE 1/4 • ĐỒNG BỘ LIVE');
+    assert.match(doc.getElementById('seasonStageBadge').textContent, /^STAGE 1\/4 • S2: \d+ng \d{2}g$/);
     assert.equal(doc.getElementById('panelSlotCitadel').textContent.includes('Chưa Đặt Thành Chính'), true);
     assert.equal(doc.getElementById('panelSlotCitadel').textContent.includes('Thành Chính Lv.3'), false);
 

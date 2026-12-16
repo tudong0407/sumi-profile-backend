@@ -35,19 +35,19 @@ import {
   respawnDepletedAncientMinesAndWildlife,
 } from '../../src/services/realm/realmMineService.js';
 
-// Plan test 1 (verbatim)
-test('4-day stages, 5-day newbie shield regardless of join day, and 4 facilities per tile work accurately', () => {
+// Plan test 1 (updated to Phase 3.0A 3-day stages)
+test('3-day stages, 5-day newbie shield regardless of join day, and 4 facilities per tile work accurately', () => {
   const start = Date.UTC(2026, 11, 1);
-  assert.equal(getSeasonStageState(start, start + 3 * 86400_000).stage, 1);
-  assert.equal(getSeasonStageState(start, start + 4 * 86400_000).stage, 2); // +4 days -> Stage 2
-  assert.equal(getSeasonStageState(start, start + 12 * 86400_000).stage, 4);
+  assert.equal(getSeasonStageState(start, start + 2 * 86400_000).stage, 1);
+  assert.equal(getSeasonStageState(start, start + 3 * 86400_000).stage, 2); // +3 days -> Stage 2
+  assert.equal(getSeasonStageState(start, start + 9 * 86400_000).stage, 4);
 
   const lateJoiner = { newbie_shield_until: new Date(start + 35 * 86400_000).toISOString(), newbie_shield_broken: false };
   assert.equal(getPlayerShieldState(lateJoiner, start + 31 * 86400_000).active, true);
   assert.equal(getPlayerShieldState(lateJoiner, start + 36 * 86400_000).active, false);
 });
 
-// Plan test 2 (verbatim)
+// Plan test 2 (verbatim + v3.0A realistic Lv.2 materials/facility)
 test('Base placement rejects 250x250 core, Lv.8 spill into core, and <12 hex spacing across odd-r parity (Review Focus #3)', async () => {
   const existingCitadels = [{ user_id: '2', center_q: 280, center_r: 558, level: 3 }];
   await assert.rejects(() => placeCitadel({ existingCitadels }, '1', 450, 450), /NO_BASE_CORE_FORBIDDEN/);
@@ -56,7 +56,16 @@ test('Base placement rejects 250x250 core, Lv.8 spill into core, and <12 hex spa
   const placed = await placeCitadel({ existingCitadels }, '1', 296, 558);
   assert.equal(placed.level, 1);
   assert.equal(placed.hexes.length, 1);
-  const up = await upgradeCitadel({ citadel: placed }, '1', 2);
+  placed.inventory_json = { ref_19_vat_lieu_tuong: 6 };
+  const up = await upgradeCitadel(
+    {
+      citadel: placed,
+      player: { user_id: '1', tri_linh: 10_000, pvp_spoils_tl: 0, meta: {} },
+      facilities: [{ building_id: 'bld_13_gieng_nuoc', building_level: 1 }],
+    },
+    '1',
+    2,
+  );
   assert.equal(up.hexes.length, 5);
   const built = await buildCitadelTileFacility({ citadel: up, facilities: [] }, '1', 296, 558, 'trade', 3);
   assert.equal(built.slotIndex, 3); // 0..3 => 4 facilities per tile allowed
@@ -68,7 +77,7 @@ test('Season stage unlocks, late-join 5d shield, and breakNewbieShieldOnPvp conf
   assert.equal(s1.stage, 1);
   assert.equal(s1.dayOfSeason, 2);
   assert.equal(s1.seasonDays, REALM_CONSTANTS.SEASON_DAYS);
-  assert.equal(s1.nextStageInDays, 3);
+  assert.equal(s1.nextStageInDays, 2);
   assert.deepEqual(s1.unlocks, {
     citadelMaxLevel: 3,
     labyrinth: false,
@@ -79,7 +88,7 @@ test('Season stage unlocks, late-join 5d shield, and breakNewbieShieldOnPvp conf
     capitalAndTide: false,
   });
 
-  const s2 = getSeasonStageState(start, start + 4 * 86400_000);
+  const s2 = getSeasonStageState(start, start + 3 * 86400_000);
   assert.equal(s2.stage, 2);
   assert.equal(s2.unlocks.citadelMaxLevel, 5);
   assert.equal(s2.unlocks.labyrinth, true);
@@ -87,14 +96,14 @@ test('Season stage unlocks, late-join 5d shield, and breakNewbieShieldOnPvp conf
   assert.equal(s2.unlocks.autoTrade, true);
   assert.equal(s2.unlocks.siegeAndPet, false);
 
-  const s3 = getSeasonStageState(start, start + 8 * 86400_000);
+  const s3 = getSeasonStageState(start, start + 6 * 86400_000);
   assert.equal(s3.stage, 3);
   assert.equal(s3.unlocks.citadelMaxLevel, 7);
   assert.equal(s3.unlocks.siegeAndPet, true);
   assert.equal(s3.unlocks.eliteTraining, true);
   assert.equal(s3.unlocks.capitalAndTide, false);
 
-  const s4 = getSeasonStageState(start, start + 12 * 86400_000);
+  const s4 = getSeasonStageState(start, start + 9 * 86400_000);
   assert.equal(s4.stage, 4);
   assert.equal(s4.nextStageInDays, 0);
   assert.equal(s4.unlocks.citadelMaxLevel, 8);
@@ -225,11 +234,36 @@ test('Review Focus #3: N/S/E/W 250x250 Lv.8 spills, water/bounds blocks, odd-r 1
   assert.ok(pgSql.some((c) => /INSERT INTO realm\.citadels/i.test(c.sql)));
 });
 
-test('upgradeCitadel enforces 4-day stage gates (Lv.1-3 S1, Lv.4-5 S2, Lv.6-7 S3, Lv.8 S4) and updates stats', async () => {
+test('upgradeCitadel enforces 3-day stage gates (Lv.1-3 S1, Lv.4-5 S2, Lv.6-7 S3, Lv.8 S4) and updates stats', async () => {
   const placed = await placeCitadel({ existingCitadels: [] }, 'u1', 296, 558);
+  placed.inventory_json = {
+    ref_19_vat_lieu_tuong: 500,
+    ref_21_go_dong_xe: 200,
+    ref_20_da_khac_an: 300,
+    ref_17_thep_tinh_luyen: 300,
+    ref_27_thach_tinh_luyen: 100,
+    ref_43_hong_mong_linh_loi: 20,
+  };
+  const richPlayer = { user_id: 'u1', tri_linh: 200_000, pvp_spoils_tl: 0, meta: {} };
+  const fullFacilities = [
+    { building_id: 'bld_13_gieng_nuoc', building_level: 1 },
+    { building_id: 'bld_09_tuong_thanh', building_level: 1 },
+    { building_id: 'bld_18_lo_tinh_luyen', building_level: 1 },
+    { building_id: 'bld_12_kho_ham_bang', building_level: 1 },
+    { building_id: 'bld_10_thap_trinh_sat', building_level: 1 },
+    { building_id: 'bld_05_an_ninh', building_level: 2 },
+    { building_id: 'bld_06_thuong_mai', building_level: 1 },
+    { building_id: 'bld_07_giai_tri', building_level: 1 },
+    { building_id: 'bld_08_san_xuat', building_level: 1 },
+    { building_id: 'bld_11_benh_vien', building_level: 1 },
+    { building_id: 'bld_17_trai_luyen_binh', building_level: 1 },
+    { building_id: 'agr_01_ruong_lua', building_level: 1 },
+    { building_id: 'agr_02_vuon_linh_qua', building_level: 1 },
+    { building_id: 'agr_03_trai_gia_suc', building_level: 1 },
+  ];
 
   // Stage 1 allows Lv.2 and Lv.3, blocks Lv.4
-  const lv3 = await upgradeCitadel({ citadel: placed }, 'u1', { targetLevel: 3, seasonStage: 1 });
+  const lv3 = await upgradeCitadel({ citadel: placed, player: richPlayer, facilities: fullFacilities }, 'u1', { targetLevel: 3, seasonStage: 1 });
   assert.equal(lv3.level, 3);
   assert.equal(lv3.hexes.length, 7);
   assert.equal(lv3.def_power, CITADEL_LEVELS[3].def);
@@ -237,34 +271,34 @@ test('upgradeCitadel enforces 4-day stage gates (Lv.1-3 S1, Lv.4-5 S2, Lv.6-7 S3
   assert.equal(lv3.garrison_cap, CITADEL_LEVELS[3].garrison);
 
   await assert.rejects(
-    () => upgradeCitadel({ citadel: lv3 }, 'u1', { targetLevel: 4, seasonStage: 1 }),
+    () => upgradeCitadel({ citadel: lv3, player: richPlayer, facilities: fullFacilities }, 'u1', { targetLevel: 4, seasonStage: 1 }),
     /STAGE_LOCKED/,
   );
 
   // Stage 2 allows Lv.4..5, blocks Lv.6
-  const lv5 = await upgradeCitadel({ citadel: lv3 }, 'u1', { targetLevel: 5, seasonStage: 2 });
+  const lv5 = await upgradeCitadel({ citadel: lv3, player: richPlayer, facilities: fullFacilities }, 'u1', { targetLevel: 5, seasonStage: 2 });
   assert.equal(lv5.hexes.length, 13);
   assert.equal(lv5.def_power, 645);
   assert.equal(lv5.aura_radius, 17);
   assert.equal(lv5.garrison_cap, 430);
 
   await assert.rejects(
-    () => upgradeCitadel({ citadel: lv5 }, 'u1', { targetLevel: 6, seasonStage: 2 }),
+    () => upgradeCitadel({ citadel: lv5, player: richPlayer, facilities: fullFacilities }, 'u1', { targetLevel: 6, seasonStage: 2 }),
     /STAGE_LOCKED/,
   );
 
   // Stage 3 allows Lv.6..7, blocks Lv.8
-  const lv7 = await upgradeCitadel({ citadel: lv5 }, 'u1', { targetLevel: 7, seasonStage: 3 });
+  const lv7 = await upgradeCitadel({ citadel: lv5, player: richPlayer, facilities: fullFacilities }, 'u1', { targetLevel: 7, seasonStage: 3 });
   assert.equal(lv7.hexes.length, 17);
   assert.equal(lv7.def_power, 820);
 
   await assert.rejects(
-    () => upgradeCitadel({ citadel: lv7 }, 'u1', { targetLevel: 8, seasonStage: 3 }),
+    () => upgradeCitadel({ citadel: lv7, player: richPlayer, facilities: fullFacilities }, 'u1', { targetLevel: 8, seasonStage: 3 }),
     /STAGE_LOCKED/,
   );
 
   // Stage 4 unlocks Lv.8
-  const lv8 = await upgradeCitadel({ citadel: lv7 }, 'u1', { targetLevel: 8, seasonStage: 4 });
+  const lv8 = await upgradeCitadel({ citadel: lv7, player: richPlayer, facilities: fullFacilities }, 'u1', { targetLevel: 8, seasonStage: 4 });
   assert.equal(lv8.level, 8);
   assert.equal(lv8.hexes.length, 19);
   assert.equal(lv8.def_power, 900);
@@ -283,8 +317,14 @@ test('citadel_tiles schema & buildCitadelTileFacility support 4 slots (0..3), ci
   assert.match(citadelTilesDdl, /UNIQUE \(season_id, citadel_id, q, r, slot_index\)/i);
   assert.equal(/UNIQUE \(season_id, q, r\)/i.test(citadelTilesDdl), false);
 
+  const basePlaced = await placeCitadel({ existingCitadels: [] }, 'u1', 296, 558);
+  basePlaced.inventory_json = { ref_19_vat_lieu_tuong: 6 };
   const cit = await upgradeCitadel(
-    { citadel: await placeCitadel({ existingCitadels: [] }, 'u1', 296, 558) },
+    {
+      citadel: basePlaced,
+      player: { user_id: 'u1', tri_linh: 10_000, pvp_spoils_tl: 0, meta: {} },
+      facilities: [{ building_id: 'bld_13_gieng_nuoc', building_level: 1 }],
+    },
     'u1',
     2,
   );
@@ -587,6 +627,8 @@ test('PG tx.query paths work cleanly for shield break, upgrade, 4-slot citadel_t
             player_id: 's1:u_pg',
             season_id: 's1',
             user_id: 'u_pg',
+            tri_linh: 25_000,
+            pvp_spoils_tl: 0,
             newbie_shield_until: new Date(Date.now() + 86400_000).toISOString(),
             meta: {},
           }],
@@ -597,9 +639,24 @@ test('PG tx.query paths work cleanly for shield break, upgrade, 4-slot citadel_t
           rows: [{
             player_id: 's1:u_pg',
             user_id: 'u_pg',
+            tri_linh: 20_800,
+            pvp_spoils_tl: 0,
             newbie_shield_until: new Date(Date.now() + 86400_000).toISOString(),
             meta: { newbie_shield_broken: true },
           }],
+        };
+      }
+      if (/FROM realm\.citadel_tiles WHERE citadel_id/i.test(sql)) {
+        return {
+          rows: [
+            { q: 296, r: 558, slot_index: 0, building_id: 'bld_09_tuong_thanh', building_level: 1 },
+            { q: 296, r: 558, slot_index: 1, building_id: 'bld_12_kho_ham_bang', building_level: 1 },
+            { q: 296, r: 558, slot_index: 2, building_id: 'bld_10_thap_trinh_sat', building_level: 1 },
+            { q: 296, r: 558, slot_index: 3, building_id: 'bld_18_lo_tinh_luyen', building_level: 1 },
+            { q: 297, r: 558, slot_index: 0, building_id: 'agr_01_ruong_lua', building_level: 1 },
+            { q: 297, r: 558, slot_index: 1, building_id: 'agr_02_vuon_linh_qua', building_level: 1 },
+            { q: 297, r: 558, slot_index: 2, building_id: 'agr_03_trai_gia_suc', building_level: 1 },
+          ],
         };
       }
       if (/SELECT \* FROM realm\.citadels WHERE/i.test(sql)) {
@@ -617,6 +674,11 @@ test('PG tx.query paths work cleanly for shield break, upgrade, 4-slot citadel_t
             def_power: 300,
             food_stock: 200,
             water_stock: 200,
+            inventory_json: {
+              ref_19_vat_lieu_tuong: 50,
+              ref_21_go_dong_xe: 30,
+              ref_20_da_khac_an: 20,
+            },
           }],
         };
       }
@@ -853,17 +915,51 @@ test('Fix Round 2: PG FOR UPDATE locks, 4-day auto-stage on current_stage=1, seq
     async query(rawSql, params) {
       const sql = rawSql.replace(/\s+/g, ' ').trim();
       upgradeSql.push({ sql, params });
+      if (/FROM realm\.players WHERE/i.test(sql)) {
+        return {
+          rows: [{
+            player_id: 's1:u1',
+            season_id: 's1',
+            user_id: 'u1',
+            tri_linh: 25_000,
+            pvp_spoils_tl: 0,
+            meta: {},
+          }],
+        };
+      }
+      if (/UPDATE realm\.players/i.test(sql)) {
+        return { rows: [{ tri_linh: 20_800, pvp_spoils_tl: 0 }] };
+      }
+      if (/FROM realm\.citadel_tiles WHERE citadel_id/i.test(sql)) {
+        return {
+          rows: [
+            { q: 296, r: 558, slot_index: 0, building_id: 'bld_09_tuong_thanh', building_level: 1 },
+            { q: 296, r: 558, slot_index: 1, building_id: 'bld_12_kho_ham_bang', building_level: 1 },
+            { q: 296, r: 558, slot_index: 2, building_id: 'bld_10_thap_trinh_sat', building_level: 1 },
+            { q: 296, r: 558, slot_index: 3, building_id: 'bld_18_lo_tinh_luyen', building_level: 1 },
+            { q: 297, r: 558, slot_index: 0, building_id: 'agr_01_ruong_lua', building_level: 1 },
+            { q: 297, r: 558, slot_index: 1, building_id: 'agr_02_vuon_linh_qua', building_level: 1 },
+            { q: 297, r: 558, slot_index: 2, building_id: 'agr_03_trai_gia_suc', building_level: 1 },
+          ],
+        };
+      }
       if (/FROM realm\.citadels WHERE/i.test(sql)) {
         return {
           rows: [{
             citadel_id: 'cit_s1_u1',
             season_id: 's1',
+            player_id: 's1:u1',
             user_id: 'u1',
             center_q: 296,
             center_r: 558,
             level: 1,
             hp: 1000,
             max_hp: 1000,
+            inventory_json: {
+              ref_19_vat_lieu_tuong: 50,
+              ref_21_go_dong_xe: 30,
+              ref_20_da_khac_an: 20,
+            },
           }],
         };
       }
@@ -913,8 +1009,38 @@ test('Fix Round 2: PG FOR UPDATE locks, 4-day auto-stage on current_stage=1, seq
   const racePgTx = {
     async query(rawSql) {
       const sql = rawSql.replace(/\s+/g, ' ').trim();
+      if (/FROM realm\.players/i.test(sql)) {
+        return { rows: [{ player_id: 's1:u1', user_id: 'u1', tri_linh: 25_000, pvp_spoils_tl: 0, meta: {} }] };
+      }
+      if (/UPDATE realm\.players/i.test(sql)) {
+        return { rows: [{ tri_linh: 20_800, pvp_spoils_tl: 0 }] };
+      }
+      if (/FROM realm\.citadel_tiles/i.test(sql)) {
+        return {
+          rows: [
+            { q: 296, r: 558, slot_index: 0, building_id: 'bld_09_tuong_thanh', building_level: 1 },
+            { q: 296, r: 558, slot_index: 1, building_id: 'bld_12_kho_ham_bang', building_level: 1 },
+            { q: 296, r: 558, slot_index: 2, building_id: 'bld_10_thap_trinh_sat', building_level: 1 },
+            { q: 296, r: 558, slot_index: 3, building_id: 'bld_18_lo_tinh_luyen', building_level: 1 },
+            { q: 297, r: 558, slot_index: 0, building_id: 'agr_01_ruong_lua', building_level: 1 },
+            { q: 297, r: 558, slot_index: 1, building_id: 'agr_02_vuon_linh_qua', building_level: 1 },
+            { q: 297, r: 558, slot_index: 2, building_id: 'agr_03_trai_gia_suc', building_level: 1 },
+          ],
+        };
+      }
       if (/FROM realm\.citadels/i.test(sql)) {
-        return { rows: [{ citadel_id: 'cit_race', season_id: 's1', user_id: 'u1', center_q: 296, center_r: 558, level: 1 }] };
+        return {
+          rows: [{
+            citadel_id: 'cit_race',
+            season_id: 's1',
+            player_id: 's1:u1',
+            user_id: 'u1',
+            center_q: 296,
+            center_r: 558,
+            level: 1,
+            inventory_json: { ref_19_vat_lieu_tuong: 50, ref_21_go_dong_xe: 30, ref_20_da_khac_an: 20 },
+          }],
+        };
       }
       if (/FROM realm\.seasons/i.test(sql)) return { rows: [{ season_id: 's1', current_stage: 2 }] };
       if (/UPDATE realm\.citadels/i.test(sql)) return { rows: [] };

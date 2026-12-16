@@ -14,7 +14,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from '../mapEngine.js?v=294';
+} from '../mapEngine.js?v=295';
 import {
   el,
   formatDurationMs,
@@ -23,7 +23,7 @@ import {
   makeNoticeBanner,
   makePanelCard,
   makeSpriteThumb,
-} from './panelDom.js?v=294';
+} from './panelDom.js?v=295';
 
 export const CITADEL_STAGE_CAP = Object.freeze({
   1: 3,
@@ -34,13 +34,129 @@ export const CITADEL_STAGE_CAP = Object.freeze({
 
 const FALLBACK_UPGRADE_COSTS = Object.freeze({
   2: 600,
-  3: 1400,
-  4: 2800,
-  5: 5000,
-  6: 8200,
-  7: 12000,
+  3: 1200,
+  4: 2400,
+  5: 4200,
+  6: 7000,
+  7: 11000,
   8: 16500,
 });
+
+const CLIENT_MATERIAL_NAMES = Object.freeze({
+  ref_17_thep_tinh_luyen: 'Thép Tinh Luyện',
+  ref_19_vat_lieu_tuong: 'Vật Liệu Tường Thành',
+  ref_20_da_khac_an: 'Đá Khắc Ấn Thành',
+  ref_21_go_dong_xe: 'Gỗ Đóng Xe & Thuyền',
+  ref_27_thach_tinh_luyen: 'Thạch Tinh Luyện',
+  ref_43_hong_mong_linh_loi: 'Hồng Mông Linh Lõi',
+});
+
+export const CLIENT_CITADEL_UPGRADE_REQUIREMENTS = Object.freeze({
+  2: Object.freeze({
+    targetLevel: 2,
+    minStage: 1,
+    triLinh: 600,
+    materials: Object.freeze({ ref_19_vat_lieu_tuong: 6 }),
+    requiredFacilities: Object.freeze([]),
+    requiredAnyFacilities: Object.freeze([
+      Object.freeze({
+        key: 'any_farm_or_well',
+        label: 'Nông Trại hoặc Giếng Mạch Ngầm',
+        buildingIds: Object.freeze(['agr_01_ruong_lua', 'agr_02_vuon_linh_qua', 'agr_03_trai_gia_suc', 'bld_13_gieng_nuoc']),
+        minCount: 1,
+      }),
+    ]),
+    minNutritionGroups: 0,
+    requireFruit: false,
+    minStability: 0,
+    maxUnrestLevel: null,
+  }),
+  3: Object.freeze({
+    targetLevel: 3,
+    minStage: 1,
+    triLinh: 1200,
+    materials: Object.freeze({ ref_19_vat_lieu_tuong: 12, ref_21_go_dong_xe: 8 }),
+    requiredFacilities: Object.freeze(['bld_09_tuong_thanh', 'bld_18_lo_tinh_luyen']),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 2,
+    requireFruit: false,
+    minStability: 0,
+    maxUnrestLevel: null,
+  }),
+  4: Object.freeze({
+    targetLevel: 4,
+    minStage: 2,
+    triLinh: 2400,
+    materials: Object.freeze({ ref_19_vat_lieu_tuong: 20, ref_21_go_dong_xe: 12, ref_20_da_khac_an: 10 }),
+    requiredFacilities: Object.freeze(['bld_09_tuong_thanh', 'bld_12_kho_ham_bang', 'bld_10_thap_trinh_sat']),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 3,
+    requireFruit: false,
+    minStability: 0,
+    maxUnrestLevel: null,
+  }),
+  5: Object.freeze({
+    targetLevel: 5,
+    minStage: 2,
+    triLinh: 4200,
+    materials: Object.freeze({ ref_19_vat_lieu_tuong: 30, ref_20_da_khac_an: 20, ref_17_thep_tinh_luyen: 15 }),
+    requiredFacilities: Object.freeze(['bld_09_tuong_thanh', 'bld_12_kho_ham_bang', 'bld_10_thap_trinh_sat', 'bld_05_an_ninh', 'bld_06_thuong_mai']),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 3,
+    requireFruit: false,
+    minStability: 75,
+    maxUnrestLevel: null,
+  }),
+  6: Object.freeze({
+    targetLevel: 6,
+    minStage: 3,
+    triLinh: 7000,
+    materials: Object.freeze({ ref_19_vat_lieu_tuong: 45, ref_20_da_khac_an: 32, ref_17_thep_tinh_luyen: 25 }),
+    requiredFacilities: Object.freeze(['bld_09_tuong_thanh', 'bld_12_kho_ham_bang', 'bld_10_thap_trinh_sat', 'bld_05_an_ninh', 'bld_06_thuong_mai', 'bld_07_giai_tri', 'bld_08_san_xuat', 'bld_11_benh_vien']),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 3,
+    requireFruit: true,
+    minStability: 80,
+    maxUnrestLevel: null,
+  }),
+  7: Object.freeze({
+    targetLevel: 7,
+    minStage: 3,
+    triLinh: 11000,
+    materials: Object.freeze({ ref_19_vat_lieu_tuong: 65, ref_20_da_khac_an: 48, ref_17_thep_tinh_luyen: 40, ref_27_thach_tinh_luyen: 12 }),
+    requiredFacilities: Object.freeze(['bld_09_tuong_thanh', 'bld_12_kho_ham_bang', 'bld_10_thap_trinh_sat', 'bld_05_an_ninh', 'bld_06_thuong_mai', 'bld_07_giai_tri', 'bld_08_san_xuat', 'bld_11_benh_vien', 'bld_17_trai_luyen_binh']),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 3,
+    requireFruit: true,
+    minStability: 85,
+    maxUnrestLevel: null,
+  }),
+  8: Object.freeze({
+    targetLevel: 8,
+    minStage: 4,
+    triLinh: 16500,
+    materials: Object.freeze({ ref_19_vat_lieu_tuong: 90, ref_20_da_khac_an: 70, ref_17_thep_tinh_luyen: 60, ref_27_thach_tinh_luyen: 25, ref_43_hong_mong_linh_loi: 5 }),
+    requiredFacilities: Object.freeze(['bld_09_tuong_thanh', 'bld_12_kho_ham_bang', 'bld_10_thap_trinh_sat', 'bld_05_an_ninh', 'bld_06_thuong_mai', 'bld_07_giai_tri', 'bld_08_san_xuat', 'bld_11_benh_vien', 'bld_17_trai_luyen_binh']),
+    requiredAnyFacilities: Object.freeze([]),
+    minNutritionGroups: 3,
+    requireFruit: true,
+    minStability: 90,
+    maxUnrestLevel: 10,
+  }),
+});
+
+function formatCompactCountdownSec(totalSec) {
+  const sec = Math.max(0, Math.floor(Number(totalSec) || 0));
+  if (sec <= 0) return '0s';
+  const days = Math.floor(sec / 86_400);
+  const hours = Math.floor((sec % 86_400) / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const remSec = sec % 60;
+  if (days > 0) return `${days}ng ${String(hours).padStart(2, '0')}g`;
+  if (hours > 0) return `${hours}g ${String(mins).padStart(2, '0')}p`;
+  if (mins > 0) return `${mins}p ${String(remSec).padStart(2, '0')}s`;
+  return `${remSec}s`;
+}
 
 const WATER_LABELS_VI = Object.freeze({
   river: 'Sông',
@@ -68,9 +184,9 @@ export const CIVIC_FACILITIES = Object.freeze([
 ].map((f) => Object.freeze(f)));
 
 export const FACILITY_STAGE_META = Object.freeze({
-  1: Object.freeze({ stage: 1, title: 'Stage 1 • Khai Quốc', short: 'Stage 1', days: 'Ngày 1–4' }),
-  2: Object.freeze({ stage: 2, title: 'Stage 2 • Thương Đạo', short: 'Stage 2', days: 'Ngày 5–8' }),
-  3: Object.freeze({ stage: 3, title: 'Stage 3 • Tinh Nhuệ', short: 'Stage 3', days: 'Ngày 9–12' }),
+  1: Object.freeze({ stage: 1, title: 'Stage 1 • Khai Quốc', short: 'Stage 1', days: 'Ngày 1–3' }),
+  2: Object.freeze({ stage: 2, title: 'Stage 2 • Thương Đạo', short: 'Stage 2', days: 'Ngày 4–6' }),
+  3: Object.freeze({ stage: 3, title: 'Stage 3 • Tinh Nhuệ', short: 'Stage 3', days: 'Ngày 7–9' }),
 });
 
 export const FACILITY_CATEGORY_FILTERS = Object.freeze([
@@ -524,6 +640,7 @@ function computeCivicSummary(citadel, facilities, centerTile, warehouse = null) 
     stability,
     tradeBonusPct,
     hasChaosRisk: unrest > 20,
+    hasSecurityChaosPenalty: secLv === 0 || unrest >= 60,
     unrestStatus,
     unrestBadgeTone,
     unrestMetricTone,
@@ -540,6 +657,193 @@ function computeCivicSummary(citadel, facilities, centerTile, warehouse = null) 
 }
 
 /**
+ * Mirrors backend `evaluateCitadelUpgradeReadiness` cleanly for Guest Preview & fallback rendering.
+ */
+export function evaluateClientCitadelUpgradeReadiness(state = {}) {
+  const citadel = state?.citadel || null;
+  if (!citadel) {
+    return {
+      canUpgrade: false,
+      currentLevel: 0,
+      targetLevel: 1,
+      nextStageCountdownSec: Number(state?.stageTimeline?.nextStageCountdownSec || 0),
+      nextStageUnlockAt: state?.stageTimeline?.nextStageUnlockAt || null,
+      checks: [],
+    };
+  }
+  const currentLevel = Math.max(1, Math.min(8, Math.floor(Number(citadel.level || 1))));
+  const stage = Math.max(1, Math.min(4, Math.floor(Number(state.currentStage || state.stageTimeline?.currentStage || 1))));
+  const timeline = state.stageTimeline || null;
+  const baseNextCountdown = Math.max(0, Math.ceil(Number(timeline?.nextStageCountdownSec || 0)));
+  const baseNextUnlockAt = timeline?.nextStageUnlockAt || null;
+
+  if (currentLevel >= 8) {
+    return {
+      canUpgrade: false,
+      currentLevel: 8,
+      targetLevel: null,
+      nextStageCountdownSec: baseNextCountdown,
+      nextStageUnlockAt: baseNextUnlockAt,
+      checks: [],
+    };
+  }
+
+  const targetLevel = currentLevel + 1;
+  const req = CLIENT_CITADEL_UPGRADE_REQUIREMENTS[targetLevel];
+  const facilities = collectNormalizedFacilities(citadel, state.facilities);
+  const facCountById = new Map();
+  for (const f of facilities) {
+    facCountById.set(f.buildingId, (facCountById.get(f.buildingId) || 0) + 1);
+  }
+
+  const centerTile = getTileData(citadel.center_q ?? 296, citadel.center_r ?? 558, state.seasonSeed);
+  const civic = computeCivicSummary(citadel, facilities, centerTile, state.warehouse);
+  const availableTl = Math.max(
+    0,
+    Math.floor(
+      Number(state.economy?.pureTl ?? state.player?.tri_linh ?? 0)
+      + Number(state.economy?.pvpLootTl ?? state.player?.pvp_spoils_tl ?? 0),
+    ),
+  );
+  const inv = {
+    ...(citadel.inventory_json || {}),
+    ...(state.warehouse?.items || {}),
+    ...(state.warehouse?.refined || {}),
+  };
+
+  let reqStageUnlockAt = baseNextUnlockAt;
+  let reqStageCountdownSec = baseNextCountdown;
+  if (stage < req.minStage && timeline) {
+    const specificIso = timeline.stageUnlockDates?.[req.minStage]
+      || (Array.isArray(timeline.stages) ? timeline.stages.find((s) => s.stage === req.minStage)?.unlockAt : null);
+    if (specificIso) {
+      const targetMs = Date.parse(specificIso);
+      if (Number.isFinite(targetMs)) {
+        reqStageUnlockAt = specificIso;
+        reqStageCountdownSec = Math.max(0, Math.ceil((targetMs - Date.now()) / 1000));
+      }
+    }
+  }
+
+  const checks = [];
+  const stageMet = stage >= req.minStage;
+  checks.push({
+    key: 'stage',
+    category: 'stage',
+    label: `Giai đoạn mùa giải (Stage ${req.minStage})`,
+    current: stage,
+    required: req.minStage,
+    met: stageMet,
+    ...(!stageMet && reqStageUnlockAt ? { unlockAt: reqStageUnlockAt, countdownSec: reqStageCountdownSec } : {}),
+  });
+
+  checks.push({
+    key: 'tri_linh',
+    category: 'tri_linh',
+    label: 'Tri Linh (TL)',
+    current: availableTl,
+    required: req.triLinh,
+    met: availableTl >= req.triLinh,
+  });
+
+  for (const [itemId, reqQty] of Object.entries(req.materials || {})) {
+    const owned = Math.max(0, Math.floor(Number(inv[itemId] || 0)));
+    const met = owned >= reqQty;
+    checks.push({
+      key: `material:${itemId}`,
+      category: 'material',
+      label: CLIENT_MATERIAL_NAMES[itemId] || itemId,
+      current: owned,
+      required: reqQty,
+      met,
+      ...(!met ? { missingItemId: itemId } : {}),
+    });
+  }
+
+  for (const group of req.requiredAnyFacilities || []) {
+    let matched = 0;
+    for (const bId of group.buildingIds) matched += facCountById.get(bId) || 0;
+    const met = matched >= group.minCount;
+    checks.push({
+      key: `facility:${group.key}`,
+      category: 'facility',
+      label: group.label,
+      current: matched,
+      required: group.minCount,
+      met,
+      ...(!met ? { missingBuildingId: group.buildingIds[0] } : {}),
+    });
+  }
+
+  for (const bId of req.requiredFacilities || []) {
+    const built = facCountById.get(bId) || 0;
+    const met = built >= 1;
+    const facMeta = resolveFacility(bId);
+    checks.push({
+      key: `facility:${bId}`,
+      category: 'facility',
+      label: facMeta?.name || bId,
+      current: built,
+      required: 1,
+      met,
+      ...(!met ? { missingBuildingId: bId } : {}),
+    });
+  }
+
+  if (req.minNutritionGroups > 0) {
+    checks.push({
+      key: 'nutrition_groups',
+      category: 'nutrition',
+      label: 'Nhóm Dinh Dưỡng',
+      current: civic.foodGroups,
+      required: req.minNutritionGroups,
+      met: civic.foodGroups >= req.minNutritionGroups,
+    });
+  }
+  if (req.requireFruit) {
+    const met = Boolean(civic.hasSpiritFruit);
+    checks.push({
+      key: 'nutrition_fruit',
+      category: 'nutrition',
+      label: 'Cộng Hưởng Linh Quả',
+      current: met ? 1 : 0,
+      required: 1,
+      met,
+      ...(!met ? { missingBuildingId: 'agr_02_vuon_linh_qua' } : {}),
+    });
+  }
+  if (req.minStability > 0) {
+    checks.push({
+      key: 'stability',
+      category: 'stability',
+      label: 'Ổn Định Nội Thành',
+      current: civic.stability,
+      required: req.minStability,
+      met: civic.stability >= req.minStability,
+    });
+  }
+  if (req.maxUnrestLevel !== null && req.maxUnrestLevel !== undefined) {
+    checks.push({
+      key: 'unrest',
+      category: 'unrest',
+      label: 'Không Bất An Nghiêm Trọng',
+      current: civic.unrest,
+      required: req.maxUnrestLevel,
+      met: civic.unrest <= req.maxUnrestLevel && !civic.hasSecurityChaosPenalty,
+    });
+  }
+
+  return {
+    canUpgrade: checks.every((c) => c.met),
+    currentLevel,
+    targetLevel,
+    nextStageCountdownSec: reqStageCountdownSec,
+    nextStageUnlockAt: reqStageUnlockAt,
+    checks,
+  };
+}
+
+/**
  * Mounts the Citadel & 4-Slot Territory Facility Builder panel inside `#panelSlotCitadel`.
  */
 export function mountCitadelPanel(containerEl, ctx = {}) {
@@ -548,12 +852,41 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
   let state = ctx.state || {};
   let selectedSlotIndex = 0;
   let selectedFacilityId = 'tuong_thanh'; // Stage 1 unlocked default
+  let highlightedFacilityId = null;
   let stageFilter = 'all';
   let categoryFilter = 'all';
   let searchQuery = '';
   let sortBy = 'stage_asc';
   let notice = null;
   let destroyed = false;
+
+  function focusMissingBuilding(buildingId) {
+    const fac = resolveFacility(buildingId);
+    if (!fac) return false;
+    stageFilter = 'all';
+    categoryFilter = 'all';
+    searchQuery = '';
+    selectedFacilityId = fac.id;
+    highlightedFacilityId = fac.id;
+    const cit = state.citadel;
+    if (cit) {
+      const citLv = Math.max(1, Math.min(8, Math.floor(Number(cit.level || 1))));
+      const footprint = computeCitadelHexes(cit.center_q, cit.center_r, citLv);
+      const selHex = state.selectedHex || { q: cit.center_q, r: cit.center_r };
+      const inside = footprint.some((h) => h.q === selHex.q && h.r === selHex.r);
+      if (!inside) {
+        ctx.onAction?.('focus_hex', { q: cit.center_q, r: cit.center_r, zoom: 22 });
+      }
+    }
+    notice = { message: `Đã chọn công trình còn thiếu: ${fac.name} (chọn ô trống và bấm Xây).`, tone: 'gold' };
+    render();
+    const targetBtn = containerEl.querySelector?.(`[data-facility-id="${fac.id}"]`)
+      || containerEl.querySelector?.('#citadelFacilitySelect');
+    if (targetBtn && typeof targetBtn.scrollIntoView === 'function') {
+      try { targetBtn.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+    }
+    return true;
+  }
 
   function render() {
     if (destroyed) return;
@@ -600,8 +933,120 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
       level: nextLv,
       seasonSeed: state.seasonSeed,
     });
+    const rawServerReadiness = state.upgradeReadiness || citadel.upgradeReadiness || null;
+    const readiness = (
+      hasOwnCitadel
+      && rawServerReadiness
+      && Number(rawServerReadiness.currentLevel) === citLv
+      && Array.isArray(rawServerReadiness.checks)
+    )
+      ? rawServerReadiness
+      : evaluateClientCitadelUpgradeReadiness(state);
     const stageBlocksUpgrade = nextLv > stageMaxLv;
-    const canUpgrade = hasOwnCitadel && citLv < 8 && !stageBlocksUpgrade && upgradeVerdict.allowed;
+    const readinessAllows = citLv < 8 ? Boolean(readiness?.canUpgrade) : false;
+    const canUpgrade = hasOwnCitadel && citLv < 8 && !stageBlocksUpgrade && upgradeVerdict.allowed && readinessAllows;
+
+    const checks = Array.isArray(readiness?.checks) ? readiness.checks : [];
+    const metChecksCount = checks.filter((c) => c.met).length;
+    const firstMissingMaterial = checks.find((c) => !c.met && c.missingItemId) || null;
+    const firstMissingBuilding = checks.find((c) => !c.met && c.missingBuildingId) || null;
+
+    const upgradeChecklistNode = (hasOwnCitadel && citLv < 8 && checks.length > 0)
+      ? el(
+          'div',
+          { className: 'upgrade-checklist', dataset: { upgradeTarget: String(nextLv) } },
+          el(
+            'div',
+            { className: 'upgrade-checklist-head tnum' },
+            el('span', { className: 'upgrade-checklist-title', text: `Điều Kiện Nâng Lv.${citLv} → Lv.${nextLv}` }),
+            el('span', {
+              className: `status-tag status-tag--${readiness.canUpgrade ? 'jade' : 'gold'}`,
+              text: `${metChecksCount}/${checks.length} Đạt`,
+            }),
+          ),
+          el(
+            'div',
+            { className: 'upgrade-check-list' },
+            ...checks.map((c) => {
+              let progressText = `(Có ${formatViNumber(c.current)} / Cần ${formatViNumber(c.required)})`;
+              let liveCountdownEl = null;
+              if (c.category === 'stage') {
+                progressText = `(Có S${c.current} / Cần S${c.required})`;
+                if (!c.met) {
+                  const sec = Number(c.countdownSec ?? readiness.nextStageCountdownSec ?? 0);
+                  const unlockAt = c.unlockAt || readiness.nextStageUnlockAt || '';
+                  if (sec > 0 || unlockAt) {
+                    liveCountdownEl = el('span', {
+                      className: 'upgrade-stage-countdown tnum',
+                      dataset: unlockAt ? { stageCountdownUntil: unlockAt } : {},
+                      text: sec > 0 ? ` • Còn ${formatCompactCountdownSec(sec)}` : '',
+                    });
+                  }
+                }
+              } else if (c.category === 'tri_linh') {
+                progressText = `(Có ${formatViNumber(c.current)} / Cần ${formatViNumber(c.required)} TL)`;
+              } else if (c.category === 'stability') {
+                progressText = `(Có ${c.current}% / Cần ${c.required}%)`;
+              } else if (c.category === 'unrest') {
+                progressText = `(Bất An ${c.current}% / ≤ ${c.required}%)`;
+              }
+              return el(
+                'div',
+                {
+                  className: `upgrade-check-row ${c.met ? 'is-met' : 'is-unmet'}`,
+                  dataset: { checkKey: c.key, checkMet: String(Boolean(c.met)) },
+                },
+                el(
+                  'span',
+                  { className: 'upgrade-check-left' },
+                  el('span', { className: 'upgrade-check-mark', ariaHidden: 'true', text: c.met ? '✓' : '✕' }),
+                  el('span', { className: 'upgrade-check-label', text: c.label }),
+                ),
+                el(
+                  'span',
+                  { className: 'upgrade-check-progress tnum' },
+                  progressText,
+                  liveCountdownEl,
+                ),
+              );
+            }),
+          ),
+          (firstMissingMaterial || firstMissingBuilding)
+            ? el(
+                'div',
+                { className: 'upgrade-checklist-actions' },
+                firstMissingMaterial
+                  ? el('button', {
+                      type: 'button',
+                      className: 'panel-btn panel-btn--jade panel-btn--sm',
+                      dataset: {
+                        action: 'jump-refine-material',
+                        itemId: firstMissingMaterial.missingItemId,
+                      },
+                      text: 'Đi Tinh Luyện Vật Liệu',
+                      onClick: () => {
+                        ctx.onAction?.('open_refinery_item', { itemId: firstMissingMaterial.missingItemId });
+                      },
+                    })
+                  : null,
+                firstMissingBuilding
+                  ? el('button', {
+                      type: 'button',
+                      className: 'panel-btn panel-btn--ghost panel-btn--sm',
+                      dataset: {
+                        action: 'jump-missing-building',
+                        buildingId: firstMissingBuilding.missingBuildingId,
+                      },
+                      text: 'Xem Công Trình Thiếu',
+                      onClick: () => {
+                        focusMissingBuilding(firstMissingBuilding.missingBuildingId);
+                      },
+                    })
+                  : null,
+              )
+            : null,
+        )
+      : null;
 
     const shieldRemainingMs = Math.max(0, Number(state.newbieShieldRemainingMs ?? 0));
     const citadelCenterTile = hasOwnCitadel
@@ -652,7 +1097,9 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
                 ? `Nâng Lv.${nextLv} (Mở Ở Stage ${nextLv <= 5 ? 2 : nextLv <= 7 ? 3 : 4})`
                 : !upgradeVerdict.allowed
                   ? `Bị Chặn Nâng Lv.${nextLv}`
-                  : `Nâng Cấp Lv.${nextLv} (${nextMeta.hexes} Ô • ${formatViNumber(upgradeCostTl)} TL)`,
+                  : !readinessAllows
+                    ? `Chưa Đủ Điều Kiện Nâng Lv.${nextLv} (${metChecksCount}/${checks.length})`
+                    : `Nâng Cấp Lv.${nextLv} (${nextMeta.hexes} Ô • ${formatViNumber(upgradeCostTl)} TL)`,
           onClick: async () => {
             if (!canUpgrade) return;
             notice = null;
@@ -673,6 +1120,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
             })
           : null,
       ),
+      upgradeChecklistNode,
     );
 
     const placementCard = !hasOwnCitadel
@@ -879,6 +1327,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
               { className: 'fac-stage-items' },
               ...grp.items.map((f) => {
                 const isSelected = f.id === selectedFacilityId;
+                const isHighlightedMissing = highlightedFacilityId === f.id;
                 const isLocked = f.unlockStage > stage;
                 const canAfford = pureTlAvailable >= f.baseCostTl;
                 return el(
@@ -887,10 +1336,11 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
                     type: 'button',
                     role: 'option',
                     ariaSelected: String(isSelected),
-                    className: `fac-item-btn${isSelected ? ' is-active' : ''}${isLocked ? ' is-locked' : ''}`,
+                    className: `fac-item-btn${isSelected ? ' is-active' : ''}${isHighlightedMissing ? ' is-highlighted-missing' : ''}${isLocked ? ' is-locked' : ''}`,
                     dataset: { action: 'fac-pick-item', facilityId: f.id, unlockStage: String(f.unlockStage) },
                     onClick: () => {
                       selectedFacilityId = f.id;
+                      if (highlightedFacilityId && highlightedFacilityId !== f.id) highlightedFacilityId = null;
                       render();
                     },
                   },
@@ -1119,6 +1569,9 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
   render();
 
   return {
+    highlightMissingFacility(buildingId) {
+      return focusMissingBuilding(buildingId);
+    },
     update(nextState) {
       if (nextState) state = nextState;
       render();

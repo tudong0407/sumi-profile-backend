@@ -15,7 +15,7 @@ import {
   makePanelCard,
   makeSpriteThumb,
   setChildren,
-} from './panelDom.js?v=294';
+} from './panelDom.js?v=295';
 
 export const LABYRINTH_UNLOCK_STAGE = 2;
 export const MAX_ENTRANCE_FEE_TL = 5000;
@@ -198,7 +198,7 @@ export function mountLabyrinthPanel(containerEl, ctx = {}) {
     );
 
     const stageLockBanner = !access.unlocked
-      ? makeNoticeBanner('Cổ Tháp Mê Cung mở khóa ở Stage 2 (Ngày 5+ của mùa giải).', 'danger')
+      ? makeNoticeBanner('Cổ Tháp Mê Cung mở khóa ở Stage 2 (Ngày 4+ của mùa giải).', 'danger')
       : null;
 
     const modeSwitcher = el(

@@ -261,7 +261,7 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
 
     const pgHub = await getRealmDiscordHubEmbed('757091869183311872', { pool: fakePool });
     assert.equal(pgHub.ok, true);
-    assert.equal(pgHub.summary.stage, 3);
+    assert.equal(pgHub.summary.stage, 4);
     assert.equal(pgHub.summary.dayIndex, 10);
     assert.equal(pgHub.summary.citadel.level, 5);
     assert.ok(pgHub.embed.description.includes('260, 580'));

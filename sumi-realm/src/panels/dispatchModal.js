@@ -5,13 +5,13 @@
  * before launching March, Siege, Scout, Mine Harvest, or Regional Trade Caravan missions.
  */
 
-import { BIOMES_DATA, RAW_ID_TO_CODEX_ID, hexDistance } from '../mapEngine.js?v=294';
+import { BIOMES_DATA, RAW_ID_TO_CODEX_ID, hexDistance } from '../mapEngine.js?v=295';
 import {
   MAX_WAGONS,
   UNITS_DATA,
   computeMarchPreview,
   formatSurvivalDuration,
-} from './marchPanel.js?v=294';
+} from './marchPanel.js?v=295';
 import {
   el,
   formatPaceVi,
@@ -21,7 +21,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=294';
+} from './panelDom.js?v=295';
 
 const MISSION_META = Object.freeze({
   march: {
@@ -549,7 +549,7 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
       const validationIssues = [];
       if (dist <= 0) validationIssues.push('Điểm đến trùng với Thành Chính.');
       if (totalSel <= 0) validationIssues.push('Vui lòng chọn ít nhất 1 binh sĩ để xuất phát.');
-      if (isSiegeMission && stage < 3) validationIssues.push('Công Thành & Xâm Lược mở khóa ở Stage 3 (Ngày 9+).');
+      if (isSiegeMission && stage < 3) validationIssues.push('Công Thành & Xâm Lược mở khóa ở Stage 3 (Ngày 7+).');
       if (isSiegeMission && combatEscortCount <= 0) validationIssues.push('Công Thành cần ít nhất 1 binh sĩ chiến đấu (không thể chỉ cử Dân Công).');
       if (mission === 'harvest' && workersSel <= 0) validationIssues.push('Nhiệm vụ Khai Thác cần ít nhất 1 Dân Công Khai Khoáng.');
       if (mission === 'trade' && preview.tradeCap < tradeQty) {

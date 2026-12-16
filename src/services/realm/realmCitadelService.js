@@ -1,16 +1,20 @@
 /**
  * src/services/realm/realmCitadelService.js
  * Player Citadel placement (Lv.1-8 circular/diamond hex footprints, 250x250 No-Base Core guard,
- * 12-hex spacing across odd-r parity), 4-day stage gates, 5-day personal Newbie Shield,
- * 4-slot/hex Civic Life facilities, Civic Unrest, Water Supply Rate, and Nutrition Resonance.
+ * 12-hex spacing across odd-r parity), 3-day stage gates, 5-day personal Newbie Shield,
+ * realistic Lv.2..8 Citadel upgrade requirements, 4-slot/hex Civic Life facilities,
+ * Civic Unrest, Water Supply Rate, and Nutrition Resonance.
  */
 
 import crypto from 'node:crypto';
 import {
   REALM_CONSTANTS,
   CITADEL_LEVELS,
+  CITADEL_UPGRADE_REQUIREMENTS,
+  STAGE_ROADMAP_DEFS,
   BIOMES_BY_ID,
   BUILDING_BY_ID,
+  REFINED_GOOD_BY_ID,
 } from '../../data/v28RealmCatalog.js';
 import {
   computeCitadelHexes,
@@ -29,14 +33,28 @@ import { getVnMondayWeekKey } from './realmMineService.js';
 const MS_PER_DAY = 86_400_000;
 
 export const CITADEL_UPGRADE_COSTS = Object.freeze({
-  2: 600,
-  3: 1200,
-  4: 2400,
-  5: 4200,
-  6: 7000,
-  7: 11000,
-  8: 16500,
+  2: CITADEL_UPGRADE_REQUIREMENTS[2].triLinh,
+  3: CITADEL_UPGRADE_REQUIREMENTS[3].triLinh,
+  4: CITADEL_UPGRADE_REQUIREMENTS[4].triLinh,
+  5: CITADEL_UPGRADE_REQUIREMENTS[5].triLinh,
+  6: CITADEL_UPGRADE_REQUIREMENTS[6].triLinh,
+  7: CITADEL_UPGRADE_REQUIREMENTS[7].triLinh,
+  8: CITADEL_UPGRADE_REQUIREMENTS[8].triLinh,
 });
+
+export function computeCitadelUpgradeMaterials(currentLevel, targetLevel) {
+  const fromLv = Math.max(1, Math.min(8, Math.floor(Number(currentLevel || 1))));
+  const toLv = Math.max(fromLv, Math.min(8, Math.floor(Number(targetLevel || fromLv))));
+  const totals = {};
+  for (let lv = fromLv + 1; lv <= toLv; lv += 1) {
+    const mats = CITADEL_UPGRADE_REQUIREMENTS[lv]?.materials || {};
+    for (const [itemId, qty] of Object.entries(mats)) {
+      const n = Math.max(0, Math.floor(Number(qty || 0)));
+      if (n > 0) totals[itemId] = (totals[itemId] || 0) + n;
+    }
+  }
+  return totals;
+}
 
 export function computeCitadelUpgradeCostTl(currentLevel, targetLevel) {
   const fromLv = Math.max(1, Math.min(8, Math.floor(Number(currentLevel || 1))));
@@ -116,15 +134,176 @@ const BUILDING_TO_FACILITY = Object.freeze({
   agr_03_trai_gia_suc: 'trai_gia_suc',
 });
 
+const BUILDING_ID_ALIASES = Object.freeze({
+  security: 'bld_05_an_ninh',
+  an_ninh: 'bld_05_an_ninh',
+  bld_05_an_ninh: 'bld_05_an_ninh',
+  trade: 'bld_06_thuong_mai',
+  thuong_mai: 'bld_06_thuong_mai',
+  bld_06_thuong_mai: 'bld_06_thuong_mai',
+  entertainment: 'bld_07_giai_tri',
+  giai_tri: 'bld_07_giai_tri',
+  bld_07_giai_tri: 'bld_07_giai_tri',
+  production: 'bld_08_san_xuat',
+  san_xuat: 'bld_08_san_xuat',
+  bld_08_san_xuat: 'bld_08_san_xuat',
+  tuong_thanh: 'bld_09_tuong_thanh',
+  bld_09_tuong_thanh: 'bld_09_tuong_thanh',
+  thap_trinh_sat: 'bld_10_thap_trinh_sat',
+  bld_10_thap_trinh_sat: 'bld_10_thap_trinh_sat',
+  benh_vien: 'bld_11_benh_vien',
+  bld_11_benh_vien: 'bld_11_benh_vien',
+  kho_ham_bang: 'bld_12_kho_ham_bang',
+  bld_12_kho_ham_bang: 'bld_12_kho_ham_bang',
+  gieng_nuoc: 'bld_13_gieng_nuoc',
+  well: 'bld_13_gieng_nuoc',
+  bld_13_gieng_nuoc: 'bld_13_gieng_nuoc',
+  ben_song: 'bld_14_ben_song',
+  bld_14_ben_song: 'bld_14_ben_song',
+  trai_luyen_binh: 'bld_17_trai_luyen_binh',
+  bld_17_trai_luyen_binh: 'bld_17_trai_luyen_binh',
+  lo_tinh_luyen: 'bld_18_lo_tinh_luyen',
+  bld_18_lo_tinh_luyen: 'bld_18_lo_tinh_luyen',
+  ruong_lua: 'agr_01_ruong_lua',
+  farm_grain: 'agr_01_ruong_lua',
+  agr_01_ruong_lua: 'agr_01_ruong_lua',
+  vuon_linh_qua: 'agr_02_vuon_linh_qua',
+  farm_fruit: 'agr_02_vuon_linh_qua',
+  agr_02_vuon_linh_qua: 'agr_02_vuon_linh_qua',
+  trai_gia_suc: 'agr_03_trai_gia_suc',
+  ranch_livestock: 'agr_03_trai_gia_suc',
+  agr_03_trai_gia_suc: 'agr_03_trai_gia_suc',
+});
+
+function normalizeBuildingIdForReadiness(entry) {
+  if (!entry) return null;
+  if (typeof entry === 'string') {
+    const k = entry.trim().toLowerCase();
+    return Object.hasOwn(BUILDING_ID_ALIASES, k) ? BUILDING_ID_ALIASES[k] : entry.trim();
+  }
+  const candidates = [
+    entry.building_id,
+    entry.buildingId,
+    entry.facilityId,
+    entry.facilityKey,
+    entry.facilityType,
+    entry.slot_role,
+    entry.slotRole,
+    entry.role,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const key = String(raw).trim().toLowerCase();
+    if (Object.hasOwn(BUILDING_ID_ALIASES, key)) return BUILDING_ID_ALIASES[key];
+  }
+  return null;
+}
+
+function collectCitadelFacilitiesForReadiness(citadel, explicitFacilities = null) {
+  const list = [];
+  const seenKey = new Set();
+  const push = (item, fallbackQ = null, fallbackR = null) => {
+    if (!item || typeof item !== 'object') return;
+    const bId = normalizeBuildingIdForReadiness(item);
+    if (!bId) return;
+    const lv = Math.max(0, Math.floor(Number(item.building_level ?? item.buildingLevel ?? item.level ?? 1) || 0));
+    if (lv <= 0) return;
+    const q = item.q ?? fallbackQ;
+    const r = item.r ?? fallbackR;
+    const slot = item.slot_index ?? item.slotIndex ?? item.slot;
+    if (q != null && r != null && slot != null) {
+      const k = `${q},${r}:${slot}`;
+      if (seenKey.has(k)) return;
+      seenKey.add(k);
+    }
+    list.push({
+      building_id: bId,
+      buildingId: bId,
+      slot_role: BUILDING_TO_FACILITY[bId] || item.slot_role || item.slotRole || null,
+      building_level: lv,
+      level: lv,
+    });
+  };
+  if (Array.isArray(explicitFacilities)) {
+    for (const f of explicitFacilities) push(f);
+  }
+  const tilesObj = citadel?.buildings_json?.tiles || citadel?.buildingsJson?.tiles || null;
+  if (tilesObj && typeof tilesObj === 'object') {
+    for (const [coordKey, arr] of Object.entries(tilesObj)) {
+      if (!Array.isArray(arr)) continue;
+      const parts = String(coordKey).split(',');
+      const fq = parts.length === 2 ? Number(parts[0]) : null;
+      const fr = parts.length === 2 ? Number(parts[1]) : null;
+      for (const f of arr) push(f, fq, fr);
+    }
+  }
+  return list;
+}
+
+function deriveNutritionForReadiness(facilities, inventory = {}, explicit = {}) {
+  let hasGrain = false;
+  let hasVeg = false;
+  let hasProtein = false;
+  let hasSpiritFruit = false;
+
+  for (const f of facilities || []) {
+    const bId = f?.building_id || f?.buildingId || normalizeBuildingIdForReadiness(f);
+    if (bId === 'agr_01_ruong_lua') hasGrain = true;
+    if (bId === 'agr_02_vuon_linh_qua') {
+      hasVeg = true;
+      hasSpiritFruit = true;
+    }
+    if (bId === 'agr_03_trai_gia_suc') hasProtein = true;
+  }
+
+  if (
+    Number(inventory.raw_01_lua_gao || 0) > 0
+    || Number(inventory.raw_02_ngo_lua_mach || 0) > 0
+    || Number(inventory.ref_01_luong_kho || 0) > 0
+    || Number(inventory.ref_06_bot_mi_tinh || 0) > 0
+  ) {
+    hasGrain = true;
+  }
+  if (
+    Number(inventory.raw_05_rau_xanh || 0) > 0
+    || Number(inventory.raw_07_linh_nhan_qua || 0) > 0
+    || Number(inventory.ref_03_khau_phan || 0) > 0
+  ) {
+    hasVeg = true;
+  }
+  if (
+    Number(inventory.raw_03_gia_suc || 0) > 0
+    || Number(inventory.raw_04_gia_cam || 0) > 0
+    || Number(inventory.raw_06_ca_thuy_san || 0) > 0
+    || Number(inventory.ref_02_thit_muoi || 0) > 0
+    || Number(inventory.ref_07_ca_muoi || 0) > 0
+  ) {
+    hasProtein = true;
+  }
+  if (Number(inventory.raw_07_linh_nhan_qua || 0) > 0 || Number(inventory.ref_14_ruou_linh_qua || 0) > 0) {
+    hasSpiritFruit = true;
+  }
+
+  const derivedGroups = (hasGrain ? 1 : 0) + (hasVeg ? 1 : 0) + (hasProtein ? 1 : 0);
+  const foodGroups = explicit.foodGroups != null
+    ? Math.max(0, Math.min(3, Math.floor(Number(explicit.foodGroups))))
+    : derivedGroups;
+  const resolvedFruit = explicit.hasSpiritFruit != null
+    ? Boolean(explicit.hasSpiritFruit)
+    : hasSpiritFruit;
+
+  return { foodGroups, hasSpiritFruit: resolvedFruit };
+}
+
 const CITADEL_STAGE_GATE_BY_LEVEL = Object.freeze({
   1: 1,
-  2: 1,
-  3: 1,
-  4: 2,
-  5: 2,
-  6: 3,
-  7: 3,
-  8: 4,
+  2: CITADEL_UPGRADE_REQUIREMENTS[2].minStage,
+  3: CITADEL_UPGRADE_REQUIREMENTS[3].minStage,
+  4: CITADEL_UPGRADE_REQUIREMENTS[4].minStage,
+  5: CITADEL_UPGRADE_REQUIREMENTS[5].minStage,
+  6: CITADEL_UPGRADE_REQUIREMENTS[6].minStage,
+  7: CITADEL_UPGRADE_REQUIREMENTS[7].minStage,
+  8: CITADEL_UPGRADE_REQUIREMENTS[8].minStage,
 });
 
 function parseStrictInt(val) {
@@ -277,7 +456,7 @@ function findMockPlayer(tx, userId) {
 }
 
 /**
- * Computes the automatic 4-day season stage (1..4) and feature unlocks for a 60-day season.
+ * Computes the automatic 3-day season stage (1..4) and feature unlocks for a 60-day season.
  */
 export function getSeasonStageState(seasonStartedAt, nowMs = Date.now()) {
   const startMs = toMs(seasonStartedAt);
@@ -288,6 +467,7 @@ export function getSeasonStageState(seasonStartedAt, nowMs = Date.now()) {
   const elapsedMs = Math.max(0, now - startMs);
   const elapsedDays = elapsedMs / MS_PER_DAY;
   const intervalDays = REALM_CONSTANTS.STAGE_INTERVAL_DAYS;
+  const intervalMs = intervalDays * MS_PER_DAY;
   const seasonDays = REALM_CONSTANTS.SEASON_DAYS;
 
   const stage = Math.min(4, Math.max(1, Math.floor(elapsedDays / intervalDays) + 1));
@@ -295,15 +475,34 @@ export function getSeasonStageState(seasonStartedAt, nowMs = Date.now()) {
   const nextStageInDays = stage >= 4
     ? 0
     : Math.max(0, Number((stage * intervalDays - elapsedDays).toFixed(6)));
+  const nextStageUnlockMs = stage >= 4 ? null : startMs + stage * intervalMs;
+  const nextStageCountdownSec = stage >= 4
+    ? 0
+    : Math.max(0, Math.ceil((nextStageUnlockMs - now) / 1000));
+  const nextStageUnlockAt = nextStageUnlockMs !== null
+    ? new Date(nextStageUnlockMs).toISOString()
+    : null;
+
+  const stageUnlockDates = {
+    1: new Date(startMs).toISOString(),
+    2: new Date(startMs + 1 * intervalMs).toISOString(),
+    3: new Date(startMs + 2 * intervalMs).toISOString(),
+    4: new Date(startMs + 3 * intervalMs).toISOString(),
+  };
 
   const citadelMaxLevel = stage === 1 ? 3 : stage === 2 ? 5 : stage === 3 ? 7 : 8;
 
   return {
     stage,
+    intervalDays,
+    startsAt: new Date(startMs).toISOString(),
     elapsedDays,
     dayOfSeason,
     seasonDays,
     nextStageInDays,
+    nextStageCountdownSec,
+    nextStageUnlockAt,
+    stageUnlockDates,
     unlocks: {
       citadelMaxLevel,
       labyrinth: stage >= 2,
@@ -313,6 +512,392 @@ export function getSeasonStageState(seasonStartedAt, nowMs = Date.now()) {
       eliteTraining: stage >= 3,
       capitalAndTide: stage >= 4,
     },
+  };
+}
+
+/**
+ * Builds the hydrated 4-Stage roadmap timeline (3 days / 72h per stage) for UI & readiness evaluation.
+ */
+export function buildSeasonStageTimeline(seasonRow = null, nowMs = Date.now()) {
+  const now = toMs(nowMs, Date.now());
+  const intervalDays = REALM_CONSTANTS.STAGE_INTERVAL_DAYS;
+  const intervalMs = intervalDays * MS_PER_DAY;
+  const startMs = toMs(seasonRow?.starts_at ?? seasonRow?.startsAt, null);
+  const computed = startMs !== null ? getSeasonStageState(startMs, now) : null;
+  const explicitStage = seasonRow?.current_stage != null
+    ? Math.floor(Number(seasonRow.current_stage))
+    : (seasonRow?.currentStage != null ? Math.floor(Number(seasonRow.currentStage)) : 1);
+  const currentStage = Math.max(
+    1,
+    Math.min(4, Math.max(Number.isFinite(explicitStage) ? explicitStage : 1, computed?.stage || 1)),
+  );
+  const dayOfSeason = computed ? computed.dayOfSeason : Math.max(1, (currentStage - 1) * intervalDays + 1);
+  const nextStage = currentStage < 4 ? currentStage + 1 : null;
+
+  const stageUnlockDates = computed
+    ? { ...computed.stageUnlockDates }
+    : {
+        1: null,
+        2: null,
+        3: null,
+        4: null,
+      };
+
+  let nextStageUnlockAt = null;
+  let nextStageCountdownSec = 0;
+  if (nextStage !== null && startMs !== null) {
+    const unlockMs = startMs + (nextStage - 1) * intervalMs;
+    nextStageUnlockAt = new Date(unlockMs).toISOString();
+    nextStageCountdownSec = Math.max(0, Math.ceil((unlockMs - now) / 1000));
+  }
+
+  const stages = STAGE_ROADMAP_DEFS.map((def) => {
+    const unlockAt = stageUnlockDates[def.stage] || null;
+    const unlockMs = unlockAt ? Date.parse(unlockAt) : null;
+    const countdownSec = def.stage <= currentStage || unlockMs === null
+      ? 0
+      : Math.max(0, Math.ceil((unlockMs - now) / 1000));
+    return {
+      stage: def.stage,
+      title: def.title,
+      shortTitle: def.shortTitle,
+      daysLabel: def.daysLabel,
+      citadelMaxLevel: def.citadelMaxLevel,
+      summary: def.summary,
+      unlockAt,
+      countdownSec,
+      unlocked: def.stage <= currentStage,
+      isCurrent: def.stage === currentStage,
+    };
+  });
+
+  return {
+    stage: currentStage,
+    currentStage,
+    intervalDays,
+    dayOfSeason,
+    seasonDays: REALM_CONSTANTS.SEASON_DAYS,
+    startsAt: startMs !== null ? new Date(startMs).toISOString() : null,
+    nextStage,
+    nextStageCountdownSec,
+    nextStageUnlockAt,
+    stageUnlockDates,
+    stages,
+  };
+}
+
+function resolveStageInfoForReadiness(seasonStageState, nowMs = Date.now()) {
+  if (typeof seasonStageState === 'number') {
+    const st = Math.max(1, Math.min(4, Math.floor(seasonStageState) || 1));
+    return { currentStage: st, nextStageCountdownSec: 0, nextStageUnlockAt: null, stageUnlockDates: {} };
+  }
+  if (!seasonStageState || typeof seasonStageState !== 'object') {
+    return { currentStage: 1, nextStageCountdownSec: 0, nextStageUnlockAt: null, stageUnlockDates: {} };
+  }
+  if (seasonStageState.starts_at || seasonStageState.startsAt) {
+    const tl = buildSeasonStageTimeline(seasonStageState, seasonStageState.nowMs ?? nowMs);
+    return {
+      currentStage: tl.currentStage,
+      nextStageCountdownSec: tl.nextStageCountdownSec,
+      nextStageUnlockAt: tl.nextStageUnlockAt,
+      stageUnlockDates: tl.stageUnlockDates || {},
+    };
+  }
+  const currentStage = Math.max(
+    1,
+    Math.min(4, Math.floor(Number(seasonStageState.currentStage ?? seasonStageState.stage ?? 1) || 1)),
+  );
+  const nextStageUnlockAt = seasonStageState.nextStageUnlockAt || null;
+  const nextStageCountdownSec = seasonStageState.nextStageCountdownSec != null
+    ? Math.max(0, Math.ceil(Number(seasonStageState.nextStageCountdownSec) || 0))
+    : (seasonStageState.nextStageInDays != null
+        ? Math.max(0, Math.ceil(Number(seasonStageState.nextStageInDays) * 86_400))
+        : 0);
+  return {
+    currentStage,
+    nextStageCountdownSec,
+    nextStageUnlockAt,
+    stageUnlockDates: seasonStageState.stageUnlockDates || {},
+  };
+}
+
+/**
+ * Evaluates Phase 3.0A realistic Citadel upgrade readiness ONLY for `targetLevel = currentLevel + 1`
+ * (or an explicit `opts.targetLevel` when validating a multi-level upgrade step).
+ * Existing Lv.3 Citadels are NEVER downgraded and only check Lv.4 requirements!
+ */
+export function evaluateCitadelUpgradeReadiness(playerState = {}, seasonStageState = null, opts = {}) {
+  const now = toMs(opts.nowMs ?? seasonStageState?.nowMs, Date.now());
+  const citadel = playerState?.citadel && typeof playerState.citadel === 'object'
+    ? playerState.citadel
+    : playerState;
+  const player = playerState?.player && typeof playerState.player === 'object'
+    ? playerState.player
+    : null;
+  const currentLevel = Math.max(1, Math.min(8, Math.floor(Number(citadel?.level ?? playerState?.currentLevel ?? 1) || 1)));
+  const stageInfo = resolveStageInfoForReadiness(seasonStageState, now);
+
+  if (currentLevel >= 8) {
+    return {
+      canUpgrade: false,
+      currentLevel: 8,
+      targetLevel: null,
+      nextStageCountdownSec: stageInfo.nextStageCountdownSec,
+      nextStageUnlockAt: stageInfo.nextStageUnlockAt,
+      checks: [],
+    };
+  }
+
+  const requestedTarget = opts.targetLevel != null
+    ? Math.max(currentLevel + 1, Math.min(8, Math.floor(Number(opts.targetLevel))))
+    : currentLevel + 1;
+  const req = CITADEL_UPGRADE_REQUIREMENTS[requestedTarget];
+  if (!req) {
+    return {
+      canUpgrade: false,
+      currentLevel,
+      targetLevel: null,
+      nextStageCountdownSec: stageInfo.nextStageCountdownSec,
+      nextStageUnlockAt: stageInfo.nextStageUnlockAt,
+      checks: [],
+    };
+  }
+
+  const requiredTriLinh = requestedTarget > currentLevel + 1
+    ? computeCitadelUpgradeCostTl(currentLevel, requestedTarget)
+    : req.triLinh;
+  const requiredMaterials = requestedTarget > currentLevel + 1
+    ? computeCitadelUpgradeMaterials(currentLevel, requestedTarget)
+    : req.materials;
+
+  const mergedInventory = {
+    ...(citadel?.inventory_json && typeof citadel.inventory_json === 'object' ? citadel.inventory_json : {}),
+    ...(playerState?.warehouse?.items && typeof playerState.warehouse.items === 'object' ? playerState.warehouse.items : {}),
+    ...(playerState?.warehouse?.refined && typeof playerState.warehouse.refined === 'object' ? playerState.warehouse.refined : {}),
+    ...(playerState?.inventory && typeof playerState.inventory === 'object' ? playerState.inventory : {}),
+    ...(playerState?.inventory_json && typeof playerState.inventory_json === 'object' ? playerState.inventory_json : {}),
+  };
+
+  const facilities = collectCitadelFacilitiesForReadiness(
+    citadel,
+    playerState?.facilities ?? playerState?.citadel_tiles ?? null,
+  );
+  const facCountById = new Map();
+  for (const f of facilities) {
+    facCountById.set(f.building_id, (facCountById.get(f.building_id) || 0) + 1);
+  }
+
+  const pureTl = Number(
+    playerState?.triLinh
+    ?? player?.tri_linh
+    ?? playerState?.economy?.pureTl
+    ?? 0,
+  );
+  const pvpTl = Number(
+    playerState?.pvpSpoilsTl
+    ?? player?.pvp_spoils_tl
+    ?? playerState?.economy?.pvpLootTl
+    ?? 0,
+  );
+  const availableTriLinh = Math.max(0, Math.floor((Number.isFinite(pureTl) ? pureTl : 0) + (Number.isFinite(pvpTl) ? pvpTl : 0)));
+
+  const nutrition = deriveNutritionForReadiness(facilities, mergedInventory, {
+    foodGroups: playerState?.foodGroups ?? playerState?.nutritionGroups ?? citadel?.foodGroups ?? null,
+    hasSpiritFruit: playerState?.hasSpiritFruit ?? citadel?.hasSpiritFruit ?? null,
+  });
+  const nutritionRes = evaluateNutritionResonance(nutrition.foodGroups, nutrition.hasSpiritFruit);
+  const computedCivic = settleCivicUnrest(
+    { level: currentLevel, nutritionUnrestReduction: nutritionRes.unrestReductionPct },
+    facilities,
+    now,
+  );
+
+  let stability = computedCivic.stability;
+  let unrest = computedCivic.unrest;
+  if (playerState?.stability != null) {
+    stability = Math.max(0, Math.min(100, Math.round(Number(playerState.stability))));
+    unrest = playerState?.unrest != null
+      ? Math.max(0, Math.min(100, Math.round(Number(playerState.unrest))))
+      : Math.max(0, Math.min(100, 100 - stability));
+  } else if (playerState?.unrest != null) {
+    unrest = Math.max(0, Math.min(100, Math.round(Number(playerState.unrest))));
+    stability = Math.max(0, Math.min(100, 100 - unrest));
+  }
+  const hasSecurityChaosPenalty = playerState?.hasSecurityChaosPenalty !== undefined
+    ? Boolean(playerState.hasSecurityChaosPenalty)
+    : ((facCountById.get('bld_05_an_ninh') || 0) === 0 || unrest >= 60);
+
+  // Target-stage unlock timestamp & countdown
+  let reqStageUnlockAt = stageInfo.nextStageUnlockAt;
+  let reqStageCountdownSec = stageInfo.nextStageCountdownSec;
+  if (stageInfo.currentStage < req.minStage) {
+    const specificIso = stageInfo.stageUnlockDates?.[req.minStage] || null;
+    if (specificIso) {
+      const targetMs = Date.parse(specificIso);
+      if (Number.isFinite(targetMs)) {
+        reqStageUnlockAt = specificIso;
+        reqStageCountdownSec = Math.max(0, Math.ceil((targetMs - now) / 1000));
+      }
+    }
+  }
+
+  const checks = [];
+
+  // 1. Stage gate
+  const stageMet = stageInfo.currentStage >= req.minStage;
+  checks.push({
+    key: 'stage',
+    category: 'stage',
+    label: `Giai đoạn mùa giải (Stage ${req.minStage})`,
+    current: stageInfo.currentStage,
+    required: req.minStage,
+    met: stageMet,
+    ...(!stageMet && reqStageUnlockAt ? { unlockAt: reqStageUnlockAt, countdownSec: reqStageCountdownSec } : {}),
+  });
+
+  // 2. Tri Linh
+  checks.push({
+    key: 'tri_linh',
+    category: 'tri_linh',
+    label: 'Tri Linh (TL)',
+    current: availableTriLinh,
+    required: requiredTriLinh,
+    met: availableTriLinh >= requiredTriLinh,
+  });
+
+  // 3. Refined Materials
+  for (const [itemId, reqQty] of Object.entries(requiredMaterials || {})) {
+    const owned = Math.max(0, Math.floor(Number(mergedInventory[itemId] || 0)));
+    const met = owned >= reqQty;
+    const itemName = REFINED_GOOD_BY_ID[itemId]?.name || itemId;
+    checks.push({
+      key: `material:${itemId}`,
+      category: 'material',
+      label: itemName,
+      current: owned,
+      required: reqQty,
+      met,
+      ...(!met ? { missingItemId: itemId } : {}),
+    });
+  }
+
+  // 4. Prerequisite Facilities (anyOf groups first, then exact required facilities)
+  // For single-step targetLevel === currentLevel + 1 (normal & existing Lv.3 -> Lv.4),
+  // ONLY checks req for targetLevel. For multi-step jumps (e.g. Lv.1 -> Lv.4), checks
+  // the union across every traversed level so intermediate gates cannot be bypassed.
+  const anyGroupsToCheck = [];
+  const seenAnyKeys = new Set();
+  const requiredFacIdsToCheck = [];
+  const seenFacIds = new Set();
+  for (let lv = currentLevel + 1; lv <= requestedTarget; lv += 1) {
+    const stepReq = CITADEL_UPGRADE_REQUIREMENTS[lv];
+    if (!stepReq) continue;
+    for (const group of stepReq.requiredAnyFacilities || []) {
+      if (!seenAnyKeys.has(group.key)) {
+        seenAnyKeys.add(group.key);
+        anyGroupsToCheck.push(group);
+      }
+    }
+    for (const bId of stepReq.requiredFacilities || []) {
+      if (!seenFacIds.has(bId)) {
+        seenFacIds.add(bId);
+        requiredFacIdsToCheck.push(bId);
+      }
+    }
+  }
+
+  for (const group of anyGroupsToCheck) {
+    let matchedCount = 0;
+    for (const bId of group.buildingIds || []) {
+      matchedCount += facCountById.get(bId) || 0;
+    }
+    const minCount = Math.max(1, Number(group.minCount || 1));
+    const met = matchedCount >= minCount;
+    checks.push({
+      key: `facility:${group.key}`,
+      category: 'facility',
+      label: group.label,
+      current: matchedCount,
+      required: minCount,
+      met,
+      ...(!met && group.buildingIds?.[0] ? { missingBuildingId: group.buildingIds[0] } : {}),
+    });
+  }
+
+  for (const bId of requiredFacIdsToCheck) {
+    const builtCount = facCountById.get(bId) || 0;
+    const met = builtCount >= 1;
+    const bMeta = BUILDING_BY_ID[bId] || AGRICULTURE_BUILDING_BY_ID[bId];
+    checks.push({
+      key: `facility:${bId}`,
+      category: 'facility',
+      label: bMeta?.name || bId,
+      current: builtCount,
+      required: 1,
+      met,
+      ...(!met ? { missingBuildingId: bId } : {}),
+    });
+  }
+
+  // 5. Nutrition Groups & Spirit Fruit
+  if (req.minNutritionGroups > 0) {
+    const met = nutrition.foodGroups >= req.minNutritionGroups;
+    checks.push({
+      key: 'nutrition_groups',
+      category: 'nutrition',
+      label: 'Nhóm Dinh Dưỡng',
+      current: nutrition.foodGroups,
+      required: req.minNutritionGroups,
+      met,
+    });
+  }
+  if (req.requireFruit) {
+    const met = Boolean(nutrition.hasSpiritFruit);
+    checks.push({
+      key: 'nutrition_fruit',
+      category: 'nutrition',
+      label: 'Cộng Hưởng Linh Quả',
+      current: met ? 1 : 0,
+      required: 1,
+      met,
+      ...(!met ? { missingBuildingId: 'agr_02_vuon_linh_qua' } : {}),
+    });
+  }
+
+  // 6. Stability
+  if (req.minStability > 0) {
+    checks.push({
+      key: 'stability',
+      category: 'stability',
+      label: 'Ổn Định Nội Thành',
+      current: stability,
+      required: req.minStability,
+      met: stability >= req.minStability,
+    });
+  }
+
+  // 7. Max Unrest / Zero Critical Unrest (Lv.8)
+  if (req.maxUnrestLevel !== null && req.maxUnrestLevel !== undefined) {
+    const met = unrest <= req.maxUnrestLevel && !hasSecurityChaosPenalty;
+    checks.push({
+      key: 'unrest',
+      category: 'unrest',
+      label: 'Không Bất An Nghiêm Trọng',
+      current: unrest,
+      required: req.maxUnrestLevel,
+      met,
+    });
+  }
+
+  const canUpgrade = checks.every((c) => c.met);
+
+  return {
+    canUpgrade,
+    currentLevel,
+    targetLevel: requestedTarget,
+    nextStageCountdownSec: reqStageCountdownSec,
+    nextStageUnlockAt: reqStageUnlockAt,
+    checks,
   };
 }
 
@@ -746,7 +1331,8 @@ export async function placeCitadel(tx, userId, q, r, opts = {}) {
 }
 
 /**
- * Upgrades a player's Citadel to Lv.2..8 after enforcing 4-day stage gates and footprint safety.
+ * Upgrades a player's Citadel to Lv.2..8 after enforcing 3-day stage gates, footprint safety,
+ * and Phase 3.0A realistic upgrade requirements (atomically deducting Tri Linh + ref_* materials).
  */
 export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
   const opts = typeof targetLevelOrOpts === 'object' && targetLevelOrOpts !== null
@@ -782,18 +1368,22 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
   }
 
   let seasonStage = null;
+  let resolvedStageState = null;
   if (opts.seasonStage !== undefined && opts.seasonStage !== null) {
     seasonStage = Math.floor(Number(opts.seasonStage));
+    resolvedStageState = { stage: seasonStage };
   } else if (opts.currentStage !== undefined && opts.currentStage !== null) {
     seasonStage = Math.floor(Number(opts.currentStage));
+    resolvedStageState = { stage: seasonStage };
   } else if (opts.seasonStartedAt !== undefined && opts.seasonStartedAt !== null) {
-    seasonStage = getSeasonStageState(opts.seasonStartedAt, now).stage;
+    resolvedStageState = getSeasonStageState(opts.seasonStartedAt, now);
+    seasonStage = resolvedStageState.stage;
   } else if (tx?.seasonStage !== undefined && tx?.seasonStage !== null) {
     seasonStage = Math.floor(Number(tx.seasonStage));
+    resolvedStageState = { stage: seasonStage };
   } else {
-    const explicitStage = seasonRow?.current_stage != null ? Math.floor(Number(seasonRow.current_stage)) : 1;
-    const elapsedStage = seasonRow?.starts_at != null ? getSeasonStageState(seasonRow.starts_at, now).stage : 1;
-    seasonStage = Math.max(explicitStage, elapsedStage);
+    resolvedStageState = buildSeasonStageTimeline(seasonRow, now);
+    seasonStage = resolvedStageState.currentStage;
   }
 
   const requiredStage = CITADEL_STAGE_GATE_BY_LEVEL[rawTarget];
@@ -808,6 +1398,91 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
   const { gridSize, seasonSeed, cfg } = resolveWorldCfgFromOpts(opts, { season: seasonRow });
   assertFootprintValid(citadel.center_q, citadel.center_r, rawTarget, seasonSeed, cfg, gridSize);
 
+  const seasonId = String(citadel.season_id || opts.seasonId || 'season_1');
+  let playerRow = null;
+  let citadelFacilities = [];
+
+  if (isPgTx(tx)) {
+    const pRes = citadel.player_id
+      ? await tx.query(`SELECT * FROM realm.players WHERE player_id = $1 LIMIT 1 FOR UPDATE;`, [String(citadel.player_id)])
+      : await tx.query(`SELECT * FROM realm.players WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`, [seasonId, uid]);
+    playerRow = pRes?.rows?.[0] || null;
+
+    const facRes = await tx.query(
+      `SELECT q, r, slot_index, slot_role, building_id, building_level
+       FROM realm.citadel_tiles
+       WHERE citadel_id = $1;`,
+      [citadel.citadel_id],
+    );
+    citadelFacilities = Array.isArray(facRes?.rows) ? facRes.rows : [];
+  } else {
+    playerRow = findMockPlayer(tx, uid);
+    citadelFacilities = Array.isArray(opts.facilities)
+      ? opts.facilities
+      : Array.isArray(tx?.facilities)
+        ? tx.facilities
+        : Array.isArray(tx?.citadel_tiles)
+          ? tx.citadel_tiles
+          : [];
+  }
+
+  const costTl = computeCitadelUpgradeCostTl(currentLevel, rawTarget);
+  const requiredMaterials = computeCitadelUpgradeMaterials(currentLevel, rawTarget);
+
+  if (opts.chargeTriLinh !== false && !playerRow && opts.requireTriLinh === true) {
+    const err = new Error(`PLAYER_NOT_FOUND: Không tìm thấy hồ sơ người chơi để nâng cấp Thành.`);
+    err.code = 'PLAYER_NOT_FOUND';
+    throw err;
+  }
+
+  const readiness = evaluateCitadelUpgradeReadiness(
+    {
+      citadel,
+      player: playerRow || (opts.chargeTriLinh === false ? { tri_linh: costTl, pvp_spoils_tl: 0 } : null),
+      facilities: citadelFacilities,
+      ...(opts.stability !== undefined ? { stability: opts.stability } : {}),
+      ...(opts.unrest !== undefined ? { unrest: opts.unrest } : {}),
+      ...(opts.foodGroups !== undefined ? { foodGroups: opts.foodGroups } : {}),
+      ...(opts.hasSpiritFruit !== undefined ? { hasSpiritFruit: opts.hasSpiritFruit } : {}),
+    },
+    resolvedStageState,
+    { targetLevel: rawTarget, nowMs: now },
+  );
+
+  if (!readiness.canUpgrade) {
+    const failed = readiness.checks.find((c) => !c.met);
+    let errCode = 'CITADEL_UPGRADE_REQUIREMENTS_NOT_MET';
+    let errMsg = `Chưa đủ điều kiện nâng cấp Thành Chính lên Lv.${rawTarget}.`;
+    if (failed?.category === 'stage') {
+      errCode = 'STAGE_LOCKED';
+      errMsg = `STAGE_LOCKED: Nâng cấp Thành Chính Lv.${rawTarget} yêu cầu Stage ${failed.required} (hiện tại Stage ${failed.current}).`;
+    } else if (failed?.category === 'tri_linh') {
+      errCode = 'INSUFFICIENT_TRI_LINH';
+      errMsg = `INSUFFICIENT_TRI_LINH: Cần ${Number(failed.required).toLocaleString('vi-VN')} TL để nâng Thành Lv.${rawTarget} (hiện có ${Number(failed.current).toLocaleString('vi-VN')} TL).`;
+    } else if (failed?.category === 'material') {
+      errCode = 'INSUFFICIENT_UPGRADE_MATERIALS';
+      errMsg = `INSUFFICIENT_UPGRADE_MATERIALS: Thiếu ${failed.label} để nâng Thành Lv.${rawTarget} (có ${failed.current}/${failed.required}).`;
+    } else if (failed?.category === 'facility') {
+      errCode = 'MISSING_PREREQUISITE_FACILITY';
+      errMsg = `MISSING_PREREQUISITE_FACILITY: Cần xây ít nhất ${failed.required} ${failed.label} trước khi nâng Thành Lv.${rawTarget}.`;
+    } else if (failed?.category === 'nutrition') {
+      errCode = 'INSUFFICIENT_NUTRITION_RESONANCE';
+      errMsg = failed.key === 'nutrition_fruit'
+        ? `INSUFFICIENT_NUTRITION_RESONANCE: Thành Lv.${rawTarget} yêu cầu Cộng Hưởng Linh Quả (xây Vườn Rau & Linh Quả hoặc tích trữ Linh Nhân Quả).`
+        : `INSUFFICIENT_NUTRITION_RESONANCE: Thành Lv.${rawTarget} yêu cầu ${failed.required} nhóm dinh dưỡng (hiện có ${failed.current}/${failed.required}).`;
+    } else if (failed?.category === 'stability') {
+      errCode = 'INSUFFICIENT_CITADEL_STABILITY';
+      errMsg = `INSUFFICIENT_CITADEL_STABILITY: Thành Lv.${rawTarget} yêu cầu Ổn Định tối thiểu ${failed.required}% (hiện tại ${failed.current}%).`;
+    } else if (failed?.category === 'unrest') {
+      errCode = 'EXCEEDS_MAX_UNREST';
+      errMsg = `EXCEEDS_MAX_UNREST: Thành Lv.${rawTarget} yêu cầu không có Bất An nghiêm trọng (Bất An hiện tại ${failed.current}%, tối đa ${failed.required}%).`;
+    }
+    const err = new Error(errMsg);
+    err.code = errCode;
+    err.readiness = readiness;
+    throw err;
+  }
+
   const lvMeta = CITADEL_LEVELS[rawTarget];
   const hexes = computeCitadelHexes(citadel.center_q, citadel.center_r, rawTarget);
   const prevMaxHp = Number(citadel.max_hp || 1000);
@@ -817,23 +1492,24 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
     ? Math.min(nextMaxHp, Math.max(0, Number(citadel.hp) + maxHpDelta))
     : nextMaxHp;
 
-  const costTl = computeCitadelUpgradeCostTl(currentLevel, rawTarget);
   const weekKey = getVnMondayWeekKey(now);
-  const seasonId = String(citadel.season_id || opts.seasonId || 'season_1');
   let newTriLinh = null;
   let newPvpSpoilsTl = null;
 
+  // Prepare atomic refined-material deduction from citadel.inventory_json
+  const prevInv = (citadel.inventory_json && typeof citadel.inventory_json === 'object')
+    ? { ...citadel.inventory_json }
+    : {};
+  const nextInv = { ...prevInv };
+  const materialsConsumed = {};
+  for (const [itemId, reqQty] of Object.entries(requiredMaterials)) {
+    const owned = Math.max(0, Math.floor(Number(nextInv[itemId] || 0)));
+    nextInv[itemId] = Math.max(0, owned - reqQty);
+    materialsConsumed[itemId] = reqQty;
+  }
+
   if (costTl > 0 && opts.chargeTriLinh !== false) {
     if (isPgTx(tx)) {
-      const pRes = citadel.player_id
-        ? await tx.query(`SELECT * FROM realm.players WHERE player_id = $1 LIMIT 1 FOR UPDATE;`, [String(citadel.player_id)])
-        : await tx.query(`SELECT * FROM realm.players WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`, [seasonId, uid]);
-      const playerRow = pRes?.rows?.[0] || null;
-      if (!playerRow && opts.requireTriLinh === true) {
-        const err = new Error(`PLAYER_NOT_FOUND: Không tìm thấy hồ sơ người chơi để nâng cấp Thành.`);
-        err.code = 'PLAYER_NOT_FOUND';
-        throw err;
-      }
       if (playerRow && (playerRow.tri_linh !== undefined || opts.requireTriLinh === true)) {
         const debit = planInternalTriLinhDebit(playerRow, costTl, {
           weekKey,
@@ -867,27 +1543,30 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
             playerRow.player_id,
             -costTl,
             debit.pvpSpent > 0 && debit.pureSpent === 0,
-            JSON.stringify({ fromLevel: currentLevel, toLevel: rawTarget, pvpSpent: debit.pvpSpent, pureSpent: debit.pureSpent }),
+            JSON.stringify({
+              fromLevel: currentLevel,
+              toLevel: rawTarget,
+              pvpSpent: debit.pvpSpent,
+              pureSpent: debit.pureSpent,
+              materialsConsumed,
+            }),
             nowIso,
           ],
         );
       }
-    } else {
-      const playerRow = findMockPlayer(tx, uid);
-      if (playerRow && (playerRow.tri_linh !== undefined || opts.requireTriLinh === true)) {
-        const debit = planInternalTriLinhDebit(playerRow, costTl, {
-          weekKey,
-          reasonLabel: `nâng cấp Thành Chính lên Lv.${rawTarget}`,
-        });
-        playerRow.tri_linh = debit.nextPureTl;
-        if (playerRow.pvp_spoils_tl !== undefined || debit.pvpSpent > 0) {
-          playerRow.pvp_spoils_tl = debit.nextPvpTl;
-        }
-        playerRow.meta = debit.nextMeta;
-        playerRow.updated_at = nowIso;
-        newTriLinh = debit.nextPureTl;
-        newPvpSpoilsTl = debit.nextPvpTl;
+    } else if (playerRow && (playerRow.tri_linh !== undefined || opts.requireTriLinh === true)) {
+      const debit = planInternalTriLinhDebit(playerRow, costTl, {
+        weekKey,
+        reasonLabel: `nâng cấp Thành Chính lên Lv.${rawTarget}`,
+      });
+      playerRow.tri_linh = debit.nextPureTl;
+      if (playerRow.pvp_spoils_tl !== undefined || debit.pvpSpent > 0) {
+        playerRow.pvp_spoils_tl = debit.nextPvpTl;
       }
+      playerRow.meta = debit.nextMeta;
+      playerRow.updated_at = nowIso;
+      newTriLinh = debit.nextPureTl;
+      newPvpSpoilsTl = debit.nextPvpTl;
     }
   }
 
@@ -895,10 +1574,10 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
   if (isPgTx(tx)) {
     const updRes = await tx.query(
       `UPDATE realm.citadels
-       SET level = $1, def_power = $2, max_hp = $3, hp = $4, updated_at = $5::timestamptz
-       WHERE citadel_id = $6 AND level < $1
+       SET level = $1, def_power = $2, max_hp = $3, hp = $4, inventory_json = $5::jsonb, updated_at = $6::timestamptz
+       WHERE citadel_id = $7 AND level < $1
        RETURNING *;`,
-      [rawTarget, lvMeta.def, nextMaxHp, nextHp, nowIso, citadel.citadel_id],
+      [rawTarget, lvMeta.def, nextMaxHp, nextHp, JSON.stringify(nextInv), nowIso, citadel.citadel_id],
     );
     if (!updRes?.rows?.length) {
       const err = new Error(`CITADEL_CONCURRENT_UPGRADE_CONFLICT: citadel '${citadel.citadel_id}' already at or above Lv.${rawTarget}`);
@@ -911,6 +1590,7 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
     citadel.def_power = lvMeta.def;
     citadel.max_hp = nextMaxHp;
     citadel.hp = nextHp;
+    citadel.inventory_json = nextInv;
     citadel.hexes = hexes;
     citadel.aura_radius = lvMeta.aura;
     citadel.garrison_cap = lvMeta.garrison;
@@ -927,6 +1607,7 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
     aura_radius: lvMeta.aura,
     garrison_cap: lvMeta.garrison,
     costTl,
+    materialsConsumed,
     upgradeCostTl: rawTarget < 8 ? CITADEL_UPGRADE_COSTS[rawTarget + 1] : null,
     ...(newTriLinh !== null ? { newTriLinh, newPvpSpoilsTl } : {}),
     message: `Đã nâng cấp Thành Chính lên Lv.${rawTarget} (${hexes.length} ô lãnh thổ${costTl > 0 ? ` • -${costTl.toLocaleString('vi-VN')} TL` : ''})!`,

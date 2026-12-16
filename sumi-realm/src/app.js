@@ -21,7 +21,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from './mapEngine.js?v=294';
+} from './mapEngine.js?v=295';
 import {
   el,
   formatDurationMs,
@@ -31,34 +31,105 @@ import {
   makeNoticeBanner,
   makeSpriteThumb,
   setChildren,
-} from './panels/panelDom.js?v=294';
-import { createSfxEngine } from './sfxEngine.js?v=294';
+} from './panels/panelDom.js?v=295';
+import { createSfxEngine } from './sfxEngine.js?v=295';
 import {
   apiGet,
   apiPost,
   buildDiscordLoginUrl,
   fetchRealmSession,
   logoutRealmSession,
-} from './authClient.js?v=294';
-import { connectRealmHubWs } from './wsClient.js?v=294';
-import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=294';
-import { mountDispatchModal } from './panels/dispatchModal.js?v=294';
-import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=294';
+} from './authClient.js?v=295';
+import { connectRealmHubWs } from './wsClient.js?v=295';
+import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=295';
+import { mountDispatchModal } from './panels/dispatchModal.js?v=295';
+import {
+  CLIENT_CITADEL_UPGRADE_REQUIREMENTS,
+  evaluateClientCitadelUpgradeReadiness,
+  formatBasePlacementVerdict,
+  mountCitadelPanel,
+} from './panels/citadelPanel.js?v=295';
 import {
   computeLiveMarchSupplyStatus,
   formatMarchSupplySummaryText,
   formatSurvivalDuration,
   mountMarchPanel,
-} from './panels/marchPanel.js?v=294';
-import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=294';
-import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=294';
-import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=294';
+} from './panels/marchPanel.js?v=295';
+import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=295';
+import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=295';
+import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=295';
 import {
   createSandboxFetchWrapper,
   isSandboxModeEnabled,
   mountSandboxHarness,
   resolveSandboxAgentId,
-} from './panels/sandboxHarness.js?v=294';
+} from './panels/sandboxHarness.js?v=295';
+
+const STAGE_INTERVAL_DAYS_CLIENT = 3;
+const STAGE_ROADMAP_CLIENT_DEFS = Object.freeze([
+  { stage: 1, title: 'Stage 1 • Khai Quốc', shortTitle: 'Khai Quốc', daysLabel: 'N1–N3', citadelMaxLevel: 3, summary: 'Thành Lv.1–3, Nông Trại, Mỏ Tài Nguyên, Lò Tinh Luyện & quân cơ bản.' },
+  { stage: 2, title: 'Stage 2 • Thương Đạo', shortTitle: 'Thương Đạo', daysLabel: 'N4–N6', citadelMaxLevel: 5, summary: 'Thành Lv.4–5, Nội Chính Đời Sống, Đồng Minh, Auto-Trade, Bến Sông & Cổ Tháp Mê Cung.' },
+  { stage: 3, title: 'Stage 3 • Tinh Nhuệ', shortTitle: 'Tinh Nhuệ', daysLabel: 'N7–N9', citadelMaxLevel: 7, summary: 'Thành Lv.6–7, Giáo Trường Tinh Nhuệ, Công Thành PvP & điều 5 Linh Thú độc lập.' },
+  { stage: 4, title: 'Stage 4 • Đế Đô Quyết Chiến', shortTitle: 'Đế Đô Quyết Chiến', daysLabel: 'N10+', citadelMaxLevel: 8, summary: 'Thành Lv.8 (19 Ô), Tranh Bá Vạn Giới Thiên Đô & Triều Cường Cuối Mùa.' },
+]);
+
+/**
+ * Formats a stage countdown in compact Vietnamese (`1ng 20g`, `14g 35p`, `42p 10s`, `0s`).
+ */
+export function formatStageCountdownCompact(totalSec) {
+  const sec = Math.max(0, Math.floor(Number(totalSec) || 0));
+  if (sec <= 0) return '0s';
+  const days = Math.floor(sec / 86_400);
+  const hours = Math.floor((sec % 86_400) / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const remSec = sec % 60;
+  if (days > 0) return `${days}ng ${String(hours).padStart(2, '0')}g`;
+  if (hours > 0) return `${hours}g ${String(mins).padStart(2, '0')}p`;
+  if (mins > 0) return `${mins}p ${String(remSec).padStart(2, '0')}s`;
+  return `${remSec}s`;
+}
+
+function buildClientStageTimelineFallback(currentStage = 1, startsAt = null, nowMs = Date.now()) {
+  const safeStage = Math.max(1, Math.min(4, Math.floor(Number(currentStage) || 1)));
+  const intervalMs = STAGE_INTERVAL_DAYS_CLIENT * 86_400_000;
+  const parsedStart = startsAt ? Date.parse(startsAt) : NaN;
+  const startMs = Number.isFinite(parsedStart)
+    ? parsedStart
+    : (nowMs - ((safeStage - 1) * intervalMs + 28 * 3_600_000));
+  const nextStage = safeStage < 4 ? safeStage + 1 : null;
+  const nextUnlockMs = nextStage !== null ? startMs + (nextStage - 1) * intervalMs : null;
+  const nextStageCountdownSec = nextUnlockMs !== null
+    ? Math.max(0, Math.ceil((nextUnlockMs - nowMs) / 1000))
+    : 0;
+  const nextStageUnlockAt = nextUnlockMs !== null ? new Date(nextUnlockMs).toISOString() : null;
+  const stageUnlockDates = {
+    1: new Date(startMs).toISOString(),
+    2: new Date(startMs + intervalMs).toISOString(),
+    3: new Date(startMs + 2 * intervalMs).toISOString(),
+    4: new Date(startMs + 3 * intervalMs).toISOString(),
+  };
+  return {
+    stage: safeStage,
+    currentStage: safeStage,
+    intervalDays: STAGE_INTERVAL_DAYS_CLIENT,
+    startsAt: new Date(startMs).toISOString(),
+    nextStage,
+    nextStageCountdownSec,
+    nextStageUnlockAt,
+    stageUnlockDates,
+    stages: STAGE_ROADMAP_CLIENT_DEFS.map((def) => {
+      const unlockAt = stageUnlockDates[def.stage];
+      const uMs = Date.parse(unlockAt);
+      return {
+        ...def,
+        unlockAt,
+        countdownSec: def.stage <= safeStage ? 0 : Math.max(0, Math.ceil((uMs - nowMs) / 1000)),
+        unlocked: def.stage <= safeStage,
+        isCurrent: def.stage === safeStage,
+      };
+    }),
+  };
+}
 
 const WATER_LABELS_VI = Object.freeze({
   river: 'Sông',
@@ -110,6 +181,8 @@ export function createInitialDemoState() {
     authenticated: false,
     mode: 'guest_preview',
     currentStage: 3,
+    stageTimeline: buildClientStageTimelineFallback(3),
+    upgradeReadiness: null,
     season: 'spring',
     timeOfDay: 'day',
     seasonSeed: undefined,
@@ -280,13 +353,22 @@ export function createInitialDemoState() {
         raw_10_hoa_tien_tra_mang: 25,
         ref_01_luong_kho: 40,
         ref_13_tra_tinh_tam: 25,
+        ref_19_vat_lieu_tuong: 20,
+        ref_21_go_dong_xe: 12,
+        ref_20_da_khac_an: 10,
         wagon: 2,
         boat: 1,
       },
       raw: { raw_01_lua_gao: 30, raw_10_hoa_tien_tra_mang: 25 },
-      refined: { ref_01_luong_kho: 40, ref_13_tra_tinh_tam: 25 },
+      refined: {
+        ref_01_luong_kho: 40,
+        ref_13_tra_tinh_tam: 25,
+        ref_19_vat_lieu_tuong: 20,
+        ref_21_go_dong_xe: 12,
+        ref_20_da_khac_an: 10,
+      },
       rawTotal: 55,
-      refinedTotal: 65,
+      refinedTotal: 107,
       wagons: 2,
       boats: 1,
     },
@@ -380,6 +462,8 @@ export async function bootRealmApp(opts = {}) {
   const wsText = document.getElementById('wsStatusText');
   const toastEl = document.getElementById('realmToast');
   const stageBadgeEl = document.getElementById('seasonStageBadge');
+  const stageRoadmapPopoverEl = document.getElementById('stageRoadmapPopover');
+  const stageBadgeAnchorEl = document.getElementById('stageBadgeAnchor');
   const foundingBannerEl = document.getElementById('foundingBanner');
   const mapStageEl = document.getElementById('mapStage');
   const mapWorkspaceEl = document.querySelector?.('.map-workspace') || null;
@@ -488,11 +572,161 @@ export async function bootRealmApp(opts = {}) {
     if (typeof toastTimer?.unref === 'function') toastTimer.unref();
   }
 
-  function syncStageBadge() {
-    if (!stageBadgeEl) return;
-    const modeTag = appState.authenticated ? 'ĐỒNG BỘ LIVE' : 'MÔ PHỎNG';
-    stageBadgeEl.textContent = `VER 2.8 • STAGE ${appState.currentStage}/4 • ${modeTag}`;
+  function getResolvedStageTimeline(nowMs = getEffectiveWorldNowMs()) {
+    if (appState.stageTimeline && Array.isArray(appState.stageTimeline.stages) && appState.stageTimeline.stages.length === 4) {
+      return appState.stageTimeline;
+    }
+    return buildClientStageTimelineFallback(
+      appState.currentStage,
+      appState.seasonMeta?.starts_at || null,
+      nowMs,
+    );
   }
+
+  function closeStageRoadmapPopover() {
+    if (stageRoadmapPopoverEl) stageRoadmapPopoverEl.hidden = true;
+    stageBadgeEl?.setAttribute?.('aria-expanded', 'false');
+  }
+
+  function renderStageRoadmapPopover(nowMs = getEffectiveWorldNowMs()) {
+    if (!stageRoadmapPopoverEl) return;
+    const timeline = getResolvedStageTimeline(nowMs);
+    const stage = Math.max(1, Math.min(4, Math.floor(Number(appState.currentStage || timeline.currentStage || 1))));
+    const nextStage = stage < 4 ? stage + 1 : null;
+    const nextUnlockMs = timeline.nextStageUnlockAt ? Date.parse(timeline.nextStageUnlockAt) : NaN;
+    const nextSec = nextStage !== null
+      ? (Number.isFinite(nextUnlockMs)
+          ? Math.max(0, Math.ceil((nextUnlockMs - nowMs) / 1000))
+          : Math.max(0, Math.floor(Number(timeline.nextStageCountdownSec || 0))))
+      : 0;
+
+    const closeBtn = el('button', {
+      type: 'button',
+      className: 'icon-btn',
+      ariaLabel: 'Đóng lộ trình Stage',
+      title: 'Đóng',
+      onClick: () => {
+        sfx.play('ui_click');
+        closeStageRoadmapPopover();
+      },
+    });
+    const svgEl = document.createElement('span');
+    svgEl.textContent = '×';
+    svgEl.setAttribute('aria-hidden', 'true');
+    closeBtn.appendChild(svgEl);
+
+    const rows = (timeline.stages || STAGE_ROADMAP_CLIENT_DEFS).map((st) => {
+      const unlocked = st.stage <= stage;
+      const isCurrent = st.stage === stage;
+      const uMs = st.unlockAt ? Date.parse(st.unlockAt) : NaN;
+      const remSec = unlocked
+        ? 0
+        : (Number.isFinite(uMs) ? Math.max(0, Math.ceil((uMs - nowMs) / 1000)) : Math.max(0, Number(st.countdownSec || 0)));
+      const tagText = isCurrent
+        ? 'Hiện Tại'
+        : unlocked
+          ? 'Đã Mở'
+          : (remSec > 0 ? `Còn ${formatStageCountdownCompact(remSec)}` : 'Sắp Mở');
+      const tagTone = isCurrent ? 'gold' : unlocked ? 'jade' : 'neutral';
+      return el(
+        'div',
+        {
+          className: `stage-roadmap-row${isCurrent ? ' is-current' : ''}${unlocked ? ' is-unlocked' : ' is-locked'}`,
+          dataset: { roadmapStage: String(st.stage) },
+        },
+        el(
+          'div',
+          { className: 'stage-roadmap-row-head' },
+          el('span', { className: 'stage-roadmap-row-name', text: st.title }),
+          el('span', {
+            className: `status-tag status-tag--${tagTone} tnum`,
+            dataset: !unlocked && st.unlockAt ? { stageCountdownUntil: st.unlockAt } : {},
+            text: tagText,
+          }),
+        ),
+        el('div', {
+          className: 'stage-roadmap-row-meta tnum',
+          text: `${st.daysLabel} • Trần Thành Lv.${st.citadelMaxLevel}`,
+        }),
+        el('p', { className: 'stage-roadmap-row-desc', text: st.summary }),
+      );
+    });
+
+    setChildren(
+      stageRoadmapPopoverEl,
+      el(
+        'div',
+        { className: 'stage-roadmap-head' },
+        el(
+          'div',
+          null,
+          el('div', { className: 'stage-roadmap-title', text: 'Lộ Trình 4 Stage (3 Ngày / Stage)' }),
+          el('div', {
+            className: 'stage-roadmap-sub tnum',
+            text: nextStage !== null
+              ? (nextSec > 0
+                  ? `Stage ${stage}/4 • Còn ${formatStageCountdownCompact(nextSec)} đến Stage ${nextStage}`
+                  : `Stage ${stage}/4 • Sẵn sàng mở Stage ${nextStage}`)
+              : 'Stage 4/4 • Đã mở toàn bộ tính năng Đế Đô',
+          }),
+        ),
+        closeBtn,
+      ),
+      el('div', { className: 'stage-roadmap-list' }, ...rows),
+    );
+  }
+
+  function syncStageBadge(nowMs = getEffectiveWorldNowMs()) {
+    if (!stageBadgeEl) return;
+    const timeline = getResolvedStageTimeline(nowMs);
+    const stage = Math.max(1, Math.min(4, Math.floor(Number(appState.currentStage || timeline.currentStage || 1))));
+    if (stage >= 4) {
+      stageBadgeEl.textContent = 'STAGE 4/4 • ĐẾ ĐÔ';
+    } else {
+      const nextStage = stage + 1;
+      const nextUnlockMs = timeline.nextStageUnlockAt ? Date.parse(timeline.nextStageUnlockAt) : NaN;
+      const remSec = Number.isFinite(nextUnlockMs)
+        ? Math.max(0, Math.ceil((nextUnlockMs - nowMs) / 1000))
+        : Math.max(0, Math.floor(Number(timeline.nextStageCountdownSec || 0)));
+      stageBadgeEl.textContent = remSec > 0
+        ? `STAGE ${stage}/4 • S${nextStage}: ${formatStageCountdownCompact(remSec)}`
+        : `STAGE ${stage}/4 • S${nextStage}: Sẵn Sàng`;
+    }
+    if (stageRoadmapPopoverEl && !stageRoadmapPopoverEl.hidden) {
+      renderStageRoadmapPopover(nowMs);
+    }
+  }
+
+  const onStageBadgeClick = (ev) => {
+    ev?.stopPropagation?.();
+    sfx.play('ui_click');
+    if (!stageRoadmapPopoverEl) return;
+    const willOpen = stageRoadmapPopoverEl.hidden !== false;
+    if (willOpen) {
+      renderStageRoadmapPopover();
+      stageRoadmapPopoverEl.hidden = false;
+      stageBadgeEl?.setAttribute?.('aria-expanded', 'true');
+    } else {
+      closeStageRoadmapPopover();
+    }
+  };
+  stageBadgeEl?.addEventListener?.('click', onStageBadgeClick);
+
+  const onOutsideStagePopoverClick = (ev) => {
+    if (!stageRoadmapPopoverEl || stageRoadmapPopoverEl.hidden) return;
+    const target = ev?.target;
+    if (
+      target
+      && (stageRoadmapPopoverEl.contains?.(target)
+        || stageBadgeEl?.contains?.(target)
+        || stageBadgeAnchorEl?.contains?.(target))
+    ) {
+      return;
+    }
+    closeStageRoadmapPopover();
+  };
+  document.addEventListener?.('click', onOutsideStagePopoverClick);
+
   syncStageBadge();
 
   function renderInspector(tileInfo) {
@@ -1428,6 +1662,7 @@ export async function bootRealmApp(opts = {}) {
     onMapInteract: () => {
       closeEntityPopover();
       closeMobileLayersPopover();
+      closeStageRoadmapPopover();
     },
     onTelemetry: ({ coords, fps, lod }) => {
       if (teleCoords) teleCoords.textContent = `(${coords.q}, ${coords.r})`;
@@ -1528,6 +1763,16 @@ export async function bootRealmApp(opts = {}) {
       if (Number.isFinite(fq) && Number.isFinite(fr)) {
         sfx.play('ui_click');
         engine.flyToHex(fq, fr, 26);
+      }
+      return { ok: true };
+    }
+
+    if (actionType === 'open_refinery_item') {
+      const itemId = String(payload.itemId || '').trim();
+      sfx.play('ui_click');
+      openDrawer('trade');
+      if (itemId && typeof tradePanel?.selectRefineItem === 'function') {
+        tradePanel.selectRefineItem(itemId);
       }
       return { ok: true };
     }
@@ -1649,8 +1894,37 @@ export async function bootRealmApp(opts = {}) {
         break;
       }
       case 'citadel_upgrade': {
+        const readiness = evaluateClientCitadelUpgradeReadiness(appState);
+        if (!readiness.canUpgrade) {
+          const failed = readiness.checks.find((c) => !c.met);
+          return {
+            ok: false,
+            message: failed
+              ? `Chưa đủ điều kiện nâng cấp: ${failed.label} (Có ${failed.current} / Cần ${failed.required}).`
+              : 'Chưa đủ điều kiện nâng cấp Thành Chính.',
+          };
+        }
         const lv = Math.min(8, Number(payload.targetLevel || (appState.citadel.level + 1)));
+        const req = CLIENT_CITADEL_UPGRADE_REQUIREMENTS[lv];
+        if (req) {
+          const cost = Number(req.triLinh || 0);
+          appState.economy.pureTl = Math.max(0, Number(appState.economy.pureTl || 0) - cost);
+          appState.economy.nonBridgeableTl = Math.max(0, Number(appState.economy.nonBridgeableTl || 0) - cost);
+          appState.economy.weeklySpentTl = Number(appState.economy.weeklySpentTl || 0) + cost;
+          appState.warehouse ||= { items: {}, raw: {}, refined: {}, rawTotal: 0, refinedTotal: 0, wagons: 0, boats: 0 };
+          appState.warehouse.refined ||= {};
+          appState.warehouse.items ||= {};
+          for (const [itemId, qty] of Object.entries(req.materials || {})) {
+            const cur = Math.max(0, Number(appState.warehouse.refined[itemId] ?? appState.warehouse.items[itemId] ?? 0));
+            const nextQty = Math.max(0, cur - qty);
+            appState.warehouse.refined[itemId] = nextQty;
+            appState.warehouse.items[itemId] = nextQty;
+          }
+          appState.warehouse.refinedTotal = Object.values(appState.warehouse.refined).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0);
+        }
         appState.citadel.level = lv;
+        appState.citadel.upgradeReadiness = null;
+        appState.upgradeReadiness = null;
         const lvInfo = CITADEL_LEVELS[lv] || CITADEL_LEVELS[1];
         message = `Đã nâng Thành Trì lên Lv.${lv} (${lvInfo.hexes} Ô)${guestSuffix}`;
         break;
@@ -2126,6 +2400,9 @@ export async function bootRealmApp(opts = {}) {
     if (dispatchModal.isOpen()) {
       sfx.play('ui_click');
       dispatchModal.close();
+    } else if (stageRoadmapPopoverEl && !stageRoadmapPopoverEl.hidden) {
+      sfx.play('ui_click');
+      closeStageRoadmapPopover();
     } else if (mapToolsBarEl?.classList.contains('is-mobile-open')) {
       sfx.play('ui_click');
       closeMobileLayersPopover();
@@ -2263,8 +2540,14 @@ export async function bootRealmApp(opts = {}) {
     appState.seasonSeed = Number(seasonObj?.seed) || undefined;
     appState.currentStage = Math.max(
       1,
-      Math.min(4, Math.floor(Number(src.currentStage ?? seasonObj?.current_stage ?? 1) || 1)),
+      Math.min(4, Math.floor(Number(src.currentStage ?? src.stageTimeline?.currentStage ?? seasonObj?.current_stage ?? 1) || 1)),
     );
+    appState.stageTimeline = (src.stageTimeline && typeof src.stageTimeline === 'object')
+      ? src.stageTimeline
+      : null;
+    appState.upgradeReadiness = (src.upgradeReadiness && typeof src.upgradeReadiness === 'object')
+      ? src.upgradeReadiness
+      : (src.citadel?.upgradeReadiness && typeof src.citadel.upgradeReadiness === 'object' ? src.citadel.upgradeReadiness : null);
     appState.discord = src.discord || appState.discord || null;
     appState.player = src.player || null;
     appState.citadel = src.citadel || null;
@@ -2367,6 +2650,7 @@ export async function bootRealmApp(opts = {}) {
       syncConnectionPill();
     }
     applyWorldClockUi();
+    syncStageBadge();
     syncFoundingBanner();
     syncResourceHud();
   }
@@ -2505,6 +2789,21 @@ export async function bootRealmApp(opts = {}) {
       const liveSup = computeLiveMarchSupplyStatus(m, nowMs, { season: appState.season || 'spring' });
       node.textContent = formatMarchSupplySummaryText(liveSup);
     });
+
+    document.querySelectorAll?.('[data-stage-countdown-until]')?.forEach?.((node) => {
+      const until = node.dataset?.stageCountdownUntil;
+      if (!until) return;
+      const remSec = Math.max(0, Math.ceil((Date.parse(until) - nowMs) / 1000));
+      const isChecklist = node.classList?.contains?.('upgrade-stage-countdown');
+      if (remSec <= 0) {
+        node.textContent = isChecklist ? ' • Đã Mở' : 'Đã Mở';
+      } else {
+        node.textContent = isChecklist
+          ? ` • Còn ${formatStageCountdownCompact(remSec)}`
+          : `Còn ${formatStageCountdownCompact(remSec)}`;
+      }
+    });
+    syncStageBadge(nowMs);
 
     if (!appState.authenticated || autoSettleInFlight || nowMs - lastAutoSettlePullMs < 3500) return;
     const anyDue = (appState.marches || []).some((m) => m?.etaAt && Date.parse(m.etaAt) <= nowMs)
@@ -2778,6 +3077,8 @@ export async function bootRealmApp(opts = {}) {
       document.removeEventListener?.('pointerdown', onFirstUnlock);
       document.removeEventListener?.('keydown', onFirstUnlock);
       document.removeEventListener?.('keydown', onEscapeKey);
+      document.removeEventListener?.('click', onOutsideStagePopoverClick);
+      stageBadgeEl?.removeEventListener?.('click', onStageBadgeClick);
       mapStageEl?.removeEventListener?.('contextmenu', onStageContextMenuGuard);
       sfx.destroy();
       if (wsCtrl) {

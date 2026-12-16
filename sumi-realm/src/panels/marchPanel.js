@@ -5,7 +5,7 @@
  * and 5 Independent Pets Squadron routed strictly through the 2-step Pet Permadeath modal.
  */
 
-import { BIOMES_DATA, hexDistance } from '../mapEngine.js?v=294';
+import { BIOMES_DATA, hexDistance } from '../mapEngine.js?v=295';
 import {
   el,
   formatDurationMs,
@@ -18,7 +18,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=294';
+} from './panelDom.js?v=295';
 
 function isFiniteNumericInput(v) {
   if (v === null || v === undefined || typeof v === 'boolean') return false;
@@ -355,7 +355,7 @@ export function computeMarchPreview({
     warnings.push({
       code: 'ELITE_TRAINING_STAGE_LOCKED',
       tone: 'danger',
-      message: 'Huấn Luyện Tinh Nhuệ Quân & Linh Thú Lv.1–10 mở khóa ở Stage 3 (Ngày 9+).',
+      message: 'Huấn Luyện Tinh Nhuệ Quân & Linh Thú Lv.1–10 mở khóa ở Stage 3 (Ngày 7+).',
     });
   }
 
@@ -1247,7 +1247,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         badgeTone: preview.petSquadronUnlocked ? 'cinnabar' : 'neutral',
       },
       !preview.petSquadronUnlocked
-        ? makeNoticeBanner('Điều 5 Linh Thú độc lập mở khóa tại Stage 3 (Ngày 9+). Mọi xuất trận đều qua Khế Ước Sinh Tử 2 bước.', 'gold')
+        ? makeNoticeBanner('Điều 5 Linh Thú độc lập mở khóa tại Stage 3 (Ngày 7+). Mọi xuất trận đều qua Khế Ước Sinh Tử 2 bước.', 'gold')
         : makeNoticeBanner('Cảnh báo: Linh Thú tử trận ngoài Cổ Tháp Mê Cung sẽ XÓA VĨNH VIỄN khỏi kho Linh Thú Discord (chỉ giữ Chuyên Vũ Cứu Cực + Ví Bé LT).', 'danger'),
       el('div', { className: 'pet-list' }, ...petRows),
     );
