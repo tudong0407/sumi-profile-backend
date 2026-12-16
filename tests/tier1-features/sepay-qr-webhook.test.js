@@ -1364,6 +1364,20 @@ test('Adversarial edge cases: UTF-8/unicode-escaped HMAC bytes, auth 401 / 400, 
   assert.ok(fetchCalls.length >= 2);
   assert.equal(fetchCalls[0].url, TEST_CONFIG.botghostWebhookUrl);
   assert.equal(fetchCalls[0].init.headers.Authorization, TEST_CONFIG.botghostWebhookKey);
+  assert.deepEqual(JSON.parse(fetchCalls[0].init.body), {
+    variables: [
+      { name: 'job_id', variable: '{event_job_id}', value: `amount_mismatch_${order1.order_code}_91001` },
+      { name: 'order_code', variable: '{event_order_code}', value: order1.order_code },
+      { name: 'event_type', variable: '{event_type}', value: 'amount_mismatch' },
+    ],
+  });
+  assert.deepEqual(JSON.parse(fetchCalls[1].init.body), {
+    variables: [
+      { name: 'job_id', variable: '{event_job_id}', value: `paid_${order1.order_code}_91002` },
+      { name: 'order_code', variable: '{event_order_code}', value: order1.order_code },
+      { name: 'event_type', variable: '{event_type}', value: 'paid' },
+    ],
+  });
 
   // 5. Already-expired order receiving a transfer -> transitions expired -> paid_late (success: false)
   const order2 = await createSePayQrOrder(
@@ -1423,8 +1437,8 @@ test('Adversarial edge cases: UTF-8/unicode-escaped HMAC bytes, auth 401 / 400, 
   assert.equal([c1.has_job, c2.has_job].filter((v) => v === 'true').length, 1);
   assert.equal([c1, c2].find((c) => c.has_job === 'true').job_id, 'job_B');
 
-  // Unresolved BotGhost placeholder `{webhook.job_id}` falls back to claiming oldest pending (`job_A`)
-  const cFallback = await claimNextDiscordOutboxJob({ job_id: '{webhook.job_id}' }, { db: db2, now: () => baseMs });
+  // Unresolved BotGhost placeholder `{event_job_id}` falls back to claiming oldest pending (`job_A`)
+  const cFallback = await claimNextDiscordOutboxJob({ job_id: '{event_job_id}' }, { db: db2, now: () => baseMs });
   assert.equal(cFallback.has_job, 'true');
   assert.equal(cFallback.job_id, 'job_A');
 

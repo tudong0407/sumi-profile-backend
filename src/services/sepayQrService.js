@@ -547,9 +547,11 @@ async function dispatchBotGhostTrigger(jobMeta, resolved) {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        job_id: jobMeta.job_id,
-        order_code: jobMeta.order_code,
-        event_type: jobMeta.event_type,
+        variables: [
+          { name: 'job_id', variable: '{event_job_id}', value: String(jobMeta.job_id ?? '') },
+          { name: 'order_code', variable: '{event_order_code}', value: String(jobMeta.order_code ?? '') },
+          { name: 'event_type', variable: '{event_type}', value: String(jobMeta.event_type ?? '') },
+        ],
       }),
       signal: controller.signal,
     });
