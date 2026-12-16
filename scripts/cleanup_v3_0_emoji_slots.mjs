@@ -480,9 +480,150 @@ export function remapSignatureEmojisInMap(customEmojis) {
   };
 }
 
+const RETIRED_MINIGAME_CONST_NAMES = new Set(['SLOT_SYMBOLS', 'SUITS']);
+const RETIRED_MINIGAME_FN_NAMES = new Set([
+  'evaluateSlotsOutcome',
+  'playSlots',
+  'createBlackjackDeck',
+  'handValue',
+  'formatCardToken',
+  'formatHand',
+  'drawBiasedCard',
+  'resolveDealerDraw',
+  'settleBlackjackOutcome',
+  'buildBlackjackEmbed',
+  'parseCrashAutoCashoutInput',
+  'startBlackjack',
+  'blackjackAction',
+  'sampleMaxSurvivableStepIndex',
+  'buildCrashEmbed',
+  'crashGame',
+]);
+
+function findBalancedBlockEnd(src, openIdx, openChar, closeChar) {
+  let depth = 0;
+  let state = 'code'; // 'code' | 'single' | 'double' | 'template' | 'line_comment' | 'block_comment'
+  for (let i = openIdx; i < src.length; i += 1) {
+    const ch = src[i];
+    const next = src[i + 1];
+
+    if (state === 'line_comment') {
+      if (ch === '\n') state = 'code';
+      continue;
+    }
+    if (state === 'block_comment') {
+      if (ch === '*' && next === '/') {
+        state = 'code';
+        i += 1;
+      }
+      continue;
+    }
+    if (state === 'single' || state === 'double' || state === 'template') {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (
+        (state === 'single' && ch === "'") ||
+        (state === 'double' && ch === '"') ||
+        (state === 'template' && ch === '`')
+      ) {
+        state = 'code';
+      }
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      state = 'line_comment';
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      state = 'block_comment';
+      i += 1;
+      continue;
+    }
+    if (ch === "'") {
+      state = 'single';
+      continue;
+    }
+    if (ch === '"') {
+      state = 'double';
+      continue;
+    }
+    if (ch === '`') {
+      state = 'template';
+      continue;
+    }
+
+    if (ch === openChar) {
+      depth += 1;
+    } else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return src.length;
+}
+
 /**
- * Scans active runtime source files in `src/` (excluding retired minigame code blocks and
- * static historical prompt/fallback registries) to prove 0 active references before Level-1 deletion.
+ * Structurally removes ONLY retired /slots, /blackjack, and /crash declarations & functions
+ * from src/services/minigameService.js using balanced JS block boundaries (no line-number slicing).
+ */
+export function stripRetiredMinigameBlocks(sourceText) {
+  const src = String(sourceText || '');
+  const ranges = [];
+
+  // 1. Retired top-level array constants (SLOT_SYMBOLS, SUITS)
+  const constRe = /^[ \t]*(?:export[ \t]+)?const[ \t]+([A-Za-z0-9_]+)[ \t]*=[ \t]*\[/gm;
+  for (const m of src.matchAll(constRe)) {
+    if (!RETIRED_MINIGAME_CONST_NAMES.has(m[1])) continue;
+    const openBracketIdx = m.index + m[0].length - 1;
+    let endIdx = findBalancedBlockEnd(src, openBracketIdx, '[', ']');
+    if (src[endIdx] === ';') endIdx += 1;
+    ranges.push([m.index, endIdx]);
+  }
+
+  // 2. Retired slots/blackjack/crash function declarations
+  const fnRe = /^[ \t]*(?:export[ \t]+)?(?:async[ \t]+)?function[ \t]+([A-Za-z0-9_]+)[ \t]*\(/gm;
+  for (const m of src.matchAll(fnRe)) {
+    if (!RETIRED_MINIGAME_FN_NAMES.has(m[1])) continue;
+    const openParenIdx = m.index + m[0].length - 1;
+    const afterParamsIdx = findBalancedBlockEnd(src, openParenIdx, '(', ')');
+    const openBraceIdx = src.indexOf('{', afterParamsIdx);
+    if (openBraceIdx === -1) continue;
+    const endIdx = findBalancedBlockEnd(src, openBraceIdx, '{', '}');
+    ranges.push([m.index, endIdx]);
+  }
+
+  if (ranges.length === 0) return src;
+  ranges.sort((a, b) => a[0] - b[0]);
+
+  // Merge any overlapping ranges and splice out
+  const merged = [ranges[0]];
+  for (let i = 1; i < ranges.length; i += 1) {
+    const prev = merged[merged.length - 1];
+    if (ranges[i][0] <= prev[1]) {
+      prev[1] = Math.max(prev[1], ranges[i][1]);
+    } else {
+      merged.push(ranges[i]);
+    }
+  }
+
+  let out = '';
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    out += src.slice(cursor, start);
+    cursor = end;
+  }
+  out += src.slice(cursor);
+  return out;
+}
+
+/**
+ * Scans active runtime source files in `src/` (excluding only static historical prompt/fallback
+ * metadata registries and structurally-stripped retired slots/blackjack/crash blocks in
+ * `minigameService.js`) to prove 0 active references before Level-1 deletion.
  */
 export function scanActiveSrcRefsForCandidates(candidates, { repoRoot = WORKTREE_ROOT } = {}) {
   const walkJs = (dir, out = []) => {
@@ -506,7 +647,6 @@ export function scanActiveSrcRefsForCandidates(candidates, { repoRoot = WORKTREE
     'src/data/v15AssetsCatalog.js',
     'src/data/v26DongPhuCatalog.js',
     'src/data/v27ExpansionCatalog.js',
-    'src/services/stoneCuttingService.js',
   ]);
 
   const files = walkJs(path.join(repoRoot, 'src'));
@@ -518,12 +658,7 @@ export function scanActiveSrcRefsForCandidates(candidates, { repoRoot = WORKTREE
     let content = fs.readFileSync(file, 'utf8');
 
     if (rel === 'src/services/minigameService.js') {
-      // Only active coinflip section (lines 1..240 excluding retired SLOT_SYMBOLS/SUITS constants)
-      content = content
-        .split(/\r?\n/)
-        .slice(0, 240)
-        .filter((l) => !l.includes('slot_') && !l.includes('ui_suit_'))
-        .join('\n');
+      content = stripRetiredMinigameBlocks(content);
     }
 
     // Strip file paths (.webp/.png/.gif/.jpg) and URL path segments so image paths aren't confused with emoji keys
@@ -583,6 +718,201 @@ function resolveDirectBotToken() {
   ).trim();
 }
 
+export function parseRetryAfterSec(headerVal, bodyVal, fallbackSec = 1.5) {
+  const candidates = [fallbackSec];
+  const parsedHeader = Number(headerVal);
+  if (Number.isFinite(parsedHeader) && parsedHeader > 0) candidates.push(parsedHeader);
+  const parsedBody = Number(bodyVal);
+  if (Number.isFinite(parsedBody) && parsedBody > 0) candidates.push(parsedBody);
+  return Math.max(...candidates);
+}
+
+/**
+ * Pure fail-closed evaluator for BotGhost `/api/dashboard/test_api_action` proxy responses.
+ * Strictly requires a finite upstream Discord `api_data.status` so HTTP 200 HTML login redirects
+ * or malformed proxy payloads can NEVER be mistaken for a successful DELETE or GET.
+ */
+export function evaluateBotGhostProxyResponse({
+  method,
+  apiPath,
+  httpStatus,
+  payload,
+  retryAfterHeader = null,
+  allow404 = false,
+}) {
+  const rawApiStatus = payload?.api_data?.status;
+  const apiStatus =
+    rawApiStatus !== null && rawApiStatus !== undefined && Number.isFinite(Number(rawApiStatus))
+      ? Number(rawApiStatus)
+      : null;
+  const response = payload?.api_data?.response ?? null;
+
+  if (apiStatus === 429 || httpStatus === 429) {
+    const waitSec = parseRetryAfterSec(retryAfterHeader, response?.retry_after, 1.5);
+    return {
+      action: 'retry_429',
+      waitMs: Math.ceil((waitSec + 0.5) * 1000),
+      error: new Error(`Discord 429 on ${method} ${apiPath}`),
+    };
+  }
+
+  // Fail-closed whenever upstream Discord api_data.status is absent (e.g. non-JSON/HTML/empty body)
+  if (apiStatus === null) {
+    const err = new Error(
+      `Missing api_data.status from BotGhost proxy on ${method} ${apiPath} (http=${httpStatus})`,
+    );
+    if (httpStatus >= 400 && httpStatus < 500) {
+      return { action: 'fail', error: err };
+    }
+    return { action: 'retry_transient', error: err };
+  }
+
+  if (allow404 && apiStatus === 404) {
+    return { action: 'ok', status: 404, data: null };
+  }
+
+  if (method === 'DELETE' && (apiStatus === 204 || apiStatus === 200)) {
+    return { action: 'ok', status: apiStatus, data: response };
+  }
+
+  if (method === 'GET' && (response === null || response === undefined)) {
+    return {
+      action: 'retry_transient',
+      error: new Error(`Transient empty GET proxy response on ${apiPath} (http=${httpStatus}, api=${apiStatus})`),
+    };
+  }
+
+  if (httpStatus >= 500 || apiStatus >= 500) {
+    return {
+      action: 'retry_transient',
+      error: new Error(`Proxy/Discord 5xx on ${method} ${apiPath} (http=${httpStatus}, api=${apiStatus})`),
+    };
+  }
+
+  if (httpStatus >= 400 || apiStatus >= 400) {
+    return {
+      action: 'fail',
+      error: new Error(
+        `Discord proxy error on ${method} ${apiPath}: http=${httpStatus} api=${apiStatus} resp=${JSON.stringify(response)}`,
+      ),
+    };
+  }
+
+  if (apiStatus >= 200 && apiStatus < 300) {
+    return { action: 'ok', status: apiStatus, data: response };
+  }
+
+  return {
+    action: 'fail',
+    error: new Error(`Unexpected upstream api_data.status=${apiStatus} on ${method} ${apiPath} (http=${httpStatus})`),
+  };
+}
+
+export function createBotGhostProxyClient({
+  cookieHeader,
+  userAgent = 'Mozilla/5.0',
+  fetchImpl = fetch,
+  sleepImpl = sleep,
+  maxRetries = MAX_RETRIES,
+}) {
+  const request = async (method, apiPath, { allow404 = false } = {}) => {
+    const payload = JSON.stringify({
+      bot_id: APP_ID,
+      request_options: {
+        method,
+        url: `https://discord.com/api/v10${apiPath}`,
+        headers: [{ key: 'Authorization', value: 'Bot {TOKEN_SECRET}' }],
+        params: [],
+        body: [],
+        options: {
+          excludeEmptyFields: true,
+          replaceHeaders: true,
+          failOnError: false,
+        },
+      },
+    });
+
+    let lastErr = null;
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      try {
+        const r = await fetchImpl('https://dashboard.botghost.com/api/dashboard/test_api_action', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: cookieHeader,
+            Origin: 'https://dashboard.botghost.com',
+            Referer: 'https://dashboard.botghost.com/dashboard/customcommands',
+            'User-Agent': userAgent,
+          },
+          body: payload,
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        });
+        const j = await r.json().catch(() => ({}));
+        const verdict = evaluateBotGhostProxyResponse({
+          method,
+          apiPath,
+          httpStatus: r.status,
+          payload: j,
+          retryAfterHeader: r.headers?.get ? r.headers.get('retry-after') : null,
+          allow404,
+        });
+
+        if (verdict.action === 'ok') {
+          return { status: verdict.status, data: verdict.data };
+        }
+        if (verdict.action === 'retry_429') {
+          console.log(`  [429] Rate limited on ${method} ${apiPath}; waiting ${verdict.waitMs}ms...`);
+          if (attempt < maxRetries) {
+            await sleepImpl(verdict.waitMs);
+            continue;
+          }
+          throw new Error(`Discord 429 exhausted retries on ${method} ${apiPath}`);
+        }
+        if (verdict.action === 'retry_transient') {
+          lastErr = verdict.error;
+          if (attempt < maxRetries) {
+            await sleepImpl(1500 * (attempt + 1));
+            continue;
+          }
+          throw lastErr;
+        }
+        throw verdict.error;
+      } catch (err) {
+        lastErr = err;
+        const transient = /timeout|aborted|ECONNRESET|ETIMEDOUT|fetch failed|network/i.test(String(err?.message || err));
+        if (transient && attempt < maxRetries) {
+          await sleepImpl(1500);
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr || new Error(`Exhausted retries on ${method} ${apiPath}`);
+  };
+
+  return {
+    name: 'botghost_cdp_cookie_proxy',
+    async listAppEmojis() {
+      const res = await request('GET', `/applications/${APP_ID}/emojis`);
+      const items = res?.data?.items;
+      if (!Array.isArray(items)) throw new Error('Unexpected GET /applications/emojis response');
+      return items;
+    },
+    async listGuildEmojis(guildId) {
+      const res = await request('GET', `/guilds/${guildId}/emojis`);
+      if (!Array.isArray(res?.data)) throw new Error(`Unexpected GET /guilds/${guildId}/emojis response`);
+      return res.data;
+    },
+    async deleteAppEmoji(emojiId) {
+      return request('DELETE', `/applications/${APP_ID}/emojis/${emojiId}`, { allow404: true });
+    },
+    async deleteGuildEmoji(guildId, emojiId) {
+      return request('DELETE', `/guilds/${guildId}/emojis/${emojiId}`, { allow404: true });
+    },
+    async close() {},
+  };
+}
+
 async function createDirectDiscordTransport(token) {
   const request = async (method, apiPath, { allow404 = false } = {}) => {
     const url = `https://discord.com/api/v10${apiPath}`;
@@ -599,11 +929,7 @@ async function createDirectDiscordTransport(token) {
         });
         if (res.status === 429) {
           const data = await res.json().catch(() => ({}));
-          const waitSec = Math.max(
-            Number(res.headers.get('retry-after') || 0),
-            Number(data?.retry_after || 0),
-            1.5,
-          );
+          const waitSec = parseRetryAfterSec(res.headers.get('retry-after'), data?.retry_after, 1.5);
           const waitMs = Math.ceil((waitSec + 0.5) * 1000);
           console.log(`  [429] Rate limited on ${method} ${apiPath}; waiting ${waitMs}ms...`);
           if (attempt < MAX_RETRIES) {
@@ -673,38 +999,42 @@ async function createBotGhostCdpProxyTransport() {
   }
 
   const ws = new WebSocket(bgTab.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('CDP WS connect timeout')), 10000);
-    ws.on('open', () => { clearTimeout(t); resolve(); });
-    ws.on('error', (e) => { clearTimeout(t); reject(e); });
-  });
+  let cookieRes;
+  try {
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('CDP WS connect timeout')), 10000);
+      ws.on('open', () => { clearTimeout(t); resolve(); });
+      ws.on('error', (e) => { clearTimeout(t); reject(e); });
+    });
 
-  let seq = 1;
-  const sendCdp = (method, params = {}, timeoutMs = 20000) => new Promise((resolve, reject) => {
-    const id = seq++;
-    const timer = setTimeout(() => {
-      ws.off('message', onMsg);
-      reject(new Error(`CDP ${method} timeout`));
-    }, timeoutMs);
-    const onMsg = (raw) => {
-      try {
-        const msg = JSON.parse(raw.toString());
-        if (msg.id === id) {
-          clearTimeout(timer);
-          ws.off('message', onMsg);
-          if (msg.error) reject(new Error(JSON.stringify(msg.error)));
-          else resolve(msg.result);
+    let seq = 1;
+    const sendCdp = (method, params = {}, timeoutMs = 20000) => new Promise((resolve, reject) => {
+      const id = seq++;
+      const timer = setTimeout(() => {
+        ws.off('message', onMsg);
+        reject(new Error(`CDP ${method} timeout`));
+      }, timeoutMs);
+      const onMsg = (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString());
+          if (msg.id === id) {
+            clearTimeout(timer);
+            ws.off('message', onMsg);
+            if (msg.error) reject(new Error(JSON.stringify(msg.error)));
+            else resolve(msg.result);
+          }
+        } catch {
+          // Ignore unrelated frames
         }
-      } catch {
-        // Ignore unrelated frames
-      }
-    };
-    ws.on('message', onMsg);
-    ws.send(JSON.stringify({ id, method, params }));
-  });
+      };
+      ws.on('message', onMsg);
+      ws.send(JSON.stringify({ id, method, params }));
+    });
 
-  const cookieRes = await sendCdp('Network.getCookies', { urls: ['https://dashboard.botghost.com'] });
-  try { ws.close(); } catch {}
+    cookieRes = await sendCdp('Network.getCookies', { urls: ['https://dashboard.botghost.com'] });
+  } finally {
+    try { ws.close(); } catch {}
+  }
 
   const cookies = Array.isArray(cookieRes?.cookies) ? cookieRes.cookies : [];
   if (cookies.length === 0) {
@@ -713,115 +1043,7 @@ async function createBotGhostCdpProxyTransport() {
   const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
   const userAgent = String(ver?.['User-Agent'] || 'Mozilla/5.0');
 
-  const request = async (method, apiPath, { allow404 = false } = {}) => {
-    const payload = JSON.stringify({
-      bot_id: APP_ID,
-      request_options: {
-        method,
-        url: `https://discord.com/api/v10${apiPath}`,
-        headers: [{ key: 'Authorization', value: 'Bot {TOKEN_SECRET}' }],
-        params: [],
-        body: [],
-        options: {
-          excludeEmptyFields: true,
-          replaceHeaders: true,
-          failOnError: false,
-        },
-      },
-    });
-
-    let lastErr = null;
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
-      try {
-        const r = await fetch('https://dashboard.botghost.com/api/dashboard/test_api_action', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Cookie: cookieHeader,
-            Origin: 'https://dashboard.botghost.com',
-            Referer: 'https://dashboard.botghost.com/dashboard/customcommands',
-            'User-Agent': userAgent,
-          },
-          body: payload,
-          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        });
-        const j = await r.json().catch(() => ({}));
-        const apiStatus = j?.api_data?.status ?? null;
-        const response = j?.api_data?.response ?? null;
-
-        if (apiStatus === 429 || r.status === 429) {
-          const waitSec = Math.max(
-            Number(response?.retry_after || 0),
-            Number(r.headers.get('retry-after') || 0),
-            1.5,
-          );
-          const waitMs = Math.ceil((waitSec + 0.5) * 1000);
-          console.log(`  [429] Rate limited on ${method} ${apiPath}; waiting ${waitMs}ms...`);
-          if (attempt < MAX_RETRIES) {
-            await sleep(waitMs);
-            continue;
-          }
-          throw new Error(`Discord 429 exhausted retries on ${method} ${apiPath}`);
-        }
-
-        if (allow404 && apiStatus === 404) return { status: 404, data: null };
-        if (method === 'DELETE' && (apiStatus === 204 || apiStatus === 200)) {
-          return { status: apiStatus, data: response };
-        }
-        if (method === 'GET' && (response === null || response === undefined)) {
-          lastErr = new Error(`Transient empty GET proxy response on ${apiPath} (http=${r.status}, api=${apiStatus})`);
-          if (attempt < MAX_RETRIES) {
-            await sleep(1600 * (attempt + 1));
-            continue;
-          }
-          throw lastErr;
-        }
-        if (r.status >= 500 || (apiStatus && apiStatus >= 500)) {
-          lastErr = new Error(`Proxy/Discord 5xx on ${method} ${apiPath} (http=${r.status}, api=${apiStatus})`);
-          if (attempt < MAX_RETRIES) {
-            await sleep(1500);
-            continue;
-          }
-          throw lastErr;
-        }
-        if (r.status >= 400 || (apiStatus && apiStatus >= 400)) {
-          throw new Error(`Discord proxy error on ${method} ${apiPath}: http=${r.status} api=${apiStatus} resp=${JSON.stringify(response)}`);
-        }
-        return { status: apiStatus || r.status, data: response };
-      } catch (err) {
-        lastErr = err;
-        const transient = /timeout|aborted|ECONNRESET|ETIMEDOUT|fetch failed|network/i.test(String(err?.message || err));
-        if (transient && attempt < MAX_RETRIES) {
-          await sleep(1500);
-          continue;
-        }
-        throw err;
-      }
-    }
-    throw lastErr || new Error(`Exhausted retries on ${method} ${apiPath}`);
-  };
-
-  return {
-    name: 'botghost_cdp_cookie_proxy',
-    async listAppEmojis() {
-      const res = await request('GET', `/applications/${APP_ID}/emojis`);
-      const items = res?.data?.items;
-      if (!Array.isArray(items)) throw new Error('Unexpected GET /applications/emojis response');
-      return items;
-    },
-    async listGuildEmojis(guildId) {
-      const res = await request('GET', `/guilds/${guildId}/emojis`);
-      if (!Array.isArray(res?.data)) throw new Error(`Unexpected GET /guilds/${guildId}/emojis response`);
-      return res.data;
-    },
-    async deleteAppEmoji(emojiId) {
-      return request('DELETE', `/applications/${APP_ID}/emojis/${emojiId}`, { allow404: true });
-    },
-    async deleteGuildEmoji(guildId, emojiId) {
-      return request('DELETE', `/guilds/${guildId}/emojis/${emojiId}`, { allow404: true });
-    },
-    async close() {},
-  };
+  return createBotGhostProxyClient({ cookieHeader, userAgent });
 }
 
 export async function openDiscordTransport() {
@@ -863,7 +1085,10 @@ export function writePreCleanupBackup(backupPath, liveState, meta = {}) {
   // Preserve original pre-cleanup backup if it already exists; write timestamped sibling alongside
   if (fs.existsSync(backupPath)) {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const sibling = backupPath.replace(/\.json$/i, `_${meta.level || 'run'}_${stamp}.json`);
+    const ext = path.extname(backupPath);
+    const sibling = ext
+      ? `${backupPath.slice(0, -ext.length)}_${meta.level || 'run'}_${stamp}${ext}`
+      : `${backupPath}_${meta.level || 'run'}_${stamp}.json`;
     fs.writeFileSync(sibling, JSON.stringify(payload, null, 2), 'utf8');
     return { primaryPath: backupPath, writtenPath: sibling, preservedOriginal: true };
   }
@@ -996,6 +1221,10 @@ export async function runCleanupCli(argv = process.argv.slice(2)) {
       `  Projected Total Free After Remaining Cleanup: ${postPlan.projection.projectedTotalFreeSlots} (${postPlan.projection.projectedAppFreeSlots} App + ${postPlan.projection.projectedVaultStaticFreeSlots} Vault Static)`,
     );
 
+    if (errors.length > 0) {
+      throw new Error(`Completed with ${errors.length} deletion error(s); skipping --sync-json rewrite.`);
+    }
+
     if (opts.syncJson && fs.existsSync(CUSTOM_EMOJIS_PATH)) {
       let currentMap = JSON.parse(fs.readFileSync(CUSTOM_EMOJIS_PATH, 'utf8'));
       if (opts.level === '1' || opts.level === 'all') {
@@ -1008,9 +1237,6 @@ export async function runCleanupCli(argv = process.argv.slice(2)) {
       console.log(`[SYNC] Updated ${CUSTOM_EMOJIS_PATH}`);
     }
 
-    if (errors.length > 0) {
-      throw new Error(`Completed with ${errors.length} deletion error(s).`);
-    }
     return { opts, plan, postPlan, backupInfo, deleted, errors };
   } finally {
     await transport.close();

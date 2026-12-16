@@ -8,12 +8,18 @@
  *     src/config/custom_emojis.json & emojiHelper.equipEmojiKey(), while getSignatureRelicAssetPath()
  *     and publicAssetUrl() strictly preserve 3 distinct HD .webp paths (_s1.webp, _s2.webp, _s3.webp).
  *  3. EMOJI_VAULT_GUILD_IDS registers all 12 Vault servers (Vault #1..#12 including #11 & #12),
- *     syncs with ingest_v2_6_dongphu_assets.mjs, and proves projected free slots >= 735 after L1 + L2.
+ *     syncs with ingest_v2_6_dongphu_assets.mjs, and proves projected free slots >= 735 via a
+ *     portable deterministic fixture (plus optional live snapshot cross-check when present locally).
+ *  4. BotGhost CDP proxy client fails closed when api_data.status is missing (non-JSON/HTML/empty)
+ *     and guards non-numeric Retry-After headers against NaN.
+ *  5. scanActiveSrcRefsForCandidates scans stoneCuttingService.js and strips only structural
+ *     retired slots/blackjack/crash blocks in minigameService.js (no hardcoded line slicing).
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,22 +44,122 @@ import {
   EMOJI_VAULT_GUILDS,
   EMOJI_VAULT_GUILD_IDS,
   PROTECTED_EMOJI_KEYS,
+  LEVEL1_DUPLICATE_HON_NGUYEN_KEYS,
+  LEVEL1_APP_ORPHAN_KEYS,
+  LEVEL1_VAULT_ORPHAN_KEYS,
+  LEVEL1_RETIRED_BLACKJACK_KEYS,
+  LEVEL1_RETIRED_SLOTS_KEYS,
+  LEVEL1_RETIRED_CRASH_KEYS,
   LEVEL1_DEAD_CUSTOM_KEYS,
   isProtectedEmojiKey,
   parseCleanupCliArgs,
   computeCleanupPlan,
   remapSignatureEmojisInMap,
   removeDeletedLevel1KeysFromMap,
+  scanActiveSrcRefsForCandidates,
+  stripRetiredMinigameBlocks,
+  parseRetryAfterSec,
+  evaluateBotGhostProxyResponse,
+  createBotGhostProxyClient,
+  writePreCleanupBackup,
 } from '../../scripts/cleanup_v3_0_emoji_slots.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const WORKTREE_ROOT = path.resolve(__dirname, '../..');
 const CUSTOM_EMOJIS_PATH = path.join(WORKTREE_ROOT, 'src', 'config', 'custom_emojis.json');
-const LIVE_SNAPSHOT_PATH =
+const OPTIONAL_LIVE_SNAPSHOT_PATH =
+  process.env.SUMI_LIVE_EMOJI_SNAPSHOT_PATH ||
   'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\brain\\9abbaad2-6235-42b0-b398-d02578f3639c\\scratch\\live_emoji_snapshot.json';
 
 const DISCORD_EMOJI_TAG_RE = /^<a?:[a-zA-Z0-9_]{2,32}:\d{17,20}>$/;
+
+/**
+ * Builds a portable, deterministic pre-cleanup Discord emoji pool fixture matching the exact
+ * Ver 2.8 production pool shape (1,907 App + 316 Vault static across 12 Vaults = 377 free before,
+ * 39 Level-1 dead/orphan/retired + 324 Level-2 sig_*_s1/_s2 -> 740 free projected) using only
+ * repo-local custom_emojis.json so CI / clean clones never depend on host scratch paths.
+ */
+function buildDeterministicPreCleanupFixture(customEmojis) {
+  const vaultIdSet = new Set(EMOJI_VAULT_GUILD_IDS);
+  const appEmojis = [];
+  const vaultEmojisByGuild = Object.fromEntries(EMOJI_VAULT_GUILD_IDS.map((gid) => [gid, []]));
+
+  // 1. Seed all unique live emojis currently referenced in repo-local custom_emojis.json
+  const seenIds = new Set();
+  for (const rec of Object.values(customEmojis)) {
+    const id = String(rec?.id || '');
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const item = { id, name: String(rec.name || ''), animated: Boolean(rec.animated) };
+    const gid = rec?.guild_id ? String(rec.guild_id) : null;
+    if (gid && vaultIdSet.has(gid)) {
+      vaultEmojisByGuild[gid].push(item);
+    } else {
+      appEmojis.push(item);
+    }
+  }
+
+  // 2. Add pre-cleanup Level-1 emojis (24 App + 15 Vault: 2 in #1, 3 in #2, 10 in #3)
+  let nextSynthId = 1590000000000000000n;
+  const allocId = () => {
+    nextSynthId += 1n;
+    return String(nextSynthId);
+  };
+
+  for (const name of [
+    ...LEVEL1_APP_ORPHAN_KEYS,
+    ...LEVEL1_RETIRED_BLACKJACK_KEYS,
+    ...LEVEL1_RETIRED_SLOTS_KEYS,
+    ...LEVEL1_RETIRED_CRASH_KEYS,
+  ]) {
+    appEmojis.push({ id: allocId(), name, animated: false });
+  }
+
+  // Vault #1: superseded duplicate thutrieu_hodao (exact old ID) + dp_linh_trieu
+  vaultEmojisByGuild[EMOJI_VAULT_GUILD_IDS[0]].push(
+    { id: '1580501688220127323', name: 'thutrieu_hodao', animated: false },
+    ...LEVEL1_VAULT_ORPHAN_KEYS.map((name) => ({ id: allocId(), name, animated: false })),
+  );
+  // Vault #2 (3) + Vault #3 (10): 13 duplicate *_hon_nguyen full-body splashes
+  for (let i = 0; i < LEVEL1_DUPLICATE_HON_NGUYEN_KEYS.length; i += 1) {
+    const targetGuild = i < 3 ? EMOJI_VAULT_GUILD_IDS[1] : EMOJI_VAULT_GUILD_IDS[2];
+    vaultEmojisByGuild[targetGuild].push({
+      id: allocId(),
+      name: LEVEL1_DUPLICATE_HON_NGUYEN_KEYS[i],
+      animated: false,
+    });
+  }
+
+  // 3. Add pre-cleanup Level-2 _s1 and _s2 live emojis paired 1:1 to every live _s3 emoji
+  const liveS3App = appEmojis.filter((e) => /_s3$/.test(e.name) && /^(?:sig_|s[wgs]_)/.test(e.name));
+  for (const s3 of liveS3App) {
+    appEmojis.push(
+      { id: allocId(), name: s3.name.replace(/_s3$/, '_s1'), animated: false },
+      { id: allocId(), name: s3.name.replace(/_s3$/, '_s2'), animated: false },
+    );
+  }
+  const vaultS1S2ToPlace = [];
+  for (const gid of EMOJI_VAULT_GUILD_IDS) {
+    const liveS3Vault = vaultEmojisByGuild[gid].filter(
+      (e) => /_s3$/.test(e.name) && /^(?:sig_|s[wgs]_)/.test(e.name),
+    );
+    for (const s3 of liveS3Vault) {
+      vaultS1S2ToPlace.push(
+        { id: allocId(), name: s3.name.replace(/_s3$/, '_s1'), animated: false },
+        { id: allocId(), name: s3.name.replace(/_s3$/, '_s2'), animated: false },
+      );
+    }
+  }
+  // Place into Vaults respecting Discord's 50 static-emoji cap per guild (spillover order)
+  for (const emoji of vaultS1S2ToPlace) {
+    const targetGid = EMOJI_VAULT_GUILD_IDS.find((gid) => vaultEmojisByGuild[gid].length < 50);
+    if (!targetGid) throw new Error('Test fixture ran out of Vault static slots');
+    vaultEmojisByGuild[targetGid].push(emoji);
+  }
+
+  return { appEmojis, vaultEmojisByGuild };
+}
 
 test('1. PROTECTED_EMOJI_KEYS (crash_fly, coin_*, ui_nav_next, linh_nguyen_hon_nguyen) strictly excluded & valid', () => {
   assert.equal(Object.isFrozen(PROTECTED_EMOJI_KEYS), true, 'PROTECTED_EMOJI_KEYS must be frozen');
@@ -205,7 +311,7 @@ test('2. test_signature_stage_1_2_3_preserve_distinct_hd_webp_paths_after_emoji_
   );
 });
 
-test('3. EMOJI_VAULT_GUILD_IDS has 12 Vaults (#1..#12 incl. #11 & #12) & L1+L2 cleanup yields >= 735 free slots', () => {
+test('3. EMOJI_VAULT_GUILD_IDS has 12 Vaults (#1..#12 incl. #11 & #12) & L1+L2 cleanup yields >= 735 free slots (portable fixture)', () => {
   assert.equal(APP_ID, '916469360401453067');
   assert.equal(DISCORD_APP_EMOJI_LIMIT, 2000);
   assert.equal(EMOJI_VAULT_GUILD_IDS.length, 12, 'Must register all 12 Emoji Vault guild IDs');
@@ -240,50 +346,240 @@ test('3. EMOJI_VAULT_GUILD_IDS has 12 Vaults (#1..#12 incl. #11 & #12) & L1+L2 c
   assert.deepEqual(afterL2.map.sig_weapon_demo_s2, afterL2.map.sig_weapon_demo_s3);
   assert.deepEqual(afterL2.map.sig_weapon_demo, afterL2.map.sig_weapon_demo_s3);
 
-  // Verify live snapshot projection proves exact 39 L1 + 324 L2 = 363 freed -> 740 >= 735 total free slots
-  assert.equal(fs.existsSync(LIVE_SNAPSHOT_PATH), true, `Live snapshot required at ${LIVE_SNAPSHOT_PATH}`);
-  const snapshot = JSON.parse(fs.readFileSync(LIVE_SNAPSHOT_PATH, 'utf8'));
-  const vaultEmojisByGuild = Object.fromEntries(
-    EMOJI_VAULT_GUILD_IDS.map((gid) => {
-      const g = snapshot.guilds.find((x) => String(x.id) === gid);
-      return [gid, g ? g.emojis : []];
-    }),
-  );
+  // Portable deterministic projection derived strictly from repo-local custom_emojis.json
+  const customEmojis = JSON.parse(fs.readFileSync(CUSTOM_EMOJIS_PATH, 'utf8'));
+  const fixture = buildDeterministicPreCleanupFixture(customEmojis);
 
-  const plan = computeCleanupPlan({
-    appEmojis: snapshot.applicationEmojis.items,
-    vaultEmojisByGuild,
+  const assertCleanupPlanInvariants = (plan, label) => {
+    assert.equal(plan.level1.length, 39, `[${label}] Expected 39 Level-1 candidates, got ${plan.level1.length}`);
+    assert.equal(plan.level2.length, 324, `[${label}] Expected 324 Level-2 candidates, got ${plan.level2.length}`);
+    assert.equal(plan.candidates.length, 363, `[${label}] Expected 363 total candidates, got ${plan.candidates.length}`);
+
+    for (const item of plan.candidates) {
+      assert.equal(
+        isProtectedEmojiKey(item.name),
+        false,
+        `[${label}] Protected emoji leaked into deletion list: ${item.name} (${item.id})`,
+      );
+      assert.notEqual(
+        item.id,
+        '1580508485957853286',
+        `[${label}] Active thutrieu_hodao ID must NEVER be in deletion list`,
+      );
+      assert.equal(
+        /_s3$/.test(item.name),
+        false,
+        `[${label}] Stage-3 _s3 emoji leaked into deletion list: ${item.name}`,
+      );
+    }
+
+    assert.ok(
+      plan.projection.projectedTotalFreeSlots >= 735,
+      `[${label}] Projected free slots (${plan.projection.projectedTotalFreeSlots}) must be >= 735`,
+    );
+    assert.equal(
+      plan.projection.projectedTotalFreeSlots,
+      740,
+      `[${label}] Expected exact 740 projected free slots (363 App + 377 Vault)`,
+    );
+    assert.equal(plan.projection.projectedAppFreeSlots, 363);
+    assert.equal(plan.projection.projectedVaultStaticFreeSlots, 377);
+  };
+
+  const fixturePlan = computeCleanupPlan({
+    appEmojis: fixture.appEmojis,
+    vaultEmojisByGuild: fixture.vaultEmojisByGuild,
     level: 'all',
   });
+  assertCleanupPlanInvariants(fixturePlan, 'portable_fixture');
 
-  assert.equal(plan.level1.length, 39, `Expected 39 Level-1 candidates, got ${plan.level1.length}`);
-  assert.equal(plan.level2.length, 324, `Expected 324 Level-2 candidates, got ${plan.level2.length}`);
-  assert.equal(plan.candidates.length, 363, `Expected 363 total cleanup candidates, got ${plan.candidates.length}`);
-
-  // Zero protected keys or _s3 emojis in any deletion list
-  for (const item of plan.candidates) {
-    assert.equal(
-      isProtectedEmojiKey(item.name),
-      false,
-      `Protected emoji leaked into deletion list: ${item.name} (${item.id})`,
+  // Optional local cross-check against live snapshot when available on developer machine
+  if (fs.existsSync(OPTIONAL_LIVE_SNAPSHOT_PATH)) {
+    const snapshot = JSON.parse(fs.readFileSync(OPTIONAL_LIVE_SNAPSHOT_PATH, 'utf8'));
+    const vaultEmojisByGuild = Object.fromEntries(
+      EMOJI_VAULT_GUILD_IDS.map((gid) => {
+        const g = snapshot.guilds.find((x) => String(x.id) === gid);
+        return [gid, g ? g.emojis : []];
+      }),
     );
-    assert.equal(
-      item.id === '1580508485957853286',
-      false,
-      'Active thutrieu_hodao ID must NEVER be in deletion list',
-    );
-    assert.equal(
-      /_s3$/.test(item.name),
-      false,
-      `Stage-3 _s3 emoji leaked into deletion list: ${item.name}`,
-    );
+    const liveSnapPlan = computeCleanupPlan({
+      appEmojis: snapshot.applicationEmojis.items,
+      vaultEmojisByGuild,
+      level: 'all',
+    });
+    assertCleanupPlanInvariants(liveSnapPlan, 'optional_live_snapshot');
   }
 
-  assert.ok(
-    plan.projection.projectedTotalFreeSlots >= 735,
-    `Projected free slots (${plan.projection.projectedTotalFreeSlots}) must be >= 735`,
+  // Backup sibling naming safety for both .json and non-.json paths
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-emoji-bak-'));
+  try {
+    const noExtBackup = path.join(tmpDir, 'emoji_backup_noext');
+    const first = writePreCleanupBackup(noExtBackup, { appEmojis: [], vaultEmojisByGuild: {} }, { level: '1' });
+    assert.equal(first.preservedOriginal, false);
+    assert.equal(first.writtenPath, noExtBackup);
+
+    const second = writePreCleanupBackup(noExtBackup, { appEmojis: [], vaultEmojisByGuild: {} }, { level: '2' });
+    assert.equal(second.preservedOriginal, true);
+    assert.notEqual(second.writtenPath, noExtBackup, 'Non-.json backup path must still write distinct sibling file');
+    assert.equal(fs.existsSync(second.writtenPath), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('4. BotGhost CDP proxy transport fails closed on missing api_data.status and guards Retry-After NaN', async () => {
+  // Retry-After NaN guard: HTTP-date strings or garbage must fall back to finite default 1.5s
+  assert.equal(parseRetryAfterSec('Wed, 21 Oct 2026 07:28:00 GMT', undefined), 1.5);
+  assert.equal(parseRetryAfterSec('invalid', 'also-bad'), 1.5);
+  assert.equal(parseRetryAfterSec('2.5', 0), 2.5);
+  assert.equal(parseRetryAfterSec(null, 4.2), 4.2);
+
+  // Direct evaluator checks: missing api_data.status MUST NEVER return ok for DELETE or GET
+  const htmlDeleteEval = evaluateBotGhostProxyResponse({
+    method: 'DELETE',
+    apiPath: '/applications/916469360401453067/emojis/123456',
+    httpStatus: 200,
+    payload: {},
+    retryAfterHeader: null,
+    allow404: true,
+  });
+  assert.equal(htmlDeleteEval.action, 'retry_transient', 'HTTP 200 with missing api_data.status must fail-closed/retry, never ok');
+
+  const auth401Eval = evaluateBotGhostProxyResponse({
+    method: 'DELETE',
+    apiPath: '/applications/916469360401453067/emojis/123456',
+    httpStatus: 401,
+    payload: {},
+    retryAfterHeader: null,
+    allow404: true,
+  });
+  assert.equal(auth401Eval.action, 'fail', 'HTTP 401 without api_data.status must fail immediately');
+
+  const okDeleteEval = evaluateBotGhostProxyResponse({
+    method: 'DELETE',
+    apiPath: '/applications/916469360401453067/emojis/123456',
+    httpStatus: 200,
+    payload: { api_data: { status: 204, response: null } },
+    retryAfterHeader: null,
+    allow404: true,
+  });
+  assert.equal(okDeleteEval.action, 'ok');
+  assert.equal(okDeleteEval.status, 204);
+
+  // End-to-end client test: HTTP 200 HTML session-expired body on DELETE MUST reject (never silently return 200)
+  let htmlAttempts = 0;
+  const htmlClient = createBotGhostProxyClient({
+    cookieHeader: 'session=expired',
+    userAgent: 'TestAgent',
+    maxRetries: 1,
+    sleepImpl: async () => {},
+    fetchImpl: async () => {
+      htmlAttempts += 1;
+      return {
+        status: 200,
+        headers: { get: () => null },
+        async json() {
+          throw new SyntaxError('Unexpected token < in JSON');
+        },
+      };
+    },
+  });
+  await assert.rejects(
+    () => htmlClient.deleteAppEmoji('1571060373312766033'),
+    /missing api_data\.status/i,
+    'DELETE receiving HTTP 200 HTML must reject instead of returning false-positive 200',
   );
-  assert.equal(plan.projection.projectedTotalFreeSlots, 740, 'Expected exact 740 projected free slots (363 App + 377 Vault)');
-  assert.equal(plan.projection.projectedAppFreeSlots, 363);
-  assert.equal(plan.projection.projectedVaultStaticFreeSlots, 377);
+  assert.equal(htmlAttempts, 2, 'Should retry transient missing api_data.status before failing closed');
+
+  // End-to-end client test: HTTP 200 with { api_data: { status: 204 } } succeeds
+  const okClient = createBotGhostProxyClient({
+    cookieHeader: 'session=valid',
+    userAgent: 'TestAgent',
+    maxRetries: 1,
+    sleepImpl: async () => {},
+    fetchImpl: async () => ({
+      status: 200,
+      headers: { get: () => null },
+      async json() {
+        return { api_data: { status: 204, response: null } };
+      },
+    }),
+  });
+  const okRes = await okClient.deleteAppEmoji('1571060373312766033');
+  assert.equal(okRes.status, 204);
+});
+
+test('5. scanActiveSrcRefsForCandidates scans stoneCuttingService.js & strips retired minigameService blocks structurally', () => {
+  // Real worktree scan must find 0 active references across all 39 Level-1 candidates
+  const allLevel1Candidates = [
+    ...LEVEL1_DEAD_CUSTOM_KEYS.map((name, idx) => ({
+      id: `15999999999999990${String(idx).padStart(2, '0')}`,
+      name,
+      level: 1,
+    })),
+    { id: '1580501688220127323', name: 'thutrieu_hodao', level: 1 },
+  ];
+  const realHits = scanActiveSrcRefsForCandidates(allLevel1Candidates, { repoRoot: WORKTREE_ROOT });
+  assert.deepEqual(realHits, {}, `Expected 0 active src/ hits on real worktree, got: ${JSON.stringify(realHits)}`);
+
+  // Structural stripping removes retired slots/blackjack/crash blocks while preserving active coinflip & trailing functions
+  const syntheticMinigameSrc = [
+    'const SLOT_SYMBOLS = [{ id: "slot_fox" }];',
+    'const SUITS = [uiEm("ui_suit_spade")];',
+    'export async function playCoinflip() { return em("coin_spin"); }',
+    'export async function playSlots() { return minigameEmoji("slot_spin"); }',
+    'export async function blackjackAction() { return minigameEmoji("card_win"); }',
+    'export async function crashGame() { return minigameEmoji("crash_boom"); }',
+    ...Array.from({ length: 260 }, (_, i) => `// padding line ${i}`),
+    'export async function activeLateHelper() { return em("kawaii_UwU"); }',
+  ].join('\n');
+  const stripped = stripRetiredMinigameBlocks(syntheticMinigameSrc);
+  assert.equal(stripped.includes('slot_fox'), false, 'Retired SLOT_SYMBOLS must be stripped');
+  assert.equal(stripped.includes('ui_suit_spade'), false, 'Retired SUITS must be stripped');
+  assert.equal(stripped.includes('slot_spin'), false, 'Retired playSlots body must be stripped');
+  assert.equal(stripped.includes('card_win'), false, 'Retired blackjackAction body must be stripped');
+  assert.equal(stripped.includes('crash_boom'), false, 'Retired crashGame body must be stripped');
+  assert.equal(stripped.includes('coin_spin'), true, 'Active playCoinflip must remain intact');
+  assert.equal(stripped.includes('kawaii_UwU'), true, 'Active function placed below line 240 must STILL be scanned');
+
+  // Synthetic repo test proving stoneCuttingService.js is actively scanned and late minigameService refs are caught
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-src-scan-'));
+  try {
+    fs.mkdirSync(path.join(tmpRepo, 'src', 'services'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpRepo, 'src', 'services', 'stoneCuttingService.js'),
+      'export function runStone() { return em("upgrade_star_burst"); }\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(tmpRepo, 'src', 'services', 'minigameService.js'),
+      syntheticMinigameSrc,
+      'utf8',
+    );
+
+    const synthHits = scanActiveSrcRefsForCandidates(
+      [
+        { id: '1576226867848159375', name: 'upgrade_star_burst', level: 1 },
+        { id: '1571060373312766033', name: 'kawaii_UwU', level: 1 },
+        { id: '1574152679897432135', name: 'slot_fox', level: 1 },
+        { id: '1574833022673354923', name: 'crash_boom', level: 1 },
+      ],
+      { repoRoot: tmpRepo },
+    );
+
+    assert.deepEqual(
+      synthHits['upgrade_star_burst:1576226867848159375'],
+      ['src/services/stoneCuttingService.js'],
+      'stoneCuttingService.js must be actively scanned (not blindly ignored)',
+    );
+    assert.deepEqual(
+      synthHits['kawaii_UwU:1571060373312766033'],
+      ['src/services/minigameService.js'],
+      'Active minigameService.js reference below line 240 must be caught',
+    );
+    assert.equal(synthHits['slot_fox:1574152679897432135'], undefined, 'Retired SLOT_SYMBOLS must not trigger false positive');
+    assert.equal(synthHits['crash_boom:1574833022673354923'], undefined, 'Retired crashGame must not trigger false positive');
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
 });
