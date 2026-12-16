@@ -1407,6 +1407,9 @@ function buildBatch3Items() {
     }
     const cleanName = String(src.item_name || spec.id).replace(/[«»]/g, '').trim();
     const uid = `${spec.id}_evo`;
+    const webpRel = `assets/items/${spec.id}.webp`;
+    const fallbackRel = src.file ? `assets/${src.file}` : webpRel;
+    const resolvedIdentityRef = fs.existsSync(path.join(BACKEND_ROOT, webpRel)) ? webpRel : fallbackRel;
     return {
       index: idx + 1,
       batch: 3,
@@ -1426,7 +1429,7 @@ function buildBatch3Items() {
       target_vault_label: 'Vault Emoji #1..#12 Auto-Spillover',
       canvas_spec: STD_CANVAS_1254_WITH_EMOJI,
       style_references: ['soul_unique_ref.webp'],
-      identity_references: [src.file ? `assets/${src.file}` : `assets/items/${spec.id}.webp`],
+      identity_references: [resolvedIdentityRef],
       usage_vi: `Dạng Tiến Hóa Chân Thần của Chiến Hồn ${src.item_name} (Hệ ${src.element} • Kỹ năng gốc: ${src.hax_skill || 'Đặc Biệt'}).`,
       prompt_en: `${ISOLATED_RELIC_PREFIX} Chân Thần True-God Evolution of Spirit Soul ${src.item_name} (${src.element} element; maintain recognizable mythic silhouette from ${spec.id} while elevating dramatically with forged imperial gold filigree rings, translucent spirit-aura halos, and faceted crystal crown inlays). SUBJECT (${cleanName} — Chân Thần): ${spec.visual}. Luminous translucent spirit-energy relief inside crisp metallic-jade sovereign crest cleanly bounded within ~76% fill.`,
       negative_constraints: NEG_ITEM_COMMON,
@@ -1842,10 +1845,11 @@ export function buildCodexExecutionInstructions(masterManifest) {
     .join('\n');
 
   const vampRefList = V30_VAMPIRE_REF_SOURCES.map((r) => `- \`_references/${r.target}\` — ${r.note}`).join('\n');
+  const outputRoot = String(masterManifest.output_ai_gen_root || CODEX_OUTPUT_ROOT).replace(/[\\/]+$/, '');
 
   return `# SuMi Ver 3.0 Mega — Resumable Multi-Account Codex Execution Instructions
 
-**Target Workspace / Output Root:** \`D:\\Files\\Botghost - Nhiem Nhiem\\Full AI Gen\\SuMi_Ver_3_0_Mega\\\`  
+**Target Workspace / Output Root:** \`${outputRoot}\\\`  
 **Master Manifest:** \`_prompts/Master_Manifest_482.json\` (**${masterManifest.totalAssets}** Assets • **${masterManifest.totalEmojiKeys}** New Discord \`emoji_key\`s • \`0\` Collisions)  
 **Persistent Progress Ledger:** \`_progress_ledger.json\` (**${masterManifest.totalAssets}** entries indexed by \`id\`)  
 **Append-Only Audit Trail:** \`_review_log.jsonl\` (one JSON line appended per generated or reviewed asset)  
@@ -1867,9 +1871,9 @@ ${batchTable}
 Fuyumi may rotate / switch Codex accounts at any moment mid-run (including sudden quota exhaustion or session disconnects). **Every Codex session MUST obey this strict per-asset save-and-resume protocol:**
 
 1. **Session Start / Resume Reconciliation (ALWAYS FIRST):**
-   - Read \`D:\\Files\\Botghost - Nhiem Nhiem\\Full AI Gen\\SuMi_Ver_3_0_Mega\\_progress_ledger.json\` AND scan existing output files on disk FIRST before generating any image.
+   - Read \`${outputRoot}\\_progress_ledger.json\` AND scan existing output files on disk FIRST before generating any image.
    - Process strictly from **Batch 1 -> Batch 6** in manifest order.
-   - **SKIP Rule (Zero Duplicate Spend):** Skip every asset whose ledger entry has \`status === "approved"\` **AND** whose target file exists on disk (\`D:\\Files\\Botghost - Nhiem Nhiem\\Full AI Gen\\SuMi_Ver_3_0_Mega\\<target_asset_path>\` or valid same-stem \`.png\` master) with size \`> 10 KB\` and valid PNG/WebP magic header.
+   - **SKIP Rule (Zero Duplicate Spend):** Skip every asset whose ledger entry has \`status === "approved"\` **AND** whose target file exists on disk (\`${outputRoot}\\<target_asset_path>\` or valid same-stem \`.png\` master) with size \`> 10 KB\` and valid PNG/WebP magic header.
    - **Resume Unreviewed / Rejected Work First:**
      - If an asset has \`status === "generated_unreviewed"\` (or a valid file already exists on disk while ledger still says \`"pending"\`), **run QA review on that existing file first** instead of regenerating blindly.
      - If an asset has \`status === "rejected"\`, read its \`reviewer_note\` and **regenerate FROM SCRATCH** using ONLY clean \`_references/\` (NEVER trace or patch a broken rejected image!).
@@ -1887,7 +1891,7 @@ Fuyumi may rotate / switch Codex accounts at any moment mid-run (including sudde
    - Because BOTH \`_progress_ledger.json\` and \`_review_log.jsonl\` are persisted after **every single generated image and every single reviewed image**, sudden quota cutoffs or account swaps lose **ZERO** progress!
 4. **Parallel Subagents (Batch Sharding with Dependency Locks):**
    - Spawn parallel worker subagents (recommended: \`4–6\` workers simultaneously, \`8–12\` independent items per shard) ONLY on items whose dependency is already \`approved\` on disk:
-     - **Pet dependency chain (Batch 1 & Batch 2):** Generate & approve \`pet_base\` FIRST -> then \`pet_evo\` -> then \`pet_hon_nguyen\` -> then \`hon_nguyen_portrait_crest\` (\`*_hn.webp\`) & \`frame_bond_*\` / \`frame_hon_nguyen_*\` in parallel.
+     - **Pet dependency chain (Batch 1 & Batch 2):** Generate & approve \`pet_base\` FIRST -> then \`pet_evo\` -> then (\`pet_hon_nguyen\` & \`frame_bond_*\` in parallel) -> then (\`hon_nguyen_portrait_crest\` \`*_hn.webp\` & \`frame_hon_nguyen_*\` in parallel).
      - **3-Stage Signature / Huyết Vực chain (Batch 1 & Batch 2):** Generate & approve \`_s1\` FIRST -> then \`_s2\` & \`_s3\` referencing \`_s1\` for 100% silhouette continuity.
      - **Weapon Evolution chain (Batch 4):** Generate & approve \`weapon_v30_u_<N>\` FIRST -> then \`weapon_v30_u_<N>_evo\`.
      - **Fully parallel immediately:** All \`34\` items in Batch 3, all \`60\` items in Batch 5, and all \`28\` items in Batch 6 have zero intra-batch dependencies!
@@ -1923,21 +1927,21 @@ ${vampRefList}
 Run this anytime (especially right after swapping Codex accounts) to inspect \`_progress_ledger.json\` AND verify files on disk per batch:
 
 \`\`\`powershell
-$root = "D:\Files\Botghost - Nhiem Nhiem\Full AI Gen\SuMi_Ver_3_0_Mega"
-$ledger = Get-Content "$root\_progress_ledger.json" -Raw | ConvertFrom-Json
-$entries = $ledger.assets.PSObject.Properties | ForEach-Object { $_.Value }
+$root = "${outputRoot}"
+$ledger = Get-Content (Join-Path $root "_progress_ledger.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+$entries = @($ledger.assets.PSObject.Properties | ForEach-Object { $_.Value })
 1..6 | ForEach-Object {
   $b = $_
-  $items = $entries | Where-Object { $_.batch -eq $b }
-  $approved = ($items | Where-Object {
+  $items = @($entries | Where-Object { $_.batch -eq $b })
+  $approved = @($items | Where-Object {
     $_.status -eq "approved" -and (
       ((Test-Path (Join-Path $root $_.target_asset_path)) -and (Get-Item (Join-Path $root $_.target_asset_path)).Length -gt 10240) -or
       ((Test-Path ([System.IO.Path]::ChangeExtension((Join-Path $root $_.target_asset_path), ".png"))) -and (Get-Item ([System.IO.Path]::ChangeExtension((Join-Path $root $_.target_asset_path), ".png"))).Length -gt 10240)
     )
   }).Count
-  $unrev = ($items | Where-Object { $_.status -eq "generated_unreviewed" }).Count
-  $rej = ($items | Where-Object { $_.status -eq "rejected" }).Count
-  $pend = ($items | Where-Object { $_.status -eq "pending" }).Count
+  $unrev = @($items | Where-Object { $_.status -eq "generated_unreviewed" }).Count
+  $rej = @($items | Where-Object { $_.status -eq "rejected" }).Count
+  $pend = @($items | Where-Object { $_.status -eq "pending" }).Count
   Write-Host ("Batch {0}: approved={1,3} | unreviewed={2,3} | rejected={3,2} | pending={4,3} / {5,3}" -f $b, $approved, $unrev, $rej, $pend, $items.Count)
 }
 Write-Host ("TOTAL LEDGER ENTRIES: {0}" -f $entries.Count)

@@ -442,6 +442,14 @@ test('4. Batches 2..6 enforce Gen-2 species isolation, 34 Chiến Hồn EQUIPMEN
     assert.equal(item.id, `${item.source_item_id}_evo`);
     assert.equal(item.emoji_key, `${item.source_item_id}_evo`);
     assert.equal(item.target_asset_path, `assets/items/${item.source_item_id}_evo.webp`);
+    assert.deepEqual(item.identity_references, [`assets/items/${item.source_item_id}.webp`]);
+    for (const refRel of item.identity_references) {
+      assert.equal(
+        fs.existsSync(path.join(WORKTREE_ROOT, refRel)),
+        true,
+        `Batch 3 identity_reference '${refRel}' must exist on disk in repo`,
+      );
+    }
   }
 
   // ---- Batch 4: 30 New Unique Weapons + 30 Chân Thần Weapons (3 × 10 elements) ----
@@ -573,7 +581,20 @@ test('5. Portable end-to-end export generates all 6 JSON + 6 valid %PDF- PDFs + 
   assert.match(instrText, /NEVER wait until the end of a batch/i);
   assert.match(instrText, /multi-account|đổi tài khoản/i);
   assert.match(instrText, /parallel subagents|subagent/i);
-  assert.match(instrText, /SuMi_Ver_3_0_Mega/);
+  assert.ok(
+    instrText.includes(`$root = "${tmpCodexDir}"`),
+    'Exported instructions PowerShell snippet must interpolate custom codexRootDir cleanly',
+  );
+  assert.ok(
+    instrText.includes('Get-Content (Join-Path $root "_progress_ledger.json") -Raw -Encoding UTF8 | ConvertFrom-Json'),
+    'PowerShell snippet must use Join-Path and -Encoding UTF8',
+  );
+  assert.ok(
+    instrText.includes('@($items | Where-Object'),
+    'PowerShell snippet must wrap Where-Object counts in @(...) for PS 5.1 safety',
+  );
+  assert.doesNotMatch(instrText, /D:Files/, 'Must never contain backslash-stripped D:Files path');
+  assert.doesNotMatch(instrText, /\$root_progress_ledger/, 'Must never contain corrupted $root_progress_ledger token');
 
   // Verify _progress_ledger.json (482 entries) created in both tmpPackDir & tmpCodexDir
   const packLedgerPath = path.join(tmpPackDir, '_progress_ledger.json');
@@ -621,14 +642,24 @@ test('5. Portable end-to-end export generates all 6 JSON + 6 valid %PDF- PDFs + 
   assert.equal(afterRerunLedger.assets.huyet_to_nu_so_vampire.status, 'approved');
   assert.equal(afterRerunLedger.assets.huyet_to_nu_so_vampire.approved, true);
 
-  // Ensure pure builders match exported files
+  // Ensure pure builders match exported files & default CODEX_OUTPUT_ROOT PowerShell snippet has intact backslashes
   const pureMaster = buildV30MasterManifest();
   assert.equal(pureMaster.items.length, 482);
   assert.equal(Object.keys(buildProgressLedger(pureMaster).assets).length, 482);
-  assert.ok(buildCodexExecutionInstructions(pureMaster).length > 1500);
+  const pureInstr = buildCodexExecutionInstructions(pureMaster);
+  assert.ok(pureInstr.length > 1500);
+  assert.ok(
+    pureInstr.includes(`$root = "${CODEX_OUTPUT_ROOT}"`),
+    'Default instructions PowerShell snippet must preserve intact D:\\Files\\... backslashes',
+  );
+  assert.ok(
+    pureInstr.includes('Get-Content (Join-Path $root "_progress_ledger.json") -Raw -Encoding UTF8 | ConvertFrom-Json'),
+  );
+  assert.doesNotMatch(pureInstr, /D:Files/);
+  assert.doesNotMatch(pureInstr, /\$root_progress_ledger/);
 });
 
-test('6. Live-disk generated pack & Codex mirror parity check (verified automatically when present on host)', (t) => {
+test('6. Live-disk generated pack & Codex mirror parity check (verified independently per mounted directory)', (t) => {
   const packExists = fs.existsSync(path.join(OUTPUT_PACK_DIR, 'Master_Manifest_482.json'));
   const codexPromptsDir = path.join(CODEX_OUTPUT_ROOT, '_prompts');
   const codexRefsDir = path.join(CODEX_OUTPUT_ROOT, '_references');
@@ -639,9 +670,15 @@ test('6. Live-disk generated pack & Codex mirror parity check (verified automati
     return;
   }
 
-  for (const baseDir of [OUTPUT_PACK_DIR, codexPromptsDir]) {
+  function verifyPromptBundleDir(baseDir) {
     assert.equal(fs.existsSync(path.join(baseDir, 'Master_Manifest_482.json')), true, `Missing Master_Manifest_482.json in ${baseDir}`);
-    assert.equal(fs.existsSync(path.join(baseDir, 'Codex_Execution_Instructions.md')), true, `Missing Codex_Execution_Instructions.md in ${baseDir}`);
+    const instrFile = path.join(baseDir, 'Codex_Execution_Instructions.md');
+    assert.equal(fs.existsSync(instrFile), true, `Missing Codex_Execution_Instructions.md in ${baseDir}`);
+    const instr = fs.readFileSync(instrFile, 'utf8');
+    assert.ok(instr.includes(`$root = "${CODEX_OUTPUT_ROOT}"`), `Corrupted $root in ${instrFile}`);
+    assert.doesNotMatch(instr, /D:Files/);
+    assert.doesNotMatch(instr, /\$root_progress_ledger/);
+
     for (const slug of EXPECTED_BATCH_SLUGS) {
       const jsonPath = path.join(baseDir, `${slug}.json`);
       const pdfPath = path.join(baseDir, `${slug}.pdf`);
@@ -653,29 +690,45 @@ test('6. Live-disk generated pack & Codex mirror parity check (verified automati
     }
   }
 
-  // Verify _progress_ledger.json (482 entries) exists in BOTH scratch packDir and D: codexRootDir
-  for (const ledgerPath of [
-    path.join(OUTPUT_PACK_DIR, '_progress_ledger.json'),
-    path.join(CODEX_OUTPUT_ROOT, '_progress_ledger.json'),
-  ]) {
+  function verifyLedgerFile(ledgerPath) {
     assert.equal(fs.existsSync(ledgerPath), true, `Missing ${ledgerPath}`);
     const parsedLedger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
     assert.equal(parsedLedger.total_assets, 482);
     assert.equal(Object.keys(parsedLedger.assets || {}).length, 482);
   }
 
-  // Verify _references/ mirror contains the 6 Vampire refs, hn_medallion_ref_1..3, and early-Kemo frame refs
-  for (const refName of [
-    ...V30_VAMPIRE_REF_FILENAMES,
-    ...V30_FRAME_REF_FILENAMES,
-    'hn_medallion_ref_1_vinh_da_elf.jpg',
-    'hn_medallion_ref_2_tu_nguc_elf.jpg',
-    'hn_medallion_ref_3_hoang_tuyen_elf.jpg',
-  ]) {
-    assert.equal(
-      fs.existsSync(path.join(codexRefsDir, refName)),
-      true,
-      `Missing mirrored reference image ${refName} in ${codexRefsDir}`,
-    );
+  if (packExists) {
+    verifyPromptBundleDir(OUTPUT_PACK_DIR);
+    verifyLedgerFile(path.join(OUTPUT_PACK_DIR, '_progress_ledger.json'));
+  }
+
+  if (codexExists) {
+    verifyPromptBundleDir(codexPromptsDir);
+    verifyLedgerFile(path.join(CODEX_OUTPUT_ROOT, '_progress_ledger.json'));
+    for (const refName of [
+      ...V30_VAMPIRE_REF_FILENAMES,
+      ...V30_FRAME_REF_FILENAMES,
+      'hn_medallion_ref_1_vinh_da_elf.jpg',
+      'hn_medallion_ref_2_tu_nguc_elf.jpg',
+      'hn_medallion_ref_3_hoang_tuyen_elf.jpg',
+    ]) {
+      assert.equal(
+        fs.existsSync(path.join(codexRefsDir, refName)),
+        true,
+        `Missing mirrored reference image ${refName} in ${codexRefsDir}`,
+      );
+    }
+  }
+
+  if (packExists && codexExists) {
+    for (const relName of [
+      'Master_Manifest_482.json',
+      'Codex_Execution_Instructions.md',
+      ...EXPECTED_BATCH_SLUGS.flatMap((slug) => [`${slug}.json`, `${slug}.pdf`]),
+    ]) {
+      const a = fs.readFileSync(path.join(OUTPUT_PACK_DIR, relName));
+      const b = fs.readFileSync(path.join(codexPromptsDir, relName));
+      assert.equal(Buffer.compare(a, b), 0, `Cross-root mismatch between scratch and D: mirror for ${relName}`);
+    }
   }
 });
