@@ -21,7 +21,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from './mapEngine.js?v=293';
+} from './mapEngine.js?v=294';
 import {
   el,
   formatDurationMs,
@@ -31,34 +31,34 @@ import {
   makeNoticeBanner,
   makeSpriteThumb,
   setChildren,
-} from './panels/panelDom.js?v=293';
-import { createSfxEngine } from './sfxEngine.js?v=293';
+} from './panels/panelDom.js?v=294';
+import { createSfxEngine } from './sfxEngine.js?v=294';
 import {
   apiGet,
   apiPost,
   buildDiscordLoginUrl,
   fetchRealmSession,
   logoutRealmSession,
-} from './authClient.js?v=293';
-import { connectRealmHubWs } from './wsClient.js?v=293';
-import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=293';
-import { mountDispatchModal } from './panels/dispatchModal.js?v=293';
-import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=293';
+} from './authClient.js?v=294';
+import { connectRealmHubWs } from './wsClient.js?v=294';
+import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=294';
+import { mountDispatchModal } from './panels/dispatchModal.js?v=294';
+import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=294';
 import {
   computeLiveMarchSupplyStatus,
   formatMarchSupplySummaryText,
   formatSurvivalDuration,
   mountMarchPanel,
-} from './panels/marchPanel.js?v=293';
-import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=293';
-import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=293';
-import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=293';
+} from './panels/marchPanel.js?v=294';
+import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=294';
+import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=294';
+import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=294';
 import {
   createSandboxFetchWrapper,
   isSandboxModeEnabled,
   mountSandboxHarness,
   resolveSandboxAgentId,
-} from './panels/sandboxHarness.js?v=293';
+} from './panels/sandboxHarness.js?v=294';
 
 const WATER_LABELS_VI = Object.freeze({
   river: 'Sông',
@@ -1423,7 +1423,7 @@ export async function bootRealmApp(opts = {}) {
     cdnBase,
     manifestMap,
     initialCenter: { q: appState.citadel.center_q, r: appState.citadel.center_r },
-    initialHexSize: 22,
+    initialHexSize: 26,
     onSelectHex: renderInspector,
     onMapInteract: () => {
       closeEntityPopover();
@@ -1527,7 +1527,7 @@ export async function bootRealmApp(opts = {}) {
       const fr = livePos?.r ?? found?.r ?? found?.from?.r;
       if (Number.isFinite(fq) && Number.isFinite(fr)) {
         sfx.play('ui_click');
-        engine.flyToHex(fq, fr, 22);
+        engine.flyToHex(fq, fr, 26);
       }
       return { ok: true };
     }
@@ -1610,7 +1610,7 @@ export async function bootRealmApp(opts = {}) {
           if (actionType === 'citadel_place' && appState.citadel) {
             engine.triggerHexPulse?.(appState.citadel.center_q, appState.citadel.center_r);
             suppressNextSelectSfx = true;
-            engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 22);
+            engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 26);
             activateRailTab('citadel');
           } else {
             if (actionType === 'citadel_upgrade' && appState.citadel) {
@@ -2145,7 +2145,7 @@ export async function bootRealmApp(opts = {}) {
     if (appState.citadel) {
       const cq = Number(appState.citadel.center_q ?? 296);
       const cr = Number(appState.citadel.center_r ?? 558);
-      engine.flyToHex(cq, cr, 22);
+      engine.flyToHex(cq, cr, 26);
       engine.triggerHexPulse?.(cq, cr);
     } else {
       openDrawer('citadel');
@@ -2594,7 +2594,7 @@ export async function bootRealmApp(opts = {}) {
                 syncEngineFromState();
                 if (appState.citadel) {
                   suppressNextSelectSfx = true;
-                  engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 22);
+                  engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 26);
                 }
                 refreshAllPanels();
                 refreshOpenPopoverIfVisible();
@@ -2612,7 +2612,7 @@ export async function bootRealmApp(opts = {}) {
         syncEngineFromState();
         if (appState.citadel) {
           suppressNextSelectSfx = true;
-          engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 22);
+          engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 26);
         } else if (appState.selectedTile) {
           suppressNextSelectSfx = true;
           renderInspector(appState.selectedTile);

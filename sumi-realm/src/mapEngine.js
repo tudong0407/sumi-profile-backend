@@ -1527,9 +1527,9 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     };
   }
 
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { alpha: false });
   const minimapCtx = minimapCanvas && typeof minimapCanvas.getContext === 'function'
-    ? minimapCanvas.getContext('2d')
+    ? minimapCanvas.getContext('2d', { alpha: false })
     : null;
 
   const OVERVIEW_RES = 450;
@@ -1791,11 +1791,13 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
 
   const hexTileStampCache = new Map();
   const isBrowserImageEl = (img) => typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement;
-  function getOrBuildHexTileStamp(biomeId, sprite, season) {
+  function getOrBuildHexTileStamp(biomeId, sprite, season, gridStyle = 'raised', drawRad = 22) {
     if (!sprite || !isBrowserImageEl(sprite)) return null;
-    const cacheKey = `${biomeId}:${season}`;
+    const isLarge = drawRad > 28;
+    const sizeBucket = isLarge ? 'lg' : 'sm';
+    const cacheKey = `${biomeId}:${season}:${gridStyle}:${sizeBucket}`;
     if (hexTileStampCache.has(cacheKey)) return hexTileStampCache.get(cacheKey);
-    const stampSize = 160;
+    const stampSize = isLarge ? 160 : 96;
     const half = stampSize * 0.5;
     const rad = half - 1;
     const off = document.createElement('canvas');
@@ -1827,9 +1829,39 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       octx.fillStyle = 'rgba(182, 224, 250, 0.24)';
       octx.fillRect(0, 0, stampSize, stampSize);
     }
+    // Pre-bake hex border & subtle inner bevel directly onto stamp (eliminates ~9,000 vector strokes/frame at LOD 0!)
+    if (gridStyle === 'raised' || gridStyle === 'subtle') {
+      const pxScale = rad / (isLarge ? 36 : 24);
+      octx.beginPath();
+      for (let i = 0; i < 6; i += 1) {
+        const px = half + (rad - 0.4) * HEX_COS[i];
+        const py = half + (rad - 0.4) * HEX_SIN[i];
+        if (i === 0) octx.moveTo(px, py);
+        else octx.lineTo(px, py);
+      }
+      octx.closePath();
+      octx.strokeStyle = gridStyle === 'raised' ? 'rgba(8, 10, 14, 0.26)' : 'rgba(10, 12, 16, 0.16)';
+      octx.lineWidth = (gridStyle === 'raised' ? 1.2 : 0.9) * pxScale;
+      octx.stroke();
+      if (gridStyle === 'raised') {
+        const innerR = Math.max(4, rad - 1.35 * pxScale);
+        octx.beginPath();
+        for (let i = 0; i < 6; i += 1) {
+          const px = half + innerR * HEX_COS[i];
+          const py = half + innerR * HEX_SIN[i];
+          if (i === 0) octx.moveTo(px, py);
+          else octx.lineTo(px, py);
+        }
+        octx.closePath();
+        octx.strokeStyle = 'rgba(255, 248, 226, 0.11)';
+        octx.lineWidth = 0.8 * pxScale;
+        octx.stroke();
+      }
+    }
     octx.restore();
-    hexTileStampCache.set(cacheKey, off);
-    return off;
+    const entry = { canvas: off, ratio: stampSize / (rad - 0.35) };
+    hexTileStampCache.set(cacheKey, entry);
+    return entry;
   }
 
   function drawGroundedSprite(targetCtx, img, cx, cy, size, sprOpts = {}) {
@@ -2217,8 +2249,26 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   function drawWorldOverviewBackdrop() {
     const topLeft = worldToScreen(0, 0);
     const botRight = worldToScreen(SQRT3 * worldSize, 1.5 * worldSize);
+    const fullW = botRight.x - topLeft.x;
+    const fullH = botRight.y - topLeft.y;
+    if (fullW <= 0 || fullH <= 0) return;
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(overviewCanvas, topLeft.x, topLeft.y, botRight.x - topLeft.x, botRight.y - topLeft.y);
+    const isRealCanvas = typeof HTMLCanvasElement !== 'undefined' && canvas instanceof HTMLCanvasElement;
+    if (!isRealCanvas) {
+      ctx.drawImage(overviewCanvas, topLeft.x, topLeft.y, fullW, fullH);
+      return;
+    }
+    // Source-rect clip to visible viewport so LOD 2 never allocates giant off-screen scaled quads
+    const visLeft = Math.max(0, topLeft.x);
+    const visTop = Math.max(0, topLeft.y);
+    const visRight = Math.min(canvasW, botRight.x);
+    const visBottom = Math.min(canvasH, botRight.y);
+    if (visRight <= visLeft || visBottom <= visTop) return;
+    const sx = ((visLeft - topLeft.x) / fullW) * OVERVIEW_RES;
+    const sy = ((visTop - topLeft.y) / fullH) * OVERVIEW_RES;
+    const sw = ((visRight - visLeft) / fullW) * OVERVIEW_RES;
+    const sh = ((visBottom - visTop) / fullH) * OVERVIEW_RES;
+    ctx.drawImage(overviewCanvas, sx, sy, sw, sh, visLeft, visTop, visRight - visLeft, visBottom - visTop);
   }
 
   function drawCrispTradeRoads(roadWidth = 1.6) {
@@ -2229,16 +2279,36 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     if (engineState.hexSize >= 10) {
       ctx.setLineDash([Math.max(4, engineState.hexSize * 0.38), Math.max(3, engineState.hexSize * 0.24)]);
     }
-    TRADE_ROADS.forEach((poly) => {
-      ctx.beginPath();
-      poly.forEach((pt, idx) => {
+    const pad = 48;
+    const maxX = canvasW + pad;
+    const maxY = canvasH + pad;
+    ctx.beginPath();
+    let hasSeg = false;
+    for (let p = 0; p < TRADE_ROADS.length; p += 1) {
+      const poly = TRADE_ROADS[p];
+      let prevX = 0;
+      let prevY = 0;
+      for (let idx = 0; idx < poly.length; idx += 1) {
+        const pt = poly[idx];
         const w = hexToWorldPixel(pt[0] * worldScale, pt[1] * worldScale, 1);
         const s = worldToScreen(w.x, w.y);
-        if (idx === 0) ctx.moveTo(s.x, s.y);
-        else ctx.lineTo(s.x, s.y);
-      });
-      ctx.stroke();
-    });
+        if (idx > 0) {
+          if (
+            Math.max(prevX, s.x) >= -pad
+            && Math.min(prevX, s.x) <= maxX
+            && Math.max(prevY, s.y) >= -pad
+            && Math.min(prevY, s.y) <= maxY
+          ) {
+            ctx.moveTo(prevX, prevY);
+            ctx.lineTo(s.x, s.y);
+            hasSeg = true;
+          }
+        }
+        prevX = s.x;
+        prevY = s.y;
+      }
+    }
+    if (hasSeg) ctx.stroke();
     ctx.restore();
   }
 
@@ -2929,11 +2999,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       ? (win.rawQMax ?? win.qMax)
       : (win.qEnd ?? Math.min(worldSize - 1, Math.ceil(((win.rawQMax ?? win.qMax) + step) / step) * step));
 
-    // Skip full-viewport stretched overview blit at LOD 0 when dense hexes cover the canvas
-    if (step > 1 || win.lod >= 1) {
-      drawWorldOverviewBackdrop();
-    }
-
+    // Hexes at both LOD 0 and LOD 1 cover 100% of all 4 viewport edges — NEVER stretch overviewCanvas to 34,000px here!
     const nowMs = Date.now();
     frameFriendlyMarches = buildFrameFriendlyMarches(nowMs);
     const isWinter = engineState.season === 'winter';
@@ -2942,10 +3008,9 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     const isPoliticalOverlay = engineState.overlay === 'political';
     const isLogisticsOverlay = engineState.overlay === 'logistics';
     const showSpritesLod0 = win.lod === 0 && step === 1 && isTerrainOverlay;
-    const stampDrawSize = drawRad * (160 / 78.6);
-    const stampHalf = stampDrawSize * 0.5;
     const gridStyle = engineState.hexGridStyle;
     const hasCloudPuffs = cloudPuffSprites.length > 0;
+    let totalVisibleHexes = 0;
 
     const colorBuckets = new Map();
     const stampedSprites = [];
@@ -3003,14 +3068,17 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         const tile = getCachedTile(sampleQ, sampleR);
         const biome = BIOMES_RAW[tile.biomeId];
         const fog = computeFogLevelShared(sampleQ, sampleR, nowMs, tile.road);
+        totalVisibleHexes += 1;
 
         const sprite = showSpritesLod0 && !tile.water
           ? getOrLoadTileSprite(tile.biomeId)
           : null;
-        const stamp = sprite ? getOrBuildHexTileStamp(tile.biomeId, sprite, engineState.season) : null;
+        const stamp = sprite ? getOrBuildHexTileStamp(tile.biomeId, sprite, engineState.season, gridStyle, drawRad) : null;
 
         if (stamp) {
-          stampedSprites.push(stamp, sx - stampHalf, sy - stampHalf);
+          const sDraw = drawRad * stamp.ratio;
+          const sHalf = sDraw * 0.5;
+          stampedSprites.push(stamp.canvas, sx - sHalf, sy - sHalf, sDraw);
         } else {
           let fillCol;
           if (isPoliticalOverlay) {
@@ -3065,9 +3133,14 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         }
 
         if (gridStyle === 'raised' || gridStyle === 'subtle') {
-          if (fog === 2) grid2Hexes.push(sx, sy);
-          else if (fog === 1) grid1Hexes.push(sx, sy);
-          else grid0Hexes.push(sx, sy);
+          if (fog === 2) {
+            // Revealed terrain stamps already have crisp raised/subtle borders pre-baked onto the stamp!
+            if (!isRealCanvas || !stamp) grid2Hexes.push(sx, sy);
+          } else if (fog === 1) {
+            grid1Hexes.push(sx, sy);
+          } else {
+            grid0Hexes.push(sx, sy);
+          }
         }
 
         if (win.lod === 0 && step === 1) {
@@ -3113,9 +3186,10 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       }
     }
 
-    // Pass 2: Pre-clipped biome tile stamps (zero per-hex ctx.clip / save / restore!)
-    for (let i = 0; i < stampedSprites.length; i += 3) {
-      ctx.drawImage(stampedSprites[i], stampedSprites[i + 1], stampedSprites[i + 2], stampDrawSize, stampDrawSize);
+    // Pass 2: Pre-clipped biome tile stamps (zero per-hex ctx.clip / save / restore / vector grid stroke!)
+    for (let i = 0; i < stampedSprites.length; i += 4) {
+      const sDraw = stampedSprites[i + 3];
+      ctx.drawImage(stampedSprites[i], stampedSprites[i + 1], stampedSprites[i + 2], sDraw, sDraw);
     }
 
     // Pass 2b: Legacy sprite fallback for headless MockImage unit tests
@@ -3156,36 +3230,66 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         ctx.fillStyle = 'rgba(12, 15, 24, 0.44)';
         ctx.fill();
       } else {
+        const allFog0 = isRealCanvas && totalVisibleHexes > 0 && fog0Hexes.length === totalVisibleHexes * 2;
         ctx.save();
-        ctx.beginPath();
-        if (isRealCanvas) {
-          for (let i = 0; i < fog0Hexes.length; i += 2) {
-            traceHexSubpath(ctx, fog0Hexes[i], fog0Hexes[i + 1], drawRad);
-          }
-        }
-        ctx.fillStyle = 'rgba(234, 241, 250, 0.64)';
-        ctx.fill();
-        if (mistCtx) {
-          ctx.clip();
-          const ox1 = camScreenOriginX + drift1X;
-          const oy1 = camScreenOriginY + drift1Y;
-          const sx1 = ox1 + Math.floor((fog0MinX - ox1) / MIST_RES) * MIST_RES;
-          const sy1 = oy1 + Math.floor((fog0MinY - oy1) / MIST_RES) * MIST_RES;
-          ctx.globalAlpha = 0.86;
-          for (let tx = sx1; tx < fog0MaxX; tx += MIST_RES) {
-            for (let ty = sy1; ty < fog0MaxY; ty += MIST_RES) {
-              ctx.drawImage(mistCanvas, tx, ty, MIST_RES, MIST_RES);
+        if (allFog0) {
+          ctx.fillStyle = 'rgba(234, 241, 250, 0.64)';
+          ctx.fillRect(0, 0, canvasW, canvasH);
+          if (mistCtx) {
+            const ox1 = camScreenOriginX + drift1X;
+            const oy1 = camScreenOriginY + drift1Y;
+            const sx1 = ox1 + Math.floor((0 - ox1) / MIST_RES) * MIST_RES;
+            const sy1 = oy1 + Math.floor((0 - oy1) / MIST_RES) * MIST_RES;
+            ctx.globalAlpha = 0.86;
+            for (let tx = sx1; tx < canvasW; tx += MIST_RES) {
+              for (let ty = sy1; ty < canvasH; ty += MIST_RES) {
+                ctx.drawImage(mistCanvas, tx, ty, MIST_RES, MIST_RES);
+              }
+            }
+            if (mistWispCtx) {
+              const ox2 = camScreenOriginX + drift2X;
+              const oy2 = camScreenOriginY + drift2Y;
+              const sx2 = ox2 + Math.floor((0 - ox2) / MIST_RES) * MIST_RES;
+              const sy2 = oy2 + Math.floor((0 - oy2) / MIST_RES) * MIST_RES;
+              ctx.globalAlpha = 0.66;
+              for (let tx = sx2; tx < canvasW; tx += MIST_RES) {
+                for (let ty = sy2; ty < canvasH; ty += MIST_RES) {
+                  ctx.drawImage(mistWispCanvas, tx, ty, MIST_RES, MIST_RES);
+                }
+              }
             }
           }
-          if (mistWispCtx) {
-            const ox2 = camScreenOriginX + drift2X;
-            const oy2 = camScreenOriginY + drift2Y;
-            const sx2 = ox2 + Math.floor((fog0MinX - ox2) / MIST_RES) * MIST_RES;
-            const sy2 = oy2 + Math.floor((fog0MinY - oy2) / MIST_RES) * MIST_RES;
-            ctx.globalAlpha = 0.66;
-            for (let tx = sx2; tx < fog0MaxX; tx += MIST_RES) {
-              for (let ty = sy2; ty < fog0MaxY; ty += MIST_RES) {
-                ctx.drawImage(mistWispCanvas, tx, ty, MIST_RES, MIST_RES);
+        } else {
+          ctx.beginPath();
+          if (isRealCanvas) {
+            for (let i = 0; i < fog0Hexes.length; i += 2) {
+              traceHexSubpath(ctx, fog0Hexes[i], fog0Hexes[i + 1], drawRad);
+            }
+          }
+          ctx.fillStyle = 'rgba(234, 241, 250, 0.64)';
+          ctx.fill();
+          if (mistCtx) {
+            ctx.clip();
+            const ox1 = camScreenOriginX + drift1X;
+            const oy1 = camScreenOriginY + drift1Y;
+            const sx1 = ox1 + Math.floor((fog0MinX - ox1) / MIST_RES) * MIST_RES;
+            const sy1 = oy1 + Math.floor((fog0MinY - oy1) / MIST_RES) * MIST_RES;
+            ctx.globalAlpha = 0.86;
+            for (let tx = sx1; tx < fog0MaxX; tx += MIST_RES) {
+              for (let ty = sy1; ty < fog0MaxY; ty += MIST_RES) {
+                ctx.drawImage(mistCanvas, tx, ty, MIST_RES, MIST_RES);
+              }
+            }
+            if (mistWispCtx) {
+              const ox2 = camScreenOriginX + drift2X;
+              const oy2 = camScreenOriginY + drift2Y;
+              const sx2 = ox2 + Math.floor((fog0MinX - ox2) / MIST_RES) * MIST_RES;
+              const sy2 = oy2 + Math.floor((fog0MinY - oy2) / MIST_RES) * MIST_RES;
+              ctx.globalAlpha = 0.66;
+              for (let tx = sx2; tx < fog0MaxX; tx += MIST_RES) {
+                for (let ty = sy2; ty < fog0MaxY; ty += MIST_RES) {
+                  ctx.drawImage(mistWispCanvas, tx, ty, MIST_RES, MIST_RES);
+                }
               }
             }
           }
@@ -3511,26 +3615,30 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     return true;
   }
 
+  let lastMinimapViewKey = '';
+
   function renderMinimap() {
     if (!minimapCtx) return;
     const mw = minimapCanvas.width || 160;
     const mh = minimapCanvas.height || 160;
-    if (minimapBaseDirty || !minimapBaseCanvas || minimapBaseCanvas.width !== mw || minimapBaseCanvas.height !== mh) {
-      rebuildMinimapBase(mw, mh);
-    }
-    minimapCtx.clearRect(0, 0, mw, mh);
-    if (minimapBaseCanvas) {
-      minimapCtx.drawImage(minimapBaseCanvas, 0, 0, mw, mh);
-    } else {
-      minimapCtx.drawImage(overviewCanvas, 0, 0, mw, mh);
-    }
-
+    const needsBase = minimapBaseDirty || !minimapBaseCanvas || minimapBaseCanvas.width !== mw || minimapBaseCanvas.height !== mh;
     const tl = screenToWorld(0, 0);
     const br = screenToWorld(canvasW, canvasH);
     const x1 = Math.max(0, (tl.x / (SQRT3 * worldSize)) * mw);
     const y1 = Math.max(0, (tl.y / (1.5 * worldSize)) * mh);
     const x2 = Math.min(mw, (br.x / (SQRT3 * worldSize)) * mw);
     const y2 = Math.min(mh, (br.y / (1.5 * worldSize)) * mh);
+    const viewKey = `${Math.round(x1 * 2)},${Math.round(y1 * 2)},${Math.round(x2 * 2)},${Math.round(y2 * 2)}`;
+    if (!needsBase && viewKey === lastMinimapViewKey) return;
+    lastMinimapViewKey = viewKey;
+    if (needsBase) {
+      rebuildMinimapBase(mw, mh);
+    }
+    if (minimapBaseCanvas) {
+      minimapCtx.drawImage(minimapBaseCanvas, 0, 0, mw, mh);
+    } else {
+      minimapCtx.drawImage(overviewCanvas, 0, 0, mw, mh);
+    }
 
     minimapCtx.strokeStyle = '#F5D77A';
     minimapCtx.lineWidth = 1.6;
