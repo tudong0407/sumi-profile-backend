@@ -41,6 +41,7 @@ const ORDER_CODE_PATTERN = /^SDCK[0-9]{16}$/;
 const ORDER_CODE_MAX_RETRIES = 5;
 const HMAC_MAX_SKEW_SECONDS = 300;
 const OUTBOX_MAX_ATTEMPTS = 8;
+const OUTBOX_MAX_TRIGGER_ATTEMPTS = 16;
 const OUTBOX_INITIAL_RETRY_GRACE_MS = 15_000;
 const STALE_CLAIM_MS = 90_000;
 const BOTGHOST_TRIGGER_TIMEOUT_MS = 3500;
@@ -742,6 +743,7 @@ const SCHEMA_STATEMENTS = [
     accounting_payload_json TEXT,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','claimed','done','failed')),
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    trigger_attempts INTEGER NOT NULL DEFAULT 0 CHECK (trigger_attempts >= 0),
     last_error TEXT,
     claimable_at_ms INTEGER NOT NULL,
     next_retry_at TEXT NOT NULL,
@@ -800,6 +802,13 @@ export function createSepayQrEdgeEngine({
   function initSchema() {
     for (const stmt of SCHEMA_STATEMENTS) {
       dbSql.exec(stmt);
+    }
+    const outboxCols = dbSql.exec('PRAGMA table_info(sepay_discord_outbox)').toArray();
+    const hasTriggerAttempts = outboxCols.some((c) => String(c?.name || '').toLowerCase() === 'trigger_attempts');
+    if (!hasTriggerAttempts) {
+      dbSql.exec(
+        'ALTER TABLE sepay_discord_outbox ADD COLUMN trigger_attempts INTEGER NOT NULL DEFAULT 0 CHECK (trigger_attempts >= 0)',
+      );
     }
   }
 
@@ -1663,12 +1672,13 @@ export function createSepayQrEdgeEngine({
         };
       }
 
-      // 3i. Exact match within TTL -> atomic transition to 'paid'
-      dbSql.exec(
+      // 3i. Exact match within TTL -> atomic transition to 'paid' (verify affected rows via RETURNING *)
+      const updatedPaidRows = dbSql.exec(
         `UPDATE sepay_qr_orders
          SET status = 'paid', paid_at = ?, paid_amount = ?, sepay_tx_id = ?, reference_code = ?,
              updated_at = ?, updated_at_ms = ?
-         WHERE order_code = ? AND status = 'pending' AND expected_amount = ?`,
+         WHERE order_code = ? AND status = 'pending' AND expected_amount = ?
+         RETURNING *`,
         txIso,
         transferAmount,
         sepayTxId,
@@ -1677,11 +1687,21 @@ export function createSepayQrEdgeEngine({
         nowMs,
         order.order_code,
         transferAmount,
-      );
+      ).toArray();
 
-      const paidOrder = hydrateOrderRow(
-        dbSql.exec('SELECT * FROM sepay_qr_orders WHERE order_code = ?', order.order_code).toArray()[0],
-      );
+      const paidRow = updatedPaidRows[0];
+      if (!paidRow || paidRow.status !== 'paid' || String(paidRow.sepay_tx_id || '') !== sepayTxId) {
+        recordEvent(false, 'order_not_pending', order.order_code);
+        return {
+          replay: false,
+          verdictSuccess: false,
+          outcome: 'order_not_pending',
+          orderCode: order.order_code,
+          triggers: [],
+        };
+      }
+
+      const paidOrder = hydrateOrderRow(paidRow);
 
       const triggers = enqueueJob(paidOrder, 'paid', {
         includeEdit: true,
@@ -2028,15 +2048,34 @@ export function createSepayQrEdgeEngine({
         if (!isOutboxJobActionable(job)) continue;
 
         const attempts = Math.max(0, Number(job.attempts || 0));
-        const cooldownMs = Math.min(300_000, 15_000 * (2 ** Math.min(4, attempts)));
+        const triggerAttempts = Math.max(0, Number(job.trigger_attempts || 0));
+
+        if (triggerAttempts >= OUTBOX_MAX_TRIGGER_ATTEMPTS) {
+          dbSql.exec(
+            `UPDATE sepay_discord_outbox
+             SET status = 'failed', last_error = 'MAX_TRIGGER_RETRIES_EXCEEDED',
+                 updated_at = ?, updated_at_ms = ?
+             WHERE job_id = ? AND status = 'pending'`,
+            nowIso,
+            nowMs,
+            job.job_id,
+          );
+          continue;
+        }
+
+        const nextTriggerAttempts = triggerAttempts + 1;
+        const effectiveAttempts = Math.max(attempts, nextTriggerAttempts);
+        const cooldownMs = Math.min(300_000, 15_000 * (2 ** Math.min(5, Math.max(0, effectiveAttempts - 1))));
         const nextAlarmRetryMs = nowMs + cooldownMs;
         const nextAlarmRetryIso = new Date(nextAlarmRetryMs).toISOString();
         const nextClaimableMs = Math.min(Number(job.claimable_at_ms || nowMs), nowMs);
 
         dbSql.exec(
           `UPDATE sepay_discord_outbox
-           SET claimable_at_ms = ?, next_retry_at = ?, next_retry_at_ms = ?, updated_at = ?, updated_at_ms = ?
+           SET trigger_attempts = ?, claimable_at_ms = ?, next_retry_at = ?, next_retry_at_ms = ?,
+               updated_at = ?, updated_at_ms = ?
            WHERE job_id = ? AND status = 'pending'`,
+          nextTriggerAttempts,
           nextClaimableMs,
           nextAlarmRetryIso,
           nextAlarmRetryMs,

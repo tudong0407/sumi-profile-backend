@@ -1316,3 +1316,133 @@ test('Edge cases: rawBytes-only parsing, 400/401 guards, overpayment, expired->p
   const genericClaim = await engine.claimNextOutboxJob();
   assert.equal(genericClaim.body.has_job, 'false', 'Generic claim must also skip non-actionable rows');
 });
+
+// ---------------------------------------------------------------------------
+// 12. Fix Round 1: Conditional Paid UPDATE Fail-Closed + Unclaimed Outbox Exponential Backoff & Cap
+// ---------------------------------------------------------------------------
+test('processWebhook fails closed when order is in non-pending status (e.g. amount_mismatch) and paid UPDATE affects 0 rows', async () => {
+  const currentNowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
+  const harness = createDoSqliteHarness();
+  const engine = createSepayQrEdgeEngine({
+    sql: harness.sql,
+    storage: harness.storage,
+    env: createTestEnv(),
+    nowFn: () => currentNowMs,
+    logger: createCaptureLogger(),
+  });
+  engine.initSchema();
+
+  const created = await engine.createOrder({
+    so_tien: '100k',
+    channel_id: '111111111111111111',
+    staff_id: '757091869183311872',
+  });
+  const code = created.body.order_code;
+
+  // Simulate pre-existing order row in 'amount_mismatch' status (permitted by table CHECK constraint)
+  harness.sql.exec("UPDATE sepay_qr_orders SET status = 'amount_mismatch' WHERE order_code = ?", code);
+
+  // Valid signed webhook with exact expected_amount within TTL must NOT produce a false 'paid' verdict
+  const req = makeSignedWebhookRequest({
+    id: 8101,
+    gateway: 'MBBank',
+    transactionDate: '2026-12-16 22:05:00',
+    accountNumber: TEST_ACCOUNT,
+    code,
+    transferType: 'in',
+    transferAmount: 100_000,
+    referenceCode: 'FT_NON_PENDING',
+  }, { nowMs: currentNowMs });
+
+  const res = await engine.processWebhook({ headers: req.headers, rawBytes: req.rawBytes });
+  assert.equal(res.httpStatus, 200);
+  assert.deepEqual(res.body, { success: false }, '0-row conditional paid UPDATE must fail closed with success:false');
+  assert.deepEqual(res.triggers, [], 'Must NOT enqueue a paid outbox job when 0 rows were updated');
+
+  const orderRow = harness.sql.exec('SELECT status, sepay_tx_id FROM sepay_qr_orders WHERE order_code = ?', code).one();
+  assert.equal(orderRow.status, 'amount_mismatch', 'Order status must remain untouched');
+  assert.equal(orderRow.sepay_tx_id, null);
+
+  const outboxRows = harness.sql.exec('SELECT * FROM sepay_discord_outbox WHERE order_code = ?', code).toArray();
+  assert.equal(outboxRows.length, 0, 'No outbox job should be inserted on failed conditional paid UPDATE');
+
+  const eventRow = harness.sql.exec('SELECT verdict_success, outcome FROM sepay_webhook_events WHERE sepay_tx_id = ?', '8101').one();
+  assert.equal(eventRow.verdict_success, 0);
+  assert.equal(eventRow.outcome, 'order_not_pending');
+
+  // Replay of same sepay_tx_id returns cached false verdict with 0 triggers
+  const replay = await engine.processWebhook({ headers: req.headers, rawBytes: req.rawBytes });
+  assert.equal(replay.httpStatus, 200);
+  assert.deepEqual(replay.body, { success: false });
+  assert.deepEqual(replay.triggers, []);
+});
+
+test('handleAlarm backs off unclaimed pending outbox jobs (15s->30s->60s->120s->240s->300s) and terminates after max trigger cap', async () => {
+  let currentNowMs = Date.UTC(2026, 11, 16, 15, 0, 0);
+  const harness = createDoSqliteHarness();
+  const engine = createSepayQrEdgeEngine({
+    sql: harness.sql,
+    storage: harness.storage,
+    env: createTestEnv({ SEPAY_BOTGHOST_WEBHOOK_URL: '' }),
+    nowFn: () => currentNowMs,
+    logger: createCaptureLogger(),
+  });
+  engine.initSchema();
+
+  // Create & pay an order -> leaves 1 unclaimed pending outbox job (attempts = 0)
+  const created = await engine.createOrder({
+    so_tien: '100k',
+    channel_id: '111111111111111111',
+    staff_id: '757091869183311872',
+  });
+  const paidRes = await engine.processWebhook(makeSignedWebhookRequest({
+    id: 8201,
+    gateway: 'MBBank',
+    transactionDate: '2026-12-16 22:01:00',
+    accountNumber: TEST_ACCOUNT,
+    code: created.body.order_code,
+    transferType: 'in',
+    transferAmount: 100_000,
+    referenceCode: 'FT_UNCLAIMED',
+  }, { nowMs: currentNowMs }));
+  assert.equal(paidRes.body.success, true);
+  const jobId = paidRes.triggers[0].job_id;
+
+  // Initial alarm scheduled at +15s grace period
+  assert.equal(harness.getAlarm(), currentNowMs + 15_000);
+
+  const observedDelays = [];
+  let alarmRounds = 0;
+  while (harness.getAlarm() !== null && alarmRounds < 30) {
+    currentNowMs = harness.getAlarm();
+    const res = await engine.handleAlarm();
+    alarmRounds += 1;
+    if (res.nextAlarmMs !== null) {
+      observedDelays.push(res.nextAlarmMs - currentNowMs);
+      assert.equal(res.retriedCount, 1, `Expected alarm round ${alarmRounds} to emit 1 retry trigger`);
+      assert.equal(res.triggers.length, 1);
+      assert.equal(res.triggers[0].job_id, jobId);
+    } else {
+      // Final termination wake-up: marks failed, emits 0 triggers, deletes alarm
+      assert.equal(res.retriedCount, 0);
+      assert.deepEqual(res.triggers, []);
+    }
+  }
+
+  // Must follow exact exponential backoff progression: 15s -> 30s -> 60s -> 120s -> 240s -> 300s...
+  assert.deepEqual(
+    observedDelays.slice(0, 7),
+    [15_000, 30_000, 60_000, 120_000, 240_000, 300_000, 300_000],
+    `Expected exact exponential backoff progression, got ${JSON.stringify(observedDelays)}`,
+  );
+  assert.equal(observedDelays.length, 16, 'Expected bounded cap of 16 alarm re-triggers before termination');
+  assert.equal(harness.getAlarm(), null, 'DO must delete alarm once unclaimed job hits terminal failure');
+
+  const finalJob = harness.sql
+    .exec('SELECT status, attempts, trigger_attempts, last_error FROM sepay_discord_outbox WHERE job_id = ?', jobId)
+    .one();
+  assert.equal(finalJob.status, 'failed');
+  assert.equal(finalJob.attempts, 0, 'Claim/ack attempts must remain undisturbed at 0');
+  assert.equal(finalJob.trigger_attempts, 16);
+  assert.equal(finalJob.last_error, 'MAX_TRIGGER_RETRIES_EXCEEDED');
+});
