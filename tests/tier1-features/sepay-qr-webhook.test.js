@@ -42,7 +42,7 @@ import {
 // Realistic Stateful In-Memory Supabase / PostgREST Mock Adapter
 // Supports PK uniqueness (23505), conditional atomic UPDATE, eq/in/lte/is/order/limit
 // ---------------------------------------------------------------------------
-function createInMemorySepayDb({ failTablesOnInsert = new Set() } = {}) {
+function createInMemorySepayDb({ failTablesOnInsert = new Set(), onBeforeExecute = null } = {}) {
   const tables = {
     sepay_qr_orders: new Map(),
     sepay_webhook_events: new Map(),
@@ -157,6 +157,11 @@ function createInMemorySepayDb({ failTablesOnInsert = new Set() } = {}) {
       const pkCol = pkCols[tableName];
       if (!store) {
         return { data: null, error: { code: '42P01', message: `Unknown table ${tableName}` } };
+      }
+
+      if (typeof onBeforeExecute === 'function') {
+        const injected = await onBeforeExecute({ tableName, action: state.action, payload: state.payload, filters: state.filters, tables });
+        if (injected) return injected;
       }
 
       if (state.action === 'insert') {
@@ -278,7 +283,7 @@ const TEST_CONFIG = Object.freeze({
   webhookAuthMode: 'hmac',
   accountingChannelId: DEFAULT_ACCOUNTING_CHANNEL_ID,
   ttlMinutes: DEFAULT_QR_TTL_MINUTES,
-  botghostWebhookUrl: 'https://api.botghost.com/webhook/916469360401453067/v9tnaip4tvv6dbqhpx6sm',
+  botghostWebhookUrl: 'https://api.botghost.com/webhook/000000000000000000/test_webhook_slug',
   botghostWebhookKey: 'bg_secret_webhook_key_xyz',
   mode: 'sandbox',
 });
@@ -1435,4 +1440,448 @@ test('Adversarial edge cases: UTF-8/unicode-escaped HMAC bytes, auth 401 / 400, 
     assert.equal(combinedLogs.includes(secret), false, `Secret leaked into logs: ${secret}`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// 9. Reviewer Hardening Regression Tests (Critical #1 & Important #1-#5)
+// ---------------------------------------------------------------------------
+test('Critical #1: Replay while still processing, missing row, or SELECT error returns 500; stale processing (>60s) reclaims cleanly; finalizeEvent & order update DB errors handled', async () => {
+  const nowMs = Date.parse('2026-12-16T15:40:00.000Z');
+  const nowIso = new Date(nowMs).toISOString();
+  const makeSigned = (body, atMs = nowMs) => {
+    const rawBody = JSON.stringify(body);
+    return {
+      headers: signSePayPayload(rawBody, TEST_CONFIG.webhookSecret, Math.floor(atMs / 1000)),
+      rawBody,
+      body,
+    };
+  };
+
+  // 1a. Concurrent replay while row stays 'processing' after poll window -> MUST return 500 (NOT 200 false!)
+  const db1 = createInMemorySepayDb();
+  db1.tables.sepay_webhook_events.set('99001', {
+    sepay_tx_id: '99001',
+    order_code: 'SDCK2612160000000055',
+    verdict_success: false,
+    outcome: 'processing',
+    created_at: new Date(nowMs - 500).toISOString(),
+  });
+  const stillProcRes = await processSePayWebhook(
+    makeSigned({ id: 99001, code: 'SDCK2612160000000055', transferType: 'in', transferAmount: 100000, accountNumber: '0987659943' }),
+    { db: db1, config: TEST_CONFIG, now: () => nowMs, replayPollMaxAttempts: 2, replayPollDelayMs: 5 },
+  );
+  assert.equal(stillProcRes.httpStatus, 500);
+  assert.deepEqual(stillProcRes.body, { success: false });
+
+  // 1b. Replay SELECT hits transient DB error -> MUST return 500
+  const dbSelectErr = createInMemorySepayDb({
+    onBeforeExecute: ({ tableName, action }) => {
+      if (tableName === 'sepay_webhook_events' && action === 'select') {
+        return { data: null, error: { code: '08006', message: 'Transient read timeout' } };
+      }
+      return null;
+    },
+  });
+  dbSelectErr.tables.sepay_webhook_events.set('99002', {
+    sepay_tx_id: '99002',
+    verdict_success: true,
+    outcome: 'paid',
+    created_at: nowIso,
+  });
+  const selErrRes = await processSePayWebhook(
+    makeSigned({ id: 99002, code: 'SDCK2612160000000055', transferType: 'in', transferAmount: 100000, accountNumber: '0987659943' }),
+    { db: dbSelectErr, config: TEST_CONFIG, now: () => nowMs, replayPollMaxAttempts: 2, replayPollDelayMs: 5 },
+  );
+  assert.equal(selErrRes.httpStatus, 500);
+  assert.deepEqual(selErrRes.body, { success: false });
+
+  // 1c. Replay when first worker rolled back & deleted row between 23505 and SELECT -> existing === null -> 500
+  const dbDeleted = createInMemorySepayDb({
+    onBeforeExecute: ({ tableName, action, tables }) => {
+      if (tableName === 'sepay_webhook_events' && action === 'select') {
+        tables.sepay_webhook_events.delete('99003');
+      }
+      return null;
+    },
+  });
+  dbDeleted.tables.sepay_webhook_events.set('99003', {
+    sepay_tx_id: '99003',
+    verdict_success: false,
+    outcome: 'processing',
+    created_at: nowIso,
+  });
+  const missingRowRes = await processSePayWebhook(
+    makeSigned({ id: 99003, code: 'SDCK2612160000000055', transferType: 'in', transferAmount: 100000, accountNumber: '0987659943' }),
+    { db: dbDeleted, config: TEST_CONFIG, now: () => nowMs, replayPollMaxAttempts: 2, replayPollDelayMs: 5 },
+  );
+  assert.equal(missingRowRes.httpStatus, 500);
+  assert.deepEqual(missingRowRes.body, { success: false });
+
+  // 1d. Stale 'processing' row (>60s old, e.g. crashed after marking order paid with same sepay_tx_id) -> reclaims & recovers 200 { success: true }!
+  const dbStale = createInMemorySepayDb();
+  const orderStale = await createSePayQrOrder(
+    { so_tien: '100k', channel_id: '111', staff_id: '757091869183311872' },
+    { db: dbStale, config: TEST_CONFIG, now: () => Date.parse('2026-12-16T15:30:00.000Z') },
+  );
+  // Simulate crash right after marking order paid, leaving event row stuck in 'processing' for 65s
+  const storedOrder = dbStale.tables.sepay_qr_orders.get(orderStale.order_code);
+  storedOrder.status = 'paid';
+  storedOrder.paid_amount = 100000;
+  storedOrder.sepay_tx_id = '99004';
+  dbStale.tables.sepay_webhook_events.set('99004', {
+    sepay_tx_id: '99004',
+    order_code: orderStale.order_code,
+    verdict_success: false,
+    outcome: 'processing',
+    created_at: new Date(nowMs - 65_000).toISOString(),
+  });
+  const recoveredRes = await processSePayWebhook(
+    makeSigned({
+      id: 99004,
+      gateway: 'MBBank',
+      transactionDate: '2026-12-16 22:39:00',
+      accountNumber: '0987659943',
+      code: orderStale.order_code,
+      transferType: 'in',
+      transferAmount: 100000,
+      referenceCode: 'FT-RECOVER',
+    }),
+    { db: dbStale, config: TEST_CONFIG, now: () => nowMs, triggerBotGhost: async () => {} },
+  );
+  assert.equal(recoveredRes.httpStatus, 200);
+  assert.deepEqual(recoveredRes.body, { success: true });
+  assert.equal(dbStale.tables.sepay_webhook_events.get('99004').outcome, 'paid');
+  assert.equal(dbStale.tables.sepay_webhook_events.get('99004').verdict_success, true);
+
+  // 1e. finalizeEvent transient failure retries once and succeeds; double failure returns 500
+  let finFailBudget = 1;
+  const dbFinRetry = createInMemorySepayDb({
+    onBeforeExecute: ({ tableName, action }) => {
+      if (tableName === 'sepay_webhook_events' && action === 'update' && finFailBudget > 0) {
+        finFailBudget -= 1;
+        return { data: null, error: { code: '57P01', message: 'Transient update error' } };
+      }
+      return null;
+    },
+  });
+  const finRetryRes = await processSePayWebhook(
+    makeSigned({ id: 99005, gateway: 'MBBank', accountNumber: '0987659943', code: null, transferType: 'in', transferAmount: 10000 }),
+    { db: dbFinRetry, config: TEST_CONFIG, now: () => nowMs },
+  );
+  assert.equal(finRetryRes.httpStatus, 200);
+  assert.equal(dbFinRetry.tables.sepay_webhook_events.get('99005').outcome, 'unmatched');
+
+  finFailBudget = 5;
+  const finHardFailRes = await processSePayWebhook(
+    makeSigned({ id: 99006, gateway: 'MBBank', accountNumber: '0987659943', code: null, transferType: 'in', transferAmount: 10000 }),
+    { db: dbFinRetry, config: TEST_CONFIG, now: () => nowMs },
+  );
+  assert.equal(finHardFailRes.httpStatus, 500);
+  assert.deepEqual(finHardFailRes.body, { success: false });
+
+  // 1f. paid_late and amount_mismatch DB order update errors roll back processing event and return 500
+  let failOrderUpdates = false;
+  const dbUpdErr = createInMemorySepayDb({
+    onBeforeExecute: ({ tableName, action }) => {
+      if (failOrderUpdates && tableName === 'sepay_qr_orders' && action === 'update') {
+        return { data: null, error: { code: '57014', message: 'Order update failed' } };
+      }
+      return null;
+    },
+  });
+  const ordErr = await createSePayQrOrder(
+    { so_tien: '100k', channel_id: '111', staff_id: '757091869183311872' },
+    { db: dbUpdErr, config: TEST_CONFIG, now: () => Date.parse('2026-12-16T15:30:00.000Z') },
+  );
+  failOrderUpdates = true;
+
+  const mmDbErrRes = await processSePayWebhook(
+    makeSigned({
+      id: 99007,
+      gateway: 'MBBank',
+      transactionDate: '2026-12-16 22:40:00',
+      accountNumber: '0987659943',
+      code: ordErr.order_code,
+      transferType: 'in',
+      transferAmount: 50000,
+    }),
+    { db: dbUpdErr, config: TEST_CONFIG, now: () => nowMs },
+  );
+  assert.equal(mmDbErrRes.httpStatus, 500);
+  assert.equal(dbUpdErr.tables.sepay_webhook_events.has('99007'), false, 'Processing row rolled back on mismatch DB error');
+
+  const lateDbErrRes = await processSePayWebhook(
+    makeSigned(
+      {
+        id: 99008,
+        gateway: 'MBBank',
+        transactionDate: '2026-12-16 23:10:00',
+        accountNumber: '0987659943',
+        code: ordErr.order_code,
+        transferType: 'in',
+        transferAmount: 100000,
+      },
+      Date.parse('2026-12-16T16:10:00.000Z'),
+    ),
+    { db: dbUpdErr, config: TEST_CONFIG, now: () => Date.parse('2026-12-16T16:10:00.000Z') },
+  );
+  assert.equal(lateDbErrRes.httpStatus, 500);
+  assert.equal(dbUpdErr.tables.sepay_webhook_events.has('99008'), false, 'Processing row rolled back on late DB error');
+});
+
+test('Important #1: Cloud supa failover (activeWriter === "supa") allows expiry sweep and outbox retries on local/render nodes', async () => {
+  const db = createInMemorySepayDb();
+  const triggers = [];
+  const t0 = Date.parse('2026-12-16T15:00:00.000Z');
+  const overdue = await createSePayQrOrder(
+    { so_tien: '15k', channel_id: '111', staff_id: '757091869183311872' },
+    { db, config: TEST_CONFIG, now: () => t0 },
+  );
+  await bindSePayOrderMessage(overdue.order_code, { channelId: '111', messageId: 'msg-supa' }, { db, config: TEST_CONFIG });
+
+  const supaDeps = {
+    db,
+    config: TEST_CONFIG,
+    now: () => Date.parse('2026-12-16T15:35:00.000Z'),
+    getControlState: () => ({ activeWriter: 'supa' }),
+    getNodeRole: () => 'tuf',
+    triggerBotGhost: async (m) => triggers.push(m),
+  };
+
+  const swept = await sweepExpiredSePayOrders(supaDeps);
+  assert.equal(swept.skipped, undefined);
+  assert.equal(swept.expiredCount, 1);
+  assert.equal(swept.jobsCreated, 1);
+
+  const retried = await retryPendingOutboxJobs({ ...supaDeps, getNodeRole: () => 'render' });
+  assert.equal(retried.skipped, undefined);
+  assert.equal(retried.retriedCount, 1);
+});
+
+test('Important #2: Unbound expired orders do not insert non-actionable outbox rows, and claimNextDiscordOutboxJob({}) skips non-actionable rows', async () => {
+  const db = createInMemorySepayDb();
+  const t0 = Date.parse('2026-12-16T15:00:00.000Z');
+
+  // Create unbound overdue order (message_id === null)
+  const unboundOrder = await createSePayQrOrder(
+    { so_tien: '30k', channel_id: '111', staff_id: '757091869183311872' },
+    { db, config: TEST_CONFIG, now: () => t0 },
+  );
+  const sweepRes = await sweepExpiredSePayOrders({
+    db,
+    config: TEST_CONFIG,
+    now: () => Date.parse('2026-12-16T15:35:00.000Z'),
+    triggerBotGhost: async () => {},
+  });
+  assert.equal(sweepRes.expiredCount, 1);
+  assert.equal(sweepRes.jobsCreated, 0);
+  assert.equal(db.tables.sepay_qr_orders.get(unboundOrder.order_code).status, 'expired');
+  assert.equal(db.tables.sepay_discord_outbox.size, 0, 'Must NOT insert non-actionable unbound expired outbox row');
+
+  // Late bind on unbound expired order still creates edit-only job to remove QR image
+  const lateBind = await bindSePayOrderMessage(
+    unboundOrder.order_code,
+    { channelId: '111', messageId: 'late-exp-msg' },
+    { db, config: TEST_CONFIG, now: () => Date.parse('2026-12-16T15:36:00.000Z'), triggerBotGhost: async () => {} },
+  );
+  assert.equal(lateBind.ok, true);
+  assert.equal(lateBind.triggered_edit, true);
+  const lateExpClaim = await claimNextDiscordOutboxJob({}, { db, now: () => Date.parse('2026-12-16T15:36:00.000Z') });
+  assert.equal(lateExpClaim.has_job, 'true');
+  assert.equal(lateExpClaim.has_edit, 'true');
+  assert.equal(lateExpClaim.event_type, 'expired');
+
+  // Manually seed a non-actionable unbound expired row BEFORE a real actionable paid row -> generic claim skips non-actionable
+  const db2 = createInMemorySepayDb();
+  const baseMs = Date.parse('2026-12-16T15:40:00.000Z');
+  db2.tables.sepay_discord_outbox.set('job_non_actionable', {
+    job_id: 'job_non_actionable',
+    order_code: 'SDCK2612160000000111',
+    event_type: 'expired',
+    channel_id: '111',
+    message_id: null,
+    accounting_channel_id: DEFAULT_ACCOUNTING_CHANNEL_ID,
+    edit_payload: { flags: 32768, components: [] },
+    channel_notice_payload: null,
+    accounting_payload: null,
+    status: 'pending',
+    attempts: 0,
+    last_error: null,
+    next_retry_at: new Date(baseMs - 2000).toISOString(),
+    created_at: new Date(baseMs - 2000).toISOString(),
+    updated_at: new Date(baseMs - 2000).toISOString(),
+  });
+
+  // When only non-actionable row exists -> returns has_job: 'false'
+  const emptyClaim = await claimNextDiscordOutboxJob({}, { db: db2, now: () => baseMs });
+  assert.equal(emptyClaim.has_job, 'false');
+
+  // Add real actionable job after it -> generic claim skips non-actionable and claims real job
+  db2.tables.sepay_discord_outbox.set('job_actionable_paid', {
+    job_id: 'job_actionable_paid',
+    order_code: 'SDCK2612160000000222',
+    event_type: 'paid',
+    channel_id: '111',
+    message_id: 'msg-222',
+    accounting_channel_id: DEFAULT_ACCOUNTING_CHANNEL_ID,
+    edit_payload: { flags: 32768, components: [] },
+    channel_notice_payload: { content: 'paid' },
+    accounting_payload: { embeds: [] },
+    status: 'pending',
+    attempts: 0,
+    last_error: null,
+    next_retry_at: new Date(baseMs).toISOString(),
+    created_at: new Date(baseMs).toISOString(),
+    updated_at: new Date(baseMs).toISOString(),
+  });
+  const realClaim = await claimNextDiscordOutboxJob({}, { db: db2, now: () => baseMs });
+  assert.equal(realClaim.has_job, 'true');
+  assert.equal(realClaim.job_id, 'job_actionable_paid');
+  assert.equal(realClaim.has_edit, 'true');
+});
+
+test('Important #3: bindSePayOrderMessage handles pending duplicate_payment after completed paid, avoids stale mismatch payload reuse, and is idempotent on bind retry', async () => {
+  const db = createInMemorySepayDb();
+  const triggers = [];
+  const t0 = Date.parse('2026-12-16T15:30:00.000Z');
+  const deps = {
+    db,
+    config: TEST_CONFIG,
+    now: () => t0 + 2000,
+    triggerBotGhost: async (m) => triggers.push(m),
+  };
+
+  // Scenario A: completed 'paid' job while message_id=null + pending 'duplicate_payment' job (edit_payload=null)
+  const ordA = await createSePayQrOrder(
+    { so_tien: '50k', channel_id: '111', staff_id: '757091869183311872' },
+    { db, config: TEST_CONFIG, now: () => t0 },
+  );
+  const sendSigned = async (body) => {
+    const rawBody = JSON.stringify(body);
+    const headers = signSePayPayload(rawBody, TEST_CONFIG.webhookSecret, Math.floor((t0 + 2000) / 1000));
+    return processSePayWebhook({ headers, rawBody, body }, deps);
+  };
+
+  // First webhook pays while unbound; BotGhost claims & finishes it without editing
+  await sendSigned({
+    id: 95001,
+    gateway: 'MBBank',
+    transactionDate: '2026-12-16 22:30:01',
+    accountNumber: '0987659943',
+    code: ordA.order_code,
+    transferType: 'in',
+    transferAmount: 50000,
+    referenceCode: 'FT-A1',
+  });
+  const firstPaidClaim = await claimNextDiscordOutboxJob({}, deps);
+  await ackDiscordOutboxJob(firstPaidClaim.job_id, { ok: true }, deps);
+
+  // Second duplicate webhook arrives while STILL unbound -> creates pending duplicate_payment (edit_payload: null)
+  await sendSigned({
+    id: 95002,
+    gateway: 'MBBank',
+    transactionDate: '2026-12-16 22:30:02',
+    accountNumber: '0987659943',
+    code: ordA.order_code,
+    transferType: 'in',
+    transferAmount: 50000,
+    referenceCode: 'FT-A2',
+  });
+
+  // Now bind arrives -> MUST still create editbind_* for paid QR card even though Step 1 patched duplicate_payment!
+  const bindA = await bindSePayOrderMessage(ordA.order_code, { channelId: '111', messageId: 'msg-A' }, deps);
+  assert.equal(bindA.ok, true);
+  assert.equal(bindA.triggered_edit, true);
+  const editBindJob = db.tables.sepay_discord_outbox.get(`editbind_${ordA.order_code}_msg-A`);
+  assert.ok(editBindJob, 'editbind job must be created for paid QR card');
+  assert.equal(editBindJob.event_type, 'paid');
+  assert.equal(editBindJob.edit_payload.components[0].accent_color, 0x22c55e);
+
+  // Idempotent bind retry on already-bound paid order -> ZERO redundant edit jobs / triggers
+  const triggerCountBeforeRetry = triggers.length;
+  const outboxSizeBeforeRetry = db.tables.sepay_discord_outbox.size;
+  const bindARetry = await bindSePayOrderMessage(ordA.order_code, { channelId: '111', messageId: 'msg-A' }, deps);
+  assert.equal(bindARetry.ok, true);
+  assert.equal(bindARetry.triggered_edit, false);
+  assert.equal(bindARetry.backfilled_outbox_jobs, 0);
+  assert.equal(db.tables.sepay_discord_outbox.size, outboxSizeBeforeRetry);
+  assert.equal(triggers.length, triggerCountBeforeRetry);
+
+  // Scenario B: Stale payload check — order had unedited amount_mismatch job, then became paid (without matching unedited paid job) -> must build GREEN paid payload, NOT stale amber mismatch payload!
+  const ordB = await createSePayQrOrder(
+    { so_tien: '80k', channel_id: '111', staff_id: '757091869183311872' },
+    { db, config: TEST_CONFIG, now: () => t0 },
+  );
+  await sendSigned({
+    id: 95003,
+    gateway: 'MBBank',
+    transactionDate: '2026-12-16 22:30:01',
+    accountNumber: '0987659943',
+    code: ordB.order_code,
+    transferType: 'in',
+    transferAmount: 40000,
+    referenceCode: 'FT-B-MM',
+  });
+  // Claim & finish mismatch job while unbound
+  const mmClaim = await claimNextDiscordOutboxJob({ jobId: `amount_mismatch_${ordB.order_code}_95003` }, deps);
+  await ackDiscordOutboxJob(mmClaim.job_id, { ok: true }, deps);
+  // Transition order to paid directly (simulating paid via reconciliation with no paid outbox row yet)
+  const ordBRow = db.tables.sepay_qr_orders.get(ordB.order_code);
+  ordBRow.status = 'paid';
+  ordBRow.paid_amount = 80000;
+  ordBRow.reference_code = 'FT-B-PAID';
+
+  const bindB = await bindSePayOrderMessage(ordB.order_code, { channelId: '111', messageId: 'msg-B' }, deps);
+  assert.equal(bindB.triggered_edit, true);
+  const editBindB = db.tables.sepay_discord_outbox.get(`editbind_${ordB.order_code}_msg-B`);
+  assert.equal(editBindB.event_type, 'paid');
+  assert.equal(editBindB.edit_payload.components[0].accent_color, 0x22c55e, 'Must NOT reuse stale amber amount_mismatch payload');
+});
+
+test('Important #4: ackDiscordOutboxJob never rolls back a done job on late failure ack and propagates DB update errors', async () => {
+  let failUpdates = false;
+  const db = createInMemorySepayDb({
+    onBeforeExecute: ({ tableName, action }) => {
+      if (failUpdates && tableName === 'sepay_discord_outbox' && action === 'update') {
+        return { data: null, error: { code: '08006', message: 'DB write error' } };
+      }
+      return null;
+    },
+  });
+  const baseMs = Date.parse('2026-12-16T15:30:00.000Z');
+  db.tables.sepay_discord_outbox.set('job_done_guard', {
+    job_id: 'job_done_guard',
+    order_code: 'SDCK2612160000000333',
+    event_type: 'paid',
+    channel_id: '111',
+    message_id: '222',
+    accounting_channel_id: DEFAULT_ACCOUNTING_CHANNEL_ID,
+    edit_payload: { flags: 32768, components: [] },
+    channel_notice_payload: { content: 'ok' },
+    accounting_payload: { embeds: [] },
+    status: 'claimed',
+    attempts: 1,
+    last_error: null,
+    next_retry_at: new Date(baseMs).toISOString(),
+    created_at: new Date(baseMs).toISOString(),
+    updated_at: new Date(baseMs).toISOString(),
+  });
+
+  // DB error during ack is returned cleanly (not silently ok: true)
+  failUpdates = true;
+  const errAck = await ackDiscordOutboxJob('job_done_guard', { ok: true }, { db, now: () => baseMs });
+  assert.equal(errAck.ok, false);
+  assert.equal(errAck.error, 'DB_UPDATE_FAILED');
+  failUpdates = false;
+
+  // Successful ack marks job 'done'
+  const okAck = await ackDiscordOutboxJob('job_done_guard', { ok: true }, { db, now: () => baseMs });
+  assert.deepEqual(okAck, { ok: true, job_id: 'job_done_guard', status: 'done' });
+  assert.equal(db.tables.sepay_discord_outbox.get('job_done_guard').status, 'done');
+
+  // Late failure ack MUST NOT roll back 'done' -> 'pending' or 'failed'
+  const lateFailAck = await ackDiscordOutboxJob('job_done_guard', { ok: false, error: 'Late timeout' }, { db, now: () => baseMs + 5000 });
+  assert.deepEqual(lateFailAck, { ok: true, job_id: 'job_done_guard', status: 'done' });
+  assert.equal(db.tables.sepay_discord_outbox.get('job_done_guard').status, 'done');
+});
+
 

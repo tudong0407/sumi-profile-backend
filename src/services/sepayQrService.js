@@ -47,6 +47,9 @@ const HMAC_MAX_SKEW_SECONDS = 300;
 const OUTBOX_MAX_ATTEMPTS = 8;
 const OUTBOX_STALE_CLAIM_MS = 2 * 60 * 1000;
 const BOTGHOST_TRIGGER_TIMEOUT_MS = 3500;
+const REPLAY_POLL_MAX_ATTEMPTS = 6;
+const REPLAY_POLL_BASE_DELAY_MS = 100;
+const STALE_PROCESSING_RECLAIM_MS = 60 * 1000;
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 
 let testDepsOverride = null;
@@ -138,7 +141,31 @@ function resolveDeps(deps = {}) {
       : (typeof override.triggerBotGhost === 'function' ? override.triggerBotGhost : null),
     enforceActiveWriter: deps?.enforceActiveWriter ?? override.enforceActiveWriter ?? undefined,
     hasExplicitControlOverride: explicitControlOverride,
+    replayPollMaxAttempts: Number.isInteger(deps?.replayPollMaxAttempts) && deps.replayPollMaxAttempts >= 1
+      ? deps.replayPollMaxAttempts
+      : (Number.isInteger(override.replayPollMaxAttempts) && override.replayPollMaxAttempts >= 1
+        ? override.replayPollMaxAttempts
+        : REPLAY_POLL_MAX_ATTEMPTS),
+    replayPollDelayMs: Number.isFinite(deps?.replayPollDelayMs) && deps.replayPollDelayMs >= 0
+      ? deps.replayPollDelayMs
+      : (Number.isFinite(override.replayPollDelayMs) && override.replayPollDelayMs >= 0
+        ? override.replayPollDelayMs
+        : REPLAY_POLL_BASE_DELAY_MS),
+    staleProcessingReclaimMs: Number.isFinite(deps?.staleProcessingReclaimMs) && deps.staleProcessingReclaimMs >= 0
+      ? deps.staleProcessingReclaimMs
+      : (Number.isFinite(override.staleProcessingReclaimMs) && override.staleProcessingReclaimMs >= 0
+        ? override.staleProcessingReclaimMs
+        : STALE_PROCESSING_RECLAIM_MS),
   };
+}
+
+function isOutboxJobActionable(job) {
+  if (!job) return false;
+  return Boolean(
+    (job.edit_payload && job.message_id) ||
+    job.channel_notice_payload ||
+    job.accounting_payload,
+  );
 }
 
 function shouldSkipForNonActiveWriter(resolved) {
@@ -152,7 +179,9 @@ function shouldSkipForNonActiveWriter(resolved) {
   const state = resolved.getControlState?.();
   const activeWriter = String(state?.activeWriter || '').trim().toLowerCase();
   if (!nodeRole || !activeWriter) return false;
-  if (!['legacy', 'tuf', 'supa'].includes(activeWriter)) return false;
+  // Only skip non-matching nodes when a specific local node ('legacy' | 'tuf') owns writes;
+  // in Cloud 'supa' failover mode, allow execution and rely on atomic SQL conditional updates.
+  if (!['legacy', 'tuf'].includes(activeWriter)) return false;
   return nodeRole !== activeWriter;
 }
 
@@ -797,7 +826,11 @@ export async function bindSePayOrderMessage(orderCode, params = {}, deps = {}) {
 
     if (patched && patched.length > 0) {
       backfilledCount += 1;
-      triggeredEdit = true;
+      const coversCurrentCardEdit = Boolean(job.edit_payload)
+        && (updatedOrder.status === 'pending' || job.event_type === updatedOrder.status);
+      if (coversCurrentCardEdit) {
+        triggeredEdit = true;
+      }
       await dispatchBotGhostTrigger(
         { job_id: job.job_id, order_code: code, event_type: job.event_type },
         resolved,
@@ -805,54 +838,69 @@ export async function bindSePayOrderMessage(orderCode, params = {}, deps = {}) {
     }
   }
 
-  // 2. If no pending job was backfilled, check whether order already left pending OR had an un-edited job
+  // 2. If no matching pending edit job was backfilled, check whether order already left pending OR had an un-edited job
   if (!triggeredEdit) {
-    const uneditedPriorJob = jobs.find((j) => !j.message_id && j.edit_payload);
     const hasPostPendingState = updatedOrder.status !== 'pending';
     const lastMismatch = updatedOrder.metadata?.last_amount_mismatch || null;
+    const anyUneditedJob = jobs.find((j) => !j.message_id && j.edit_payload);
 
-    if (uneditedPriorJob || hasPostPendingState || lastMismatch) {
+    if (hasPostPendingState || lastMismatch || anyUneditedJob) {
       const editEventType = hasPostPendingState
         ? updatedOrder.status
-        : (uneditedPriorJob?.event_type || 'amount_mismatch');
-      const editPayload = uneditedPriorJob?.edit_payload || buildEditedOrderMessagePayload(updatedOrder, {
-        event_type: editEventType,
-        transfer_amount: updatedOrder.paid_amount ?? lastMismatch?.transfer_amount ?? updatedOrder.expected_amount,
-        reference_code: updatedOrder.reference_code ?? lastMismatch?.reference_code,
-        transaction_date_utc: updatedOrder.paid_at ?? lastMismatch?.transaction_date_utc ?? nowIso,
-      });
+        : (lastMismatch ? 'amount_mismatch' : anyUneditedJob.event_type);
 
-      const editJobId = `editbind_${code}_${cleanMessageId}`;
-      const accountingChannelId = resolved.config?.accountingChannelId || DEFAULT_ACCOUNTING_CHANNEL_ID;
-      const { error: insErr } = await resolved.db
-        .from('sepay_discord_outbox')
-        .insert({
-          job_id: editJobId,
-          order_code: code,
-          event_type: ['paid', 'amount_mismatch', 'paid_late', 'expired', 'duplicate_payment'].includes(editEventType)
-            ? editEventType
-            : 'paid',
-          channel_id: effectiveChannelId,
-          message_id: cleanMessageId,
-          accounting_channel_id: accountingChannelId,
-          edit_payload: editPayload,
-          channel_notice_payload: null,
-          accounting_payload: null,
-          status: 'pending',
-          attempts: 0,
-          last_error: null,
-          next_retry_at: nowIso,
-          created_at: nowIso,
-          updated_at: nowIso,
+      const alreadyHandledEdit = jobs.some(
+        (j) =>
+          String(j.message_id || '') === String(cleanMessageId) &&
+          Boolean(j.edit_payload) &&
+          j.event_type === editEventType &&
+          ['pending', 'claimed', 'done'].includes(j.status),
+      );
+
+      if (!alreadyHandledEdit) {
+        // Only reuse a prior unedited edit_payload if it matches the order's current editEventType
+        const matchingUneditedJob = jobs.find(
+          (j) => !j.message_id && j.edit_payload && j.event_type === editEventType,
+        );
+        const editPayload = matchingUneditedJob?.edit_payload || buildEditedOrderMessagePayload(updatedOrder, {
+          event_type: editEventType,
+          transfer_amount: updatedOrder.paid_amount ?? lastMismatch?.transfer_amount ?? updatedOrder.expected_amount,
+          reference_code: updatedOrder.reference_code ?? lastMismatch?.reference_code,
+          transaction_date_utc: updatedOrder.paid_at ?? lastMismatch?.transaction_date_utc ?? nowIso,
         });
 
-      if (!insErr || isUniqueViolationError(insErr)) {
-        backfilledCount += 1;
-        triggeredEdit = true;
-        await dispatchBotGhostTrigger(
-          { job_id: editJobId, order_code: code, event_type: editEventType },
-          resolved,
-        );
+        const editJobId = `editbind_${code}_${cleanMessageId}`;
+        const accountingChannelId = resolved.config?.accountingChannelId || DEFAULT_ACCOUNTING_CHANNEL_ID;
+        const { error: insErr } = await resolved.db
+          .from('sepay_discord_outbox')
+          .insert({
+            job_id: editJobId,
+            order_code: code,
+            event_type: ['paid', 'amount_mismatch', 'paid_late', 'expired', 'duplicate_payment'].includes(editEventType)
+              ? editEventType
+              : 'paid',
+            channel_id: effectiveChannelId,
+            message_id: cleanMessageId,
+            accounting_channel_id: accountingChannelId,
+            edit_payload: editPayload,
+            channel_notice_payload: null,
+            accounting_payload: null,
+            status: 'pending',
+            attempts: 0,
+            last_error: null,
+            next_retry_at: nowIso,
+            created_at: nowIso,
+            updated_at: nowIso,
+          });
+
+        if (!insErr) {
+          backfilledCount += 1;
+          triggeredEdit = true;
+          await dispatchBotGhostTrigger(
+            { job_id: editJobId, order_code: code, event_type: editEventType },
+            resolved,
+          );
+        }
       }
     }
   }
@@ -1016,40 +1064,104 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
   if (eventInsertErr) {
     if (isUniqueViolationError(eventInsertErr)) {
       let existing = null;
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        const { data: row } = await resolved.db
+      let lastSelectErr = null;
+      let reclaimedStaleProcessing = false;
+      const maxAttempts = resolved.replayPollMaxAttempts;
+      const baseDelayMs = resolved.replayPollDelayMs;
+
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        const { data: row, error: selectErr } = await resolved.db
           .from('sepay_webhook_events')
-          .select('verdict_success,outcome')
+          .select('verdict_success,outcome,created_at')
           .eq('sepay_tx_id', sepayTxId)
           .maybeSingle();
-        existing = row;
-        if (existing && existing.outcome !== 'processing') break;
-        await new Promise((r) => setTimeout(r, 30));
-      }
-      const verdict = Boolean(existing?.verdict_success);
-      safeLogInfo(
-        resolved.logger,
-        `[SePay] Webhook replay sepay_tx_id=${sepayTxId} order_code=${normalizedCode || '-'} outcome=${existing?.outcome || 'unknown'} verdict_success=${verdict}`,
-      );
-      return { httpStatus: 200, body: { success: verdict } };
-    }
 
-    safeLogError(
-      resolved.logger,
-      `[SePay] Event store failed sepay_tx_id=${sepayTxId} err=${eventInsertErr.code || eventInsertErr.message || 'DB_ERROR'}`,
-    );
-    return { httpStatus: 500, body: { success: false } };
+        lastSelectErr = selectErr || null;
+        existing = selectErr ? null : row;
+
+        if (!selectErr && existing && existing.outcome !== 'processing') {
+          const verdict = Boolean(existing.verdict_success);
+          safeLogInfo(
+            resolved.logger,
+            `[SePay] Webhook replay sepay_tx_id=${sepayTxId} order_code=${normalizedCode || '-'} outcome=${existing.outcome} verdict_success=${verdict}`,
+          );
+          return { httpStatus: 200, body: { success: verdict } };
+        }
+
+        // If a previous worker crashed and left a stale 'processing' row (>60s), atomically reclaim it
+        if (!selectErr && existing && existing.outcome === 'processing') {
+          const createdMs = Date.parse(existing.created_at);
+          if (Number.isFinite(createdMs) && nowMs - createdMs >= resolved.staleProcessingReclaimMs) {
+            const staleCutoffIso = new Date(nowMs - resolved.staleProcessingReclaimMs).toISOString();
+            const { data: reclaimedRows, error: reclaimErr } = await resolved.db
+              .from('sepay_webhook_events')
+              .update({ created_at: nowIso })
+              .eq('sepay_tx_id', sepayTxId)
+              .eq('outcome', 'processing')
+              .lte('created_at', staleCutoffIso)
+              .select();
+            if (!reclaimErr && reclaimedRows && reclaimedRows.length === 1) {
+              reclaimedStaleProcessing = true;
+              safeLogWarn(
+                resolved.logger,
+                `[SePay] Reclaimed stale processing webhook sepay_tx_id=${sepayTxId} order_code=${normalizedCode || '-'}`,
+              );
+              break;
+            }
+          }
+        }
+
+        if (attempt + 1 < maxAttempts && baseDelayMs > 0) {
+          await new Promise((r) => setTimeout(r, baseDelayMs * (attempt + 1)));
+        }
+      }
+
+      if (!reclaimedStaleProcessing) {
+        const reason = lastSelectErr
+          ? `SELECT_ERROR:${lastSelectErr.code || lastSelectErr.message || 'DB_ERROR'}`
+          : (!existing ? 'EVENT_ROW_MISSING' : 'STILL_PROCESSING');
+        safeLogWarn(
+          resolved.logger,
+          `[SePay] Webhook replay unresolved sepay_tx_id=${sepayTxId} order_code=${normalizedCode || '-'} reason=${reason} -> returning 500 for retry`,
+        );
+        return { httpStatus: 500, body: { success: false } };
+      }
+    } else {
+      safeLogError(
+        resolved.logger,
+        `[SePay] Event store failed sepay_tx_id=${sepayTxId} err=${eventInsertErr.code || eventInsertErr.message || 'DB_ERROR'}`,
+      );
+      return { httpStatus: 500, body: { success: false } };
+    }
   }
 
   const finalizeEvent = async (verdictSuccess, outcome, orderCodeForRow = normalizedCode) => {
-    await resolved.db
-      .from('sepay_webhook_events')
-      .update({
-        order_code: orderCodeForRow,
-        verdict_success: Boolean(verdictSuccess),
-        outcome,
-      })
-      .eq('sepay_tx_id', sepayTxId);
+    const patch = {
+      order_code: orderCodeForRow,
+      verdict_success: Boolean(verdictSuccess),
+      outcome,
+    };
+
+    let finErr = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const { error } = await resolved.db
+        .from('sepay_webhook_events')
+        .update(patch)
+        .eq('sepay_tx_id', sepayTxId);
+      if (!error) {
+        finErr = null;
+        break;
+      }
+      finErr = error;
+    }
+
+    if (finErr) {
+      safeLogError(
+        resolved.logger,
+        `[SePay] Finalize event update failed sepay_tx_id=${sepayTxId} order_code=${orderCodeForRow || '-'} outcome=${outcome} err=${finErr.code || finErr.message || 'DB_ERROR'}`,
+      );
+      return { httpStatus: 500, body: { success: false } };
+    }
 
     safeLogInfo(
       resolved.logger,
@@ -1132,8 +1244,16 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
     }
   };
 
-  // 4d. Order already paid -> duplicate_payment (accounting alert ONLY; never overwrite paid QR card)
+  // 4d. Order already paid -> crash-recovery if same sepay_tx_id, else duplicate_payment (accounting alert ONLY)
   if (order.status === 'paid') {
+    if (String(order.sepay_tx_id || '') === sepayTxId) {
+      await enqueueAndTrigger(order, 'paid', {
+        includeEdit: true,
+        includeNotice: true,
+        includeAccounting: true,
+      });
+      return finalizeEvent(true, 'paid', order.order_code);
+    }
     await enqueueAndTrigger(order, 'duplicate_payment', {
       includeEdit: false,
       includeNotice: false,
@@ -1161,7 +1281,7 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
       },
     };
 
-    const { data: lateUpdated } = await resolved.db
+    const { data: lateUpdated, error: lateUpdErr } = await resolved.db
       .from('sepay_qr_orders')
       .update({
         status: 'paid_late',
@@ -1176,12 +1296,29 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
       .in('status', ['pending', 'expired'])
       .select();
 
+    if (lateUpdErr) {
+      await resolved.db.from('sepay_webhook_events').delete().eq('sepay_tx_id', sepayTxId);
+      safeLogError(
+        resolved.logger,
+        `[SePay] Late payment update failed sepay_tx_id=${sepayTxId} order_code=${order.order_code} err=${lateUpdErr.code || lateUpdErr.message || 'DB_ERROR'}`,
+      );
+      return { httpStatus: 500, body: { success: false } };
+    }
+
     if ((!lateUpdated || lateUpdated.length === 0) && order.status !== 'paid_late') {
-      const { data: reloaded } = await resolved.db
+      const { data: reloaded, error: reloadErr } = await resolved.db
         .from('sepay_qr_orders')
         .select('*')
         .eq('order_code', order.order_code)
         .maybeSingle();
+      if (reloadErr) {
+        await resolved.db.from('sepay_webhook_events').delete().eq('sepay_tx_id', sepayTxId);
+        safeLogError(
+          resolved.logger,
+          `[SePay] Late payment reload failed sepay_tx_id=${sepayTxId} order_code=${order.order_code} err=${reloadErr.code || reloadErr.message || 'DB_ERROR'}`,
+        );
+        return { httpStatus: 500, body: { success: false } };
+      }
       if (reloaded?.status === 'paid') {
         await enqueueAndTrigger(reloaded, 'duplicate_payment', {
           includeEdit: false,
@@ -1216,7 +1353,7 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
         recorded_at: nowIso,
       },
     };
-    await resolved.db
+    const { error: mmUpdErr } = await resolved.db
       .from('sepay_qr_orders')
       .update({
         metadata: mismatchMetadata,
@@ -1224,6 +1361,15 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
       })
       .eq('order_code', order.order_code)
       .eq('status', 'pending');
+
+    if (mmUpdErr) {
+      await resolved.db.from('sepay_webhook_events').delete().eq('sepay_tx_id', sepayTxId);
+      safeLogError(
+        resolved.logger,
+        `[SePay] Amount mismatch update failed sepay_tx_id=${sepayTxId} order_code=${order.order_code} err=${mmUpdErr.code || mmUpdErr.message || 'DB_ERROR'}`,
+      );
+      return { httpStatus: 500, body: { success: false } };
+    }
 
     await enqueueAndTrigger(order, 'amount_mismatch', {
       includeEdit: true,
@@ -1286,7 +1432,7 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
         recorded_at: nowIso,
       },
     };
-    const { data: racedLateRows } = await resolved.db
+    const { data: racedLateRows, error: racedLateErr } = await resolved.db
       .from('sepay_qr_orders')
       .update({
         status: 'paid_late',
@@ -1300,6 +1446,15 @@ export async function processSePayWebhook({ headers, rawBody, body } = {}, deps 
       .eq('order_code', order.order_code)
       .eq('status', 'expired')
       .select();
+
+    if (racedLateErr) {
+      await resolved.db.from('sepay_webhook_events').delete().eq('sepay_tx_id', sepayTxId);
+      safeLogError(
+        resolved.logger,
+        `[SePay] Raced late payment update failed sepay_tx_id=${sepayTxId} order_code=${order.order_code} err=${racedLateErr.code || racedLateErr.message || 'DB_ERROR'}`,
+      );
+      return { httpStatus: 500, body: { success: false } };
+    }
 
     const effectiveRacedLate = (racedLateRows && racedLateRows[0]) || { ...latestOrder, status: 'paid_late' };
     await enqueueAndTrigger(effectiveRacedLate, 'paid_late', {
@@ -1395,8 +1550,8 @@ export async function claimNextDiscordOutboxJob(params = {}, deps = {}) {
       .eq('status', 'pending')
       .lte('next_retry_at', nowIso)
       .order('created_at', { ascending: true })
-      .limit(10);
-    candidates = Array.isArray(rows) ? rows : [];
+      .limit(50);
+    candidates = (Array.isArray(rows) ? rows : []).filter((job) => isOutboxJobActionable(job));
   }
 
   for (const job of candidates) {
@@ -1443,9 +1598,14 @@ export async function ackDiscordOutboxJob(jobId, { ok = true, error = null } = {
     return { ok: false, error: 'JOB_NOT_FOUND' };
   }
 
+  // Never roll back a job already marked 'done' (prevents duplicate Discord notifications on late error acks)
+  if (job.status === 'done') {
+    return { ok: true, job_id: cleanJobId, status: 'done' };
+  }
+
   const isSuccess = ok === true || String(ok).trim().toLowerCase() === 'true';
   if (isSuccess) {
-    await resolved.db
+    const { error: doneErr } = await resolved.db
       .from('sepay_discord_outbox')
       .update({
         status: 'done',
@@ -1454,6 +1614,14 @@ export async function ackDiscordOutboxJob(jobId, { ok = true, error = null } = {
       })
       .eq('job_id', cleanJobId);
 
+    if (doneErr) {
+      safeLogError(
+        resolved.logger,
+        `[SePay] Ack done update failed job_id=${cleanJobId} err=${doneErr.code || doneErr.message || 'DB_ERROR'}`,
+      );
+      return { ok: false, error: 'DB_UPDATE_FAILED' };
+    }
+
     return { ok: true, job_id: cleanJobId, status: 'done' };
   }
 
@@ -1461,21 +1629,41 @@ export async function ackDiscordOutboxJob(jobId, { ok = true, error = null } = {
   const safeErr = String(error || 'DELIVERY_FAILED').slice(0, 300);
 
   if (attempts >= OUTBOX_MAX_ATTEMPTS) {
-    await resolved.db
+    const { data: failedRows, error: failErr } = await resolved.db
       .from('sepay_discord_outbox')
       .update({
         status: 'failed',
         last_error: safeErr,
         updated_at: nowIso,
       })
-      .eq('job_id', cleanJobId);
+      .eq('job_id', cleanJobId)
+      .in('status', ['claimed', 'pending'])
+      .select();
+
+    if (failErr) {
+      safeLogError(
+        resolved.logger,
+        `[SePay] Ack fail update failed job_id=${cleanJobId} err=${failErr.code || failErr.message || 'DB_ERROR'}`,
+      );
+      return { ok: false, error: 'DB_UPDATE_FAILED' };
+    }
+    if (!failedRows || failedRows.length === 0) {
+      const { data: latest } = await resolved.db
+        .from('sepay_discord_outbox')
+        .select('status')
+        .eq('job_id', cleanJobId)
+        .maybeSingle();
+      if (latest?.status === 'done') {
+        return { ok: true, job_id: cleanJobId, status: 'done' };
+      }
+    }
 
     return { ok: true, job_id: cleanJobId, status: 'failed', attempts };
   }
 
   const backoffSec = Math.min(300, 15 * (2 ** Math.max(0, attempts - 1)));
   const nextRetryIso = new Date(nowMs + backoffSec * 1000).toISOString();
-  await resolved.db
+  const { data: retryRows, error: retryErr } = await resolved.db
     .from('sepay_discord_outbox')
     .update({
       status: 'pending',
@@ -1483,7 +1671,27 @@ export async function ackDiscordOutboxJob(jobId, { ok = true, error = null } = {
       next_retry_at: nextRetryIso,
       updated_at: nowIso,
     })
-    .eq('job_id', cleanJobId);
+    .eq('job_id', cleanJobId)
+    .in('status', ['claimed', 'pending'])
+    .select();
+
+  if (retryErr) {
+    safeLogError(
+      resolved.logger,
+      `[SePay] Ack retry update failed job_id=${cleanJobId} err=${retryErr.code || retryErr.message || 'DB_ERROR'}`,
+    );
+    return { ok: false, error: 'DB_UPDATE_FAILED' };
+  }
+  if (!retryRows || retryRows.length === 0) {
+    const { data: latest } = await resolved.db
+      .from('sepay_discord_outbox')
+      .select('status')
+      .eq('job_id', cleanJobId)
+      .maybeSingle();
+    if (latest?.status === 'done') {
+      return { ok: true, job_id: cleanJobId, status: 'done' };
+    }
+  }
 
   return { ok: true, job_id: cleanJobId, status: 'pending', attempts, next_retry_at: nextRetryIso };
 }
@@ -1533,6 +1741,10 @@ export async function sweepExpiredSePayOrders(deps = {}) {
     expiredCount += 1;
 
     const expiredOrder = updatedRows[0];
+    // Skip inserting a non-actionable outbox row for unbound orders (no Discord message to edit);
+    // if bindSePayOrderMessage arrives late, Step 2 detects status === 'expired' and creates an edit-only job.
+    if (!expiredOrder.message_id) continue;
+
     const jobId = `expired_${expiredOrder.order_code}`;
     const editPayload = buildEditedOrderMessagePayload(expiredOrder, { event_type: 'expired' });
     const created = await enqueueOutboxJob(
@@ -1550,12 +1762,10 @@ export async function sweepExpiredSePayOrders(deps = {}) {
 
     if (created) {
       jobsCreated += 1;
-      if (expiredOrder.message_id) {
-        await dispatchBotGhostTrigger(
-          { job_id: jobId, order_code: expiredOrder.order_code, event_type: 'expired' },
-          resolved,
-        );
-      }
+      await dispatchBotGhostTrigger(
+        { job_id: jobId, order_code: expiredOrder.order_code, event_type: 'expired' },
+        resolved,
+      );
     }
   }
 
@@ -1612,16 +1822,11 @@ export async function retryPendingOutboxJobs(deps = {}) {
     .eq('status', 'pending')
     .lte('next_retry_at', nowIso)
     .order('created_at', { ascending: true })
-    .limit(20);
+    .limit(50);
 
   let retriedCount = 0;
   for (const job of Array.isArray(dueJobs) ? dueJobs : []) {
-    const hasActionableWork = Boolean(
-      (job.edit_payload && job.message_id) ||
-      job.channel_notice_payload ||
-      job.accounting_payload,
-    );
-    if (!hasActionableWork) continue;
+    if (!isOutboxJobActionable(job)) continue;
 
     await dispatchBotGhostTrigger(
       { job_id: job.job_id, order_code: job.order_code, event_type: job.event_type },
