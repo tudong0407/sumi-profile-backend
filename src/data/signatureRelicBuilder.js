@@ -204,10 +204,12 @@ export function buildRelicUltimateDef(itemId, slot, ownerSpec, rawUlt, stage) {
   if (effect.stunChance) descParts.push(`${fmtUltPct(effect.stunChance)}% Gây Choáng`);
   if (effect.blindTurns) descParts.push(`Gây Mù (${effect.blindTurns}h)`);
   if (effect.spdDebuffPct) descParts.push(`Giảm ${fmtUltPct(effect.spdDebuffPct)}% SPD địch`);
+  if (effect.spdStealPct) descParts.push(`Cướp ${fmtUltPct(effect.spdStealPct)}% SPD địch`);
   if (effect.enemyDmgDebuffPct) descParts.push(`Giảm ${fmtUltPct(effect.enemyDmgDebuffPct)}% ST địch (${effect.enemyDmgDebuffTurns || 2}h)`);
   if (effect.stealAtkDefPct) descParts.push(`Đoạt ${fmtUltPct(effect.stealAtkDefPct)}% ATK & DEF địch`);
   if (effect.shieldPct) descParts.push(`Tạo khiên ${fmtUltPct(effect.shieldPct)}% HP`);
   if (effect.healPct) descParts.push(`Hồi ${fmtUltPct(effect.healPct)}% HP`);
+  if (effect.dmgRedPct) descParts.push(`Giảm ${fmtUltPct(effect.dmgRedPct)}% ST nhận vào (${effect.dmgRedTurns || 2}h)`);
   if (effect.atkBuffPct) descParts.push(`+${fmtUltPct(effect.atkBuffPct)}% ATK (${effect.atkBuffTurns || 2}h)`);
   if (effect.defBuffPct) descParts.push(`+${fmtUltPct(effect.defBuffPct)}% DEF (${effect.defBuffTurns || 2}h)`);
   if (effect.spdBuffPct) descParts.push(`+${fmtUltPct(effect.spdBuffPct)}% SPD (${effect.spdBuffTurns || 2}h)`);

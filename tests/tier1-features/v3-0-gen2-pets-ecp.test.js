@@ -36,13 +36,23 @@ import {
   computeFactionBaselineECP,
   ECP_VERSION,
 } from '../../src/services/battleEngine/ecpEvaluator.js';
-import { compileCombatant } from '../../src/services/battleEngine/statsCompiler.js';
+import { compileCombatant, createInitialCombatState } from '../../src/services/battleEngine/statsCompiler.js';
 import { evaluateSignatureSetBonus } from '../../src/services/battleEngine/setBonusEngine.js';
-import { getActiveSignatureRelicUltimates } from '../../src/services/battleEngine/ultimateEngine.js';
+import {
+  getActiveSignatureRelicUltimates,
+  createUltimateState,
+  tryTriggerUltimate,
+} from '../../src/services/battleEngine/ultimateEngine.js';
+import {
+  evaluateTargetDodgePhase,
+} from '../../src/services/battleEngine/haxEngine.js';
 import {
   GENESIS_SKILL_REGISTRY,
   getTierRank,
   getCombatantSignatureGenesisList,
+  initGenesisBattleState,
+  triggerGenesisBattleStart,
+  triggerGenesisPreAttack,
 } from '../../src/services/battleEngine/genesisEngine.js';
 import { simulateBattle, simulateBattleFast } from '../../src/services/battleEngine/battleService.js';
 import { simulateTeamBattle } from '../../src/services/battleEngine/teamBattleService.js';
@@ -303,6 +313,11 @@ test('2. SuMi-ECP v3.0 Deterministic Calibration: every Gen-2 pet is +5.00% +/- 
     assert.ok(base.meanTotalEcp > 0 && Number.isFinite(base.meanTotalEcp));
     assert.ok(base.meanStatEcp > 0 && Number.isFinite(base.meanStatEcp));
     assert.ok(base.meanHaxMult > 1 && Number.isFinite(base.meanHaxMult));
+    for (const gp of base.pets) {
+      assert.ok(gp.statBreakdown.compiledAtk >= 25000, `Gen-1 ${gp.petType} compiled ATK ${gp.statBreakdown.compiledAtk} must reflect real Lv.100 10* scaling (>= 25,000)`);
+      assert.ok(gp.statBreakdown.compiledMaxHp >= 500000, `Gen-1 ${gp.petType} compiled MaxHP ${gp.statBreakdown.compiledMaxHp} must reflect real Lv.100 10* scaling (>= 500,000)`);
+      assert.ok(gp.haxBreakdown.spdFactor < 1.55, `Gen-1 ${gp.petType} spdFactor ${gp.haxBreakdown.spdFactor} must not saturate at 1.55`);
+    }
   }
 
   // Deterministic repeatability check (NOT Monte Carlo win-rate simulation)
@@ -326,6 +341,18 @@ test('2. SuMi-ECP v3.0 Deterministic Calibration: every Gen-2 pet is +5.00% +/- 
       assert.equal(res.faction, faction);
       assert.ok(res.statBreakdown && res.haxBreakdown, `Missing breakdowns on ${id}`);
       assert.ok(Number.isFinite(res.totalEcp) && res.totalEcp > 0);
+      assert.ok(
+        res.statBreakdown.compiledAtk >= 25000,
+        `${id} compiled ATK (${res.statBreakdown.compiledAtk}) must reflect real Lv.100 10* scaling (>= 25,000, not Lv.1 ~7,000)`,
+      );
+      assert.ok(
+        res.statBreakdown.compiledMaxHp >= 500000,
+        `${id} compiled MaxHP (${res.statBreakdown.compiledMaxHp}) must reflect real Lv.100 10* scaling (>= 500,000)`,
+      );
+      assert.ok(
+        res.haxBreakdown.spdFactor < 1.55,
+        `${id} spdFactor (${res.haxBreakdown.spdFactor}) must not saturate at 1.55`,
+      );
 
       const totalDeltaPct = ((res.totalEcp / baseline.meanTotalEcp) - 1) * 100;
       const statRatio = res.statEcp / baseline.meanStatEcp;
@@ -447,5 +474,136 @@ test('3. Angel Gen-2 Universal Off-Owner Relics (1.14x & 2/3 Universal Set), Tie
   ]) {
     const content = fs.readFileSync(path.join(WORKTREE_ROOT, rel), 'utf8');
     assert.equal(EMOJI_PICTOGRAPH_RE.test(content), false, `Unicode pictograph found in ${rel}`);
+  }
+});
+
+test('4. Behavioral Regressions: Damaging Gen-2 Ultimates (incl. hoang_tho_thach_vuong_elf defScalePct), Mieu live ultDodgeBuff, Elf/Diep dodgeIgnorePct & Relic Ult desc formatters', async () => {
+  // 4a. Every damaging Gen-2 Chân Thần Ultimate deals real damage > 0 when triggered live
+  for (const id of ALL_GEN2_IDS) {
+    const evo = cat.ALL_PET_EVOLUTIONS[id];
+    const ef = evo?.ultimate?.effect || {};
+    const isDamaging = Boolean(ef.atkDmgPct > 0 || ef.defScalePct > 0 || ef.trueMaxHpDmgPct > 0 || ef.drainEnemyCurrHpPct > 0);
+    if (!isDamaging) continue;
+
+    const actor = await compileCombatant(
+      { user_id: `ult_a_${id}`, level: 100, pet: { pet_type: id, level: 100, star: 10, atk: 12000, def: 12000, spd: 12000, is_evolved: true, is_hon_nguyen: false, evo_stats_applied: true } },
+      'attacker',
+      { ignoreDiscontent: true, skipExplorerCheck: true },
+    );
+    const target = await compileCombatant(
+      { user_id: `ult_d_${id}`, level: 100, pet: { pet_type: 'hoa_thach_nham_nham', level: 100, star: 5, atk: 5000, def: 4000, spd: 4000 } },
+      'defender',
+      { ignoreDiscontent: true, skipExplorerCheck: true },
+    );
+    actor.state = createInitialCombatState();
+    target.state = createInitialCombatState();
+    actor.state.ultimate = createUltimateState(evo.ultimate, true);
+    // Prime every trigger counter so isUltimateReadyToFire === true
+    Object.assign(actor.state.ultimate, {
+      cooldown: 0,
+      crits: 10,
+      dodges: 10,
+      hitsTaken: 10,
+      hitsLanded: 10,
+      hitsOnBuffed: 10,
+      burnTicksApplied: 10,
+      poisonTicksApplied: 10,
+      healsPctAccum: 2.0,
+      healEvents: 10,
+      cleanses: 10,
+      turnsLived: 10,
+      shieldTurns: 10,
+      shieldEvents: 10,
+      firstStrikes: 10,
+      stunsApplied: 10,
+      debuffsApplied: 10,
+      dmgDealt: actor.maxHp * 3,
+      dmgTaken: actor.maxHp * 3,
+    });
+    const res = tryTriggerUltimate(actor, target, { rng: () => 0.99, turnNumber: 2 });
+    assert.equal(res.triggered, true, `${id} Ultimate failed to trigger`);
+    assert.ok(res.damage > 0, `${id} damaging Ultimate dealt ${res.damage} damage (expected > 0)`);
+  }
+
+  // 4a-bis. Defensive guard: standalone defScalePct without atkDmgPct in ultimateEngine.js also deals damage > 0
+  const defOnlyActor = await compileCombatant(
+    { user_id: 'ult_def_only_a', level: 100, pet: { pet_type: 'hoang_tho_thach_vuong_elf', level: 100, star: 10, atk: 10000, def: 14000, spd: 9000, is_evolved: true, evo_stats_applied: true } },
+    'attacker',
+    { ignoreDiscontent: true, skipExplorerCheck: true },
+  );
+  const defOnlyTarget = await compileCombatant(
+    { user_id: 'ult_def_only_d', level: 100, pet: { pet_type: 'hoa_thach_nham_nham', level: 100, star: 5, atk: 5000, def: 4000, spd: 4000 } },
+    'defender',
+    { ignoreDiscontent: true, skipExplorerCheck: true },
+  );
+  defOnlyActor.state = createInitialCombatState();
+  defOnlyTarget.state = createInitialCombatState();
+  defOnlyActor.state.ultimate = createUltimateState({
+    id: 'ult_test_def_only',
+    name: 'Test Standalone DEF Strike',
+    trigger: { kind: 'turnsOrDodges', turns: 1, dodges: 1 },
+    cooldownTurns: 3,
+    effect: { defScalePct: 1.10 },
+  }, true);
+  defOnlyActor.state.ultimate.turnsLived = 5;
+  const defOnlyRes = tryTriggerUltimate(defOnlyActor, defOnlyTarget, { rng: () => 0.99, turnNumber: 2 });
+  assert.equal(defOnlyRes.triggered, true);
+  assert.ok(defOnlyRes.damage > 0, `Standalone defScalePct Ultimate must deal > 0 damage, got ${defOnlyRes.damage}`);
+
+  // 4b. #66 vinh_da_huyen_mieu_co Genesis onBattleStart sets live ultDodgeBuffTurns / ultDodgeBuffPct and actually increases dodge
+  const mieu = await compileCombatant(
+    { user_id: 'gen_mieu', level: 100, pet: { pet_type: 'vinh_da_huyen_mieu_co', level: 100, star: 10, atk: 12000, def: 10000, spd: 12000, is_evolved: true, is_hon_nguyen: true, evo_stats_applied: true, hn_stats_applied: true } },
+    'defender',
+    { ignoreDiscontent: true, skipExplorerCheck: true },
+  );
+  const striker = await compileCombatant(
+    { user_id: 'gen_striker', level: 100, pet: { pet_type: 'hoa_thach_nham_nham', level: 100, star: 5, atk: 8000, def: 6000, spd: 8000 } },
+    'attacker',
+    { ignoreDiscontent: true, skipExplorerCheck: true },
+  );
+  mieu.state = createInitialCombatState();
+  striker.state = createInitialCombatState();
+  initGenesisBattleState([striker], [mieu]);
+  triggerGenesisBattleStart([striker], [mieu], () => 0.5);
+  assert.ok(mieu.state.ultDodgeBuffTurns >= 2, `Expected ultDodgeBuffTurns >= 2 on vinh_da_huyen_mieu_co, got ${mieu.state.ultDodgeBuffTurns}`);
+  assert.ok(mieu.state.ultDodgeBuffPct >= 0.16, `Expected ultDodgeBuffPct >= 0.16 on vinh_da_huyen_mieu_co, got ${mieu.state.ultDodgeBuffPct}`);
+  assert.equal(mieu.state.dodgeBuffTurns, undefined, 'Must not write unused state.dodgeBuffTurns');
+  // 20% pet dodge + 16% Genesis ultDodgeBuff = 36% dodge -> rng=0.30 MUST dodge with buff, and NOT dodge without buff
+  const dodgedWithBuff = evaluateTargetDodgePhase(striker, mieu, () => 0.30);
+  assert.equal(Boolean(dodgedWithBuff?.isDodged), true, 'Expected +16% Genesis dodge buff to trigger live dodge at rng=0.30');
+  mieu.state.ultDodgeBuffTurns = 0;
+  mieu.state.ultDodgeBuffPct = 0;
+  const dodgedWithoutBuff = evaluateTargetDodgePhase(striker, mieu, () => 0.30);
+  assert.equal(Boolean(dodgedWithoutBuff?.isDodged), false, 'Without Genesis ultDodgeBuff, base 20% dodge must not dodge at rng=0.30');
+
+  // 4c. #64 thien_quang_doa_lac_elf & #67 hu_khong_ngan_diep_co use dodgeIgnorePct (NOT forcedDodgeIgnore)
+  for (const petId of ['thien_quang_doa_lac_elf', 'hu_khong_ngan_diep_co']) {
+    const actor = await compileCombatant(
+      { user_id: `di_a_${petId}`, level: 100, pet: { pet_type: petId, level: 100, star: 10, atk: 12000, def: 10000, spd: 12000, is_evolved: true, is_hon_nguyen: true, evo_stats_applied: true, hn_stats_applied: true } },
+      'attacker',
+      { ignoreDiscontent: true, skipExplorerCheck: true },
+    );
+    const lowTarget = await compileCombatant(
+      { user_id: `di_d_${petId}`, level: 100, pet: { pet_type: 'hoa_thach_nham_nham', level: 100, star: 5, atk: 5000, def: 4000, spd: 4000 } },
+      'defender',
+      { ignoreDiscontent: true, skipExplorerCheck: true },
+    );
+    actor.state = createInitialCombatState();
+    lowTarget.state = createInitialCombatState();
+    initGenesisBattleState([actor], [lowTarget]);
+    const hitCtx = triggerGenesisPreAttack(actor, lowTarget, { defPiercePct: 0, shieldPiercePct: 0, dodgeIgnorePct: 0, bonusTrueDmg: 0 }, () => 0.5, { turnNumber: 1 });
+    assert.ok(!hitCtx.forcedDodgeIgnore, `${petId} must NOT set forcedDodgeIgnore=true`);
+    assert.ok(hitCtx.dodgeIgnorePct >= 0.24 - 1e-6, `${petId} must set dodgeIgnorePct >= 0.24 against lower-rank target, got ${hitCtx.dodgeIgnorePct}`);
+  }
+
+  // 4d. Relic Ultimate desc formatters cover spdStealPct (sig_weapon_hon_don_angel) & dmgRedPct (sig_gem_hoang_tho_elf)
+  const honDonWep = cat.EQUIPMENT_BY_ID.sig_weapon_hon_don_angel;
+  const hoangThoGem = cat.EQUIPMENT_BY_ID.sig_gem_hoang_tho_elf;
+  assert.ok(honDonWep && hoangThoGem);
+  for (const st of [2, 3]) {
+    const uW = cat.getSignatureRelicUltimateForStage(honDonWep, st, false);
+    const uG = cat.getSignatureRelicUltimateForStage(hoangThoGem, st, false);
+    assert.match(uW.desc, /Cướp\s+\d+(?:\.\d+)?%\s+SPD địch/i, `sig_weapon_hon_don_angel S${st} desc missing spdStealPct text: ${uW.desc}`);
+    assert.match(uG.desc, /Giảm\s+\d+(?:\.\d+)?%\s+ST nhận vào/i, `sig_gem_hoang_tho_elf S${st} desc missing dmgRedPct text: ${uG.desc}`);
   }
 });

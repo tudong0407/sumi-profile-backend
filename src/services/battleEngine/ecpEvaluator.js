@@ -19,6 +19,7 @@ import {
   V27_KEMO_PETS,
 } from '../../data/catalog.js';
 import { compileCombatant } from './statsCompiler.js';
+import { computeScaledPetBaseStats } from '../inventoryService.js';
 import { getCombatantV13HaxList } from './v13HaxRegistry.js';
 import { combinePierceSources } from './haxEngine.js';
 import { getActiveSignatureRelicUltimates } from './ultimateEngine.js';
@@ -205,7 +206,7 @@ function scorePetGenesisSkill(skill, tierRank = 5) {
 
 function evaluateHaxAxes(combatant, stage, includeSignatureSet) {
   const list = getCombatantV13HaxList(combatant);
-  const spdFactor = Math.min(1.55, Math.max(0.65, Number(combatant.spd || 1000) / 12000));
+  const spdFactor = Math.min(1.55, Math.max(0.65, Number(combatant.spd || 1000) / 42000));
   const critRate = Math.min(0.95, Math.max(0.05, Number(combatant.critRate || 0.05)));
   const isFuyumi = combatant.petType === 'cuu_vi_hong_ho' && !combatant.suppressFuyumiSupreme;
 
@@ -624,6 +625,7 @@ function evaluateHaxAxes(combatant, stage, includeSignatureSet) {
       sustain,
       controlTempo,
       genesisSynergy,
+      spdFactor: round4(spdFactor),
       petUltScore: round4(petUltScore),
       relicUltScore: round4(relicUltScore),
       petGenesisScore: round4(petGenesisScore),
@@ -659,6 +661,7 @@ export async function computePetECP(petType, { stage = 'hon_nguyen', includeSign
       }
     : { weapon: null, gem: null, soul: null };
 
+  const scaled = computeScaledPetBaseStats(catalogPet, 100, 10, isEvolved, isHonNguyen);
   const combatant = await compileCombatant(
     {
       user_id: `ecp_v30_${cleanId}`,
@@ -668,9 +671,14 @@ export async function computePetECP(petType, { stage = 'hon_nguyen', includeSign
         pet_type: cleanId,
         level: 100,
         star: 10,
+        atk: scaled.atk,
+        def: scaled.def,
+        spd: scaled.spd,
         enchant_grade: 'S',
         is_evolved: isEvolved,
         is_hon_nguyen: isHonNguyen,
+        evo_stats_applied: isEvolved,
+        hn_stats_applied: isHonNguyen,
       },
       equipment,
     },

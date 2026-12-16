@@ -3534,7 +3534,7 @@ const RAW_GENESIS_SKILLS = [
     onPreAttack(ctx, hitCtx) {
       const { actor, scale } = ctx;
       hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.22, 'selfStat'));
-      hitCtx.forcedDodgeIgnore = true;
+      hitCtx.dodgeIgnorePct = Math.max(hitCtx.dodgeIgnorePct || 0, scale(0.24, 'selfStat'));
       hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.20, 'enemyDmg'));
     },
     onTurnEnd(ctx) {
@@ -3600,8 +3600,8 @@ const RAW_GENESIS_SKILLS = [
       const { actor, log } = ctx;
       actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 2);
       actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.14);
-      actor.state.dodgeBuffTurns = Math.max(actor.state.dodgeBuffTurns || 0, 2);
-      actor.state.dodgeBuffPct = Math.max(actor.state.dodgeBuffPct || 0, 0.16);
+      actor.state.ultDodgeBuffTurns = Math.max(actor.state.ultDodgeBuffTurns || 0, 2);
+      actor.state.ultDodgeBuffPct = Math.max(actor.state.ultDodgeBuffPct || 0, 0.16);
       log('Vĩnh Dạ Huyền Miêu Ẩn Ảnh');
     },
     onPreAttack(ctx, hitCtx) {
@@ -3651,7 +3651,7 @@ const RAW_GENESIS_SKILLS = [
     },
     onPreAttack(ctx, hitCtx) {
       const { actor, scale } = ctx;
-      hitCtx.forcedDodgeIgnore = true;
+      hitCtx.dodgeIgnorePct = Math.max(hitCtx.dodgeIgnorePct || 0, scale(0.24, 'selfStat'));
       const voidTrue = Math.min(Math.floor(actor.atk * 0.72), Math.floor(getEffectiveCombatSpd(actor) * scale(0.18, 'enemyDmg')));
       hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + voidTrue;
     },

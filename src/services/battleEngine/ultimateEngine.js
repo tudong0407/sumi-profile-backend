@@ -627,18 +627,22 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     }
 
     // 2. Sát thương theo % ATK (hỗ trợ defScalePct + guaranteeCrit + defPierce + ignoreDodge + shieldPierce + ignoreDmgRed)
-    if (effAtkRatio > 0 && target.currentHp > 0) {
+    const hasDefOnlyStrike = effAtkRatio <= 0 && Number(ef.defScalePct || 0) > 0;
+    if ((effAtkRatio > 0 || hasDefOnlyStrike) && target.currentHp > 0) {
       const dodged = !ef.ignoreDodge && !lawSup.ignoreDodge && rng() < getTargetDodgeForUltimate(target, actor, turnNumber, lawOpts);
       if (dodged) {
         if (!fastMode) pushLog('Địch Né Tránh Đòn ATK');
       } else {
-        const atkWithDef = Number(actor.atk || 500) + (ef.defScalePct ? Math.floor(Number(actor.def || 0) * Number(ef.defScalePct)) : 0);
+        const atkWithDef = hasDefOnlyStrike
+          ? Math.floor(Number(actor.def || 0) * Number(ef.defScalePct))
+          : (Number(actor.atk || 500) + (ef.defScalePct ? Math.floor(Number(actor.def || 0) * Number(ef.defScalePct)) : 0));
+        const strikeMult = hasDefOnlyStrike ? 1.0 : effAtkRatio;
         const defPierce = Math.min(1, Math.max(0, Number(ef.defPierce || 0), lawSup.lawPen));
         const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
         const baseTargetDef = Math.max(0, Math.round(Number(target.def || 0) * (1 - totalDefRed)));
         const effTargetDef = Math.floor(baseTargetDef * (1 - defPierce));
         const defMit = effTargetDef / (effTargetDef + 10000);
-        let baseDmg = Math.max(120, Math.floor(atkWithDef * 2.00 * effAtkRatio * sigSkillPowerMult * (1 - defMit)));
+        let baseDmg = Math.max(120, Math.floor(atkWithDef * 2.00 * strikeMult * sigSkillPowerMult * (1 - defMit)));
         if (ef.guaranteeCrit) {
           baseDmg = Math.floor(baseDmg * 1.75);
         }
