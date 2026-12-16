@@ -321,7 +321,7 @@ test('3. @napi-rs/canvas 1254x1254 (~0.76 = 953px) normalization, 4-corner alpha
 });
 
 test('4. 6-Server Emoji Vault priority order, static (50) vs animated GIF (50) spillover pools, custom_emojis record schema & --dry-run safety', async (t) => {
-  assert.equal(EMOJI_VAULT_GUILDS.length, 10);
+  assert.equal(EMOJI_VAULT_GUILDS.length, 12);
   assert.deepEqual(
     EMOJI_VAULT_GUILDS.slice(0, 6).map((g) => g.id),
     EXPECTED_VAULT_GUILD_IDS,

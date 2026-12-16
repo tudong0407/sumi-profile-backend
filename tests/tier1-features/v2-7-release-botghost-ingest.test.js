@@ -207,7 +207,7 @@ test('3A. ingest_v2_7_mega_assets CLI defaults (--dry-run), 307 Master plan & Va
   assert.equal(defArgs.apply, false);
   assert.equal(defArgs.promptsPath, DEFAULT_MASTER_JSON_PATH);
   assert.equal(defArgs.sourceDir, DEFAULT_SOURCE_DIR);
-  assert.equal(EMOJI_VAULT_GUILDS.length, 10);
+  assert.equal(EMOJI_VAULT_GUILDS.length, 12);
 
   const plan = planV27MegaIngestion();
   assert.equal(plan.totalEntries, 307);
@@ -218,10 +218,10 @@ test('3A. ingest_v2_7_mega_assets CLI defaults (--dry-run), 307 Master plan & Va
     background: 1,
   });
   assert.equal(plan.vaultCapacityReport.totalManifestEmojisNeeded, 279);
-  assert.equal(plan.vaultCapacityReport.totalStaticCapacity, 500);
+  assert.equal(plan.vaultCapacityReport.totalStaticCapacity, 600);
   assert.equal(plan.vaultCapacityReport.shortfallStaticSlots, 0);
   assert.equal(plan.vaultCapacityReport.needsVault7, false);
-  assert.match(plan.vaultCapacityReport.summaryLine, /Vault #1-#10/);
+  assert.match(plan.vaultCapacityReport.summaryLine, /Vault #1-#12/);
 
   const dryRes = await runV27MegaAssetIngest(['--dry-run'], { silent: true });
   assert.equal(dryRes.mode, 'DRY-RUN');

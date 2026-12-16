@@ -107,6 +107,8 @@ export const EMOJI_VAULT_GUILDS = Object.freeze([
   Object.freeze({ order: 8, id: '1581540497149923370', name: 'Emoji Vault #8', staticLimit: 50, animatedLimit: 50 }),
   Object.freeze({ order: 9, id: '1581540751421210666', name: 'Emoji Vault #9', staticLimit: 50, animatedLimit: 50 }),
   Object.freeze({ order: 10, id: '1581556765735133235', name: 'Emoji Vault #10', staticLimit: 50, animatedLimit: 50 }),
+  Object.freeze({ order: 11, id: '1582786365068943533', name: 'Emoji Vault #11', staticLimit: 50, animatedLimit: 50 }),
+  Object.freeze({ order: 12, id: '1582786877444980738', name: 'Emoji Vault #12', staticLimit: 50, animatedLimit: 50 }),
 ]);
 
 export const DEFAULT_PROMPTS_JSON_PATH = V26_PROMPT_PACK_OUTPUT_PATHS.packJsonPath;

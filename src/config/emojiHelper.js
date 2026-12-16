@@ -240,14 +240,25 @@ export function equipEmojiKey(itemId, isEvolved = false, signatureStage = 0) {
   if (!itemId) return '';
   const clean = String(itemId).trim();
   const st = Number(signatureStage || 0);
+  if (clean.startsWith('sig_')) {
+    const baseSig = clean.replace(/_s[123]$/, '');
+    const sigSt = Number(signatureStage || (typeof isEvolved === 'number' ? isEvolved : 0));
+    if (getEmojiEntry(`${baseSig}_s3`)) {
+      return `${baseSig}_s3`;
+    }
+    if (sigSt >= 1 && sigSt <= 3 && getEmojiEntry(`${baseSig}_s${sigSt}`)) {
+      return `${baseSig}_s${sigSt}`;
+    }
+    if (getEmojiEntry(`${baseSig}_s1`)) {
+      return `${baseSig}_s1`;
+    }
+    return clean;
+  }
   if (st >= 1 && st <= 3 && getEmojiEntry(`${clean}_s${st}`)) {
     return `${clean}_s${st}`;
   }
   if (isEvolved && getEmojiEntry(`${clean}_evo`)) {
     return `${clean}_evo`;
-  }
-  if (clean.startsWith('sig_') && getEmojiEntry(`${clean}_s1`)) {
-    return `${clean}_s1`;
   }
   return clean;
 }
