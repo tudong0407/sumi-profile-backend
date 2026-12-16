@@ -5,7 +5,7 @@
  *   1. `/qr` (`buildQrAutoCommand()`):
  *      - Preserves existing `QR_GROUP_ID` (`1780484036329`) and all 8 `QR_ALLOWED_ROLES`.
  *      - Ephemeral slash command with `so_tien` (required), `channel` (optional), `ghi_chu` (optional).
- *      - Calls `POST /api/sepay/orders?bg=1` (`jsonSafeVariables: true`, `{SECRET_BACKEND_KEY}`).
+ *      - Calls `POST /api/sepay/orders?bg=1` (`jsonSafeVariables: true`, `{SECRET_SEPAY_EDGE_KEY}`).
  *      - Sends Components V2 VietQR card to target channel via Discord REST
  *        (`jsonSafeVariables: false`, `Authorization: Bot {TOKEN_SECRET}`, raw JSON body).
  *      - Verifies numeric snowflake `{qr_send.response.id}` (`^[0-9]+$`), pauses `Wait 1s`,
@@ -145,7 +145,7 @@ function apiAction(
 ) {
   const resolvedHeaders = headers || [
     { key: 'Content-Type', value: 'application/json' },
-    { key: 'x-api-key', value: '{SECRET_BACKEND_KEY}' },
+    { key: 'x-api-key', value: '{SECRET_SEPAY_EDGE_KEY}' },
   ];
 
   return gb.act(

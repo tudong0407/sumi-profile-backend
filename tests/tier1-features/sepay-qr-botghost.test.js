@@ -200,7 +200,7 @@ function assertBotGhostStandards(spec, label) {
       for (const h of req.headers || []) {
         const k = String(h.key || '').toLowerCase();
         if (k === 'x-api-key') {
-          assert.equal(h.value, '{SECRET_BACKEND_KEY}', `${label} ${n.id} must use {SECRET_BACKEND_KEY}`);
+          assert.equal(h.value, '{SECRET_SEPAY_EDGE_KEY}', `${label} ${n.id} must use {SECRET_SEPAY_EDGE_KEY}`);
         }
         if (k === 'authorization') {
           assert.equal(h.value, 'Bot {TOKEN_SECRET}', `${label} ${n.id} must use Bot {TOKEN_SECRET}`);
