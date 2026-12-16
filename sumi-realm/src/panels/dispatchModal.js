@@ -5,13 +5,13 @@
  * before launching March, Siege, Scout, Mine Harvest, or Regional Trade Caravan missions.
  */
 
-import { BIOMES_DATA, RAW_ID_TO_CODEX_ID, hexDistance } from '../mapEngine.js?v=290';
+import { BIOMES_DATA, RAW_ID_TO_CODEX_ID, hexDistance } from '../mapEngine.js?v=291';
 import {
   MAX_WAGONS,
   UNITS_DATA,
   computeMarchPreview,
   formatSurvivalDuration,
-} from './marchPanel.js?v=290';
+} from './marchPanel.js?v=291';
 import {
   el,
   formatPaceVi,
@@ -21,7 +21,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=290';
+} from './panelDom.js?v=291';
 
 const MISSION_META = Object.freeze({
   march: {

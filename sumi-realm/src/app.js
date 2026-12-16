@@ -21,7 +21,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from './mapEngine.js?v=290';
+} from './mapEngine.js?v=291';
 import {
   el,
   formatDurationMs,
@@ -31,34 +31,34 @@ import {
   makeNoticeBanner,
   makeSpriteThumb,
   setChildren,
-} from './panels/panelDom.js?v=290';
-import { createSfxEngine } from './sfxEngine.js?v=290';
+} from './panels/panelDom.js?v=291';
+import { createSfxEngine } from './sfxEngine.js?v=291';
 import {
   apiGet,
   apiPost,
   buildDiscordLoginUrl,
   fetchRealmSession,
   logoutRealmSession,
-} from './authClient.js?v=290';
-import { connectRealmHubWs } from './wsClient.js?v=290';
-import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=290';
-import { mountDispatchModal } from './panels/dispatchModal.js?v=290';
-import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=290';
+} from './authClient.js?v=291';
+import { connectRealmHubWs } from './wsClient.js?v=291';
+import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=291';
+import { mountDispatchModal } from './panels/dispatchModal.js?v=291';
+import { formatBasePlacementVerdict, mountCitadelPanel } from './panels/citadelPanel.js?v=291';
 import {
   computeLiveMarchSupplyStatus,
   formatMarchSupplySummaryText,
   formatSurvivalDuration,
   mountMarchPanel,
-} from './panels/marchPanel.js?v=290';
-import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=290';
-import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=290';
-import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=290';
+} from './panels/marchPanel.js?v=291';
+import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=291';
+import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=291';
+import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=291';
 import {
   createSandboxFetchWrapper,
   isSandboxModeEnabled,
   mountSandboxHarness,
   resolveSandboxAgentId,
-} from './panels/sandboxHarness.js?v=290';
+} from './panels/sandboxHarness.js?v=291';
 
 const WATER_LABELS_VI = Object.freeze({
   river: 'Sông',
@@ -454,9 +454,12 @@ export async function bootRealmApp(opts = {}) {
     ).trim();
   }
 
+  let initialLiveHydrated = false;
+  let liveBootRetryTimer = null;
+
   function syncFoundingBanner() {
     if (!foundingBannerEl) return;
-    foundingBannerEl.hidden = !(appState.authenticated && !appState.citadel);
+    foundingBannerEl.hidden = !(appState.authenticated && initialLiveHydrated && !appState.citadel);
   }
 
   let lastPopoverTileInfo = null;
@@ -2354,8 +2357,13 @@ export async function bootRealmApp(opts = {}) {
       }
     }
     if (Object.keys(src).length > 0 && appState.authenticated) {
+      initialLiveHydrated = true;
       restSyncHealthy = true;
       consecutiveFetchErrors = 0;
+      if (liveBootRetryTimer !== null) {
+        clearTimeout(liveBootRetryTimer);
+        liveBootRetryTimer = null;
+      }
       syncConnectionPill();
     }
     applyWorldClockUi();
@@ -2534,6 +2542,26 @@ export async function bootRealmApp(opts = {}) {
     window.__SUMI_REALM_SHELL__ = shellApi;
   }
 
+  async function fetchLiveStateWithRetry(maxAttempts = 3) {
+    let lastErr = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (attempt > 0) {
+        await new Promise((resolve) => {
+          const t = setTimeout(resolve, attempt === 1 ? 800 : 2000);
+          if (typeof t?.unref === 'function') t.unref();
+        });
+      }
+      try {
+        const res = await apiGet('/api/realm/state', { fetchImpl: activeFetchImpl });
+        if (res && typeof res === 'object') return res;
+      } catch (err) {
+        lastErr = err;
+        if (Number(err?.status) === 401 || Number(err?.status) === 403) break;
+      }
+    }
+    throw lastErr || new Error('REALM_STATE_UNAVAILABLE');
+  }
+
   async function bootSession() {
     if (opts.skipAutoNetwork) return;
     const session = await fetchRealmSession({ fetchImpl: activeFetchImpl });
@@ -2546,24 +2574,52 @@ export async function bootRealmApp(opts = {}) {
       if (loginBtn) loginBtn.hidden = true;
       if (logoutBtn) logoutBtn.hidden = false;
 
+      let hydratedOk = false;
       try {
-        const liveRes = await apiGet('/api/realm/state', { fetchImpl: activeFetchImpl });
+        const liveRes = await fetchLiveStateWithRetry(3);
         hydrateLiveRealmState(liveRes);
+        hydratedOk = true;
       } catch {
         consecutiveFetchErrors += 1;
-        hydrateLiveRealmState({});
         syncConnectionPill();
+        showToast('Tạm mất kết nối máy chủ — đang tự động kết nối lại dữ liệu Thành Chính...', 'gold');
+        if (liveBootRetryTimer !== null) clearTimeout(liveBootRetryTimer);
+        liveBootRetryTimer = setTimeout(() => {
+          liveBootRetryTimer = null;
+          if (!appState.authenticated || initialLiveHydrated) return;
+          apiGet('/api/realm/state', { fetchImpl: activeFetchImpl })
+            .then((fresh) => {
+              if (fresh && typeof fresh === 'object') {
+                hydrateLiveRealmState(fresh);
+                syncEngineFromState();
+                if (appState.citadel) {
+                  suppressNextSelectSfx = true;
+                  engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 22);
+                }
+                refreshAllPanels();
+                refreshOpenPopoverIfVisible();
+                showToast('Đã đồng bộ lại dữ liệu Thành Chính thành công!', 'jade');
+              }
+            })
+            .catch(() => {
+              consecutiveFetchErrors += 1;
+              syncConnectionPill();
+            });
+        }, 6_000);
+        if (typeof liveBootRetryTimer?.unref === 'function') liveBootRetryTimer.unref();
       }
-      syncEngineFromState();
-      if (appState.citadel) {
-        suppressNextSelectSfx = true;
-        engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 22);
-      } else if (appState.selectedTile) {
-        suppressNextSelectSfx = true;
-        renderInspector(appState.selectedTile);
+      if (hydratedOk) {
+        syncEngineFromState();
+        if (appState.citadel) {
+          suppressNextSelectSfx = true;
+          engine.flyToHex(appState.citadel.center_q, appState.citadel.center_r, 22);
+        } else if (appState.selectedTile) {
+          suppressNextSelectSfx = true;
+          renderInspector(appState.selectedTile);
+        }
+        refreshAllPanels();
+        refreshOpenPopoverIfVisible();
       }
-      refreshAllPanels();
-      refreshOpenPopoverIfVisible();
       if (liveClockTimer !== null) clearInterval(liveClockTimer);
       if (typeof setInterval === 'function') {
         liveClockTimer = setInterval(() => {
@@ -2597,11 +2653,16 @@ export async function bootRealmApp(opts = {}) {
         syncConnectionPill();
       }
     } else {
+      initialLiveHydrated = false;
       appState.authenticated = false;
       appState.mode = 'guest_preview';
       wsStatus = 'offline';
       restSyncHealthy = false;
       consecutiveFetchErrors = 0;
+      if (liveBootRetryTimer !== null) {
+        clearTimeout(liveBootRetryTimer);
+        liveBootRetryTimer = null;
+      }
       if (liveClockTimer !== null) {
         clearInterval(liveClockTimer);
         liveClockTimer = null;
@@ -2609,13 +2670,16 @@ export async function bootRealmApp(opts = {}) {
       shellApi.ws = null;
       authPill?.classList.remove('is-authed');
       if (authLabel) {
-        authLabel.textContent = session.configured === false ? 'OAuth Đang Bảo Trì' : 'Chế Độ Quan Sát';
+        authLabel.textContent = session.configured === false ? 'OAuth Đang Bảo Trì' : 'Chưa Đăng Nhập • Xem Thử';
       }
       if (loginBtn) loginBtn.hidden = session.configured === false;
       if (logoutBtn) logoutBtn.hidden = true;
       syncConnectionPill();
       applyWorldClockUi();
       syncFoundingBanner();
+      if (session.configured !== false) {
+        showToast('Đang ở chế độ Xem Thử (chưa đăng nhập) — bấm « Đăng Nhập Discord » góc phải để vào Thành Chính thật!', 'gold');
+      }
     }
     syncStageBadge();
     syncResourceHud();
@@ -2697,6 +2761,10 @@ export async function bootRealmApp(opts = {}) {
       if (toastTimer !== null) {
         clearTimeout(toastTimer);
         toastTimer = null;
+      }
+      if (liveBootRetryTimer !== null) {
+        clearTimeout(liveBootRetryTimer);
+        liveBootRetryTimer = null;
       }
       if (liveClockTimer !== null) {
         clearInterval(liveClockTimer);

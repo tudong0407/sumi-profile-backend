@@ -89,6 +89,9 @@ import {
 import {
   PET_BY_TYPE,
   EQUIPMENT_BY_ID,
+  DOMAIN_BY_ID,
+  DIVINE_SENSE_BY_ID,
+  DIVINE_REALM_BY_ID,
   isSignatureRelicItem,
 } from '../../data/catalog.js';
 import { computeCitadelHexes, getTile, hexDistance } from './realmWorldEngine.js';
@@ -1219,9 +1222,9 @@ function mapPetRowToRealmSquadEntry(petRow, items = [], deployRow = null, busyPe
     ? 'deployed'
     : (depStatus === 'dead' ? 'dead' : 'idle');
   return {
-    pet_id: Number(petRow.id ?? petRow.pet_id),
+    pet_id: Number(petRow.pet_id ?? petRow.id),
     pet_type: String(petRow.pet_type || ''),
-    name: String(petRow.nickname || meta?.name || petRow.name || petRow.pet_type || 'Linh Thú'),
+    name: String(petRow.pet_name || petRow.nickname || meta?.name || petRow.name || petRow.pet_type || 'Linh Thú'),
     tier,
     rarityKey,
     is_unique: isUnique,
@@ -1236,15 +1239,20 @@ function mapPetRowToRealmSquadEntry(petRow, items = [], deployRow = null, busyPe
     def: deployRow?.def != null ? Number(deployRow.def) : profile.def,
     cur_q: deployRow?.cur_q != null ? Number(deployRow.cur_q) : null,
     cur_r: deployRow?.cur_r != null ? Number(deployRow.cur_r) : null,
-    busyInExplorer: busyPetIds.has(String(petRow.id ?? petRow.pet_id)) || Boolean(petRow.busyInExplorer),
+    busyInExplorer: busyPetIds.has(String(petRow.pet_id ?? petRow.id)) || Boolean(petRow.busyInExplorer),
     injured: Boolean(petRow.injured || (deployRow?.hp_pct != null && Number(deployRow.hp_pct) > 0 && Number(deployRow.hp_pct) < 50 && depStatus === 'idle')),
     equippedItems: items.map((it) => {
-      const eMeta = EQUIPMENT_BY_ID[String(it.item_id || '')] || null;
-      const isSig = Boolean(it.is_signature || isSignatureRelicItem(it.item_id || it));
+      const idStr = String(it.item_id || it.entity_id || '');
+      const eMeta = EQUIPMENT_BY_ID[idStr]
+        || DOMAIN_BY_ID[idStr]
+        || DIVINE_SENSE_BY_ID[idStr]
+        || DIVINE_REALM_BY_ID[idStr]
+        || null;
+      const isSig = Boolean(it.is_signature || isSignatureRelicItem(idStr || it));
       return {
-        item_id: String(it.item_id || ''),
-        name: String(it.name || eMeta?.item_name || eMeta?.name || it.item_id || 'Pháp Bảo'),
-        category: String(it.category || eMeta?.item_type || eMeta?.category || (isSig ? 'signature' : 'weapon')),
+        item_id: idStr,
+        name: String(it.name || eMeta?.item_name || eMeta?.name || idStr || 'Pháp Bảo'),
+        category: String(it.category || it.entity_kind || eMeta?.item_type || eMeta?.category || (isSig ? 'signature' : 'weapon')),
         is_signature: isSig,
         is_unique: Boolean(it.is_unique || eMeta?.is_unique),
       };
@@ -1253,53 +1261,192 @@ function mapPetRowToRealmSquadEntry(petRow, items = [], deployRow = null, busyPe
 }
 
 async function fetchUserPetsForRealmDefault(pool, userId, seasonId, safeQuery) {
-  const fetchItemsWithOptionalName = async () => {
+  const uid = String(userId);
+  const isTxClient = Boolean(
+    pool
+    && typeof pool.connect !== 'function'
+    && typeof pool.release === 'function',
+  );
+  let spSeq = 0;
+  const runTryQuery = async (sql, params) => {
+    if (!pool || typeof pool.query !== 'function') {
+      return { ok: false, rows: [] };
+    }
+    if (!isTxClient) {
+      try {
+        const res = await pool.query(sql, params);
+        return { ok: true, rows: res?.rows || [] };
+      } catch {
+        return { ok: false, rows: [] };
+      }
+    }
+    spSeq += 1;
+    const spName = `sp_realm_pet_${spSeq}`;
     try {
-      return await pool.query(
-        `SELECT id, item_id, name, category, equipped_to_pet, quantity, is_unique, is_signature
-         FROM public.user_items
-         WHERE user_id = $1 AND equipped_to_pet IS NOT NULL;`,
-        [String(userId)],
-      );
+      await pool.query(`SAVEPOINT ${spName};`);
+      const res = await pool.query(sql, params);
+      await pool.query(`RELEASE SAVEPOINT ${spName};`);
+      return { ok: true, rows: res?.rows || [] };
     } catch {
-      return safeQuery(
-        `SELECT id, item_id, equipped_to_pet, quantity, is_unique, is_signature
-         FROM public.user_items
-         WHERE user_id = $1 AND equipped_to_pet IS NOT NULL;`,
-        [String(userId)],
-      );
+      await pool.query(`ROLLBACK TO SAVEPOINT ${spName};`).catch(() => {});
+      await pool.query(`RELEASE SAVEPOINT ${spName};`).catch(() => {});
+      return { ok: false, rows: [] };
     }
   };
-  const [petsRes, itemsRes, deployRes] = await Promise.all([
-    safeQuery(
+
+  const fetchLiveOrMockPets = async () => {
+    const liveRes = await runTryQuery(
+      `SELECT pet_id, pet_type, pet_name, pet_rarity, is_unique, is_evolved, is_hon_nguyen,
+              wallet_lt, level, star, is_active, status
+       FROM public.user_pets
+       WHERE user_id = $1
+         AND COALESCE(status, 'ready') <> 'dead'
+         AND (
+           is_hon_nguyen = TRUE
+           OR is_evolved = TRUE
+           OR is_unique = TRUE
+           OR pet_rarity IN (
+             'Thần Thoại', 'Tối Thượng', 'Tối Thượng Thần Thoại',
+             'Tối Thượng Chân Thần', 'Chân Thần', 'Hồn Nguyên', 'mythic'
+           )
+         )
+       ORDER BY is_hon_nguyen DESC, is_evolved DESC, is_unique DESC, is_active DESC, level DESC
+       LIMIT 5;`,
+      [uid],
+    );
+    if (liveRes.ok) return liveRes;
+    const mockRes = await runTryQuery(
       `SELECT id, pet_type, nickname, rarity, is_unique, is_evolved, is_hon_nguyen, wallet_lt, level, stars
        FROM public.user_pets
        WHERE user_id = $1
          AND (rarity = 'mythic' OR is_unique = TRUE OR is_evolved = TRUE OR is_hon_nguyen = TRUE)
        ORDER BY is_hon_nguyen DESC, is_evolved DESC, is_unique DESC, level DESC
        LIMIT 5;`,
-      [String(userId)],
-    ),
-    fetchItemsWithOptionalName(),
-    seasonId
-      ? safeQuery(
-          `SELECT * FROM realm.pet_deployments WHERE season_id = $1 AND user_id = $2;`,
-          [seasonId, String(userId)],
-        )
-      : Promise.resolve({ rows: [] }),
-  ]);
+      [uid],
+    );
+    return mockRes.ok ? mockRes : (typeof safeQuery === 'function' ? { rows: [] } : { rows: [] });
+  };
+
+  const fetchLiveOrMockItems = async () => {
+    const liveItems = await runTryQuery(
+      `SELECT id, item_id, equipped_to_pet, slot, quantity, is_unique, is_evolved, signature_stage
+       FROM public.user_pet_items
+       WHERE user_id = $1;`,
+      [uid],
+    );
+    if (liveItems.ok) return liveItems;
+    const mockNamed = await runTryQuery(
+      `SELECT id, item_id, name, category, equipped_to_pet, quantity, is_unique, is_signature
+       FROM public.user_items
+       WHERE user_id = $1 AND equipped_to_pet IS NOT NULL;`,
+      [uid],
+    );
+    if (mockNamed.ok) return mockNamed;
+    return runTryQuery(
+      `SELECT id, item_id, equipped_to_pet, quantity, is_unique, is_signature
+       FROM public.user_items
+       WHERE user_id = $1 AND equipped_to_pet IS NOT NULL;`,
+      [uid],
+    );
+  };
+
+  const fetchLoadouts = () => runTryQuery(
+    `SELECT slot_index, pet_id, pet_type, weapon_id, gem_id, soul_id, domain_id, sense_id, realm_id
+     FROM public.user_loadouts
+     WHERE user_id = $1;`,
+    [uid],
+  );
+  const fetchDomains = () => runTryQuery(
+    `SELECT id, entity_kind, entity_id, is_equipped, is_unique, quantity
+     FROM public.user_domains
+     WHERE user_id = $1;`,
+    [uid],
+  );
+  const fetchDeploys = () => (seasonId
+    ? runTryQuery(
+        `SELECT * FROM realm.pet_deployments WHERE season_id = $1 AND user_id = $2;`,
+        [seasonId, uid],
+      )
+    : Promise.resolve({ ok: true, rows: [] }));
+
+  let petsRes;
+  let itemsRes;
+  let loadoutsRes;
+  let domainsRes;
+  let deployRes;
+  if (isTxClient) {
+    petsRes = await fetchLiveOrMockPets();
+    itemsRes = await fetchLiveOrMockItems();
+    loadoutsRes = await fetchLoadouts();
+    domainsRes = await fetchDomains();
+    deployRes = await fetchDeploys();
+  } else {
+    [petsRes, itemsRes, loadoutsRes, domainsRes, deployRes] = await Promise.all([
+      fetchLiveOrMockPets(),
+      fetchLiveOrMockItems(),
+      fetchLoadouts(),
+      fetchDomains(),
+      fetchDeploys(),
+    ]);
+  }
   const deployByPetId = new Map();
   for (const d of (deployRes?.rows || [])) {
     deployByPetId.set(String(d.pet_id), d);
   }
   const allItems = itemsRes?.rows || [];
+  const allLoadouts = loadoutsRes?.rows || [];
+  const allDomains = domainsRes?.rows || [];
+  const itemByItemId = new Map();
+  for (const it of allItems) {
+    if (it?.item_id && !itemByItemId.has(String(it.item_id))) {
+      itemByItemId.set(String(it.item_id), it);
+    }
+  }
+  const domainByEntityId = new Map();
+  for (const dm of allDomains) {
+    if (dm?.entity_id && !domainByEntityId.has(String(dm.entity_id))) {
+      domainByEntityId.set(String(dm.entity_id), dm);
+    }
+  }
+
   return (petsRes?.rows || [])
     .map((p) => {
-      const pidStr = String(p.id ?? p.pet_id);
-      const matchedItems = allItems.filter((it) => {
-        const eq = String(it.equipped_to_pet || '');
-        return eq === pidStr || eq === String(p.pet_type || '');
-      });
+      const pidStr = String(p.pet_id ?? p.id);
+      const pTypeStr = String(p.pet_type || '');
+      const seenItemIds = new Set();
+      const matchedItems = [];
+      const pushUniqueItem = (entry) => {
+        const key = String(entry?.item_id || entry?.entity_id || '').trim();
+        if (!key || seenItemIds.has(key)) return;
+        seenItemIds.add(key);
+        matchedItems.push(entry);
+      };
+
+      for (const it of allItems) {
+        const eq = String(it?.equipped_to_pet || '');
+        if (eq && (eq === pidStr || (pTypeStr && eq === pTypeStr))) {
+          pushUniqueItem(it);
+        }
+      }
+      for (const lo of allLoadouts) {
+        const matchPid = lo?.pet_id != null && String(lo.pet_id) === pidStr;
+        const matchType = lo?.pet_id == null && pTypeStr && String(lo?.pet_type || '') === pTypeStr;
+        if (!matchPid && !matchType) continue;
+        for (const equipCol of ['weapon_id', 'gem_id', 'soul_id']) {
+          const idVal = String(lo[equipCol] || '').trim();
+          if (!idVal) continue;
+          const row = itemByItemId.get(idVal);
+          pushUniqueItem(row || { item_id: idVal, category: equipCol.replace('_id', '') });
+        }
+        for (const [domCol, kind] of [['domain_id', 'domain'], ['sense_id', 'sense'], ['realm_id', 'realm']]) {
+          const idVal = String(lo[domCol] || '').trim();
+          if (!idVal) continue;
+          const row = domainByEntityId.get(idVal);
+          pushUniqueItem(row
+            ? { item_id: row.entity_id, category: row.entity_kind || kind, is_unique: row.is_unique }
+            : { item_id: idVal, category: kind });
+        }
+      }
       return mapPetRowToRealmSquadEntry(p, matchedItems, deployByPetId.get(pidStr) || null);
     })
     .filter((p) => p.status !== 'dead');

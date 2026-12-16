@@ -423,6 +423,10 @@ import {
   applyExpressRealmCors,
   mountRealmRoutes,
 } from './services/realm/realmGatewayMiddleware.js';
+import {
+  startRealmLanSyncLoop,
+  stopRealmLanSyncLoop,
+} from './services/realm/realmSyncService.js';
 
 dotenv.config();
 
@@ -7934,6 +7938,7 @@ if (isMain) {
         } else {
           startDbSyncLoops();
         }
+        startRealmLanSyncLoop();
       }
     }, 250);
     setInterval(() => {
@@ -7948,6 +7953,7 @@ if (isMain) {
     console.log(`[Server] Received ${signal}, stopping background prewarmer & DB sync loops...`);
     try { stopBetEpochPrewarmer(); } catch {}
     try { stopDbSyncLoops(); } catch {}
+    try { stopRealmLanSyncLoop(); } catch {}
     server.close(() => {
       process.exit(0);
     });

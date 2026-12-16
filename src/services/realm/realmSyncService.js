@@ -8,6 +8,7 @@
 
 import { REALM_CONSTANTS } from '../../data/v28RealmCatalog.js';
 import { normalizeBaseUrl, resolveNodeRole } from '../../config/supabase.js';
+import { getValidSyncTokens } from '../autoSyncService.js';
 import {
   assertNeverSupaTarget,
   getRealmPgPool,
@@ -473,4 +474,287 @@ export async function mirrorRealmDeltaToPeer({
     pushedCount: rows.length,
     latestSeq,
   };
+}
+
+const DEFAULT_PEER_BY_ROLE = Object.freeze({
+  tuf: 'https://legacy.thodong.com',
+  legacy: 'https://tuf.thodong.com',
+});
+
+const REALM_LAN_SYNC_INTERVAL_MS = Math.max(
+  10_000,
+  Number(process.env.REALM_LAN_SYNC_INTERVAL_MS || 20_000) || 20_000,
+);
+const REALM_LAN_PRUNE_INTERVAL_MS = 15 * 60 * 1000;
+
+let realmSyncBootTimer = null;
+let realmSyncIntervalTimer = null;
+let realmSyncInFlight = false;
+let realmLastPruneAtMs = 0;
+const realmSyncTelemetry = {
+  started: false,
+  nodeRole: null,
+  peerUrl: null,
+  lastRunAt: null,
+  lastPullOkAt: null,
+  lastPushOkAt: null,
+  lastError: null,
+  lastSummary: null,
+};
+
+async function fetchJsonWithAbort(fetchImpl, url, init = {}, timeoutMs = 8_000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetchImpl(url, { ...init, signal: ctrl.signal });
+    const text = await resp.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+    return { ok: resp.ok, status: resp.status, json, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Runs a single safe bidirectional LEGACY <-> TUF sync cycle for isolated `realm.*`:
+ * 1) Pulls peer deltas (or full snapshot if behind >6h / empty local DB).
+ *    NEVER overwrites non-empty local `realm.players` with an empty peer snapshot.
+ * 2) Pushes un-mirrored local `realm.realm_sync_log` deltas to the LAN peer.
+ * 3) Periodically prunes already-mirrored `realm.realm_sync_log` rows older than 6 hours.
+ */
+export async function runRealmLanSyncCycle({
+  pool = null,
+  roleOverride = null,
+  peerUrl = null,
+  syncKey = null,
+  fetchImpl = globalThis.fetch,
+  env = process.env,
+  timeoutMs = 8_000,
+} = {}) {
+  const localRole = assertRealmSyncNodeRole(roleOverride || resolveNodeRole(env) || 'legacy');
+  const peerRole = localRole === 'legacy' ? 'tuf' : 'legacy';
+  const configuredPeer = resolveLanPeerUrl({ peerUrl, roleOverride: localRole, env });
+  const targetPeerUrl = normalizeBaseUrl(configuredPeer || DEFAULT_PEER_BY_ROLE[localRole] || '');
+  assertNeverSupaTarget(targetPeerUrl);
+  if (!targetPeerUrl) {
+    return { ok: false, skipped: true, reason: 'MISSING_LAN_PEER_URL' };
+  }
+  const token = String(syncKey || getValidSyncTokens(env)[0] || '').trim();
+  if (!token) {
+    return { ok: false, skipped: true, reason: 'MISSING_SYNC_TOKEN' };
+  }
+
+  const targetPool = pool || getRealmPgPool(localRole, { env });
+  const authHeaders = {
+    'Content-Type': 'application/json',
+    'x-sync-key': token,
+  };
+
+  let pullResult = { ok: false, skipped: true };
+  let pushResult = { ok: false, skipped: true };
+  let pruneResult = null;
+
+  // 1) Push local un-mirrored deltas FIRST so peer never misses our newest local writes
+  try {
+    pushResult = await mirrorRealmDeltaToPeer({
+      pool: targetPool,
+      roleOverride: localRole,
+      peerUrl: targetPeerUrl,
+      syncKey: token,
+      fetchImpl,
+      timeoutMs,
+      env,
+    });
+    if (pushResult?.ok) {
+      realmSyncTelemetry.lastPushOkAt = new Date().toISOString();
+    }
+  } catch (err) {
+    pushResult = { ok: false, error: err?.message || String(err) };
+  }
+
+  // 2) Pull from peer (read-only on peer; strict zero-data-loss guards on snapshot)
+  try {
+    const [localCountRes, unpushedRes] = await Promise.all([
+      targetPool.query('SELECT COUNT(*)::int AS cnt FROM realm.players;').catch(() => ({ rows: [{ cnt: 0 }] })),
+      targetPool.query(
+        `SELECT COUNT(*)::int AS cnt
+         FROM realm.realm_sync_log
+         WHERE seq > COALESCE(
+           (SELECT last_peer_push_seq FROM realm.realm_sync_state WHERE id = 'default' LIMIT 1),
+           0
+         );`,
+      ).catch(() => ({ rows: [{ cnt: 0 }] })),
+    ]);
+    const localPlayersCount = Number(localCountRes?.rows?.[0]?.cnt || 0);
+    const unpushedLocalCount = Number(unpushedRes?.rows?.[0]?.cnt || 0);
+
+    const fetchSafeSnapshot = async () => {
+      if (localPlayersCount > 0 && unpushedLocalCount > 0) {
+        const err = new Error(
+          `REFUSED_SNAPSHOT_WITH_UNPUSHED_LOCAL_WRITES: ${unpushedLocalCount} local deltas not yet mirrored`,
+        );
+        err.code = 'REFUSED_SNAPSHOT_WITH_UNPUSHED_LOCAL_WRITES';
+        throw err;
+      }
+      const snapRes = await fetchJsonWithAbort(
+        fetchImpl,
+        `${targetPeerUrl}/api/realm/sync/snapshot`,
+        { method: 'GET', headers: { 'x-sync-key': token } },
+        timeoutMs,
+      );
+      if (!snapRes.ok || !snapRes.json?.ok || !snapRes.json?.snapshot) {
+        throw new Error(`PEER_SNAPSHOT_HTTP_${snapRes.status}`);
+      }
+      const peerPlayers = Array.isArray(snapRes.json.snapshot.players)
+        ? snapRes.json.snapshot.players.length
+        : 0;
+      if (localPlayersCount > 0 && peerPlayers < localPlayersCount) {
+        const err = new Error(
+          `REFUSED_SNAPSHOT_PLAYER_COUNT_REGRESSION: local has ${localPlayersCount} players while peer snapshot has ${peerPlayers}`,
+        );
+        err.code = 'REFUSED_SNAPSHOT_PLAYER_COUNT_REGRESSION';
+        throw err;
+      }
+      return snapRes.json;
+    };
+
+    pullResult = await catchupRealmPeerOrSnapshot(
+      targetPool,
+      async (afterSeq) => {
+        const pullRes = await fetchJsonWithAbort(
+          fetchImpl,
+          `${targetPeerUrl}/api/realm/sync/pull`,
+          {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ afterSeq, limit: 500 }),
+          },
+          timeoutMs,
+        );
+        if (!pullRes.ok || !pullRes.json?.ok) {
+          throw new Error(`PEER_PULL_HTTP_${pullRes.status}`);
+        }
+        const payload = pullRes.json;
+        const peerLatest = parseFiniteSeq(payload.latestSeq) ?? 0;
+        if (localPlayersCount === 0 && peerLatest > 0 && afterSeq === 0) {
+          return { ...payload, mode: 'snapshot' };
+        }
+        return payload;
+      },
+      {
+        roleOverride: localRole,
+        nodeName: localRole,
+        originNode: peerRole,
+        env,
+        snapshotFetcher: fetchSafeSnapshot,
+      },
+    );
+    realmSyncTelemetry.lastPullOkAt = new Date().toISOString();
+  } catch (err) {
+    pullResult = { ok: false, error: err?.message || String(err) };
+  }
+
+  // 3) Periodic 6h log pruning (only up to already-pushed watermark)
+  const nowMs = Date.now();
+  if (nowMs - realmLastPruneAtMs >= REALM_LAN_PRUNE_INTERVAL_MS) {
+    try {
+      const stRes = await targetPool.query(
+        `SELECT COALESCE(last_peer_push_seq, 0)::bigint AS pushed_seq
+         FROM realm.realm_sync_state WHERE id = 'default' LIMIT 1;`,
+      );
+      const safeCutoffSeq = Math.max(0, Number(stRes?.rows?.[0]?.pushed_seq || 0));
+      if (safeCutoffSeq > 0) {
+        pruneResult = await pruneRealmSyncLog6h(targetPool, nowMs, {
+          safeCutoffSeq,
+          roleOverride: localRole,
+          env,
+        });
+      }
+      realmLastPruneAtMs = nowMs;
+    } catch {
+      // Non-fatal; retry next prune window
+    }
+  }
+
+  const summary = {
+    ok: Boolean(pullResult?.ok || pushResult?.ok),
+    localRole,
+    peerUrl: targetPeerUrl,
+    pull: pullResult,
+    push: pushResult,
+    ...(pruneResult ? { prune: pruneResult } : {}),
+  };
+  realmSyncTelemetry.lastRunAt = new Date().toISOString();
+  realmSyncTelemetry.lastSummary = summary;
+  realmSyncTelemetry.lastError = (!pullResult?.ok && pullResult?.error)
+    ? pullResult.error
+    : ((!pushResult?.ok && pushResult?.error) ? pushResult.error : null);
+  return summary;
+}
+
+export function startRealmLanSyncLoop(opts = {}) {
+  const env = opts.env || process.env;
+  if (
+    env.NODE_ENV === 'test'
+    || env.RENDER === 'true'
+    || env.RENDER === '1'
+    || env.VERCEL
+    || String(env.REALM_SANDBOX_MODE || '').trim() === '1'
+    || String(env.DISABLE_REALM_LAN_SYNC || '').trim() === '1'
+  ) {
+    return false;
+  }
+  const localRole = String(resolveNodeRole(env) || '').trim().toLowerCase();
+  if (localRole !== 'legacy' && localRole !== 'tuf') return false;
+  if (realmSyncIntervalTimer || realmSyncBootTimer) return true;
+
+  realmSyncTelemetry.started = true;
+  realmSyncTelemetry.nodeRole = localRole;
+  realmSyncTelemetry.peerUrl = resolveLanPeerUrl({ roleOverride: localRole, env })
+    || DEFAULT_PEER_BY_ROLE[localRole];
+
+  const tick = async () => {
+    if (realmSyncInFlight) return;
+    realmSyncInFlight = true;
+    try {
+      await runRealmLanSyncCycle({ ...opts, env, roleOverride: localRole });
+    } catch (err) {
+      realmSyncTelemetry.lastError = err?.message || String(err);
+    } finally {
+      realmSyncInFlight = false;
+    }
+  };
+
+  realmSyncBootTimer = setTimeout(() => {
+    realmSyncBootTimer = null;
+    tick().catch(() => {});
+  }, 2_500);
+  if (typeof realmSyncBootTimer?.unref === 'function') realmSyncBootTimer.unref();
+
+  realmSyncIntervalTimer = setInterval(() => {
+    tick().catch(() => {});
+  }, Number(opts.intervalMs || REALM_LAN_SYNC_INTERVAL_MS));
+  if (typeof realmSyncIntervalTimer?.unref === 'function') realmSyncIntervalTimer.unref();
+  return true;
+}
+
+export function stopRealmLanSyncLoop() {
+  if (realmSyncBootTimer) {
+    clearTimeout(realmSyncBootTimer);
+    realmSyncBootTimer = null;
+  }
+  if (realmSyncIntervalTimer) {
+    clearInterval(realmSyncIntervalTimer);
+    realmSyncIntervalTimer = null;
+  }
+  realmSyncTelemetry.started = false;
+}
+
+export function getRealmLanSyncStatus() {
+  return { ...realmSyncTelemetry };
 }

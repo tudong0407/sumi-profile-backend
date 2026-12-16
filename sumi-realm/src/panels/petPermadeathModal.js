@@ -5,7 +5,7 @@
  * from Signature Cứu Cực relics & Ví Bé LT preserved 100% safe.
  */
 
-import { el, formatViNumber, humanizeItemName } from './panelDom.js?v=290';
+import { el, formatViNumber, humanizeItemName } from './panelDom.js?v=291';
 
 export const PERMADEATH_CONFIRM_PHRASE = 'XÁC NHẬN SINH TỬ';
 
