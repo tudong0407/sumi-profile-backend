@@ -302,7 +302,7 @@ test('generateOrderCode, buildVietQrUrl, parseVietnamTransactionDate, normalizeA
   });
   assert.equal(
     qrUrl,
-    'https://vietqr.app/img?acc=0987659943&bank=MBBank&amount=100000&des=SDCK2612171234567890&template=qronly',
+    'https://vietqr.app/img?acc=0987659943&bank=MBBank&amount=100000&des=SDCK2612171234567890&template=compact',
   );
 
   // Vietnam UTC+7 date parser
@@ -464,13 +464,17 @@ test('sepayQrEdgePayloads preserves exact SuMi V2 structure, escapes single back
   assert.equal(pending.flags, 32768);
   assert.equal(pending.components[0].type, 17);
   assert.equal(pending.components[0].accent_color, 0x3b82f6);
-  assert.ok(pending.components[0].components.some((c) => c.type === 12));
+  const pendingGallery = pending.components[0].components.find((c) => c.type === 12);
+  assert.ok(pendingGallery, 'Pending card must include Media Gallery (type 12)');
+  assert.equal('description' in pendingGallery.items[0], false, 'Media Gallery must omit description so Discord does not overlay ALT badge on QR');
   const pendingJson = JSON.stringify(pending);
   assert.ok(pendingJson.includes(SUMI_QR_EMOJIS.SETTING));
-  assert.ok(pendingJson.includes('hiệu lực 15 phút'), 'Pending QR footer must render dynamic TTL');
+  assert.ok(pendingJson.includes('Vui lòng chuyển **đúng số tiền** và **giữ nguyên nội dung**.'));
+  assert.equal(pendingJson.includes('Hệ thống SePay tự động xác nhận'), false, 'Pending QR must keep short warning only');
+  assert.ok(pendingJson.includes('-# '), 'Pending QR must place expiry/staff/note in compact subtext footer');
   assert.equal(pendingJson.includes('@everyone'), false);
 
-  // Single-backtick breakout test in reference_code & sepay_tx_id across edited/notice/accounting
+  // Single-backtick breakout test in order_code / sepay_tx_id across edited/notice/accounting (all Components V2!)
   const hostileRef = 'FT`spoof`26@everyone';
   for (const evType of ['paid', 'amount_mismatch', 'paid_late', 'expired']) {
     const edited = buildEditedOrderMessagePayload(order15m, {
@@ -484,8 +488,10 @@ test('sepayQrEdgePayloads preserves exact SuMi V2 structure, escapes single back
     assert.equal(edited.components[0].components.some((c) => c.type === 12), false);
     const s = JSON.stringify(edited);
     assert.equal(s.includes('vietqr.app'), false, `${evType} edited card must strip QR URL`);
-    assert.equal(s.includes(TEST_ACCOUNT), false, `${evType} edited card must mask account`);
-    assert.equal(s.includes('FT`spoof'), false, `${evType} must escape single backtick inside inline code`);
+    assert.equal(s.includes(TEST_ACCOUNT), false, `${evType} edited card must never expose full account`);
+    assert.equal(s.includes('Tài khoản nhận'), false, `${evType} edited card must omit single-account field`);
+    assert.equal(s.includes('Mã tham chiếu'), false, `${evType} edited card must omit reference code`);
+    assert.equal(s.includes('FT`spoof'), false, `${evType} must not leak hostile ref`);
     if (evType === 'paid_late') {
       assert.ok(s.includes('SAU 15 PHÚT'), 'paid_late title must use dynamic TTL');
       assert.ok(s.includes('hết hạn 15 phút'), 'paid_late footer must use dynamic TTL');
@@ -501,7 +507,13 @@ test('sepayQrEdgePayloads preserves exact SuMi V2 structure, escapes single back
     reference_code: hostileRef,
     transaction_date_utc: '2026-12-16T16:20:00.000Z',
   });
-  assert.ok(lateNotice.content.includes('sau 15 phút'));
+  assert.equal(lateNotice.flags, 32768, 'Channel notice must use Components V2');
+  assert.equal('content' in lateNotice, false, 'Components V2 must not set top-level content');
+  assert.equal('embeds' in lateNotice, false, 'Components V2 must not set top-level embeds');
+  assert.equal(lateNotice.components[0].type, 17);
+  assert.ok(JSON.stringify(lateNotice).includes('sau 15 phút'));
+  assert.equal(JSON.stringify(lateNotice).includes('Tài khoản nhận'), false);
+  assert.equal(JSON.stringify(lateNotice).includes('Mã tham chiếu'), false);
   assert.equal(JSON.stringify(lateNotice).includes('FT`spoof'), false);
 
   const acctLate = buildAccountingLogPayload(order15m, {
@@ -511,7 +523,12 @@ test('sepayQrEdgePayloads preserves exact SuMi V2 structure, escapes single back
     sepay_tx_id: 'tx`999',
     transaction_date_utc: '2026-12-16T16:20:00.000Z',
   });
+  assert.equal(acctLate.flags, 32768, 'Accounting log must use Components V2');
+  assert.equal('embeds' in acctLate, false, 'Components V2 accounting log must not set top-level embeds');
+  assert.equal(acctLate.components[0].type, 17);
   assert.ok(JSON.stringify(acctLate).includes('sau 15 phút'));
+  assert.equal(JSON.stringify(acctLate).includes('Ngân hàng / Tài khoản'), false);
+  assert.equal(JSON.stringify(acctLate).includes('Mã tham chiếu'), false);
   assert.equal(JSON.stringify(acctLate).includes('tx`999'), false);
   assert.equal(buildChannelNoticePayload(order15m, { event_type: 'expired' }), null);
   assert.equal(buildChannelNoticePayload(order15m, { event_type: 'duplicate_payment' }), null);
@@ -1702,8 +1719,8 @@ test('Final Fix Wave (Minors 5A, 5B, 5D): terminal failed ack guard, alarm faile
     expires_at: '2026-12-16T15:12:00.000Z',
     metadata_json: JSON.stringify({ ttl_minutes: 12 }),
   };
-  assert.ok(JSON.stringify(buildPendingQrMessagePayload(rawSqlOrder)).includes('hiệu lực 12 phút'));
   assert.ok(JSON.stringify(buildEditedOrderMessagePayload(rawSqlOrder, { event_type: 'expired' })).includes('(12 PHÚT)'));
+  assert.ok(JSON.stringify(buildEditedOrderMessagePayload(rawSqlOrder, { event_type: 'paid_late' })).includes('SAU 12 PHÚT'));
 
   // 5B: handleAlarm tracks failedCount across Step 2 (stale max attempts) and Step 3 (max trigger retries) and logs warn
   const staleIso = new Date(currentNowMs - 100_000).toISOString();

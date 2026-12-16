@@ -447,7 +447,7 @@ test('buildVietQrUrl formats exact vietqr.app URL with orderCode at start of des
   assert.equal(parsed.searchParams.get('bank'), 'MBBank');
   assert.equal(parsed.searchParams.get('amount'), '500000');
   assert.equal(parsed.searchParams.get('des'), 'SDCK2612161234567890');
-  assert.equal(parsed.searchParams.get('template'), 'qronly');
+  assert.equal(parsed.searchParams.get('template'), 'compact');
 });
 
 // ---------------------------------------------------------------------------
@@ -613,12 +613,14 @@ test('Discord payload builders format pending QR, strip QR on edited states, mas
   const gallery = pending.components[0].components.find((c) => c.type === 12);
   assert.ok(gallery, 'Pending card must include Media Gallery (type 12)');
   assert.equal(gallery.items[0].media.url, sampleOrder.qr_url);
+  assert.equal('description' in gallery.items[0], false, 'Pending card gallery must omit ALT description');
   const pendingStr = JSON.stringify(pending);
   assert.match(pendingStr, /<t:\d+:R>/);
   assert.equal(pendingStr.includes('@everyone'), false);
-  assert.equal(pendingStr.includes('```'), false);
+  assert.equal(pendingStr.includes('```test```'), false, 'Untrusted triple backticks in note must be neutralized');
+  assert.ok(pendingStr.includes('```\\nSDCK2612161234567890\\n```'), 'Pending card must wrap NDCK in a fenced codeblock');
 
-  // Edited cards across all 4 states: MUST NOT contain type:12, vietqr.app, or full account number
+  // Edited cards across all 4 states: MUST NOT contain type:12, vietqr.app, full account, or reference code
   const expectedColors = {
     paid: 0x22c55e,
     amount_mismatch: 0xf59e0b,
@@ -645,12 +647,11 @@ test('Discord payload builders format pending QR, strip QR on edited states, mas
     assert.equal(editedStr.includes('0987659943'), false, `Edited ${evType} card must NOT expose full account`);
     assert.equal(editedStr.includes('@everyone'), false);
     assert.equal(editedStr.includes('```'), false);
-    if (evType !== 'expired') {
-      assert.equal(editedStr.includes('****9943'), true, `Edited ${evType} card must include masked ****9943`);
-    }
+    assert.equal(editedStr.includes('Tài khoản nhận'), false);
+    assert.equal(editedStr.includes('Mã tham chiếu'), false);
   }
 
-  // Channel notices & accounting logs
+  // Channel notices & accounting logs (all upgraded to Components V2)
   assert.equal(buildChannelNoticePayload(sampleOrder, { event_type: 'expired' }), null);
   assert.equal(buildChannelNoticePayload(sampleOrder, { event_type: 'duplicate_payment' }), null);
   assert.equal(buildAccountingLogPayload(sampleOrder, { event_type: 'expired' }), null);
@@ -661,7 +662,9 @@ test('Discord payload builders format pending QR, strip QR on edited states, mas
     reference_code: 'FT123456',
     transaction_date_utc: '2026-12-16T15:40:00.000Z',
   });
-  assert.ok(paidNotice.content.includes('<@757091869183311872>'));
+  assert.equal(paidNotice.flags, 32768);
+  assert.equal(paidNotice.components[0].type, 17);
+  assert.ok(JSON.stringify(paidNotice).includes('<@757091869183311872>'));
   assert.deepEqual(paidNotice.allowed_mentions.users, ['757091869183311872']);
   assert.equal(JSON.stringify(paidNotice).includes('0987659943'), false);
 
@@ -673,11 +676,13 @@ test('Discord payload builders format pending QR, strip QR on edited states, mas
     gateway: 'MBBank',
     transaction_date_utc: '2026-12-16T15:40:00.000Z',
   });
+  assert.equal(acctLog.flags, 32768);
+  assert.equal(acctLog.components[0].type, 17);
   const acctStr = JSON.stringify(acctLog);
-  assert.equal(acctStr.includes('****9943'), true);
   assert.equal(acctStr.includes('0987659943'), false);
   assert.equal(acctStr.includes('<#111111111111111111>'), true);
   assert.equal(acctStr.includes('<@757091869183311872>'), true);
+  assert.equal(acctStr.includes('90001'), true);
 });
 
 // ---------------------------------------------------------------------------
@@ -755,7 +760,7 @@ test('processSePayWebhook handles exact paid match, replay idempotency, and zero
   assert.equal(outboxJob.event_type, 'paid');
   assert.equal(outboxJob.accounting_channel_id, DEFAULT_ACCOUNTING_CHANNEL_ID);
   assert.equal(JSON.stringify(outboxJob.edit_payload).includes('vietqr.app'), false);
-  assert.equal(JSON.stringify(outboxJob.accounting_payload).includes('****9943'), true);
+  assert.equal(outboxJob.accounting_payload.flags, 32768);
   assert.equal(JSON.stringify(outboxJob.accounting_payload).includes('0987659943'), false);
 
   // Public status check: zero PII

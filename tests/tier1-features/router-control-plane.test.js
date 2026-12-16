@@ -2334,7 +2334,9 @@ test('CF-2: /api/sepay/* routes natively to SumiSepayQrDO on Cloudflare Edge wit
     assert.equal(claimed.has_accounting_log, 'true');
     assert.equal(claimed.edit_payload_json.includes('vietqr.app'), false, 'Paid edit payload must omit VietQR URL');
     assert.equal(claimed.edit_payload_json.includes(TEST_ACCOUNT), false, 'Paid edit payload must never leak full account');
-    assert.ok(claimed.edit_payload_json.includes('****9943'));
+    assert.equal(JSON.parse(claimed.edit_payload_json).flags, 32768);
+    assert.equal(JSON.parse(claimed.channel_notice_payload_json).flags, 32768);
+    assert.equal(JSON.parse(claimed.accounting_payload_json).flags, 32768);
 
     // 6f. POST /api/sepay/discord-jobs/:jobId/ack?bg=1
     const ackRes = await handleRouterRequest(

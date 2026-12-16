@@ -386,12 +386,12 @@ export function generateOrderCode(nowDate = new Date()) {
 /**
  * Build the official SePay/VietQR dynamic image URL (`orderCode` at the very start of `des`).
  */
-export function buildVietQrUrl({ bankCode, accountNumber, amount, orderCode, template = 'qronly' } = {}) {
+export function buildVietQrUrl({ bankCode, accountNumber, amount, orderCode, template = 'compact' } = {}) {
   const cleanBank = String(bankCode || DEFAULT_BANK_CODE).trim();
   const cleanAcc = String(accountNumber || '').replace(/\s+/g, '');
   const cleanAmount = Math.trunc(Number(amount));
   const cleanCode = String(orderCode || '').trim().toUpperCase();
-  const cleanTemplate = String(template || 'qronly').trim() || 'qronly';
+  const cleanTemplate = String(template || 'compact').trim() || 'compact';
 
   if (!cleanAcc) throw new Error('MISSING_ACCOUNT_NUMBER');
   if (!Number.isInteger(cleanAmount) || cleanAmount <= 0) throw new Error('INVALID_QR_AMOUNT');
