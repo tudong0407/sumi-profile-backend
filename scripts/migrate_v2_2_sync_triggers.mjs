@@ -82,6 +82,71 @@ CREATE TABLE IF NOT EXISTS public.anti_clone_flags (
 );
 `;
 
+export const SEPAY_QR_SYNC_TABLES = Object.freeze([
+  'sepay_qr_orders',
+  'sepay_webhook_events',
+  'sepay_discord_outbox',
+]);
+
+export const SEPAY_QR_SUPPLEMENTAL_SQL = `
+CREATE TABLE IF NOT EXISTS public.sepay_qr_orders (
+  order_code TEXT PRIMARY KEY,
+  guild_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  message_id TEXT,
+  staff_id TEXT NOT NULL,
+  staff_name TEXT,
+  note TEXT,
+  bank_code TEXT NOT NULL,
+  account_number TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  expected_amount BIGINT NOT NULL CHECK (expected_amount > 0),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','expired','paid_late','amount_mismatch')),
+  qr_url TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  paid_at TIMESTAMPTZ,
+  paid_amount BIGINT,
+  sepay_tx_id TEXT,
+  reference_code TEXT,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.sepay_webhook_events (
+  sepay_tx_id TEXT PRIMARY KEY,
+  order_code TEXT,
+  gateway TEXT,
+  account_last4 TEXT,
+  transfer_type TEXT,
+  transfer_amount BIGINT,
+  reference_code TEXT,
+  transaction_date_utc TIMESTAMPTZ,
+  verdict_success BOOLEAN NOT NULL,
+  outcome TEXT NOT NULL,
+  raw_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.sepay_discord_outbox (
+  job_id TEXT PRIMARY KEY,
+  order_code TEXT NOT NULL,
+  event_type TEXT NOT NULL CHECK (event_type IN ('paid','amount_mismatch','paid_late','expired','duplicate_payment')),
+  channel_id TEXT NOT NULL,
+  message_id TEXT,
+  accounting_channel_id TEXT NOT NULL,
+  edit_payload JSONB,
+  channel_notice_payload JSONB,
+  accounting_payload JSONB,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','claimed','done','failed')),
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  last_error TEXT,
+  next_retry_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+`;
+
 function quoteIdent(name) {
   return `"${String(name).replace(/"/g, '""')}"`;
 }
@@ -2331,6 +2396,7 @@ function parseCliArgs(argv = []) {
   let apply = false;
   let printSql = false;
   let includeV27 = false;
+  let includeSepayQr = false;
   let sqlFile = path.join(PROJECT_ROOT, 'output', 'supabase_full_backup.sql');
   let pgUrl = null;
 
@@ -2340,6 +2406,7 @@ function parseCliArgs(argv = []) {
     else if (arg === '--dry-run') apply = false;
     else if (arg === '--print-sql') printSql = true;
     else if (arg === '--include-v27') includeV27 = true;
+    else if (arg === '--include-sepay-qr') includeSepayQr = true;
     else if (arg === '--target' && argv[i + 1]) target = argv[++i];
     else if (arg.startsWith('--target=')) target = arg.slice('--target='.length);
     else if (arg === '--sql-file' && argv[i + 1]) sqlFile = path.resolve(argv[++i]);
@@ -2348,7 +2415,7 @@ function parseCliArgs(argv = []) {
     else if (arg.startsWith('--pg-url=')) pgUrl = arg.slice('--pg-url='.length);
   }
 
-  return { target: target.toLowerCase(), apply, printSql, includeV27, sqlFile, pgUrl };
+  return { target: target.toLowerCase(), apply, printSql, includeV27, includeSepayQr, sqlFile, pgUrl };
 }
 
 export async function runMigration(argv = process.argv.slice(2)) {
@@ -2359,7 +2426,10 @@ export async function runMigration(argv = process.argv.slice(2)) {
       throw new Error(`Dry-run schema SQL file not found: ${opts.sqlFile}`);
     }
     const rawSql = fs.readFileSync(opts.sqlFile, 'utf8');
-    const combinedSql = opts.includeV27 ? `${rawSql}\n${V27_MEGA_SUPPLEMENTAL_SQL}` : rawSql;
+    const sqlParts = [rawSql];
+    if (opts.includeV27) sqlParts.push(V27_MEGA_SUPPLEMENTAL_SQL);
+    if (opts.includeSepayQr) sqlParts.push(SEPAY_QR_SUPPLEMENTAL_SQL);
+    const combinedSql = sqlParts.join('\n');
     const meta = parseSchemaMetaFromSql(combinedSql);
     const built = buildSyncSchemaSql({
       nodeName: opts.target,
