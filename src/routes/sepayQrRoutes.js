@@ -13,6 +13,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import dotenv from 'dotenv';
 import {
   createSePayQrOrder,
   bindSePayOrderMessage,
@@ -61,12 +62,53 @@ function isBgCaller(req) {
   return String(req?.query?.bg || '').trim() === '1';
 }
 
-function formatEnvLine(key, val) {
-  if (/[#"'\\]/.test(val)) {
-    const escaped = val.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    return `${key}="${escaped}"`;
+/**
+ * Format a `.env` `KEY=VALUE` line compatible with `dotenv@16` quoting rules and
+ * verified via `dotenv.parse` single-line + multi-line round-trip.
+ * Returns `null` if the value cannot round-trip cleanly without risking cross-line bleed.
+ */
+export function formatEnvLine(key, val) {
+  if (!key || typeof val !== 'string' || /[\r\n\0]/.test(val)) {
+    return null;
   }
-  return `${key}=${val}`;
+  const candidates = [];
+  const startsOrEndsWithQuote = /^['"`]|['"`]$/.test(val);
+  const needsQuoting = val.includes('#') || startsOrEndsWithQuote || /^\s|\s$/.test(val);
+
+  if (!needsQuoting) {
+    candidates.push(`${key}=${val}`);
+  }
+  // In dotenv@16, a quoted value ending with `\` can escape its closing delimiter and
+  // swallow subsequent `.env` lines (`'(?:\\'|[^'])*'`). Only quote when `!val.endsWith('\\')`.
+  if (!val.endsWith('\\')) {
+    if (!val.includes("'")) {
+      candidates.push(`${key}='${val}'`);
+    }
+    if (!val.includes('`')) {
+      candidates.push(`${key}=\`${val}\``);
+    }
+    if (!val.includes('"') && !/\\[nr]/.test(val)) {
+      candidates.push(`${key}="${val}"`);
+    }
+  }
+
+  for (const line of candidates) {
+    const singleParsed = dotenv.parse(line);
+    if (!Object.prototype.hasOwnProperty.call(singleParsed, key) || singleParsed[key] !== val) {
+      continue;
+    }
+    const multiProbe = `${line}\n__DOTENV_Q1__=a'\n__DOTENV_Q2__=b"\n__DOTENV_Q3__=c\`\n`;
+    const multiParsed = dotenv.parse(multiProbe);
+    if (
+      multiParsed[key] === val
+      && multiParsed.__DOTENV_Q1__ === "a'"
+      && multiParsed.__DOTENV_Q2__ === 'b"'
+      && multiParsed.__DOTENV_Q3__ === 'c`'
+    ) {
+      return line;
+    }
+  }
+  return null;
 }
 
 function isValidHttpUrl(val) {
@@ -278,7 +320,11 @@ export function mountSepayQrRoutes(app, { requireBackendApiKey, verifySyncToken,
       if (k === 'SEPAY_BOTGHOST_WEBHOOK_URL' && !isValidHttpUrl(val)) {
         return res.status(400).json({ ok: false, error: 'INVALID_ENV_VALUE', key: k });
       }
-      updates.push([k, val]);
+      const formattedLine = formatEnvLine(k, val);
+      if (!formattedLine) {
+        return res.status(400).json({ ok: false, error: 'INVALID_ENV_VALUE', key: k });
+      }
+      updates.push([k, val, formattedLine]);
     }
     if (updates.length === 0) {
       return res.status(400).json({ ok: false, error: 'EMPTY_UPDATES' });
@@ -290,8 +336,7 @@ export function mountSepayQrRoutes(app, { requireBackendApiKey, verifySyncToken,
         || path.join(projectRoot || process.cwd(), '.env');
       const raw = fs.existsSync(targetEnvPath) ? fs.readFileSync(targetEnvPath, 'utf8') : '';
       const lines = raw ? raw.split(/\r?\n/) : [];
-      for (const [k, val] of updates) {
-        const nextLine = formatEnvLine(k, val);
+      for (const [k, , nextLine] of updates) {
         let replaced = false;
         for (let i = 0; i < lines.length; i += 1) {
           if (lines[i].startsWith(`${k}=`)) {

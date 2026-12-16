@@ -864,6 +864,102 @@ describe('Task 3 - SePay QR Express Routes, RawBody HMAC, Admin Env Sync & .env.
     routesMod.setSepayEnvFilePathForTest(null);
   });
 
+  it('8b. formatEnvLine & /api/admin/sync-sepay-env round-trip special chars (#, quotes, \\, literal \\n/\\r, backticks) under dotenv.parse and reject unrepresentable combos with 400', async () => {
+    const routesMod = await import('../../src/routes/sepayQrRoutes.js');
+    assert.equal(typeof routesMod.formatEnvLine, 'function');
+    routesMod.setSepayEnvFilePathForTest(tempEnvPath);
+
+    const roundTripCases = [
+      { label: 'hash', val: 'whsec_alpha#beta' },
+      { label: 'backslash', val: 'whsec_path\\seg\\end' },
+      { label: 'bare_trailing_backslash', val: 'whsec_trailing\\' },
+      { label: 'hash_and_backslash', val: 'whsec_#path\\seg' },
+      { label: 'double_quote', val: 'whsec_"quoted"_val' },
+      { label: 'hash_and_double_quote', val: 'whsec_#has"double' },
+      { label: 'single_quote_and_hash', val: "whsec_#has'single" },
+      { label: 'literal_backslash_n_and_r', val: 'whsec_lit\\nline\\rval' },
+      { label: 'hash_and_literal_backslash_n', val: 'whsec_#lit\\nval' },
+      { label: 'hash_single_quote_and_literal_backslash_n', val: "whsec_#it's\\nraw" },
+      { label: 'surrounding_backticks', val: '`wrapped_in_backticks`' },
+      { label: 'surrounding_single_quotes', val: "'wrapped_in_singles'" },
+      { label: 'surrounding_double_quotes', val: '"wrapped_in_doubles"' },
+      { label: 'single_and_backtick_with_hash_uses_double', val: "whsec_#a'b`c" },
+    ];
+
+    for (const tc of roundTripCases) {
+      // Direct formatEnvLine round-trip check
+      const formatted = routesMod.formatEnvLine('SEPAY_WEBHOOK_SECRET', tc.val);
+      assert.ok(typeof formatted === 'string', `Expected formatted line for ${tc.label}`);
+      const parsedDirect = dotenv.parse(formatted);
+      assert.equal(
+        parsedDirect.SEPAY_WEBHOOK_SECRET,
+        tc.val,
+        `Direct dotenv.parse mismatch for ${tc.label}: line=${formatted}`,
+      );
+
+      // Full HTTP sync-sepay-env write + file read + dotenv.parse round-trip
+      fs.writeFileSync(tempEnvPath, 'KEEP_EXISTING=1\n', 'utf8');
+      const syncRes = await fetch(`${baseUrl}/api/admin/sync-sepay-env`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-sync-key': TEST_ADMIN_SYNC_SECRET,
+        },
+        body: JSON.stringify({ vars: { SEPAY_WEBHOOK_SECRET: tc.val } }),
+      });
+      assert.equal(syncRes.status, 200, `Expected 200 for ${tc.label}`);
+      const syncText = await syncRes.text();
+      assert.ok(!syncText.includes(tc.val), `Must never echo secret for ${tc.label}`);
+      assert.equal(process.env.SEPAY_WEBHOOK_SECRET, tc.val);
+
+      const diskParsed = dotenv.parse(fs.readFileSync(tempEnvPath, 'utf8'));
+      assert.equal(diskParsed.KEEP_EXISTING, '1');
+      assert.equal(
+        diskParsed.SEPAY_WEBHOOK_SECRET,
+        tc.val,
+        `Disk .env dotenv.parse mismatch for ${tc.label}`,
+      );
+    }
+
+    // Unrepresentable combos under dotenv@16 MUST fail closed with 400 INVALID_ENV_VALUE and leave .env untouched
+    const unrepresentableCases = [
+      { label: 'all_three_quotes_with_hash', val: 'a\'b"c`d#e' },
+      { label: 'single_backtick_hash_and_literal_newline', val: "a'b`c#d\\ne" },
+      { label: 'single_backtick_hash_and_literal_cr', val: "a'b`c#d\\re" },
+      { label: 'hash_and_trailing_backslash', val: 'whsec_#trailing\\' },
+    ];
+
+    for (const tc of unrepresentableCases) {
+      assert.equal(
+        routesMod.formatEnvLine('SEPAY_WEBHOOK_SECRET', tc.val),
+        null,
+        `Expected formatEnvLine to return null for ${tc.label}`,
+      );
+
+      const sentinelBefore = 'KEEP_EXISTING=untouched\nSEPAY_WEBHOOK_SECRET=safe_prev\n';
+      fs.writeFileSync(tempEnvPath, sentinelBefore, 'utf8');
+      process.env.SEPAY_WEBHOOK_SECRET = 'safe_prev';
+
+      const badRes = await fetch(`${baseUrl}/api/admin/sync-sepay-env`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-sync-key': TEST_ADMIN_SYNC_SECRET,
+        },
+        body: JSON.stringify({ vars: { SEPAY_WEBHOOK_SECRET: tc.val } }),
+      });
+      assert.equal(badRes.status, 400, `Expected 400 for unrepresentable ${tc.label}`);
+      const badBody = await badRes.json();
+      assert.equal(badBody.ok, false);
+      assert.equal(badBody.error, 'INVALID_ENV_VALUE');
+      assert.equal(badBody.key, 'SEPAY_WEBHOOK_SECRET');
+      assert.equal(fs.readFileSync(tempEnvPath, 'utf8'), sentinelBefore);
+      assert.equal(process.env.SEPAY_WEBHOOK_SECRET, 'safe_prev');
+    }
+
+    routesMod.setSepayEnvFilePathForTest(null);
+  });
+
   it('9. Edge cases: empty/non-JSON webhook body fails closed without 500, config-missing returns 500 (200 on bg=1), ack supports retry & string "true"', async () => {
     // Empty JSON body -> 401 pure {"success": false} (never 500)
     const emptyRes = await fetch(`${baseUrl}/api/sepay/webhook`, {
