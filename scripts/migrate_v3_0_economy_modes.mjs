@@ -5,7 +5,9 @@
  *  - Task 4 (Daily LT Modes, Lv.1+, 0 LT capital):
  *      - `public.user_truytinh_state` (/truytinh — Quan Tinh Trích Nguyệt)
  *      - `public.user_batdiep_state`  (/batdiep  — Bách Hoa Bộ Điệp)
- *  - Task 5 Extension Hook (Heavy Economy Modes — /thuongdoan, /tulong) kept clean & modular
+ *  - Task 5 (Heavy Investment LT Modes — Lv.45+ / Lv.75+, 1.250x cap, 100% principal protection):
+ *      - `public.user_thuongdoan_state` (/thuongdoan — Vân Hải Tiên Chu Thương Đoàn)
+ *      - `public.user_tulong_state`     (/tulong     — Long Mạch Tụ Linh Đại Trận, 100% Private PvE)
  *  - Enables Row Level Security (`ENABLE ROW LEVEL SECURITY`) on all new tables
  *  - Revokes PostgREST public access (`PUBLIC`, `anon`, `authenticated`) and grants `postgres`, `service_role`
  *  - Installs `trg_sumi_sync_capture` sync triggers when `public.fn_sumi_capture_sync_change()` exists
@@ -33,8 +35,11 @@ export const V30_DAILY_ECONOMY_TABLES = Object.freeze([
   Object.freeze({ tableName: 'user_batdiep_state', pkColumn: 'user_id' }),
 ]);
 
-// Task 5 Extension Hook: Heavy Economy Modes (/thuongdoan, /tulong) append table definitions here.
-export const V30_HEAVY_ECONOMY_TABLES = Object.freeze([]);
+// Task 5 Heavy Economy Modes (/thuongdoan, /tulong)
+export const V30_HEAVY_ECONOMY_TABLES = Object.freeze([
+  Object.freeze({ tableName: 'user_thuongdoan_state', pkColumn: 'user_id' }),
+  Object.freeze({ tableName: 'user_tulong_state', pkColumn: 'user_id' }),
+]);
 
 export const V30_ECONOMY_TABLES = Object.freeze([
   ...V30_DAILY_ECONOMY_TABLES,
@@ -42,8 +47,39 @@ export const V30_ECONOMY_TABLES = Object.freeze([
 ]);
 
 function buildHeavyEconomyTableStatements() {
-  // Task 5 Extension Hook: append CREATE TABLE / CREATE INDEX DDL for heavy economy tables here.
-  return [];
+  return [
+    // /thuongdoan — Vân Hải Tiên Chu Thương Đoàn (Lv.45+, CapEx 55k -> 220k LT, OpEx 7,500 -> 9,375 LT/24h)
+    `CREATE TABLE IF NOT EXISTS public.user_thuongdoan_state (
+  user_id TEXT PRIMARY KEY REFERENCES public.users(user_id) ON DELETE CASCADE,
+  ship_tier INTEGER NOT NULL DEFAULT 0 CHECK (ship_tier BETWEEN 0 AND 4),
+  capex_invested BIGINT NOT NULL DEFAULT 0 CHECK (capex_invested >= 0),
+  active_cycle JSONB DEFAULT NULL,
+  lifetime_cycles INTEGER NOT NULL DEFAULT 0 CHECK (lifetime_cycles >= 0),
+  lifetime_opex_paid BIGINT NOT NULL DEFAULT 0 CHECK (lifetime_opex_paid >= 0),
+  lifetime_gross_lt BIGINT NOT NULL DEFAULT 0 CHECK (lifetime_gross_lt >= 0),
+  lifetime_net_lt BIGINT NOT NULL DEFAULT 0 CHECK (lifetime_net_lt >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);`,
+
+    // /tulong — Long Mạch Tụ Linh Đại Trận (Lv.75+, CapEx 65k -> 250k LT, OpEx 7,300 -> 9,125 LT/24h, 100% Private PvE)
+    `CREATE TABLE IF NOT EXISTS public.user_tulong_state (
+  user_id TEXT PRIMARY KEY REFERENCES public.users(user_id) ON DELETE CASCADE,
+  array_tier INTEGER NOT NULL DEFAULT 0 CHECK (array_tier BETWEEN 0 AND 4),
+  capex_invested BIGINT NOT NULL DEFAULT 0 CHECK (capex_invested >= 0),
+  active_cycle JSONB DEFAULT NULL,
+  lifetime_cycles INTEGER NOT NULL DEFAULT 0 CHECK (lifetime_cycles >= 0),
+  lifetime_opex_paid BIGINT NOT NULL DEFAULT 0 CHECK (lifetime_opex_paid >= 0),
+  lifetime_gross_lt BIGINT NOT NULL DEFAULT 0 CHECK (lifetime_gross_lt >= 0),
+  lifetime_net_lt BIGINT NOT NULL DEFAULT 0 CHECK (lifetime_net_lt >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);`,
+
+    `CREATE INDEX IF NOT EXISTS idx_user_thuongdoan_state_updated_at
+  ON public.user_thuongdoan_state (updated_at DESC);`,
+
+    `CREATE INDEX IF NOT EXISTS idx_user_tulong_state_updated_at
+  ON public.user_tulong_state (updated_at DESC);`,
+  ];
 }
 
 export function buildV30EconomyModesMigrationStatements(nodeName = 'tuf') {

@@ -10,7 +10,17 @@
  *      - POST /api/v30/batdiep/catch
  *      - POST /api/v30/batdiep/claim-chime
  *      - POST /api/v30/batdiep/upgrade-net
- *  - Task 5 Extension Hook: Heavy Economy Modes (/thuongdoan, /tulong) append below.
+ *  - Task 5 Heavy Investment LT Modes (`Lv.45+` / `Lv.75+`, hard `1.250x` cap, `0%` external Role `%LT`, 100% principal safety):
+ *      - GET  /api/v30/thuongdoan/hub/:userId
+ *      - POST /api/v30/thuongdoan/upgrade
+ *      - POST /api/v30/thuongdoan/dispatch
+ *      - POST /api/v30/thuongdoan/resolve-event
+ *      - POST /api/v30/thuongdoan/claim
+ *      - GET  /api/v30/tulong/hub/:userId
+ *      - POST /api/v30/tulong/upgrade
+ *      - POST /api/v30/tulong/activate
+ *      - POST /api/v30/tulong/stabilize
+ *      - POST /api/v30/tulong/harvest
  */
 
 import crypto from 'node:crypto';
@@ -28,6 +38,20 @@ import {
   claimBatdiepChime,
   upgradeBatdiepNet,
 } from '../services/batdiepService.js';
+import {
+  getThuongdoanHub,
+  upgradeThuongdoanShip,
+  dispatchThuongdoanVoyage,
+  resolveThuongdoanEvent,
+  claimThuongdoanVoyage,
+} from '../services/thuongdoanService.js';
+import {
+  getTulongHub,
+  upgradeTulongArray,
+  activateTulongArray,
+  stabilizeTulongArray,
+  harvestTulongArray,
+} from '../services/tulongService.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 
 const PUBLIC_DB_ERROR_FALLBACK = 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!';
@@ -264,7 +288,188 @@ export function createV30EconomyRouter() {
     }
   });
 
-  // Task 5 Extension Hook: Mount heavy economy routes (/thuongdoan, /tulong) here.
+  // =========================================================================
+  // 3. /thuongdoan — « VÂN HẢI TIÊN CHU THƯƠNG ĐOÀN » (Lv.45+, Heavy CapEx)
+  // =========================================================================
+  const handleThuongdoanHub = async (req, res) => {
+    try {
+      const uid = pickParam(req.params?.userId, req.query?.userId, req.query?.user_id);
+      const username = pickParam(req.query?.username, req.query?.displayName, req.query?.display_name);
+      const result = await getThuongdoanHub(uid, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('ui_compass_dir', '*')} VÂN HẢI TIÊN CHU THƯƠNG ĐOÀN`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ MỞ BẾN THƯƠNG ĐOÀN`,
+        okColor: '#d97706',
+      });
+    } catch (err) {
+      console.error('[V30] GET /api/v30/thuongdoan/hub error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'THUONGDOAN_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ BẾN THƯƠNG ĐOÀN`);
+    }
+  };
+  router.get('/thuongdoan/hub', handleThuongdoanHub);
+  router.get('/thuongdoan/hub/:userId', handleThuongdoanHub);
+
+  router.post('/thuongdoan/upgrade', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await upgradeThuongdoanShip(uid, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('dao_ap_crest', '*')} NÂNG CẤP TIÊN CHU THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ NÂNG CẤP TIÊN CHU`,
+        okColor: '#10b981',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/thuongdoan/upgrade error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'THUONGDOAN_UPGRADE_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ NÂNG CẤP TIÊN CHU`);
+    }
+  });
+
+  router.post('/thuongdoan/dispatch', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const routeId = pickParam(b.routeId, b.route_id, b.tuyen, b.route);
+      const captainPetId = pickParam(b.captainPetId, b.captain_pet_id, b.petId, b.pet_id);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await dispatchThuongdoanVoyage(uid, { routeId, captainPetId }, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('ui_compass_dir', '*')} XUẤT BẾN THƯƠNG ĐOÀN THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ XUẤT BẾN THƯƠNG ĐOÀN`,
+        okColor: '#d97706',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/thuongdoan/dispatch error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'THUONGDOAN_DISPATCH_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ XUẤT BẾN THƯƠNG ĐOÀN`);
+    }
+  });
+
+  router.post('/thuongdoan/resolve-event', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const choice = pickParam(b.choice, b.action, b.lua_chon, b.hanh_dong);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await resolveThuongdoanEvent(uid, { choice }, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_el_loi', '*')} XỬ LÝ SỰ KIỆN THƯƠNG ĐOÀN THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ XỬ LÝ SỰ KIỆN`,
+        okColor: '#10b981',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/thuongdoan/resolve-event error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'THUONGDOAN_RESOLVE_EVENT_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ XỬ LÝ SỰ KIỆN`);
+    }
+  });
+
+  router.post('/thuongdoan/claim', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await claimThuongdoanVoyage(uid, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('dungeon_chest_buff', '*')} QUYẾT TOÁN THƯƠNG ĐOÀN THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} CHƯA THỂ QUYẾT TOÁN THƯƠNG ĐOÀN`,
+        okColor: '#10b981',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/thuongdoan/claim error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'THUONGDOAN_CLAIM_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ QUYẾT TOÁN THƯƠNG ĐOÀN`);
+    }
+  });
+
+  // =========================================================================
+  // 4. /tulong — « LONG MẠCH TỤ LINH ĐẠI TRẬN » (Lv.75+, 100% Private PvE)
+  // =========================================================================
+  const handleTulongHub = async (req, res) => {
+    try {
+      const uid = pickParam(req.params?.userId, req.query?.userId, req.query?.user_id);
+      const username = pickParam(req.query?.username, req.query?.displayName, req.query?.display_name);
+      const result = await getTulongHub(uid, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_realm_star', '*')} LONG MẠCH TỤ LINH ĐẠI TRẬN`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ MỞ TỤ LONG ĐẠI TRẬN`,
+        okColor: '#0ea5e9',
+      });
+    } catch (err) {
+      console.error('[V30] GET /api/v30/tulong/hub error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'TULONG_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ TỤ LONG ĐẠI TRẬN`);
+    }
+  };
+  router.get('/tulong/hub', handleTulongHub);
+  router.get('/tulong/hub/:userId', handleTulongHub);
+
+  router.post('/tulong/upgrade', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await upgradeTulongArray(uid, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('dao_ap_crest', '*')} NÂNG CẤP TỤ LINH ĐẠI TRẬN THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ NÂNG CẤP ĐẠI TRẬN`,
+        okColor: '#10b981',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/tulong/upgrade error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'TULONG_UPGRADE_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ NÂNG CẤP ĐẠI TRẬN`);
+    }
+  });
+
+  router.post('/tulong/activate', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const veinId = pickParam(b.veinId, b.vein_id, b.mach, b.long_mach, b.vein);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await activateTulongArray(uid, { veinId }, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_realm_star', '*')} KHAI MẠCH TỤ LINH THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ KHAI MẠCH TỤ LINH`,
+        okColor: '#0ea5e9',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/tulong/activate error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'TULONG_ACTIVATE_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ KHAI MẠCH TỤ LINH`);
+    }
+  });
+
+  router.post('/tulong/stabilize', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const action = pickParam(b.action, b.choice, b.hanh_dong, b.lua_chon);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await stabilizeTulongArray(uid, { action }, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_el_hoa', '*')} ỔN ĐỊNH LONG MẠCH THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ ỔN ĐỊNH LONG MẠCH`,
+        okColor: '#10b981',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/tulong/stabilize error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'TULONG_STABILIZE_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ ỔN ĐỊNH LONG MẠCH`);
+    }
+  });
+
+  router.post('/tulong/harvest', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await harvestTulongArray(uid, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_el_hondon', '*')} THU HOẠCH LONG MẠCH THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} CHƯA THỂ THU HOẠCH LONG MẠCH`,
+        okColor: '#10b981',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/tulong/harvest error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'TULONG_HARVEST_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ THU HOẠCH LONG MẠCH`);
+    }
+  });
 
   return router;
 }
