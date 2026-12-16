@@ -432,6 +432,7 @@ import {
   startSePayQrBackgroundLoops,
   stopSePayQrBackgroundLoops,
 } from './services/sepayQrService.js';
+import v30EconomyRoutes from './routes/v30EconomyRoutes.js';
 
 dotenv.config();
 
@@ -6253,6 +6254,7 @@ mountSepayQrRoutes(app, {
   verifySyncToken,
   projectRoot: PROJECT_ROOT,
 });
+app.use('/api/v30', v30EconomyRoutes);
 
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám

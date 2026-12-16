@@ -1,0 +1,273 @@
+/**
+ * src/routes/v30EconomyRoutes.js
+ * Express router mounted at `/api/v30` for SuMi Ver 3.0 Economy Modes:
+ *  - Task 4 Daily LT Modes (`Lv.1+`, `0 LT` capital, hard `1.350x` internal cap, `0%` external Role `%LT`):
+ *      - GET  /api/v30/truytinh/hub/:userId
+ *      - POST /api/v30/truytinh/observe
+ *      - POST /api/v30/truytinh/claim-jar
+ *      - POST /api/v30/truytinh/upgrade-tool
+ *      - GET  /api/v30/batdiep/hub/:userId
+ *      - POST /api/v30/batdiep/catch
+ *      - POST /api/v30/batdiep/claim-chime
+ *      - POST /api/v30/batdiep/upgrade-net
+ *  - Task 5 Extension Hook: Heavy Economy Modes (/thuongdoan, /tulong) append below.
+ */
+
+import crypto from 'node:crypto';
+import express from 'express';
+import { isUnresolvedBotGhostVar } from '../services/profileService.js';
+import {
+  getTruytinhHub,
+  observeTruytinh,
+  claimTruytinhJar,
+  upgradeTruytinhTool,
+} from '../services/truytinhService.js';
+import {
+  getBatdiepHub,
+  catchBatdiep,
+  claimBatdiepChime,
+  upgradeBatdiepNet,
+} from '../services/batdiepService.js';
+import { em, uiEm } from '../config/emojiHelper.js';
+
+const PUBLIC_DB_ERROR_FALLBACK = 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!';
+const INTERNAL_DB_ERR_RE = /(?:violates foreign key|duplicate key value|relation\s+(?:"[^"]+"|[\w.]+)\s+does not exist|column\s+(?:"[^"]+"|[\w.]+)|PGRST\d+|invalid input syntax|syntax error at or near|ReferenceError:)/i;
+
+function sanitizeMsg(raw) {
+  if (typeof raw !== 'string') return '';
+  return INTERNAL_DB_ERR_RE.test(raw) ? PUBLIC_DB_ERROR_FALLBACK : raw;
+}
+
+function cleanScalar(val) {
+  if (val === undefined || val === null) return null;
+  if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (trimmed && !isUnresolvedBotGhostVar(trimmed)) return trimmed;
+  }
+  return null;
+}
+
+function pickParam(...candidates) {
+  for (const c of candidates) {
+    const clean = cleanScalar(c);
+    if (clean !== null) return clean;
+  }
+  return null;
+}
+
+function requireBackendApiKey(req, res, next) {
+  const configuredKey = process.env.BACKEND_API_KEY;
+  if (!configuredKey) return next();
+
+  const provided = String(req.headers['x-api-key'] || req.query?.api_key || '');
+  const a = Buffer.from(configuredKey, 'utf8');
+  const b = Buffer.from(provided, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({
+      success: false,
+      error: 'Unauthorized',
+      message: 'Thiếu hoặc sai khóa xác thực x-api-key.',
+    });
+  }
+  return next();
+}
+
+function sendV30BotGhostJson(req, res, result, defaults = {}) {
+  res.set('Cache-Control', 'no-store');
+  const safeRes = result && typeof result === 'object'
+    ? { ...result }
+    : { success: false, status: 500, error: 'INTERNAL_ERROR', message: PUBLIC_DB_ERROR_FALLBACK };
+  const isOk = Boolean(safeRes.success);
+  const safeTitle = sanitizeMsg(
+    safeRes.title || (isOk ? (defaults.ok || `${em('su_realm_star', '*')} THAO TÁC THÀNH CÔNG`) : (defaults.err || `${uiEm('ui_warn')} THAO TÁC CHƯA THÀNH CÔNG`)),
+  );
+  const safeDesc = sanitizeMsg(safeRes.description || safeRes.message || '');
+  const safeMsg = sanitizeMsg(safeRes.message || safeRes.description || '');
+
+  const enriched = {
+    ...safeRes,
+    update_required: String(safeRes.update_required || 'false'),
+    needs_update_ack: String(safeRes.needs_update_ack || 'false'),
+    title: safeTitle,
+    description: safeDesc,
+    message: safeMsg || safeDesc,
+    top_text: sanitizeMsg(safeRes.top_text || `## ${safeTitle}`),
+    body_text: sanitizeMsg(safeRes.body_text || safeDesc || safeMsg || safeTitle),
+    color: safeRes.color || (isOk ? (defaults.okColor || '#6366f1') : '#ef4444'),
+  };
+
+  const rawStatus = Number(safeRes.status || 200);
+  const isBg = String(req.query?.bg || '').trim() === '1';
+  const httpStatus = isBg && rawStatus >= 400 && rawStatus < 500 ? 200 : rawStatus;
+  return res.status(httpStatus).json(enriched);
+}
+
+function sendV30CatchError(req, res, errorCode, err, errTitle) {
+  const safeMessage = sanitizeMsg(String(err?.message || '')) || PUBLIC_DB_ERROR_FALLBACK;
+  return sendV30BotGhostJson(req, res, {
+    success: false,
+    status: 500,
+    error: errorCode,
+    message: safeMessage,
+    description: safeMessage,
+  }, { err: errTitle || `${uiEm('ui_warn')} LỖI HỆ THỐNG` });
+}
+
+export function createV30EconomyRouter() {
+  const router = express.Router();
+
+  // =========================================================================
+  // 1. /truytinh — « QUAN TINH TRÍCH NGUYỆT » (Lv.1+, 0 LT capital)
+  // =========================================================================
+  const handleTruytinhHub = async (req, res) => {
+    try {
+      const uid = pickParam(req.params?.userId, req.query?.userId, req.query?.user_id);
+      const username = pickParam(req.query?.username, req.query?.displayName, req.query?.display_name);
+      const result = await getTruytinhHub(uid, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_realm_star', '*')} QUAN TINH TRÍCH NGUYỆT`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐÀI QUAN TINH`,
+        okColor: '#6366f1',
+      });
+    } catch (err) {
+      console.error('[V30] GET /api/v30/truytinh/hub error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'TRUYTINH_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐÀI QUAN TINH`);
+    }
+  };
+  router.get('/truytinh/hub', handleTruytinhHub);
+  router.get('/truytinh/hub/:userId', handleTruytinhHub);
+
+  router.post('/truytinh/observe', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const action = pickParam(b.action, b.hanh_dong, b.dong_tac);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await observeTruytinh(uid, action, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_realm_star', '*')} QUAN TINH THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ QUAN TINH`,
+        okColor: '#6366f1',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/truytinh/observe error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'TRUYTINH_OBSERVE_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ QUAN TINH`);
+    }
+  });
+
+  router.post('/truytinh/claim-jar', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await claimTruytinhJar(uid, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_realm_star', '*')} THU BÌNH LƯU LY THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} CHƯA THỂ THU BÌNH LƯU LY`,
+        okColor: '#10b981',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/truytinh/claim-jar error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'TRUYTINH_CLAIM_JAR_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ THU BÌNH LƯU LY`);
+    }
+  });
+
+  router.post('/truytinh/upgrade-tool', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await upgradeTruytinhTool(uid, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_realm_star', '*')} NÂNG CẤP KÍNH TINH BÀN THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ NÂNG CẤP KÍNH TINH BÀN`,
+        okColor: '#10b981',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/truytinh/upgrade-tool error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'TRUYTINH_UPGRADE_TOOL_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ NÂNG CẤP KÍNH TINH BÀN`);
+    }
+  });
+
+  // =========================================================================
+  // 2. /batdiep — « BÁCH HOA BỘ ĐIỆP » (Lv.1+, 0 LT capital)
+  // =========================================================================
+  const handleBatdiepHub = async (req, res) => {
+    try {
+      const uid = pickParam(req.params?.userId, req.query?.userId, req.query?.user_id);
+      const username = pickParam(req.query?.username, req.query?.displayName, req.query?.display_name);
+      const result = await getBatdiepHub(uid, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_sakura', '*')} BÁCH HOA BỘ ĐIỆP`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ MỞ VƯỜN BÁCH HOA`,
+        okColor: '#ec4899',
+      });
+    } catch (err) {
+      console.error('[V30] GET /api/v30/batdiep/hub error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'BATDIEP_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ VƯỜN BÁCH HOA`);
+    }
+  };
+  router.get('/batdiep/hub', handleBatdiepHub);
+  router.get('/batdiep/hub/:userId', handleBatdiepHub);
+
+  router.post('/batdiep/catch', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const action = pickParam(b.action, b.hanh_dong, b.dong_tac);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await catchBatdiep(uid, action, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_sakura', '*')} CHIẾT LINH MẬT THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ BẮT ĐƯỢC LINH ĐIỆP`,
+        okColor: '#ec4899',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/batdiep/catch error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'BATDIEP_CATCH_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ BẮT ĐƯỢC LINH ĐIỆP`);
+    }
+  });
+
+  router.post('/batdiep/claim-chime', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const slot = pickParam(b.slot, b.chuong) || 'all';
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await claimBatdiepChime(uid, { slot, username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_sakura', '*')} THU CHUÔNG GIÓ THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} CHƯA THỂ THU CHUÔNG GIÓ`,
+        okColor: '#10b981',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/batdiep/claim-chime error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'BATDIEP_CLAIM_CHIME_FAILED', err, `${uiEm('ui_warn')} CHƯA THỂ THU CHUÔNG GIÓ`);
+    }
+  });
+
+  router.post('/batdiep/upgrade-net', requireBackendApiKey, async (req, res) => {
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const uid = pickParam(b.userId, b.user_id);
+      const username = pickParam(b.username, b.displayName, b.display_name);
+      const result = await upgradeBatdiepNet(uid, { username });
+      return sendV30BotGhostJson(req, res, result, {
+        ok: `${em('su_sakura', '*')} NÂNG CẤP VỢT TƠ TIÊN THÀNH CÔNG`,
+        err: `${uiEm('ui_warn')} KHÔNG THỂ NÂNG CẤP VỢT TƠ TIÊN`,
+        okColor: '#10b981',
+      });
+    } catch (err) {
+      console.error('[V30] POST /api/v30/batdiep/upgrade-net error:', err?.message || 'UNKNOWN');
+      return sendV30CatchError(req, res, 'BATDIEP_UPGRADE_NET_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ NÂNG CẤP VỢT TƠ TIÊN`);
+    }
+  });
+
+  // Task 5 Extension Hook: Mount heavy economy routes (/thuongdoan, /tulong) here.
+
+  return router;
+}
+
+const v30EconomyRoutes = createV30EconomyRouter();
+export default v30EconomyRoutes;
