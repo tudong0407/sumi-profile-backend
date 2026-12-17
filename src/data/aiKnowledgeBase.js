@@ -87,8 +87,8 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
 
   combat: [
     '[CHIẾN ĐẤU, KHẮC ẤN, TIẾN HÓA & ĐÁ] (/battle, /testbuild, /inv, /enchant, /tienhoa):',
-    '• 3 Loadout đồng bộ /inv, /explorer & 3v3; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20%+5% Pity). Xuyên DEF nhân giảm dần trần 72%, Xuyên Khiên 40/46/52% trần 65%, Hỗn Độn ×1.20 ST, Thanh Tẩy 10 Debuff. 5 Thiên Thần/Angel SPD 690–770.',
-    '• /tienhoa 5 tab: (1) Chân Thần Pet (Lv.40 8★+2 Hồng Mông +5k–30k LT); (2) 45 Vũ Khí & 35 Bảo Ngọc Chân Thần (B+ +2 Binh Tinh+20k LT); (3) 54 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+60k LT=70%); (4) Chế Đá (10k/8k LT); (5) Lò Dung Luyện (35 phôi+120k LT, 65%, CD 14d; fail đốt 10+CD 3d; Tẩy Trần 95k LT 1/tuần).',
+    '• 3 Loadout đồng bộ /inv, /explorer & 3v3; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20%+5% Pity). Xuyên DEF nhân giảm dần trần 72%, Xuyên Khiên 40/46/52% trần 65%, Hỗn Độn ×1.20 ST, Thanh Tẩy 10 Debuff. 10 Thiên Thần/Angel SPD 690–770.',
+    '• /tienhoa 5 tab: (1) Chân Thần Pet (Lv.40 8★+2 Hồng Mông +5k–30k LT); (2) 75 Vũ Khí, 35 Bảo Ngọc & 34 Chiến Hồn Chân Thần (B+ +2 Binh Tinh+20k LT); (3) 74 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+60k LT=70%); (4) Chế Đá (10k/8k LT); (5) Lò Dung Luyện (35 phôi+120k LT, 65%, CD 14d; fail đốt 10+CD 3d; Tẩy Trần 95k LT 1/tuần).',
     '• Đá: Đạo Tinh (F500/750/1000, 3v3 F300, F12 /dungeon 0.2–0.5% Pity 36, /shop_dacbiet 280 TT 1/14d); Hồng Mông (160 TT); Binh Tinh (F510+, /dungeon).',
   ].join('\n'),
 
@@ -115,7 +115,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
 
   quanli: [
     '[PHỐ THƯƠNG MẠI TIÊN GIỚI /QUANLI]:',
-    '• Tối đa 4 ô quán (Lv.5/20/45/70) từ 12 Quán theo 4 Mùa (7d/mùa), nâng Hiệu Suất/Danh Tiếng/Sức Chứa & xếp Pet dự bị theo 274 khẩu vị. Sản lượng LT điều chỉnh -5% (0.95x).',
+    '• Tối đa 4 ô quán (Lv.5/20/45/70) từ 12 Quán theo 4 Mùa (7d/mùa), nâng Hiệu Suất/Danh Tiếng/Sức Chứa & xếp Pet dự bị theo 294 khẩu vị. Sản lượng LT điều chỉnh -5% (0.95x).',
     '• Sức Chứa (C): hao mòn 15%/ngày, mỗi bậc +8% Tip VIP (max +72%), +0.35% VIP, +10% EXP/Bond Pet phụ, +0.35 điểm Hạng. Ca Trực (6/d, CD 30p): Đứng Bếp (+30% LT/h), Khách Quý (+20 Bond), Quảng Bá (free rồi 15 Linh Quả).',
     '• HĐ Tuần "Hoạt động thương mại /quanli" tính đủ 5 thao tác thủ công (Thu tiền, Ca Trực, Tiếp tế 24h, Bảo dưỡng, Nạp Ví Bé) + cấp ví qua đêm.',
     '• Quỹ Khóa 30k LT chỉ cho Pet Chính tiêu vặt — khác Thẻ Tẩy Trần Dung Luyện (95k LT /shop xóa CD 14d Lò Dung Luyện). Độ Khó Chịu (+34%/d khi 0 LT) dừng khi Nghỉ Phép / /explorer / Trọng Thương.',
@@ -391,6 +391,18 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'len cap', w: 3 },
     { kw: 'luc chien', w: 3 },
     { kw: 'lenh bot', w: 4 },
+    { kw: 'truytinh', w: 7 },
+    { kw: 'truy tinh', w: 7 },
+    { kw: 'quan tinh', w: 6 },
+    { kw: 'batdiep', w: 7 },
+    { kw: 'bat diep', w: 7 },
+    { kw: 'bach hoa', w: 6 },
+    { kw: 'thuongdoan', w: 7 },
+    { kw: 'thuong doan', w: 7 },
+    { kw: 'tien chu', w: 6 },
+    { kw: 'tulong', w: 7 },
+    { kw: 'tu long', w: 7 },
+    { kw: 'long mach tu linh', w: 7 },
   ],
   roles: [
     { kw: 'doi ngay role', w: 7 },
@@ -433,6 +445,13 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'thien than', w: 6 },
     { kw: 'thien su van tuong', w: 6 },
     { kw: 'r5', w: 4 },
+    { kw: 'vampire', w: 7 },
+    { kw: 'huyet toc', w: 7 },
+    { kw: 'huyet vuc', w: 7 },
+    { kw: 'nu so', w: 6 },
+    { kw: '6-cuu-cuc', w: 7 },
+    { kw: '6 cuu cuc', w: 7 },
+    { kw: 'cuu cuc lanh dia', w: 7 },
   ],
   dongphu_thutrieu: [
     { kw: 'dongphu', w: 7 },

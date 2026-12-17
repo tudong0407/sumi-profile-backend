@@ -64,6 +64,7 @@ import { V30_DAILY_EMOJI_FALLBACKS } from '../../src/data/v30DailyModesCatalog.j
 import { V30_HEAVY_EMOJI_FALLBACKS } from '../../src/data/v30HeavyModesCatalog.js';
 import { OUTPOST_CONSTANTS, OUTPOST_SPECIALTIES } from '../../src/data/v28RealmCatalog.js';
 import { LATEST_VERSION, V30_CHANGELOG } from '../../src/data/changelogs.js';
+import { AI_KNOWLEDGE_SLICES, selectRelevantKnowledgeSlices } from '../../src/data/aiKnowledgeBase.js';
 import { V30_UPDATE_GIFT_BUNDLE } from '../../src/services/updateGateService.js';
 
 import {
@@ -1344,4 +1345,39 @@ test('6. Zero edits to cloudflare/sumi-api-router/* or sepayQr* on feat/v3-0-meg
     [],
     `Forbidden edits to sepayQr* detected: ${forbiddenSepayHits.join(', ')}`,
   );
+});
+
+// =============================================================================
+// 7. @Nhiễm Nhiễm Mini-RAG Ver 3.0 Standalone Query Coverage & 2-Slice Budget
+// =============================================================================
+test('7. @Nhiễm Nhiễm Mini-RAG resolves standalone Ver 3.0 queries (Vampire, /truytinh, /batdiep, /thuongdoan, /tulong) within <= 1800 char 2-slice budget', () => {
+  assert.ok(AI_KNOWLEDGE_SLICES.combat.includes('10 Thiên Thần/Angel'));
+  assert.ok(AI_KNOWLEDGE_SLICES.combat.includes('75 Vũ Khí, 35 Bảo Ngọc & 34 Chiến Hồn Chân Thần'));
+  assert.ok(AI_KNOWLEDGE_SLICES.combat.includes('74 Hồn Nguyên'));
+  assert.ok(AI_KNOWLEDGE_SLICES.quanli.includes('294 khẩu vị'));
+
+  // Every 2-slice pair across the entire Mini-RAG store must stay strictly <= 1800 chars
+  const sliceEntries = Object.entries(AI_KNOWLEDGE_SLICES);
+  for (let i = 0; i < sliceEntries.length; i += 1) {
+    for (let j = i + 1; j < sliceEntries.length; j += 1) {
+      const [k1, v1] = sliceEntries[i];
+      const [k2, v2] = sliceEntries[j];
+      const pairLen = v1.length + v2.length;
+      assert.ok(pairLen <= 1800, `AI_KNOWLEDGE_SLICES pair ${k1}+${k2} exceeds 1800 chars (${pairLen})`);
+    }
+  }
+
+  const queries = [
+    { q: 'vampire la gi', expectKey: 'signature_phap_tuong' },
+    { q: '/truytinh choi sao', expectKey: 'core' },
+    { q: '/batdiep choi sao', expectKey: 'core' },
+    { q: '/thuongdoan lv45', expectKey: 'core' },
+    { q: '/tulong private pve', expectKey: 'core' },
+  ];
+  for (const { q, expectKey } of queries) {
+    const res = selectRelevantKnowledgeSlices(q);
+    assert.ok(res.keys.length > 0, `selectRelevantKnowledgeSlices("${q}") returned empty slices`);
+    assert.ok(res.keys.includes(expectKey), `selectRelevantKnowledgeSlices("${q}") expected '${expectKey}', got ${JSON.stringify(res.keys)}`);
+    assert.ok(res.text.length > 0 && res.charCount <= 1800, `selectRelevantKnowledgeSlices("${q}") charCount out of range: ${res.charCount}`);
+  }
 });
