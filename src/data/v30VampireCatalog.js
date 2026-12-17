@@ -150,7 +150,7 @@ export const V30_VAMPIRE_PET_SPECS = [
           shieldErodePct: 0.14,
         },
       },
-      desc: 'Giáng 140% ATK + 5% MaxHP ST chuẩn xuyên 40% DEF & 34% Khiên, hút 18% ST, giảm 58% Hồi Máu (3h) & mở Huyết Vực Khế 3h (CD 4)',
+      desc: 'Giáng 140% ATK + 5% MaxHP ST chuẩn xuyên 40% DEF & 34% Khiên, hút 18% ST, giảm 58% Hồi Máu (3h) & mở Huyết Vực Khế 3h (rút 2.6% HP, bào 14% Khiên/h) (CD 4)',
     },
     genesis: {
       genesisId: 'gen_v30_huyet_to_nu_so_vampire',

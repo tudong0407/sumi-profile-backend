@@ -138,7 +138,7 @@ function normalizeUnitPetAndPower(u) {
   const isFuyumiFox = petType === 'cuu_vi_hong_ho' && !suppressFuyumiSupreme;
   const rawUltDef = u.ultimateDef
     || u.state?.ultimate?.ultDef
-    || (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION.ultimate : (isEvolved ? ALL_PET_EVOLUTIONS[petType]?.ultimate : null))
+    || (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION.ultimate : (!suppressFuyumiSupreme && isEvolved ? ALL_PET_EVOLUTIONS[petType]?.ultimate : null))
     || null;
   const ultimateDef = !u.ultimateDef && !u.state?.ultimate?.ultDef && isHonNguyen && rawUltDef
     ? upgradeHonNguyenUltimateDef(rawUltDef)
@@ -1653,7 +1653,11 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       lastSuddenDeathResult = sdRes;
       if (!suddenDeathHighlightAdded) {
         suddenDeathHighlightAdded = true;
-        highlights.push(`**Hiệp ${turn}:** Thiên Kiếp Suy Kiệt giáng thế (-10% HP & Trần HP mỗi hiệp; Boss giảm 5%)!`);
+        highlights.push(
+          gCtxOpts.symmetricSuddenDeath
+            ? `**Hiệp ${turn}:** Thiên Kiếp Suy Kiệt giáng thế (-10% HP & Trần HP mỗi hiệp cho cả hai đội & Boss)!`
+            : `**Hiệp ${turn}:** Thiên Kiếp Suy Kiệt giáng thế (-10% HP & Trần HP mỗi hiệp; Boss giảm 5%)!`,
+        );
       }
       for (const sev of sdRes.events) {
         const shTag = sev.shieldAbsorbed > 0 ? ` *(khiên chặn ${sev.shieldAbsorbed.toLocaleString('vi-VN')})*` : '';
@@ -1860,9 +1864,14 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       teamTowerBoss: Boolean(u.teamTowerBoss),
       tournamentBoss: Boolean(u.tournamentBoss),
       totalDmgDealt: Number(u.state?._totalDmgDealt || 0),
+      isEvolved: Boolean(u.isEvolved || u.pet?.is_evolved),
       isHonNguyen: Boolean(u.isHonNguyen),
+      suppressFuyumiSupreme: Boolean(u.suppressFuyumiSupreme || u.pet?.suppress_fuyumi_supreme),
       tierRank: Number(u.tierRank ?? getTierRank(u)),
       genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
+      ultimateDef: u.ultimateDef || null,
+      petHaxName: u.petHaxName || u.pet?.hax_skill || null,
+      petHaxDesc: u.petHaxDesc || u.pet?.hax_description || null,
       phapTuong: u.phapTuong || u.pet?.phap_tuong || null,
       phapTuongEffects: u.phapTuongEffects || null,
       reviveUsed: Boolean(u.state?.reviveUsed),
@@ -1895,9 +1904,14 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       tournamentBoss: Boolean(u.tournamentBoss),
       totalDmgDealt: Number(u.state?._totalDmgDealt || 0),
       bossImageFile: u.bossImageFile || null,
+      isEvolved: Boolean(u.isEvolved || u.pet?.is_evolved),
       isHonNguyen: Boolean(u.isHonNguyen),
+      suppressFuyumiSupreme: Boolean(u.suppressFuyumiSupreme || u.pet?.suppress_fuyumi_supreme),
       tierRank: Number(u.tierRank ?? getTierRank(u)),
       genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
+      ultimateDef: u.ultimateDef || null,
+      petHaxName: u.petHaxName || u.pet?.hax_skill || null,
+      petHaxDesc: u.petHaxDesc || u.pet?.hax_description || null,
       phapTuong: u.phapTuong || u.pet?.phap_tuong || null,
       phapTuongEffects: u.phapTuongEffects || null,
       reviveUsed: Boolean(u.state?.reviveUsed),
@@ -2104,12 +2118,23 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
       metaLine: `${p.rarity || catPet?.rarity || 'Phàm Phẩm'} • Hệ ${p.element || catPet?.element || 'Thổ'} • Lv.${p.level || 1} • ${p.star || 1} Sao`,
       stats: { atk: u.atk || 0, def: u.def || 0, spd: u.spd || 0, hp: u.maxHp || 0 },
       fatiguePct: Number(u.fatiguePenaltyPct || 0),
-      petHax: catPet?.hax_skill ? { name: catPet.hax_skill, desc: catPet.hax_description || '' } : null,
+      petHax: (() => {
+        const isSuppressedFuyumi = p.pet_type === 'cuu_vi_hong_ho' && Boolean(u.suppressFuyumiSupreme || p.suppress_fuyumi_supreme);
+        if (isSuppressedFuyumi) {
+          const name = u.petHaxName || p.hax_skill || (p.is_evolved ? 'Hồng Hồ Phong Ấn (Chân Thần Ảo)' : 'Hồng Hồ Phong Ấn (Tới Ải 25)');
+          const desc = u.petHaxDesc || p.hax_description || 'Phong ấn Chí Tôn tạm thời trong Giải Đấu: +22% Xuyên DEF, +16% Xuyên Khiên, +12% Hút Máu, +10% Giảm ST, +4% Đốt.';
+          return { name, desc };
+        }
+        const name = u.petHaxName || p.hax_skill || catPet?.hax_skill || '';
+        const desc = u.petHaxDesc || p.hax_description || catPet?.hax_description || '';
+        return name ? { name, desc } : null;
+      })(),
       ultimate: (() => {
-        const isFuyumiFox = p.pet_type === 'cuu_vi_hong_ho' && !u.suppressFuyumiSupreme && !p.suppress_fuyumi_supreme;
+        const isSuppressedFuyumi = p.pet_type === 'cuu_vi_hong_ho' && Boolean(u.suppressFuyumiSupreme || p.suppress_fuyumi_supreme);
+        const isFuyumiFox = p.pet_type === 'cuu_vi_hong_ho' && !isSuppressedFuyumi;
         const rawUDef = u.ultimateDef
           || (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION.ultimate : null)
-          || (p.is_evolved ? ALL_PET_EVOLUTIONS[p.pet_type]?.ultimate : null);
+          || (!isSuppressedFuyumi && p.is_evolved ? ALL_PET_EVOLUTIONS[p.pet_type]?.ultimate : null);
         const uDef = !u.ultimateDef && (p.is_hon_nguyen || u.isHonNguyen) && rawUDef
           ? upgradeHonNguyenUltimateDef(rawUDef)
           : rawUDef;

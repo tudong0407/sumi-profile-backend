@@ -893,9 +893,12 @@ export function applyHeal(combatant, rawHeal, healOpts = null) {
     + Number(ptMods.antiHealReviveScalePct || 0) * 0.35
     + Number(ptMods.teamBlessingScalePct || 0) * 0.4;
   let heal = Math.max(0, Math.floor(rawHeal * healBonus * ptHealAmp * lawHealMult * peacockCut * healFatigueMult));
-  if (healOpts?.maxPctOfMaxHp > 0) {
-    const hardCap = Math.max(0, Math.floor(Number(combatant.maxHp || 0) * Number(healOpts.maxPctOfMaxHp) * healFatigueMult));
-    if (heal > hardCap) heal = hardCap;
+  if (healOpts?.maxPctOfMaxHp !== undefined && healOpts?.maxPctOfMaxHp !== null) {
+    const maxPct = Number(healOpts.maxPctOfMaxHp);
+    if (Number.isFinite(maxPct) && maxPct >= 0) {
+      const hardCap = Math.max(0, Math.floor(Number(combatant.maxHp || 0) * maxPct * healFatigueMult));
+      if (heal > hardCap) heal = hardCap;
+    }
   }
   const stateRed = (combatant.state?.healReductionTurns > 0 && combatant.state?.healReductionPct > 0)
     ? combatant.state.healReductionPct
@@ -1954,11 +1957,14 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
           mode: opts?.mode,
           dungeonRules: opts?.dungeonRules,
         });
-        const healed = drainedRes.appliedLoss > 0
+        const remainPct = isTournEnemyActor
+          ? Math.max(0, 0.08 - (tournTurnStartHealed / Math.max(1, actor.maxHp || 1)))
+          : null;
+        const healed = drainedRes.appliedLoss > 0 && (!isTournEnemyActor || remainPct > 0)
           ? applyHeal(
               actor,
               drainedRes.appliedLoss,
-              isTournEnemyActor ? { maxPctOfMaxHp: Math.max(0, 0.08 - (tournTurnStartHealed / Math.max(1, actor.maxHp || 1))) } : null,
+              isTournEnemyActor ? { maxPctOfMaxHp: remainPct } : null,
             )
           : 0;
         if (isTournEnemyActor && healed > 0) tournTurnStartHealed += healed;

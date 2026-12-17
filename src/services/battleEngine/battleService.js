@@ -591,8 +591,13 @@ export function mapEquipmentItemForWeb(rawItem, slotLabel, fallbackIcon) {
 function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
   if (!c) return null;
   const catPet = PET_BY_TYPE[c.petType];
-  const petHaxName = c.petHaxName || c.hax?.pet || catPet?.hax_skill || '';
-  const petHaxDesc = c.petHaxDesc || c.hax?.petDesc || catPet?.hax_description || '';
+  const isSuppressedFuyumi = c.petType === 'cuu_vi_hong_ho' && Boolean(c.suppressFuyumiSupreme || c.pet?.suppress_fuyumi_supreme);
+  const petHaxName = isSuppressedFuyumi
+    ? (c.petHaxName || c.pet?.hax_skill || c.hax?.pet || (c.isEvolved ? 'Hồng Hồ Phong Ấn (Chân Thần Ảo)' : 'Hồng Hồ Phong Ấn (Tới Ải 25)'))
+    : (c.petHaxName || c.hax?.pet || catPet?.hax_skill || '');
+  const petHaxDesc = isSuppressedFuyumi
+    ? (c.petHaxDesc || c.pet?.hax_description || c.hax?.petDesc || 'Phong ấn Chí Tôn tạm thời trong Giải Đấu: +22% Xuyên DEF, +16% Xuyên Khiên, +12% Hút Máu, +10% Giảm ST, +4% Đốt.')
+    : (c.petHaxDesc || c.hax?.petDesc || catPet?.hax_description || '');
   const isHn = Boolean(c.isHonNguyen || c.is_hon_nguyen || String(c.petRarity || '').includes('Hồn Nguyên'));
   const resolvedGenesis = c.genesisSkill || (isHn ? getGenesisSkillMeta({ ...c, isHonNguyen: true }) : null);
   const resolvedPhapTuong = buildStructuredPhapTuongForWeb(
@@ -620,10 +625,10 @@ function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
     },
     petHax: petHaxName ? { name: petHaxName, desc: petHaxDesc } : null,
     ultimate: (() => {
-      const isFuyumiFox = c.petType === 'cuu_vi_hong_ho' && !c.suppressFuyumiSupreme && !c.pet?.suppress_fuyumi_supreme;
+      const isFuyumiFox = c.petType === 'cuu_vi_hong_ho' && !isSuppressedFuyumi;
       const rawUDef = c.ultimateDef
         || (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION.ultimate : null)
-        || (c.isEvolved ? ALL_PET_EVOLUTIONS[c.petType]?.ultimate : null);
+        || (!isSuppressedFuyumi && c.isEvolved ? ALL_PET_EVOLUTIONS[c.petType]?.ultimate : null);
       const uDef = !c.ultimateDef && isHn && rawUDef ? upgradeHonNguyenUltimateDef(rawUDef) : rawUDef;
       return uDef && (c.isEvolved || isFuyumiFox || c.state?.ultimate?.enabled)
         ? {
@@ -928,8 +933,13 @@ function buildFullBattleLog({
 
   const petHaxTxt = (c) => {
     const cat = PET_BY_TYPE[c.petType];
-    const name = c.petHaxName || c.hax?.pet || cat?.hax_skill || 'Không có';
-    const d = c.petHaxDesc || c.hax?.petDesc || cat?.hax_description || '';
+    const isSuppressedFuyumi = c.petType === 'cuu_vi_hong_ho' && Boolean(c.suppressFuyumiSupreme || c.pet?.suppress_fuyumi_supreme);
+    const name = isSuppressedFuyumi
+      ? (c.petHaxName || c.pet?.hax_skill || c.hax?.pet || 'Hồng Hồ Phong Ấn')
+      : (c.petHaxName || c.hax?.pet || cat?.hax_skill || 'Không có');
+    const d = isSuppressedFuyumi
+      ? (c.petHaxDesc || c.pet?.hax_description || c.hax?.petDesc || '')
+      : (c.petHaxDesc || c.hax?.petDesc || cat?.hax_description || '');
     return d ? `**${name}** — *${d}*` : `**${name}**`;
   };
 
@@ -1981,8 +1991,12 @@ export async function buildPreBattleSnapshotResult(attackerInput, defenderInput,
     petType: c.petType,
     isEvolved: Boolean(c.isEvolved),
     isHonNguyen: Boolean(c.isHonNguyen),
+    suppressFuyumiSupreme: Boolean(c.suppressFuyumiSupreme || c.pet?.suppress_fuyumi_supreme),
     tierRank: Number(c.tierRank ?? getTierRank(c)),
     genesisSkill: c.genesisSkill || (c.isHonNguyen ? getGenesisSkillMeta(c) : null),
+    ultimateDef: c.ultimateDef || null,
+    petHaxName: c.petHaxName || c.pet?.hax_skill || null,
+    petHaxDesc: c.petHaxDesc || c.pet?.hax_description || null,
     phapTuong: c.phapTuong || null,
     phapTuongEffects: c.phapTuongEffects || null,
     setBonus: c.setBonus || null,
@@ -2982,8 +2996,12 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     petType: c.petType,
     isEvolved: Boolean(c.isEvolved),
     isHonNguyen: Boolean(c.isHonNguyen),
+    suppressFuyumiSupreme: Boolean(c.suppressFuyumiSupreme || c.pet?.suppress_fuyumi_supreme),
     tierRank: Number(c.tierRank ?? getTierRank(c)),
     genesisSkill: c.genesisSkill || (c.isHonNguyen ? getGenesisSkillMeta(c) : null),
+    ultimateDef: c.ultimateDef || null,
+    petHaxName: c.petHaxName || c.pet?.hax_skill || null,
+    petHaxDesc: c.petHaxDesc || c.pet?.hax_description || null,
     phapTuong: c.phapTuong || null,
     phapTuongEffects: c.phapTuongEffects || null,
     setBonus: c.setBonus || null,

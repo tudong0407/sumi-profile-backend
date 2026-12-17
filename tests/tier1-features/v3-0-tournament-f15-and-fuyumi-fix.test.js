@@ -53,8 +53,19 @@ import {
 } from '../../src/services/battleEngine/haxEngine.js';
 import { isLaw2Superior, getTierRank } from '../../src/services/battleEngine/genesisEngine.js';
 import { isSuddenDeathBossUnit } from '../../src/services/battleEngine/suddenDeathEngine.js';
-import { simulateBattle, simulateBattleFast } from '../../src/services/battleEngine/battleService.js';
-import { simulateTeamBattle } from '../../src/services/battleEngine/teamBattleService.js';
+import {
+  simulateBattle,
+  simulateBattleFast,
+  cacheBattleReport,
+  renderBattleLogHtml,
+  renderPreBattleLoadoutHtml,
+  buildPreBattleSnapshotResult,
+} from '../../src/services/battleEngine/battleService.js';
+import {
+  simulateTeamBattle,
+  cacheTeamBattle,
+  renderTeamBattleLogHtml,
+} from '../../src/services/battleEngine/teamBattleService.js';
 import { renderTournamentDeckCard } from '../../src/canvas/tournamentDeckRenderer.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -661,4 +672,164 @@ test('5. Zero raw Windows Unicode pictographs across all edited and created Tour
   // battleService.js carries legacy text star glyph (U+2605) on untouched header lines; verify zero emoji pictographs (U+1F300..U+1FAFF / FE0F)
   const battleSvcRaw = fs.readFileSync(path.join(ROOT, 'src/services/battleEngine/battleService.js'), 'utf8');
   assert.equal(/[\u{1F300}-\u{1FAFF}\uFE0F]/u.test(battleSvcRaw), false, 'Found raw Unicode emoji pictograph in battleService.js');
+});
+
+test('6. Regression: Suppressed cuu_vi_hong_ho zero Rank-6 leak in 1v1/Team Web Logs & Pre-Battle Loadout + applyHeal maxPctOfMaxHp=0 hard cap', async () => {
+  // 6a. applyHeal hardCap must strictly honor maxPctOfMaxHp === 0 (zero bypass!)
+  const capUnit = {
+    id: 'cap_unit',
+    name: 'CapUnit',
+    petType: 'hoa_thach_nham_nham',
+    petName: 'CapUnit',
+    element: 'Thổ',
+    atk: 5000,
+    def: 5000,
+    spd: 5000,
+    maxHp: 100_000,
+    initialMaxHp: 100_000,
+    currentHp: 20_000,
+    shield: 0,
+    isTournamentEnemy: true,
+    equipment: { weapon: null, gem: null, soul: null },
+    domainRuntime: { own: null, incomingDebuffs: {} },
+    state: createInitialCombatState(),
+  };
+  assert.equal(applyHeal(capUnit, 25_000, { maxPctOfMaxHp: 0 }), 0, 'maxPctOfMaxHp: 0 must strictly clamp heal to 0');
+  assert.equal(capUnit.currentHp, 20_000, 'HP must remain unchanged when maxPctOfMaxHp === 0');
+  assert.equal(applyHeal(capUnit, 25_000, { maxPctOfMaxHp: 0.03 }), 3_000, 'maxPctOfMaxHp: 0.03 must clamp heal to 3% MaxHP');
+
+  // Siphon + turnHeal combined on Tournament enemy must NEVER exceed 8% MaxHP in a single turn
+  const tournSiphonUnit = {
+    ...capUnit,
+    id: 'tourn_siphon_cap',
+    petType: 'thanh_long_van_moc',
+    currentHp: 10_000,
+    equipment: { weapon: null, gem: EQUIPMENT_BY_ID.gem_unique_9, soul: EQUIPMENT_BY_ID.soul_unique_9 },
+    state: createInitialCombatState(),
+  };
+  const bigTarget = {
+    ...capUnit,
+    id: 'big_target',
+    isTournamentEnemy: false,
+    maxHp: 5_000_000,
+    initialMaxHp: 5_000_000,
+    currentHp: 5_000_000,
+    state: createInitialCombatState(),
+  };
+  triggerTurnStart(tournSiphonUnit, bigTarget, () => 0.99, 1, { fastMode: true });
+  assert.ok(
+    (tournSiphonUnit.currentHp - 10_000) <= 8_000,
+    `Tournament enemy combined siphon + turnHeal must cap at <= 8,000, got ${tournSiphonUnit.currentHp - 10_000}`,
+  );
+
+  // 6b & 6c. 1v1 Web Log, Pre-Battle Loadout & Team Web Log for Suppressed F1 (unevolved) & F12 (Suppressed Chan Than)
+  const hhStarter = drawTournamentStarterChoices(() => 0.005)[0];
+  const stateF1 = applyTournamentCardChoice({ username: 'HongHoWebF1' }, hhStarter);
+  const compiledF1 = await compileTournamentVirtualParticipant('900000000000000391', stateF1);
+
+  assert.equal(compiledF1.petHaxDesc.includes('Bất tử trước 3 đòn'), false, 'Compiled F1 suppressed Hong Ho must not inherit Rank-6 hax_description');
+  assert.equal(compiledF1.petHaxName.includes('Hồng Hồ Phong Ấn'), true);
+
+  const rng = createSeededTournamentRng('hh_web_evo_seed');
+  let evoCard = null;
+  for (let i = 0; i < 40 && !evoCard; i += 1) {
+    const deck = drawTournamentCoDuyenDeck(12, stateF1, rng);
+    evoCard = deck.find((c) => c.effect?.kind === 'ascend_chan_than_pet' && c.effect?.suppressed_hong_ho_evo === true) || null;
+  }
+  assert.ok(evoCard, 'Expected Suppressed Chan Than card');
+  const stateEvo = applyTournamentCardChoice(stateF1, evoCard);
+  const compiledEvo = await compileTournamentVirtualParticipant('900000000000000392', stateEvo);
+  assert.equal(compiledEvo.petHaxDesc.includes('Bất tử trước 3 đòn'), false, 'Compiled Evo suppressed Hong Ho must not inherit Rank-6 hax_description');
+
+  const foe = (await compileTournamentEnemyWave(10, 1)).units[0];
+  const cloneUnit = (u) => ({
+    ...u,
+    currentHp: u.maxHp,
+    initialMaxHp: u.maxHp,
+    shield: 0,
+    state: undefined,
+  });
+
+  // 1v1 F1 (unevolved suppressed)
+  const sim1v1F1 = await simulateBattle(cloneUnit(compiledF1), cloneUnit(foe), {
+    rng: () => 0.5,
+    maxTurns: 4,
+    saveBattleLog: false,
+    preRender: false,
+    forcedBattleId: 'test_tourn_hh_f1_1v1',
+  });
+  cacheBattleReport(sim1v1F1.battleId, sim1v1F1);
+  const web1v1F1 = await renderBattleLogHtml(sim1v1F1.battleId);
+  assert.equal(web1v1F1.found, true);
+  assert.equal(web1v1F1.html.includes('Hồng Hồ Phong Ấn'), true, '1v1 F1 web log must display Hong Ho Phong An HAX');
+  assert.equal(web1v1F1.html.includes('Bất tử trước 3 đòn'), false, '1v1 F1 web log must NEVER leak Rank-6 immortal desc');
+  assert.equal(web1v1F1.html.includes('Đoạt Đạo Vô Song'), false, '1v1 F1 web log must NEVER leak Rank-6 Ultimate');
+  assert.equal(web1v1F1.html.includes('Hồng Hồ Phong Ấn Trảm'), false, '1v1 F1 unevolved Hong Ho must NOT display Ultimate');
+
+  // Pre-battle Loadout F12 (Suppressed Chan Than)
+  const preSnapEvo = await buildPreBattleSnapshotResult(cloneUnit(compiledEvo), cloneUnit(foe));
+  const preHtmlEvo = renderPreBattleLoadoutHtml(preSnapEvo);
+  assert.equal(preHtmlEvo.includes('Hồng Hồ Phong Ấn Trảm'), true, 'Pre-battle loadout must show Hong Ho Phong An Tram for F12 Evo');
+  assert.equal(preHtmlEvo.includes('Đoạt Đạo Vô Song'), false, 'Pre-battle loadout must NEVER leak Rank-6 Ultimate');
+  assert.equal(preHtmlEvo.includes('Bất tử trước 3 đòn'), false, 'Pre-battle loadout must NEVER leak Rank-6 immortal desc');
+
+  // 1v1 F12 (Suppressed Chan Than)
+  const sim1v1Evo = await simulateBattle(cloneUnit(compiledEvo), cloneUnit(foe), {
+    rng: () => 0.5,
+    maxTurns: 4,
+    saveBattleLog: false,
+    preRender: false,
+    forcedBattleId: 'test_tourn_hh_evo_1v1',
+  });
+  cacheBattleReport(sim1v1Evo.battleId, sim1v1Evo);
+  const web1v1Evo = await renderBattleLogHtml(sim1v1Evo.battleId);
+  assert.equal(web1v1Evo.found, true);
+  assert.equal(web1v1Evo.html.includes('Hồng Hồ Phong Ấn'), true, '1v1 F12 web log must display Hong Ho Phong An HAX');
+  assert.equal(web1v1Evo.html.includes('Hồng Hồ Phong Ấn Trảm'), true, '1v1 F12 web log must display Hong Ho Phong An Tram Ultimate');
+  assert.equal(web1v1Evo.html.includes('Bất tử trước 3 đòn'), false, '1v1 F12 web log must NEVER leak Rank-6 immortal desc');
+  assert.equal(web1v1Evo.html.includes('Đoạt Đạo Vô Song'), false, '1v1 F12 web log must NEVER leak Rank-6 Ultimate');
+
+  // Team 2p/3p F1 (unevolved suppressed)
+  const simTeamF1 = simulateTeamBattle([cloneUnit(compiledF1)], [cloneUnit(foe)], {
+    mode: '2vBoss',
+    rng: () => 0.5,
+    maxTurns: 4,
+    saveBattleLog: false,
+  });
+  cacheTeamBattle('test_tourn_hh_f1_team', simTeamF1);
+  const webTeamF1 = await renderTeamBattleLogHtml('test_tourn_hh_f1_team');
+  assert.equal(webTeamF1.found, true);
+  assert.equal(webTeamF1.html.includes('Hồng Hồ Phong Ấn'), true, 'Team F1 web log must display Hong Ho Phong An HAX');
+  assert.equal(webTeamF1.html.includes('Bất tử trước 3 đòn'), false, 'Team F1 web log must NEVER leak Rank-6 immortal desc');
+  assert.equal(webTeamF1.html.includes('Đoạt Đạo Vô Song'), false, 'Team F1 web log must NEVER leak Rank-6 Ultimate');
+  assert.equal(webTeamF1.html.includes('Hồng Hồ Phong Ấn Trảm'), false, 'Team F1 unevolved Hong Ho must NOT display Ultimate');
+
+  // Team 2p/3p F12 (Suppressed Chan Than)
+  const simTeamEvo = simulateTeamBattle([cloneUnit(compiledEvo)], [cloneUnit(foe)], {
+    mode: '2vBoss',
+    rng: () => 0.5,
+    maxTurns: 4,
+    saveBattleLog: false,
+  });
+  cacheTeamBattle('test_tourn_hh_evo_team', simTeamEvo);
+  const webTeamEvo = await renderTeamBattleLogHtml('test_tourn_hh_evo_team');
+  assert.equal(webTeamEvo.found, true);
+  assert.equal(webTeamEvo.html.includes('Hồng Hồ Phong Ấn'), true, 'Team F12 web log must display Hong Ho Phong An HAX');
+  assert.equal(webTeamEvo.html.includes('Hồng Hồ Phong Ấn Trảm'), true, 'Team F12 web log must display Hong Ho Phong An Tram Ultimate');
+  assert.equal(webTeamEvo.html.includes('Bất tử trước 3 đòn'), false, 'Team F12 web log must NEVER leak Rank-6 immortal desc');
+  assert.equal(webTeamEvo.html.includes('Đoạt Đạo Vô Song'), false, 'Team F12 web log must NEVER leak Rank-6 Ultimate');
+
+  // 6d. Symmetric Sudden Death log text in Team Boss battle must not say "(Boss giảm 5%)"
+  const symA = { ...capUnit, id: 'sym_a', isTournamentEnemy: false, atk: 500, def: 200_000, maxHp: 500_000, initialMaxHp: 500_000, currentHp: 500_000, state: undefined };
+  const symB = { ...capUnit, id: 'sym_b', isTournamentEnemy: true, tournamentBoss: true, atk: 500, def: 200_000, maxHp: 500_000, initialMaxHp: 500_000, currentHp: 500_000, state: undefined };
+  const simSym = simulateTeamBattle([symA], [symB], {
+    mode: '2vBoss',
+    rng: () => 0.5,
+    ...resolveTournamentStageBattleOptions(15),
+    defenderWinsOnTimeout: true,
+    saveBattleLog: false,
+  });
+  const hlText = (simSym.highlights || []).join('\n');
+  assert.equal(hlText.includes('cho cả hai đội & Boss'), true, `Symmetric Sudden Death highlight must state symmetric 10% cut, got: ${hlText}`);
+  assert.equal(hlText.includes('Boss giảm 5%'), false, 'Symmetric Sudden Death highlight must not claim Boss giảm 5%');
 });

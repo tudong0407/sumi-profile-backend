@@ -568,8 +568,16 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
       base_def: baseDef,
       base_spd: baseSpd,
       ...(suppressedEvoMult?.hp ? { combat_hp_mult: suppressedEvoMult.hp } : {}),
-      hax_skill: rawPet.hax_skill || catPet.hax_skill,
-      hax_description: rawPet.hax_description || catPet.hax_description,
+      hax_skill: isSuppressedFuyumi
+        ? (rawPet.hax_skill && rawPet.hax_skill !== catPet.hax_skill
+            ? rawPet.hax_skill
+            : (isEvolved ? 'Hồng Hồ Phong Ấn (Chân Thần Ảo)' : 'Hồng Hồ Phong Ấn (Tới Ải 25)'))
+        : (rawPet.hax_skill || catPet.hax_skill),
+      hax_description: isSuppressedFuyumi
+        ? (rawPet.hax_description && rawPet.hax_description !== catPet.hax_description
+            ? rawPet.hax_description
+            : 'Phong ấn Chí Tôn tạm thời trong Giải Đấu: +22% Xuyên DEF, +16% Xuyên Khiên, +12% Hút Máu, +10% Giảm ST, +4% Đốt (tắt Định Luật 2 & Bất Tử 3 đòn cho tới Ải 25).')
+        : (rawPet.hax_description || catPet.hax_description),
       equipment: {
         weapon: buildEquipPiece('weapon'),
         gem: buildEquipPiece('gem'),

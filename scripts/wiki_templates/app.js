@@ -5680,7 +5680,7 @@ function fmtCompactStat(n) {
 }
 
 function renderMetaEcpBar(ecp, maxEcp) {
-  const pct = Math.max(8, Math.min(100, Math.round((Number(ecp || 0) / Math.max(1, Number(maxEcp || 197000))) * 100)));
+  const pct = Math.max(8, Math.min(100, Math.round((Number(ecp || 0) / Math.max(1, Number(maxEcp || 205000))) * 100)));
   return `<div class="meta-ecp-bar" aria-hidden="true"><span style="width:${pct}%"></span></div>`;
 }
 
@@ -5739,7 +5739,7 @@ function renderMetaV30Top20List() {
     return;
   }
 
-  const maxEcp = Number(data.max_public_ecp || 197000);
+  const maxEcp = Number(data.max_public_ecp || 205000);
   const showDividers = f.sort === 'rank' && !f.faction && !f.onlyNew && !qTokens.length;
   const dividerLabels = {
     1: { key: 'apex_sovereign', title: 'ĐỈNH #1 CÔNG KHAI • SƠ NGUYÊN ĐỆ NHẤT', sub: 'Ngôi vương công khai toàn server Ver 3.0' },
@@ -5903,7 +5903,7 @@ function renderMetaAllEcpDirectory() {
     return;
   }
 
-  const maxEcp = Number(data.max_public_ecp || 197000);
+  const maxEcp = Number(data.max_public_ecp || 205000);
   root.innerHTML = `
     <div class="meta-all-grid">
       ${rows.map((r, idx) => `

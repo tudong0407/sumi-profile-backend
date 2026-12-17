@@ -514,8 +514,25 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   // Guard 4 Hard Cap: critRate strictly <= 95% even at 400% MAX Thái Sơ!
   const critRate = Math.min(0.95, Math.max(0.05, Number.isFinite(scaledCritRate) ? scaledCritRate : 0.05));
 
-  const petHaxName = pet.hax_skill || catalogPet?.hax_skill || null;
-  const petHaxDesc = catalogPet?.hax_description || pet.hax_desc || pet.hax_description || null;
+  const suppressedFallbackHaxName = suppressFuyumiSupreme
+    ? (isEvolved ? 'Hồng Hồ Phong Ấn (Chân Thần Ảo)' : 'Hồng Hồ Phong Ấn (Tới Ải 25)')
+    : null;
+  const suppressedFallbackHaxDesc = suppressFuyumiSupreme
+    ? 'Phong ấn Chí Tôn tạm thời trong Giải Đấu: +22% Xuyên DEF, +16% Xuyên Khiên, +12% Hút Máu, +10% Giảm ST, +4% Đốt (tắt Định Luật 2 & Bất Tử 3 đòn cho tới Ải 25).'
+    : null;
+  const rawPetHaxName = pet.hax_skill && (!suppressFuyumiSupreme || pet.hax_skill !== catalogPet?.hax_skill)
+    ? pet.hax_skill
+    : null;
+  const rawPetHaxDescCandidate = pet.hax_description || pet.hax_desc || null;
+  const rawPetHaxDesc = rawPetHaxDescCandidate && (!suppressFuyumiSupreme || rawPetHaxDescCandidate !== catalogPet?.hax_description)
+    ? rawPetHaxDescCandidate
+    : null;
+  const petHaxName = suppressFuyumiSupreme
+    ? (rawPetHaxName || suppressedFallbackHaxName)
+    : (rawPetHaxName || catalogPet?.hax_skill || null);
+  const petHaxDesc = suppressFuyumiSupreme
+    ? (rawPetHaxDesc || suppressedFallbackHaxDesc)
+    : (catalogPet?.hax_description || rawPetHaxDesc || null);
 
   const setBonus = evaluateSetBonus({
     pet: { pet_type: petType, element, rarity_key: petRarityKey },
