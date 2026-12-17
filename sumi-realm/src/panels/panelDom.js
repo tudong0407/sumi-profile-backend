@@ -4,7 +4,7 @@
  * Strictly zero innerHTML interpolation, zero top-level DOM access, zero external imports.
  */
 
-import { DEFAULT_CDN_BASE, resolveRealmSpriteUrl } from '../mapEngine.js?v=295';
+import { DEFAULT_CDN_BASE, resolveRealmSpriteUrl } from '../mapEngine.js?v=296';
 
 /**
  * Resolves the active CDN origin (`window.__SUMI_REALM_CDN_BASE__` or `https://cdn.thodong.com`).
@@ -69,6 +69,10 @@ export const CODEX_FALLBACK_MAP = Object.freeze({
   vg_bld_ruong_lua: 'vg_raw_01_lua_gao',
   vg_bld_vuon_linh_qua: 'vg_raw_07_linh_nhan_qua',
   vg_bld_trai_gia_suc: 'vg_raw_03_gia_suc',
+  vg_bld_don_dien: 'vg_bld_thanh_lv1',
+  vg_bld_tien_don_quan: 'vg_bld_thanh_lv1',
+  vg_bld_tram_khoang: 'vg_bld_thap_trinh_sat',
+  vg_bld_phe_tich: 'vg_bld_thap_trinh_sat',
 });
 
 /**

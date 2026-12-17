@@ -4,7 +4,7 @@
  * Auto-Trade price band editor, 4h manual negotiation countdown, and Stage 2+ Diplomacy & Mercenaries.
  */
 
-import { BIOMES_DATA, RAW_RESOURCE_NAMES, hexDistance } from '../mapEngine.js?v=295';
+import { BIOMES_DATA, RAW_RESOURCE_NAMES, hexDistance } from '../mapEngine.js?v=296';
 import {
   el,
   formatViNumber,
@@ -14,7 +14,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=295';
+} from './panelDom.js?v=296';
 
 export const REFINED_GOODS_CATALOG = Object.freeze([
   { id: 'ref_01_luong_kho', codexId: 'vg_ref_01_luong_kho', rawId: 'raw_01_lua_gao', name: 'Lương Khô Quân Nhu', sub: 'Quân Nhu', tier: 1, basePriceTl: 34 },

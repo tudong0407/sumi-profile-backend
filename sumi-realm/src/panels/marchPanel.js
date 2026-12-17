@@ -5,7 +5,7 @@
  * and 5 Independent Pets Squadron routed strictly through the 2-step Pet Permadeath modal.
  */
 
-import { BIOMES_DATA, hexDistance } from '../mapEngine.js?v=295';
+import { BIOMES_DATA, OUTPOST_SPECIALTIES, hexDistance } from '../mapEngine.js?v=296';
 import {
   el,
   formatDurationMs,
@@ -18,7 +18,139 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=295';
+} from './panelDom.js?v=296';
+
+/**
+ * Builds the list of selectable Origin Bases (Main Citadel + active own Outposts).
+ */
+export function buildOriginBaseOptions(state = {}) {
+  const opts = [];
+  const cit = state.citadel || null;
+  const cq = cit ? Number(cit.center_q ?? 296) : 296;
+  const cr = cit ? Number(cit.center_r ?? 558) : 558;
+  opts.push({
+    id: '',
+    label: `Thành Chính (${cq}, ${cr})`,
+    shortLabel: cit?.name || 'Thành Chính',
+    isOutpost: false,
+    outpost: null,
+    q: cq,
+    r: cr,
+  });
+  const outposts = Array.isArray(state.outposts) ? state.outposts : [];
+  outposts.forEach((op, idx) => {
+    if (!op || String(op.status || 'active') !== 'active') return;
+    const spec = OUTPOST_SPECIALTIES[op.specialty] || OUTPOST_SPECIALTIES.farm_estate;
+    const oq = Number(op.center_q ?? op.q ?? cq);
+    const or = Number(op.center_r ?? op.r ?? cr);
+    const opName = op.name || spec.shortName;
+    opts.push({
+      id: String(op.outpost_id),
+      label: `Tiền Đồn #${idx + 1} • ${opName} (${oq}, ${or})`,
+      shortLabel: `Tiền Đồn #${idx + 1} (${opName})`,
+      isOutpost: true,
+      outpost: op,
+      q: oq,
+      r: or,
+    });
+  });
+  return opts;
+}
+
+/**
+ * Resolves free/owned troops, supplies & coordinates for either Main Citadel (`!fromOutpostId`)
+ * or a specific active own Outpost (`fromOutpostId`).
+ */
+export function resolveOriginStock(state = {}, fromOutpostId = null) {
+  const isLive = Boolean(state.authenticated && state.hasServerInventory);
+  const ownedWagons = Math.max(0, Math.floor(Number(state.warehouse?.wagons ?? (isLive ? 0 : 2))));
+  const busyWagons = Math.max(0, Math.floor(Number(state.busyWagons || 0)));
+  const freeWagons = isLive ? Math.max(0, ownedWagons - busyWagons) : ownedWagons;
+
+  const ownedBoats = Math.max(0, Math.floor(Number(state.warehouse?.boats ?? (isLive ? 0 : 1))));
+  const busyBoats = Math.max(0, Math.floor(Number(state.busyBoats || 0)));
+  const freeBoats = isLive ? Math.max(0, ownedBoats - busyBoats) : ownedBoats;
+
+  const opId = String(fromOutpostId || '').trim();
+  const outpost = opId
+    ? (Array.isArray(state.outposts) ? state.outposts.find((o) => o && String(o.outpost_id) === opId && String(o.status || 'active') === 'active') : null)
+    : null;
+
+  if (outpost) {
+    const gar = outpost.garrison_json && typeof outpost.garrison_json === 'object' ? outpost.garrison_json : {};
+    const freeUnits = {};
+    const totalUnits = {};
+    for (const u of UNITS_DATA) {
+      const cnt = Math.max(0, Math.floor(Number(gar[u.id] || 0)));
+      freeUnits[u.id] = cnt;
+      totalUnits[u.id] = cnt;
+    }
+    const ownedFood = Math.max(0, Math.floor(Number(outpost.food_stock || 0)));
+    const ownedWater = Math.max(0, Number(outpost.water_stock || 0));
+    const rawItems = {};
+    let rawTotal = 0;
+    for (const [k, v] of Object.entries(outpost.inventory_json && typeof outpost.inventory_json === 'object' ? outpost.inventory_json : {})) {
+      const n = Math.max(0, Math.floor(Number(v || 0)));
+      if (k.startsWith('raw_') && n > 0) {
+        rawItems[k] = n;
+        rawTotal += n;
+      }
+    }
+    return {
+      isLive,
+      isOutpost: true,
+      outpost,
+      fromOutpostId: String(outpost.outpost_id),
+      origin: { q: Number(outpost.center_q), r: Number(outpost.center_r) },
+      freeUnits,
+      totalUnits,
+      ownedWagons,
+      freeWagons,
+      ownedBoats,
+      freeBoats,
+      ownedFood,
+      ownedWater,
+      rawItems,
+      rawTotal,
+    };
+  }
+
+  const owned = state.armyUnits || {};
+  const avail = state.availableUnits || null;
+  const freeUnits = {};
+  const totalUnits = {};
+  for (const u of UNITS_DATA) {
+    const own = Math.max(0, Math.floor(Number(owned[u.id] ?? (isLive ? 0 : 80))));
+    const free = avail && avail[u.id] != null
+      ? Math.max(0, Math.floor(Number(avail[u.id])))
+      : own;
+    totalUnits[u.id] = own;
+    freeUnits[u.id] = isLive ? Math.min(own, free) : own;
+  }
+  const ownedFood = Math.max(0, Math.floor(Number(state.foodStock ?? state.citadel?.food_stock ?? (isLive ? 0 : 250))));
+  const ownedWater = Math.max(0, Number(state.waterStock ?? state.citadel?.water_stock ?? (isLive ? 0 : 250)));
+  const origin = state.citadel
+    ? { q: Number(state.citadel.center_q), r: Number(state.citadel.center_r) }
+    : { q: 296, r: 558 };
+
+  return {
+    isLive,
+    isOutpost: false,
+    outpost: null,
+    fromOutpostId: null,
+    origin,
+    freeUnits,
+    totalUnits,
+    ownedWagons,
+    freeWagons,
+    ownedBoats,
+    freeBoats,
+    ownedFood,
+    ownedWater,
+    rawItems: state.warehouse?.raw || {},
+    rawTotal: Number(state.warehouse?.rawTotal || 0),
+  };
+}
 
 function isFiniteNumericInput(v) {
   if (v === null || v === undefined || typeof v === 'boolean') return false;
@@ -525,6 +657,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
   let state = ctx.state || {};
   let destroyed = false;
   let hasSyncedLiveDraft = false;
+  let selectedOriginOutpostId = '';
   const draftUnits = {
     infantry: 60,
     cavalry: 40,
@@ -584,24 +717,31 @@ export function mountMarchPanel(containerEl, ctx = {}) {
   function render() {
     if (destroyed) return;
     syncDraftToLiveStock();
-    const isLive = Boolean(state.authenticated && state.hasServerInventory);
-    const ownedUnits = state.armyUnits || {};
-    const ownedFood = Math.max(0, Math.floor(Number(state.foodStock ?? state.citadel?.food_stock ?? 250)));
-    const ownedWater = Math.max(0, Math.floor(Number(state.waterStock ?? state.citadel?.water_stock ?? 250)));
-    const ownedWagons = Math.max(0, Math.floor(Number(state.warehouse?.wagons ?? (isLive ? 0 : 2))));
-    const ownedBoats = Math.max(0, Math.floor(Number(state.warehouse?.boats ?? (isLive ? 0 : 1))));
-    const ownedCargoTotal = Math.max(
-      0,
-      Math.floor(Number(
-        state.warehouse?.refinedTotal
-        ?? Object.values(state.warehouse?.refined || {}).reduce((s, n) => s + Number(n || 0), 0)
-        ?? (isLive ? 0 : 65),
-      )),
-    );
+    const originOptions = buildOriginBaseOptions(state);
+    if (selectedOriginOutpostId && !originOptions.some((o) => o.id === selectedOriginOutpostId)) {
+      selectedOriginOutpostId = '';
+    }
+    const originStock = resolveOriginStock(state, selectedOriginOutpostId || null);
+    const activeOriginMeta = originOptions.find((o) => o.id === selectedOriginOutpostId) || originOptions[0];
+    const isLive = originStock.isLive;
+    const isFromOutpost = originStock.isOutpost;
+    const ownedUnits = originStock.totalUnits;
+    const ownedFood = originStock.ownedFood;
+    const ownedWater = Math.floor(originStock.ownedWater);
+    const ownedWagons = originStock.ownedWagons;
+    const ownedBoats = originStock.ownedBoats;
+    const ownedCargoTotal = isFromOutpost
+      ? originStock.rawTotal
+      : Math.max(
+          0,
+          Math.floor(Number(
+            state.warehouse?.refinedTotal
+            ?? Object.values(state.warehouse?.refined || {}).reduce((s, n) => s + Number(n || 0), 0)
+            ?? (isLive ? 0 : 65),
+          )),
+        );
     const stage = clampInt(state.currentStage || 1, 1, 4);
-    const origin = state.citadel
-      ? { q: state.citadel.center_q, r: state.citadel.center_r }
-      : { q: 296, r: 558 };
+    const origin = originStock.origin;
     const target = state.selectedHex || { q: 308, r: 459 };
     const targetBiomeId = Number(state.selectedTile?.biomeId ?? 1);
     const targetBiome = BIOMES_DATA[targetBiomeId] || BIOMES_DATA[1];
@@ -642,13 +782,15 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       const unlocked = stage >= u.unlockStage;
       const val = draftUnits[u.id] || 0;
       const ownedQty = Math.max(0, Math.floor(Number(ownedUnits[u.id] ?? (isLive ? 0 : 80))));
-      const freeQty = isLive && state.availableUnits && state.availableUnits[u.id] != null
-        ? Math.max(0, Math.floor(Number(state.availableUnits[u.id])))
-        : ownedQty;
-      const inputMax = isLive ? Math.max(freeQty, val) : 800;
+      const freeQty = isFromOutpost
+        ? Math.max(0, Math.floor(Number(originStock.freeUnits[u.id] || 0)))
+        : (isLive && state.availableUnits && state.availableUnits[u.id] != null
+          ? Math.max(0, Math.floor(Number(state.availableUnits[u.id])))
+          : ownedQty);
+      const inputMax = (isLive || isFromOutpost) ? Math.max(freeQty, val) : 800;
       const train10Label = formatSecShort((RECRUIT_SEC_PER_UNIT[u.id] || 20) * 10);
       const handleUnitQtyUpdate = (rawVal) => {
-        draftUnits[u.id] = clampInt(rawVal, 0, isLive ? Math.max(freeQty, 0) : 800);
+        draftUnits[u.id] = clampInt(rawVal, 0, (isLive || isFromOutpost) ? Math.max(freeQty, 0) : 800);
         refreshLivePreview({ clampSupplyToCap: true });
       };
       const numInput = el('input', {
@@ -874,6 +1016,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
                 const res = await ctx.onAction('march_dispatch', {
                   origin,
                   target,
+                  ...(originStock.fromOutpostId ? { fromOutpostId: originStock.fromOutpostId } : {}),
                   units: { ...draftUnits },
                   eliteTrainLv: next.eliteTrainLv,
                   wagonsCount: next.wagonsCount,
@@ -966,12 +1109,57 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       }),
     );
 
+    const originSelectEl = el(
+      'select',
+      {
+        id: 'marchOriginSelect',
+        className: 'panel-select',
+        dataset: { field: 'origin-base' },
+        ariaLabel: 'Chọn căn cứ xuất quân (Thành Chính hoặc Tiền Đồn)',
+        onChange: (ev) => {
+          selectedOriginOutpostId = String(ev.target.value || '');
+          const nextStock = resolveOriginStock(state, selectedOriginOutpostId || null);
+          for (const u of UNITS_DATA) {
+            draftUnits[u.id] = Math.min(draftUnits[u.id] || 0, nextStock.freeUnits[u.id] || 0);
+          }
+          const sumAfter = Object.values(draftUnits).reduce((s, n) => s + Number(n || 0), 0);
+          if (sumAfter === 0) {
+            for (const uid of ['infantry', 'cavalry', 'archer', 'shield', 'scout', 'worker']) {
+              if ((nextStock.freeUnits[uid] || 0) > 0) {
+                draftUnits[uid] = Math.min(50, nextStock.freeUnits[uid]);
+                break;
+              }
+            }
+          }
+          const newTotal = Object.values(draftUnits).reduce((s, n) => s + Number(n || 0), 0);
+          foodTons = Math.min(newTotal, nextStock.ownedFood);
+          waterTons = Math.min(Number((newTotal * 0.1).toFixed(2)), nextStock.ownedWater);
+          tradeTons = 0;
+          render();
+        },
+      },
+      ...originOptions.map((opt) => el('option', {
+        value: opt.id,
+        selected: opt.id === selectedOriginOutpostId ? 'selected' : null,
+        text: opt.label,
+      })),
+    );
+    originSelectEl.value = selectedOriginOutpostId;
+
+    const originSelectorField = el(
+      'div',
+      { className: 'field-group' },
+      el('label', { className: 'field-label', for: 'marchOriginSelect', text: 'Xuất quân từ:' }),
+      originSelectEl,
+    );
+
     const composerCard = makePanelCard(
       {
-        eyebrow: `XUẤT QUÂN TỪ (${origin.q}, ${origin.r}) → (${target.q}, ${target.r})`,
+        eyebrow: `XUẤT QUÂN TỪ ${activeOriginMeta.shortLabel.toUpperCase()} (${origin.q}, ${origin.r}) → (${target.q}, ${target.r})`,
         title: `Đội Hình & Khóa Stack ${MAX_UNITS_PER_HEX}/Ô`,
         badgeNode: composerBadge,
       },
+      originSelectorField,
       el('div', { className: 'unit-list' }, ...troopRows),
       el(
         'div',
@@ -1268,20 +1456,45 @@ export function mountMarchPanel(containerEl, ctx = {}) {
               const isRet = m.status === 'returning';
               const mType = m.missionType || 'march';
               const tagLabel = isRet
-                ? 'Đang Về Thành'
-                : (mType === 'harvest' ? 'Khai Thác' : (mType === 'trade' ? 'Đoàn Thương' : 'Hành Quân'));
-              const tagTone = isRet || mType === 'trade' ? 'gold' : 'jade';
+                ? 'Đang Về'
+                : (mType === 'harvest'
+                  ? 'Khai Thác'
+                  : (mType === 'trade'
+                    ? 'Đoàn Thương'
+                    : (mType === 'found_outpost'
+                      ? 'Lập Tiền Đồn'
+                      : (mType === 'supply_convoy'
+                        ? 'Tiếp Tế'
+                        : (mType === 'garrison_transfer' ? 'Điều Quân' : 'Hành Quân')))));
+              const tagTone = isRet || mType === 'trade' || mType === 'supply_convoy'
+                ? 'gold'
+                : (mType === 'garrison_transfer' ? 'azure' : 'jade');
               const fromTxt = m.from ? `(${m.from.q},${m.from.r})` : '?';
               const toTxt = m.to ? `(${m.to.q},${m.to.r})` : '?';
+              const fromOpIdx = m.fromOutpostId
+                ? (state.outposts || []).findIndex((o) => String(o?.outpost_id) === String(m.fromOutpostId))
+                : -1;
+              const toOpIdx = m.toOutpostId
+                ? (state.outposts || []).findIndex((o) => String(o?.outpost_id) === String(m.toOutpostId))
+                : -1;
+              const relayTag = fromOpIdx >= 0
+                ? ` [Tiền Đồn #${fromOpIdx + 1}]`
+                : (toOpIdx >= 0 ? ` [→ Tiền Đồn #${toOpIdx + 1}]` : '');
               const detailTxt = isRet && m.harvestedCargo?.qty
-                ? `Chở +${m.harvestedCargo.qty} ${m.harvestedCargo.rawName || 'nguyên liệu'} về Thành`
+                ? `Chở +${m.harvestedCargo.qty} ${m.harvestedCargo.rawName || 'nguyên liệu'} về${relayTag || ' Thành'}`
                 : (isRet && m.tradeReturn?.earnedPureTl != null
                   ? `Áp tải +${formatViNumber(m.tradeReturn.earnedPureTl)} TL từ ${m.tradeReturn.cityName}`
                   : (mType === 'trade' && m.tradeOrder
                     ? `Chở ${m.tradeOrder.qty} ${m.tradeOrder.itemName} → ${m.tradeOrder.cityName}`
                     : (mType === 'harvest' && m.harvestTarget
-                      ? `${m.harvestTarget.workers} Dân Công → Mỏ ${m.harvestTarget.rawName}`
-                      : `${m.totalUnits || 0} Quân • ${fromTxt} → ${toTxt}`)));
+                      ? `${m.harvestTarget.workers} Dân Công → Mỏ ${m.harvestTarget.rawName}${relayTag}`
+                      : (mType === 'found_outpost'
+                        ? `Đoàn Khai Hoang (${m.totalUnits || 0} Quân) → ${toTxt}`
+                        : (mType === 'supply_convoy'
+                          ? `Tiếp Tế (${m.totalUnits || 0} Quân) • ${fromTxt} → ${toTxt}${relayTag}`
+                          : (mType === 'garrison_transfer'
+                            ? `Điều ${m.totalUnits || 0} Quân • ${fromTxt} → ${toTxt}${relayTag}`
+                            : `${m.totalUnits || 0} Quân • ${fromTxt} → ${toTxt}${relayTag}`))))));
               const pct = computeProgressPct(m.startedAt, m.etaAt);
               const liveSup = computeLiveMarchSupplyStatus(m, Date.now(), { season: state.season || 'spring' });
               const supToneClass = (liveSup.isStarving || liveSup.isDehydrated)
@@ -1398,6 +1611,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
             text: `Mở Bảng Chọn Binh & Xuất Quân (${target.q}, ${target.r})`,
             onClick: () => ctx.openDispatchModal({
               missionType: 'march',
+              ...(originStock.fromOutpostId ? { fromOutpostId: originStock.fromOutpostId } : {}),
               target: { q: target.q, r: target.r, biomeId: targetBiomeId, title: `${targetBiome.name} (${target.q}, ${target.r})` },
             }),
           }),

@@ -42,6 +42,200 @@ export const CITADEL_LEVEL_COUNTS = Object.freeze({
   8: 19,
 });
 
+export const OUTPOST_MAX_BY_CITADEL_LEVEL = Object.freeze({
+  1: 1,
+  2: 1,
+  3: 2,
+  4: 2,
+  5: 3,
+  6: 3,
+  7: 4,
+  8: 4,
+});
+
+export const OUTPOST_CONSTANTS = Object.freeze({
+  SLOTS_PER_HEX: 4,
+  MIN_FOUNDING_WORKERS: 10,
+  FOUNDING_COST_TL: 1200,
+  FOUNDING_MATERIALS: Object.freeze({
+    ref_19_vat_lieu_tuong: 10,
+    ref_21_go_dong_xe: 10,
+  }),
+  MIN_SPACING_HEXES: 4,
+  MIN_CAPITAL_CENTER_DISTANCE: 10,
+  CORE_UPKEEP_SURCHARGE_PCT: 30,
+  UPKEEP_INTERVAL_HOURS: 24,
+  DECAYING_AFTER_HOURS: 48,
+  DECAYING_YIELD_PENALTY_PCT: 50,
+  RUINED_AFTER_HOURS: 72,
+  RUIN_CLEANUP_HOURS: 24,
+  DISMANTLE_REFUND_RATIO: 0.4,
+  AUTO_CONVOY_MIN_STAGE: 2,
+  AUTO_CONVOY_SAFETY_FLOOR_PCT: 25,
+  AUTO_CONVOY_INTERVALS_HOURS: Object.freeze([6, 12, 24]),
+  RADAR_BASE_HEXES: 24,
+  RADAR_WATCHTOWER_HEXES: 36,
+  MINING_CAMP_HARVEST_RADIUS: 20,
+  MINING_CAMP_HARVEST_TIME_REDUCTION_PCT: 25,
+  RUIN_CODEX_ID: 'vg_bld_phe_tich',
+});
+
+export const OUTPOST_SPECIALTIES = Object.freeze({
+  farm_estate: Object.freeze({
+    id: 'farm_estate',
+    name: 'Đồn Điền Khai Hoang',
+    shortName: 'Đồn Điền',
+    codexId: 'vg_bld_don_dien',
+    fallbackCodexId: 'vg_bld_thanh_lv1',
+    accentColor: '#2EB886',
+    buffSummary: '+20% sản lượng Lương/Nước • -30% hư hỏng thực phẩm',
+    allowedBuildings: Object.freeze([
+      'agr_01_ruong_lua',
+      'agr_02_vuon_linh_qua',
+      'agr_03_trai_gia_suc',
+      'bld_13_gieng_nuoc',
+      'bld_12_kho_ham_bang',
+      'bld_14_ben_song',
+      'bld_09_tuong_thanh',
+      'bld_10_thap_trinh_sat',
+    ]),
+    foodWaterYieldMult: 1.2,
+    spoilageReductionPct: 30,
+    garrisonCapMult: 1.0,
+    wallDefMult: 1.0,
+    rawWarehouseCapMult: 1.0,
+    nightFatiguePct: 20,
+    nightCampDefBonusPct: 0,
+    visionRadius: 8,
+    watchtowerVisionRadius: 12,
+    mineHarvestRadius: 0,
+    mineHarvestTimeReductionPct: 0,
+  }),
+  supply_fort: Object.freeze({
+    id: 'supply_fort',
+    name: 'Quân Trại Tiền Tuyến',
+    shortName: 'Quân Trại',
+    codexId: 'vg_bld_tien_don_quan',
+    fallbackCodexId: 'vg_bld_thanh_lv1',
+    accentColor: '#D9A84E',
+    buffSummary: '+50% Đồn trú • +20% DEF tường • 0% mệt mỏi đêm • +25% DEF đêm',
+    allowedBuildings: Object.freeze([
+      'bld_09_tuong_thanh',
+      'bld_10_thap_trinh_sat',
+      'bld_11_benh_vien',
+      'bld_12_kho_ham_bang',
+      'bld_13_gieng_nuoc',
+      'bld_14_ben_song',
+      'agr_01_ruong_lua',
+    ]),
+    foodWaterYieldMult: 1.0,
+    spoilageReductionPct: 0,
+    garrisonCapMult: 1.5,
+    wallDefMult: 1.2,
+    rawWarehouseCapMult: 1.0,
+    nightFatiguePct: 0,
+    nightCampDefBonusPct: 25,
+    visionRadius: 10,
+    watchtowerVisionRadius: 16,
+    mineHarvestRadius: 0,
+    mineHarvestTimeReductionPct: 0,
+  }),
+  mining_camp: Object.freeze({
+    id: 'mining_camp',
+    name: 'Trạm Khai Khoáng & Trung Chuyển',
+    shortName: 'Trạm Khoáng',
+    codexId: 'vg_bld_tram_khoang',
+    fallbackCodexId: 'vg_bld_thap_trinh_sat',
+    accentColor: '#3B82F6',
+    buffSummary: '+60% Kho Nguyên Liệu Thô • -25% thời gian khai thác mỏ ≤20 ô',
+    allowedBuildings: Object.freeze([
+      'bld_12_kho_ham_bang',
+      'bld_13_gieng_nuoc',
+      'bld_14_ben_song',
+      'bld_09_tuong_thanh',
+      'bld_10_thap_trinh_sat',
+      'agr_01_ruong_lua',
+      'agr_03_trai_gia_suc',
+    ]),
+    foodWaterYieldMult: 1.0,
+    spoilageReductionPct: 0,
+    garrisonCapMult: 1.0,
+    wallDefMult: 1.0,
+    rawWarehouseCapMult: 1.6,
+    nightFatiguePct: 20,
+    nightCampDefBonusPct: 0,
+    visionRadius: 8,
+    watchtowerVisionRadius: 12,
+    mineHarvestRadius: 20,
+    mineHarvestTimeReductionPct: 25,
+  }),
+});
+
+export const OUTPOST_LEVELS = Object.freeze({
+  1: Object.freeze({
+    level: 1,
+    minStage: 1,
+    hexes: 1,
+    slots: 4,
+    garrisonCap: 100,
+    fortGarrisonCap: 150,
+    foodCap: 400,
+    waterCap: 300,
+    rawCap: 300,
+    campRawCap: 480,
+    def: 120,
+    hp: 600,
+    upkeepTlPerDay: 120,
+    foundCostTl: 1200,
+    upgradeCostTl: 1200,
+    materials: Object.freeze({
+      ref_19_vat_lieu_tuong: 10,
+      ref_21_go_dong_xe: 10,
+    }),
+  }),
+  2: Object.freeze({
+    level: 2,
+    minStage: 2,
+    hexes: 2,
+    slots: 8,
+    garrisonCap: 200,
+    fortGarrisonCap: 300,
+    foodCap: 800,
+    waterCap: 600,
+    rawCap: 700,
+    campRawCap: 1120,
+    def: 220,
+    hp: 1100,
+    upkeepTlPerDay: 180,
+    upgradeCostTl: 2000,
+    materials: Object.freeze({
+      ref_19_vat_lieu_tuong: 18,
+      ref_20_da_khac_an: 10,
+    }),
+  }),
+  3: Object.freeze({
+    level: 3,
+    minStage: 3,
+    hexes: 3,
+    slots: 12,
+    garrisonCap: 300,
+    fortGarrisonCap: 450,
+    foodCap: 1200,
+    waterCap: 900,
+    rawCap: 1200,
+    campRawCap: 1920,
+    def: 340,
+    hp: 1700,
+    upkeepTlPerDay: 260,
+    upgradeCostTl: 3600,
+    materials: Object.freeze({
+      ref_19_vat_lieu_tuong: 28,
+      ref_20_da_khac_an: 18,
+      ref_17_thep_tinh_luyen: 12,
+    }),
+  }),
+});
+
 export const CITADEL_CUBE_OFFSETS = Object.freeze([
   Object.freeze([0, 0, 0]),
   Object.freeze([1, 0, -1]),
@@ -146,6 +340,10 @@ export const CODEX_FALLBACK_MAP = Object.freeze({
   vg_bld_ruong_lua: 'vg_raw_01_lua_gao',
   vg_bld_vuon_linh_qua: 'vg_raw_07_linh_nhan_qua',
   vg_bld_trai_gia_suc: 'vg_raw_03_gia_suc',
+  vg_bld_don_dien: 'vg_bld_thanh_lv1',
+  vg_bld_tien_don_quan: 'vg_bld_thanh_lv1',
+  vg_bld_tram_khoang: 'vg_bld_thap_trinh_sat',
+  vg_bld_phe_tich: 'vg_bld_thap_trinh_sat',
 });
 
 export const FACILITY_RENDER_META = Object.freeze({
@@ -631,6 +829,53 @@ export function computeCitadelHexes(cq, cr, level = 1) {
   return out;
 }
 
+export function computeOutpostHexes(cq, cr, level = 1) {
+  const lv = Math.max(1, Math.min(3, Math.floor(Number(level) || 1)));
+  const count = OUTPOST_LEVELS[lv]?.hexes || 1;
+  const base = oddRToCube(cq, cr);
+  const out = [];
+  for (let i = 0; i < count; i += 1) {
+    const off = CITADEL_CUBE_OFFSETS[i];
+    const [q, r] = cubeToOddR(base[0] + off[0], base[2] + off[2]);
+    out.push({ q, r });
+  }
+  return out;
+}
+
+export function getMaxOutpostsForCitadelLevel(citadelLevel = 1) {
+  const lv = Math.max(1, Math.min(8, Math.floor(Number(citadelLevel || 1) || 1)));
+  return OUTPOST_MAX_BY_CITADEL_LEVEL[lv] ?? 1;
+}
+
+export function getOutpostVisionRadius(outpost) {
+  if (!outpost || typeof outpost !== 'object') return 0;
+  if (String(outpost.status || 'active') === 'ruined') return 0;
+  if (Number.isFinite(Number(outpost.specs?.visionRadius)) && Number(outpost.specs.visionRadius) > 0) {
+    return Number(outpost.specs.visionRadius);
+  }
+  const spec = OUTPOST_SPECIALTIES[String(outpost.specialty || 'farm_estate').trim()] || OUTPOST_SPECIALTIES.farm_estate;
+  let hasWatchtower = Boolean(outpost.specs?.hasWatchtower);
+  if (!hasWatchtower && Array.isArray(outpost.facilities)) {
+    hasWatchtower = outpost.facilities.some((f) => {
+      const bid = String(f?.buildingId || f?.building_id || f?.facilityId || f?.facilityKey || '').trim();
+      return bid === 'bld_10_thap_trinh_sat' || bid === 'thap_trinh_sat';
+    });
+  }
+  if (!hasWatchtower && outpost.tiles && typeof outpost.tiles === 'object') {
+    for (const list of Object.values(outpost.tiles)) {
+      if (!Array.isArray(list)) continue;
+      if (list.some((f) => {
+        const bid = String(f?.buildingId || f?.building_id || f?.facilityId || f?.facilityKey || '').trim();
+        return bid === 'bld_10_thap_trinh_sat' || bid === 'thap_trinh_sat';
+      })) {
+        hasWatchtower = true;
+        break;
+      }
+    }
+  }
+  return hasWatchtower ? spec.watchtowerVisionRadius : spec.visionRadius;
+}
+
 function distToSegmentSq(px, py, x1, y1, x2, y2) {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -1087,6 +1332,8 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     citadels: [],
     myCitadel: opts.showDemoCitadel === false ? null : { center_q: 296, center_r: 558, level: 3, ownerLabel: 'Thành Chính' },
     myFacilities: [],
+    outposts: [],
+    visibleOutposts: [],
     resourceNodes: [],
     watchtowers: [],
     marches: [],
@@ -1106,6 +1353,8 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
 
   const citadelOccupiedMap = new Map();
   let cachedCitadelRenderList = [];
+  const outpostOccupiedMap = new Map();
+  let cachedOutpostRenderList = [];
   const revealedBitmap = new Uint8Array(worldSize * worldSize);
   const marchLastStampedHex = new Map();
   let frameFriendlyMarches = null;
@@ -1170,6 +1419,18 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       const lv = Math.max(1, Math.min(8, finiteIntOr(engineState.myCitadel.level, 3)));
       stampDiskToBitmap(cq, cr, 38, 1);
       stampDiskToBitmap(cq, cr, 11 + lv * 1.8 - nightPenalty, 2);
+    }
+
+    // Bake player Outposts vision (8..16 hexes) directly into revealedBitmap for O(1) per-frame lookup
+    for (const op of engineState.outposts) {
+      if (!op || String(op.status || 'active') === 'ruined') continue;
+      const oq = finiteIntOr(op.center_q ?? op.q, -1);
+      const or = finiteIntOr(op.center_r ?? op.r, -1);
+      if (oq < 0 || or < 0) continue;
+      const visionRad = getOutpostVisionRadius(op);
+      if (visionRad <= 0) continue;
+      stampDiskToBitmap(oq, or, visionRad + 8, 1);
+      stampDiskToBitmap(oq, or, Math.max(4, visionRad - nightPenalty), 2);
     }
 
     // Bake watchtowers
@@ -1425,8 +1686,166 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     }
   }
 
+  function extractOutpostTileBuildings(op) {
+    const byTile = new Map();
+    const addEntry = (q, r, entry) => {
+      const iq = Math.trunc(Number(q));
+      const ir = Math.trunc(Number(r));
+      if (!Number.isFinite(iq) || !Number.isFinite(ir)) return;
+      const resolved = resolveFacilityRenderMeta(entry);
+      if (!resolved) return;
+      const key = `${iq},${ir}`;
+      let arr = byTile.get(key);
+      if (!arr) {
+        arr = [];
+        byTile.set(key, arr);
+      }
+      const existingIdx = arr.findIndex((b) => b.slot === resolved.slot);
+      if (existingIdx >= 0) arr[existingIdx] = resolved;
+      else if (arr.length < 4) arr.push(resolved);
+    };
+    const tilesObj = op?.tiles && typeof op.tiles === 'object' ? op.tiles : null;
+    if (tilesObj) {
+      for (const [k, list] of Object.entries(tilesObj)) {
+        if (!Array.isArray(list)) continue;
+        const parts = String(k).split(',');
+        if (parts.length !== 2) continue;
+        for (const item of list) addEntry(parts[0], parts[1], item);
+      }
+    }
+    if (Array.isArray(op?.facilities)) {
+      for (const f of op.facilities) {
+        if (f && typeof f === 'object') addEntry(f.q, f.r, f);
+      }
+    }
+    for (const arr of byTile.values()) arr.sort((a, b) => a.slot - b.slot);
+    return byTile;
+  }
+
+  function rebuildOutpostCache() {
+    outpostOccupiedMap.clear();
+    cachedOutpostRenderList = [];
+    const seen = new Set();
+    const combined = [];
+    for (const op of engineState.outposts || []) {
+      if (!op || typeof op !== 'object') continue;
+      const oq = finiteIntOr(op.center_q ?? op.q, -1);
+      const or = finiteIntOr(op.center_r ?? op.r, -1);
+      if (oq < 0 || or < 0) continue;
+      const dedupeKey = String(op.outpost_id || `${oq},${or}`);
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      combined.push({ ...op, center_q: oq, center_r: or, isMine: true, canResupply: true });
+    }
+    for (const op of engineState.visibleOutposts || []) {
+      if (!op || typeof op !== 'object') continue;
+      const oq = finiteIntOr(op.center_q ?? op.q, -1);
+      const or = finiteIntOr(op.center_r ?? op.r, -1);
+      if (oq < 0 || or < 0) continue;
+      const dedupeKey = String(op.outpost_id || `${oq},${or}`);
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      combined.push({ ...op, center_q: oq, center_r: or, isMine: false, canResupply: Boolean(op.canResupply) });
+    }
+    for (const op of combined) {
+      const cq = op.center_q;
+      const cr = op.center_r;
+      const lv = Math.max(1, Math.min(3, finiteIntOr(op.level, 1)));
+      const specKey = String(op.specialty || 'farm_estate').trim();
+      const spec = OUTPOST_SPECIALTIES[specKey] || OUTPOST_SPECIALTIES.farm_estate;
+      const lvMeta = OUTPOST_LEVELS[lv] || OUTPOST_LEVELS[1];
+      const status = String(op.status || 'active').trim().toLowerCase();
+      const isRuined = status === 'ruined';
+      const isDecaying = status === 'decaying';
+      const tileBuildingsMap = extractOutpostTileBuildings(op);
+      const footprint = Array.isArray(op.hexes) && op.hexes.length > 0
+        ? op.hexes.map((h) => ({ q: Math.trunc(Number(h.q)), r: Math.trunc(Number(h.r)) }))
+        : computeOutpostHexes(cq, cr, lv);
+      let hasFortressWall = false;
+      let hasWatchtower = Boolean(op.specs?.hasWatchtower);
+      for (const bList of tileBuildingsMap.values()) {
+        if (bList.some((b) => b.facilityKey === 'tuong_thanh' || b.buildingId === 'bld_09_tuong_thanh')) {
+          hasFortressWall = true;
+        }
+        if (bList.some((b) => b.facilityKey === 'thap_trinh_sat' || b.buildingId === 'bld_10_thap_trinh_sat')) {
+          hasWatchtower = true;
+        }
+      }
+      const codexId = isRuined ? OUTPOST_CONSTANTS.RUIN_CODEX_ID : spec.codexId;
+      const fallbackCodexId = isRuined ? 'vg_bld_thap_trinh_sat' : spec.fallbackCodexId;
+      const name = String(op.name || spec.name || 'Tiền Đồn').trim();
+      const ownerName = String(op.ownerName || (op.isMine ? 'Bạn' : 'Lãnh Chúa')).trim();
+      const autoConvoy = (op.autoConvoy && typeof op.autoConvoy === 'object')
+        ? op.autoConvoy
+        : ((op.auto_convoy_json && typeof op.auto_convoy_json === 'object') ? op.auto_convoy_json : { enabled: false });
+      const isInCore = op.isInCore !== undefined ? Boolean(op.isInCore) : isInsideNoBaseCore(cq, cr, worldCfg);
+      const visionRadius = getOutpostVisionRadius(op);
+      const radarRadius = hasWatchtower ? OUTPOST_CONSTANTS.RADAR_WATCHTOWER_HEXES : OUTPOST_CONSTANTS.RADAR_BASE_HEXES;
+      const entry = {
+        outpost: op,
+        outpostId: op.outpost_id || `${cq},${cr}`,
+        cq,
+        cr,
+        lv,
+        specialty: spec.id,
+        specialtyShortName: spec.shortName,
+        accentColor: spec.accentColor,
+        status,
+        isRuined,
+        isDecaying,
+        isMine: op.isMine,
+        canResupply: op.canResupply,
+        ownerName,
+        name,
+        codexId,
+        fallbackCodexId,
+        footprint,
+        tileBuildingsMap,
+        hasFortressWall,
+        hasWatchtower,
+        isInCore,
+        visionRadius,
+        radarRadius,
+        autoConvoy,
+      };
+      cachedOutpostRenderList.push(entry);
+      footprint.forEach((h, idx) => {
+        const key = `${h.q},${h.r}`;
+        outpostOccupiedMap.set(key, {
+          isCore: idx === 0,
+          isMine: op.isMine,
+          canResupply: op.canResupply,
+          outpostId: entry.outpostId,
+          userId: op.user_id || null,
+          ownerName,
+          name,
+          specialty: spec.id,
+          specialtyName: spec.name,
+          specialtyShortName: spec.shortName,
+          codexId,
+          fallbackCodexId,
+          status,
+          level: lv,
+          defPower: Number(op.def_power ?? lvMeta.def),
+          hp: Number(op.hp ?? lvMeta.hp),
+          maxHp: Number(op.max_hp ?? lvMeta.hp),
+          foodStock: Math.max(0, Math.floor(Number(op.food_stock || 0))),
+          waterStock: Math.max(0, Math.floor(Number(op.water_stock || 0))),
+          isInCore,
+          upkeepTlPerDay: Number(op.upkeepTlPerDay ?? op.specs?.upkeepTlPerDay ?? (isInCore ? Math.round(lvMeta.upkeepTlPerDay * 1.3) : lvMeta.upkeepTlPerDay)),
+          centerQ: cq,
+          centerR: cr,
+          tileBuildings: tileBuildingsMap.get(key) || [],
+          autoConvoy,
+          outpost: op,
+        });
+      });
+    }
+  }
+
   rebuildRevealedBitmap();
   rebuildCitadelCache();
+  rebuildOutpostCache();
 
   if (!hasDom || typeof canvas.getContext !== 'function') {
     return {
@@ -1436,6 +1855,15 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         if (nextState.timeOfDay) engineState.timeOfDay = nextState.timeOfDay;
         if (nextState.myCitadel !== undefined) engineState.myCitadel = nextState.myCitadel;
         if (Array.isArray(nextState.myFacilities)) engineState.myFacilities = nextState.myFacilities;
+        let outpostsChanged = false;
+        if (Array.isArray(nextState.outposts)) {
+          engineState.outposts = nextState.outposts;
+          outpostsChanged = true;
+        }
+        if (Array.isArray(nextState.visibleOutposts)) {
+          engineState.visibleOutposts = nextState.visibleOutposts;
+          outpostsChanged = true;
+        }
         if (Array.isArray(nextState.resourceNodes)) engineState.resourceNodes = nextState.resourceNodes;
         if (Array.isArray(nextState.citadels)) engineState.citadels = nextState.citadels;
         if (Array.isArray(nextState.watchtowers)) engineState.watchtowers = nextState.watchtowers;
@@ -1451,6 +1879,13 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         }
         rebuildRevealedBitmap();
         rebuildCitadelCache();
+        if (outpostsChanged) rebuildOutpostCache();
+      },
+      getCachedOutpostRenderList() {
+        return cachedOutpostRenderList;
+      },
+      getOutpostAtHex(q, r) {
+        return outpostOccupiedMap.get(`${Math.trunc(Number(q))},${Math.trunc(Number(r))}`) || null;
       },
       getFogLevel(q, r) {
         return computeFogLevelShared(q, r, Date.now());
@@ -2333,8 +2768,10 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       drawNoBaseCoreOverlay();
     }
     drawCapitalRing();
+    drawLogisticsSupplyLines();
     drawRegionalCityPins(true);
     drawCitadelsAndRadar();
+    drawOutposts();
     drawActiveMarches();
   }
 
@@ -2819,6 +3256,261 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     }
   }
 
+  function drawLogisticsSupplyLines() {
+    if (engineState.overlay !== 'logistics' || !engineState.myCitadel || cachedOutpostRenderList.length === 0) return;
+    const citQ = finiteIntOr(engineState.myCitadel.center_q ?? engineState.myCitadel.q, -1);
+    const citR = finiteIntOr(engineState.myCitadel.center_r ?? engineState.myCitadel.r, -1);
+    if (citQ < 0 || citR < 0) return;
+    const citW = hexToWorldPixel(citQ, citR, 1);
+    const citS = worldToScreen(citW.x, citW.y);
+    const sz = engineState.hexSize;
+    const dashOffset = reducedMotion ? 0 : -((simClock * 20) % 28);
+
+    ctx.save();
+    for (let i = 0; i < cachedOutpostRenderList.length; i += 1) {
+      const entry = cachedOutpostRenderList[i];
+      if (!entry.isMine || entry.isRuined) continue;
+      const opW = hexToWorldPixel(entry.cq, entry.cr, 1);
+      const opS = worldToScreen(opW.x, opW.y);
+      if (
+        Math.max(citS.x, opS.x) < -48
+        || Math.min(citS.x, opS.x) > canvasW + 48
+        || Math.max(citS.y, opS.y) < -48
+        || Math.min(citS.y, opS.y) > canvasH + 48
+      ) {
+        continue;
+      }
+
+      const ac = entry.autoConvoy || {};
+      const autoOn = Boolean(ac.enabled);
+      const dirToOutpost = String(ac.direction || 'to_citadel') === 'to_outpost';
+      const fromPt = autoOn ? (dirToOutpost ? citS : opS) : citS;
+      const toPt = autoOn ? (dirToOutpost ? opS : citS) : opS;
+
+      ctx.strokeStyle = autoOn
+        ? (dirToOutpost ? 'rgba(235, 195, 116, 0.90)' : 'rgba(46, 184, 134, 0.90)')
+        : 'rgba(217, 168, 78, 0.56)';
+      ctx.lineWidth = autoOn ? Math.max(2.0, Math.min(3.2, sz * 0.11)) : Math.max(1.4, Math.min(2.2, sz * 0.08));
+      ctx.setLineDash([8, 6]);
+      ctx.lineDashOffset = autoOn ? dashOffset : 0;
+      ctx.beginPath();
+      ctx.moveTo(fromPt.x, fromPt.y);
+      ctx.lineTo(toPt.x, toPt.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+
+      // Directional chevron arrows along active Auto-Convoy lines
+      if (autoOn) {
+        const dx = toPt.x - fromPt.x;
+        const dy = toPt.y - fromPt.y;
+        const segLen = Math.hypot(dx, dy);
+        if (segLen >= 24) {
+          const ux = dx / segLen;
+          const uy = dy / segLen;
+          const px = -uy;
+          const py = ux;
+          const arrowLen = Math.max(6, Math.min(11, sz * 0.42));
+          const arrowHalfW = arrowLen * 0.52;
+          const fractions = segLen > 140 ? [0.28, 0.5, 0.72] : [0.5];
+          ctx.fillStyle = dirToOutpost ? '#EBC374' : '#2EB886';
+          for (let f = 0; f < fractions.length; f += 1) {
+            const ax = fromPt.x + dx * fractions[f];
+            const ay = fromPt.y + dy * fractions[f];
+            ctx.beginPath();
+            ctx.moveTo(ax + ux * arrowLen * 0.55, ay + uy * arrowLen * 0.55);
+            ctx.lineTo(ax - ux * arrowLen * 0.45 + px * arrowHalfW, ay - uy * arrowLen * 0.45 + py * arrowHalfW);
+            ctx.lineTo(ax - ux * arrowLen * 0.45 - px * arrowHalfW, ay - uy * arrowLen * 0.45 - py * arrowHalfW);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          if (sz >= 7) {
+            const midX = (fromPt.x + toPt.x) * 0.5;
+            const midY = (fromPt.y + toPt.y) * 0.5 - 12;
+            const intervalH = Math.max(6, Math.floor(Number(ac.intervalHours || 6)));
+            const tag = `Tự Động ${intervalH}g`;
+            ctx.font = '700 10px "JetBrains Mono", monospace';
+            const tw = ctx.measureText(tag).width + 10;
+            ctx.fillStyle = 'rgba(12, 12, 16, 0.90)';
+            ctx.fillRect(midX - tw * 0.5, midY - 8, tw, 16);
+            ctx.strokeStyle = dirToOutpost ? 'rgba(235, 195, 116, 0.78)' : 'rgba(46, 184, 134, 0.78)';
+            ctx.lineWidth = 0.9;
+            ctx.strokeRect(midX - tw * 0.5, midY - 8, tw, 16);
+            ctx.fillStyle = dirToOutpost ? '#F5D77A' : '#8CF0C5';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(tag, midX, midY);
+          }
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawOutposts() {
+    if (cachedOutpostRenderList.length === 0) return;
+    const sz = engineState.hexSize;
+
+    for (let oIdx = 0; oIdx < cachedOutpostRenderList.length; oIdx += 1) {
+      const entry = cachedOutpostRenderList[oIdx];
+      const { cq, cr, lv, isMine, canResupply, isRuined, isDecaying, footprint, tileBuildingsMap, hasFortressWall, accentColor } = entry;
+      const cw = hexToWorldPixel(cq, cr, 1);
+      const cs = worldToScreen(cw.x, cw.y);
+
+      if (isMine && !isRuined && engineState.radarOverlay) {
+        const radPx = entry.radarRadius * SQRT3 * sz * 0.96;
+        if (
+          cs.x + radPx >= -24
+          && cs.x - radPx <= canvasW + 24
+          && cs.y + radPx >= -24
+          && cs.y - radPx <= canvasH + 24
+        ) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(217, 168, 78, 0.04)';
+          ctx.beginPath();
+          ctx.arc(cs.x, cs.y, radPx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(217, 168, 78, 0.65)';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([6, 5]);
+          ctx.beginPath();
+          ctx.arc(cs.x, cs.y, radPx, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+      }
+
+      const margin = Math.max(96, sz * 4.5);
+      if (cs.x < -margin || cs.x > canvasW + margin || cs.y < -margin || cs.y > canvasH + margin) {
+        continue;
+      }
+
+      const strokeCol = isRuined
+        ? '#7A8090'
+        : isDecaying
+          ? '#EBC374'
+          : isMine
+            ? accentColor
+            : (canResupply ? '#2EB886' : '#E05252');
+      const fillBase = isRuined
+        ? 'rgba(42, 44, 52, 0.56)'
+        : isMine
+          ? 'rgba(34, 44, 42, 0.48)'
+          : (canResupply ? 'rgba(28, 52, 46, 0.46)' : 'rgba(66, 28, 34, 0.46)');
+      const sprSize = sz >= 10 ? sz * 1.92 : 0;
+
+      if (sz >= 8) {
+        for (let i = 0; i < footprint.length; i += 1) {
+          const fh = footprint[i];
+          const fw = hexToWorldPixel(fh.q, fh.r, 1);
+          const fs = worldToScreen(fw.x, fw.y);
+          const key = `${fh.q},${fh.r}`;
+          const tileBuildings = tileBuildingsMap.get(key) || [];
+          const isCenter = i === 0;
+
+          if (hasFortressWall && !isRuined) {
+            traceHex(ctx, fs.x, fs.y, sz * 0.98);
+            ctx.strokeStyle = isMine ? 'rgba(235, 195, 116, 0.44)' : 'rgba(224, 82, 82, 0.40)';
+            ctx.lineWidth = Math.max(1.5, sz * 0.08);
+            ctx.stroke();
+          }
+
+          ctx.save();
+          traceHex(ctx, fs.x, fs.y, sz * 0.92);
+          ctx.fillStyle = fillBase;
+          ctx.fill();
+          if (isRuined || isDecaying) ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = strokeCol;
+          ctx.lineWidth = isCenter ? 2.0 : 1.3;
+          ctx.stroke();
+          ctx.restore();
+
+          if (sz >= 11) {
+            traceHex(ctx, fs.x, fs.y, sz * 0.78);
+            ctx.fillStyle = 'rgba(18, 20, 26, 0.46)';
+            ctx.fill();
+          }
+
+          if (isCenter) continue;
+          if (tileBuildings.length > 0 && sz >= 10) {
+            if (tileBuildings.length === 1) {
+              drawFacilityMiniSprite(tileBuildings[0], fs.x, fs.y - sz * 0.03, sz * 1.08, isMine);
+            } else {
+              const offsets = [[-0.24, -0.18], [0.24, -0.18], [-0.24, 0.18], [0.24, 0.18]];
+              const count = Math.min(4, tileBuildings.length);
+              for (let bi = 0; bi < count; bi += 1) {
+                drawFacilityMiniSprite(tileBuildings[bi], fs.x + offsets[bi][0] * sz, fs.y + offsets[bi][1] * sz, sz * 0.62, isMine);
+              }
+            }
+          }
+        }
+
+        const opSprite = sz >= 10 ? getOrLoadSprite(entry.codexId, entry.fallbackCodexId) : null;
+        if (opSprite) {
+          drawGroundedSprite(ctx, opSprite, cs.x, cs.y, sprSize, { shadowAlpha: isRuined ? 0.30 : 0.48 });
+        } else if (sz >= 10) {
+          const r = sz * 0.38;
+          ctx.save();
+          ctx.fillStyle = strokeCol;
+          ctx.beginPath();
+          ctx.moveTo(cs.x, cs.y - r);
+          ctx.lineTo(cs.x + r * 0.85, cs.y);
+          ctx.lineTo(cs.x, cs.y + r);
+          ctx.lineTo(cs.x - r * 0.85, cs.y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#0C0C0E';
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else {
+        // LOD 2 crisp diamond beacon (distinct from circular Citadel beacon)
+        const r = 5.0;
+        ctx.save();
+        ctx.fillStyle = strokeCol;
+        ctx.beginPath();
+        ctx.moveTo(cs.x, cs.y - r);
+        ctx.lineTo(cs.x + r, cs.y);
+        ctx.lineTo(cs.x, cs.y + r);
+        ctx.lineTo(cs.x - r, cs.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#EEEEEE';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (sz >= 6) {
+        ctx.save();
+        ctx.font = '600 10.5px "Be Vietnam Pro", sans-serif';
+        const statusSuffix = isRuined
+          ? ' [Phế Tích]'
+          : isDecaying
+            ? ' [Suy Tàn]'
+            : (!isMine && canResupply ? ' [Đồng Minh]' : '');
+        const label = `${entry.name} • Lv.${lv}${statusSuffix}`;
+        const tw = ctx.measureText(label).width + 12;
+        const labelY = sz >= 10
+          ? cs.y - Math.max(sz * 1.55, sprSize * 0.56)
+          : cs.y - Math.max(12, sz * 1.45);
+        ctx.fillStyle = 'rgba(12, 12, 16, 0.90)';
+        ctx.fillRect(cs.x - tw * 0.5, labelY - 8.5, tw, 17);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 0.95;
+        ctx.strokeRect(cs.x - tw * 0.5, labelY - 8.5, tw, 17);
+        ctx.fillStyle = isRuined ? '#B4B8C4' : (isMine ? '#EEEEEE' : (canResupply ? '#8CF0C5' : '#FCA5A5'));
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, cs.x, labelY);
+        ctx.restore();
+      }
+    }
+  }
+
   function drawActiveMarches() {
     if (!engineState.marches || engineState.marches.length === 0) return;
     ctx.save();
@@ -2931,6 +3623,12 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
               tagPrefix = `${m.harvestTarget?.workers || m.totalUnits || ''} Dân Công → Mỏ`.trim();
             } else if (m.missionType === 'trade') {
               tagPrefix = `Đoàn Thương → ${m.tradeOrder?.cityName || 'Thành'}`;
+            } else if (m.missionType === 'found_outpost') {
+              tagPrefix = 'Đoàn Lập Tiền Đồn';
+            } else if (m.missionType === 'supply_convoy') {
+              tagPrefix = 'Đoàn Tiếp Tế';
+            } else if (m.missionType === 'garrison_transfer') {
+              tagPrefix = 'Điều Quân Tiền Đồn';
             }
             const pillText = `${tagPrefix} • ${etaTxt}`;
             ctx.save();
@@ -3048,6 +3746,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     const halfW = canvasW * 0.5;
     const halfH = canvasH * 0.5;
     const hasCitadels = citadelOccupiedMap.size > 0;
+    const hasOutposts = outpostOccupiedMap.size > 0;
     const drawLogisticsLabels = isLogisticsOverlay && sz >= 18 && step === 1;
     const isRealCanvas = typeof HTMLCanvasElement !== 'undefined' && canvas instanceof HTMLCanvasElement;
 
@@ -3145,7 +3844,8 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
 
         if (win.lod === 0 && step === 1) {
           if (tile.hasMine && (fog === 2 || isTradeOverlay)) {
-            if (!hasCitadels || !citadelOccupiedMap.has(`${sampleQ},${sampleR}`)) {
+            const tileKeyStr = `${sampleQ},${sampleR}`;
+            if ((!hasCitadels || !citadelOccupiedMap.has(tileKeyStr)) && (!hasOutposts || !outpostOccupiedMap.has(tileKeyStr))) {
               pendingMines.push({
                 q: sampleQ,
                 r: sampleR,
@@ -3156,8 +3856,9 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
                 rawCodexId: RAW_ID_TO_CODEX_ID[biome.rawIds[0]] || 'vg_raw_16_khoang_linh_thach',
               });
             }
-          } else if (!sprite && (fog === 2 ? (tile.variant > 0.35 || tile.water || tile.biomeId === 0) : (tile.water || tile.biomeId === 0))) {
-            if (!hasCitadels || !citadelOccupiedMap.has(`${sampleQ},${sampleR}`)) {
+          } else if (!sprite && (!isLogisticsOverlay || tile.water) && (fog === 2 ? (tile.variant > 0.35 || tile.water || tile.biomeId === 0) : (tile.water || tile.biomeId === 0))) {
+            const tileKeyStr = `${sampleQ},${sampleR}`;
+            if ((!hasCitadels || !citadelOccupiedMap.has(tileKeyStr)) && (!hasOutposts || !outpostOccupiedMap.has(tileKeyStr))) {
               pendingGlyphs.push({ x: sx, y: sy, biomeId: tile.biomeId, water: tile.water, isFog: fog === 0 });
             }
           }
@@ -3457,7 +4158,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         const rr = finiteIntOr(rn.r ?? rn.hex_r, -1);
         if (rq < 0 || rr < 0) continue;
         const rKey = `${rq},${rr}`;
-        if (mineSeenKeys.has(rKey) || citadelOccupiedMap.has(rKey)) continue;
+        if (mineSeenKeys.has(rKey) || citadelOccupiedMap.has(rKey) || outpostOccupiedMap.has(rKey)) continue;
         const fog = getFogLevel(rq, rr);
         if (fog !== 2 && !isTradeOverlay) continue;
         const rw = hexToWorldPixel(rq, rr, 1);
@@ -3516,7 +4217,9 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       drawNoBaseCoreOverlay();
     }
     drawCapitalRing();
+    drawLogisticsSupplyLines();
     drawCitadelsAndRadar();
+    drawOutposts();
     drawRegionalCityPins(false);
     drawActiveMarches();
 
@@ -3609,6 +4312,15 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       mctx.beginPath();
       mctx.arc((cq / worldSize) * mw, (cr / worldSize) * mh, 2.8, 0, Math.PI * 2);
       mctx.fill();
+    }
+
+    for (const entry of cachedOutpostRenderList) {
+      const ox = (entry.cq / worldSize) * mw;
+      const oy = (entry.cr / worldSize) * mh;
+      mctx.fillStyle = entry.isRuined
+        ? '#7A8090'
+        : (entry.isMine ? entry.accentColor : (entry.canResupply ? '#2EB886' : '#E05252'));
+      mctx.fillRect(ox - 1.8, oy - 1.8, 3.6, 3.6);
     }
     mctx.restore();
     minimapBaseDirty = false;
@@ -3828,7 +4540,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     const ir = Math.trunc(Number(r));
     if (!Number.isFinite(iq) || !Number.isFinite(ir)) return null;
     const key = `${iq},${ir}`;
-    if (citadelOccupiedMap.has(key)) return null;
+    if (citadelOccupiedMap.has(key) || outpostOccupiedMap.has(key)) return null;
     for (const rn of engineState.resourceNodes || []) {
       if (!rn) continue;
       const rq = finiteIntOr(rn.q ?? rn.hex_q, -1);
@@ -3871,7 +4583,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
   }
 
   function snapHitHexToVisibleMine(hex, sx, sy) {
-    if (citadelOccupiedMap.has(`${hex.q},${hex.r}`)) return hex;
+    if (citadelOccupiedMap.has(`${hex.q},${hex.r}`) || outpostOccupiedMap.has(`${hex.q},${hex.r}`)) return hex;
     if (findRegionalCityAtHex(hex.q, hex.r) || findMarchAtHex(hex.q, hex.r) || findResourceNodeAtHex(hex.q, hex.r)) {
       return hex;
     }
@@ -3904,6 +4616,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
         inNoBaseCore: isInsideNoBaseCore(q, r, worldCfg),
         isCapital: isImperialCapitalHex(q, r, worldCfg),
         citadelCell: citadelOccupiedMap.get(`${q},${r}`) || null,
+        outpostCell: outpostOccupiedMap.get(`${q},${r}`) || null,
         regionalCity: findRegionalCityAtHex(q, r),
         marchCell: findMarchAtHex(q, r),
         resourceNode,
@@ -4096,6 +4809,15 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       if (nextState.timeOfDay) engineState.timeOfDay = nextState.timeOfDay === 'night' ? 'night' : 'day';
       if (nextState.myCitadel !== undefined) engineState.myCitadel = nextState.myCitadel;
       if (Array.isArray(nextState.myFacilities)) engineState.myFacilities = nextState.myFacilities;
+      let outpostsChanged = false;
+      if (Array.isArray(nextState.outposts)) {
+        engineState.outposts = nextState.outposts;
+        outpostsChanged = true;
+      }
+      if (Array.isArray(nextState.visibleOutposts)) {
+        engineState.visibleOutposts = nextState.visibleOutposts;
+        outpostsChanged = true;
+      }
       if (Array.isArray(nextState.resourceNodes)) engineState.resourceNodes = nextState.resourceNodes;
       if (Array.isArray(nextState.citadels)) engineState.citadels = nextState.citadels;
       if (Array.isArray(nextState.watchtowers)) engineState.watchtowers = nextState.watchtowers;
@@ -4114,7 +4836,14 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       }
       rebuildRevealedBitmap();
       rebuildCitadelCache();
+      if (outpostsChanged) rebuildOutpostCache();
       markDirty({ overview: true });
+    },
+    getCachedOutpostRenderList() {
+      return cachedOutpostRenderList;
+    },
+    getOutpostAtHex(q, r) {
+      return outpostOccupiedMap.get(`${Math.trunc(Number(q))},${Math.trunc(Number(r))}`) || null;
     },
     getFogLevel(q, r) {
       return computeFogLevelShared(q, r, Date.now());

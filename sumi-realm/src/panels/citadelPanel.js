@@ -8,13 +8,20 @@ import {
   BIOMES_DATA,
   CITADEL_LEVELS,
   MIN_CITADEL_SPACING,
+  OUTPOST_CONSTANTS,
+  OUTPOST_LEVELS,
+  OUTPOST_SPECIALTIES,
+  RAW_RESOURCE_NAMES,
   WORLD_SIZE_DEFAULT,
   computeCitadelHexes,
+  computeOutpostHexes,
+  getMaxOutpostsForCitadelLevel,
+  getOutpostVisionRadius,
   getTileData,
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from '../mapEngine.js?v=295';
+} from '../mapEngine.js?v=296';
 import {
   el,
   formatDurationMs,
@@ -23,7 +30,9 @@ import {
   makeNoticeBanner,
   makePanelCard,
   makeSpriteThumb,
-} from './panelDom.js?v=295';
+} from './panelDom.js?v=296';
+
+export { OUTPOST_CONSTANTS, OUTPOST_LEVELS, OUTPOST_SPECIALTIES };
 
 export const CITADEL_STAGE_CAP = Object.freeze({
   1: 3,
@@ -844,12 +853,238 @@ export function evaluateClientCitadelUpgradeReadiness(state = {}) {
 }
 
 /**
+ * Filters `CIVIC_FACILITIES` strictly to the specialty's allowed building list
+ * (excludes Citadel-only Refinery, Labyrinth, Elite Academy, and Civic Life buildings).
+ */
+export function getAllowedFacilitiesForOutpost(specialty) {
+  const spec = OUTPOST_SPECIALTIES[String(specialty || 'farm_estate').trim()] || OUTPOST_SPECIALTIES.farm_estate;
+  const allowSet = new Set(spec.allowedBuildings || []);
+  return CIVIC_FACILITIES.filter((f) => allowSet.has(f.buildingId));
+}
+
+/**
+ * Validates building a specialty-allowed facility on one of an Outpost's 4 slots/hex.
+ */
+export function validateOutpostTileFacilityBuild({
+  specialty = 'farm_estate',
+  slotIndex,
+  facilityId,
+  existingSlots = [],
+  currentStage = 1,
+} = {}) {
+  if (!isFiniteNumericInput(slotIndex)) {
+    return { valid: false, code: 'INVALID_SLOT_INDEX', reason: 'Mỗi ô Tiền Đồn chỉ có 4 slot (Ô 1–4).', facility: null };
+  }
+  const slot = Number(slotIndex);
+  if (!Number.isInteger(slot) || slot < 0 || slot > 3) {
+    return { valid: false, code: 'INVALID_SLOT_INDEX', reason: 'Mỗi ô Tiền Đồn chỉ có 4 slot (Ô 1–4).', facility: null };
+  }
+  const facility = resolveFacility(facilityId);
+  if (!facility) {
+    return { valid: false, code: 'UNKNOWN_FACILITY', reason: 'Công trình không tồn tại.', facility: null };
+  }
+  const allowed = getAllowedFacilitiesForOutpost(specialty);
+  if (!allowed.some((f) => f.buildingId === facility.buildingId)) {
+    const specName = OUTPOST_SPECIALTIES[specialty]?.shortName || specialty;
+    return {
+      valid: false,
+      code: 'OUTPOST_SPECIALTY_BUILDING_FORBIDDEN',
+      reason: `${facility.name} không được phép xây trong ${specName}.`,
+      facility,
+    };
+  }
+  const stage = Math.max(1, Math.min(4, Math.floor(Number(currentStage) || 1)));
+  if (stage < facility.unlockStage) {
+    return {
+      valid: false,
+      code: 'STAGE_LOCKED',
+      reason: `${facility.name} mở khóa tại Stage ${facility.unlockStage} (hiện tại Stage ${stage}).`,
+      facility,
+    };
+  }
+  const occ = (Array.isArray(existingSlots) ? existingSlots : []).find((s) => {
+    const idx = Number(s?.slotIndex ?? s?.slot_index);
+    return Number.isInteger(idx) && idx === slot && (s.buildingId || s.building_id || s.facilityId);
+  });
+  if (occ) {
+    const occFac = resolveFacility(occ.buildingId || occ.building_id || occ.facilityId);
+    if (occFac && occFac.buildingId !== facility.buildingId) {
+      return {
+        valid: false,
+        code: 'SLOT_ALREADY_OCCUPIED',
+        reason: `Ô ${slot + 1} đã xây ${occFac.name}.`,
+        facility,
+      };
+    }
+    const curLv = Math.max(1, Math.floor(Number(occ.level ?? occ.building_level ?? 1) || 1));
+    if (curLv >= (facility.maxLevel || 10)) {
+      return { valid: false, code: 'BUILDING_MAX_LEVEL_REACHED', reason: `${facility.name} đã đạt cấp tối đa.`, facility };
+    }
+  }
+  return { valid: true, code: 'VALID', reason: `Sẵn sàng xây ${facility.name} tại Ô ${slot + 1}.`, facility };
+}
+
+/**
+ * Evaluates Lv.1 -> Lv.3 Outpost upgrade readiness checklist (Stage, Active Status, Tri Linh, Materials).
+ */
+export function evaluateOutpostUpgradeReadiness(outpost, state = {}) {
+  if (!outpost) {
+    return { canUpgrade: false, currentLevel: 0, targetLevel: 1, checks: [] };
+  }
+  const curLv = Math.max(1, Math.min(3, Math.floor(Number(outpost.level || 1))));
+  if (curLv >= 3) {
+    return { canUpgrade: false, currentLevel: 3, targetLevel: null, checks: [] };
+  }
+  const targetLv = curLv + 1;
+  const req = OUTPOST_LEVELS[targetLv];
+  const stage = Math.max(1, Math.min(4, Math.floor(Number(state.currentStage || 1))));
+  const isActive = String(outpost.status || 'active') === 'active';
+  const availableTl = Math.max(
+    0,
+    Math.floor(
+      Number(state.economy?.pureTl ?? state.player?.tri_linh ?? 0)
+      + Number(state.economy?.pvpLootTl ?? state.player?.pvp_spoils_tl ?? 0),
+    ),
+  );
+  const citInv = {
+    ...(state.citadel?.inventory_json || {}),
+    ...(state.warehouse?.items || {}),
+    ...(state.warehouse?.refined || {}),
+  };
+  const opInv = outpost.inventory_json && typeof outpost.inventory_json === 'object' ? outpost.inventory_json : {};
+
+  const checks = [
+    {
+      key: 'status',
+      category: 'status',
+      label: 'Trạng thái Tiền Đồn hoạt động',
+      current: isActive ? 1 : 0,
+      required: 1,
+      met: isActive,
+    },
+    {
+      key: 'stage',
+      category: 'stage',
+      label: `Giai đoạn mùa giải (Stage ${req.minStage})`,
+      current: stage,
+      required: req.minStage,
+      met: stage >= req.minStage,
+    },
+    {
+      key: 'tri_linh',
+      category: 'tri_linh',
+      label: 'Tri Linh (TL)',
+      current: availableTl,
+      required: req.upgradeCostTl,
+      met: availableTl >= req.upgradeCostTl,
+    },
+  ];
+  for (const [matId, reqQty] of Object.entries(req.materials || {})) {
+    const owned = Math.max(0, Math.floor(Number(citInv[matId] || 0))) + Math.max(0, Math.floor(Number(opInv[matId] || 0)));
+    checks.push({
+      key: `material:${matId}`,
+      category: 'material',
+      label: CLIENT_MATERIAL_NAMES[matId] || matId,
+      current: owned,
+      required: reqQty,
+      met: owned >= reqQty,
+      ...(owned < reqQty ? { missingItemId: matId } : {}),
+    });
+  }
+  return {
+    canUpgrade: checks.every((c) => c.met),
+    currentLevel: curLv,
+    targetLevel: targetLv,
+    costTl: req.upgradeCostTl,
+    checks,
+  };
+}
+
+/**
+ * Computes the 40% cumulative material refund preview when dismantling an Outpost.
+ */
+export function computeOutpostDismantleRefund(outpost) {
+  const lv = Math.max(1, Math.min(3, Math.floor(Number(outpost?.level || 1))));
+  const invested = {};
+  for (let i = 1; i <= lv; i += 1) {
+    const mats = OUTPOST_LEVELS[i]?.materials || {};
+    for (const [k, qty] of Object.entries(mats)) {
+      invested[k] = (invested[k] || 0) + Math.max(0, Math.floor(Number(qty || 0)));
+    }
+  }
+  const refund = {};
+  for (const [k, total] of Object.entries(invested)) {
+    const r = Math.floor(total * OUTPOST_CONSTANTS.DISMANTLE_REFUND_RATIO);
+    if (r > 0) refund[k] = r;
+  }
+  return refund;
+}
+
+function collectNormalizedOutpostFacilities(outpost) {
+  const map = new Map();
+  const add = (q, r, entry) => {
+    const iq = Math.trunc(Number(q));
+    const ir = Math.trunc(Number(r));
+    if (!Number.isFinite(iq) || !Number.isFinite(ir)) return;
+    const slotIndex = Number(entry.slotIndex ?? entry.slot_index ?? entry.slot ?? 0);
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 3) return;
+    const facKey = String(entry.buildingId || entry.building_id || entry.facilityId || entry.facilityKey || '').trim();
+    if (!facKey) return;
+    const meta = resolveFacility(facKey);
+    map.set(`${iq},${ir}:${slotIndex}`, {
+      q: iq,
+      r: ir,
+      slotIndex,
+      facilityId: meta?.id || facKey,
+      buildingId: meta?.buildingId || facKey,
+      name: entry.name || meta?.name || 'Công Trình',
+      level: Math.max(1, Math.floor(Number(entry.level ?? entry.building_level ?? entry.buildingLevel ?? 1) || 1)),
+    });
+  };
+  if (outpost?.tiles && typeof outpost.tiles === 'object') {
+    for (const [k, list] of Object.entries(outpost.tiles)) {
+      if (!Array.isArray(list)) continue;
+      const parts = String(k).split(',');
+      if (parts.length !== 2) continue;
+      for (const item of list) {
+        if (item && typeof item === 'object') add(parts[0], parts[1], item);
+      }
+    }
+  }
+  if (Array.isArray(outpost?.facilities)) {
+    for (const f of outpost.facilities) {
+      if (f && typeof f === 'object') add(f.q, f.r, f);
+    }
+  }
+  return [...map.values()];
+}
+
+const OUTPOST_UNIT_LABELS = Object.freeze({
+  infantry: 'Bộ Binh',
+  cavalry: 'Kỵ Binh',
+  archer: 'Xạ Binh',
+  shield: 'Thuẫn Binh',
+  mage: 'Pháp Sư',
+  beast_tamer: 'Thuần Thú',
+  scout: 'Trinh Sát',
+  siege: 'Linh Pháo',
+  worker: 'Dân Công',
+});
+
+/**
  * Mounts the Citadel & 4-Slot Territory Facility Builder panel inside `#panelSlotCitadel`.
  */
 export function mountCitadelPanel(containerEl, ctx = {}) {
-  if (!containerEl) return { update() {}, destroy() {} };
+  if (!containerEl) return { update() {}, focusOutpost() {}, destroy() {} };
 
   let state = ctx.state || {};
+  let viewMode = 'main';
+  let selectedOutpostId = null;
+  let selectedOutpostHexKey = null;
+  let selectedOutpostSlotIndex = 0;
+  let selectedOutpostFacilityId = null;
+  const autoConvoyDraftByOutpost = new Map();
+  let abandonArmedOutpostId = null;
   let selectedSlotIndex = 0;
   let selectedFacilityId = 'tuong_thanh'; // Stage 1 unlocked default
   let highlightedFacilityId = null;
@@ -859,6 +1094,697 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
   let sortBy = 'stage_asc';
   let notice = null;
   let destroyed = false;
+
+  function getOrInitAutoConvoyDraft(outpost) {
+    const oid = String(outpost.outpost_id || '');
+    if (autoConvoyDraftByOutpost.has(oid)) return autoConvoyDraftByOutpost.get(oid);
+    const ac = (outpost.autoConvoy && typeof outpost.autoConvoy === 'object')
+      ? outpost.autoConvoy
+      : ((outpost.auto_convoy_json && typeof outpost.auto_convoy_json === 'object') ? outpost.auto_convoy_json : {});
+    const draft = {
+      enabled: Boolean(ac.enabled),
+      intervalHours: OUTPOST_CONSTANTS.AUTO_CONVOY_INTERVALS_HOURS.includes(Number(ac.intervalHours))
+        ? Number(ac.intervalHours)
+        : 6,
+      safetyFloorPct: Math.max(
+        OUTPOST_CONSTANTS.AUTO_CONVOY_SAFETY_FLOOR_PCT,
+        Math.min(90, Math.floor(Number(ac.safetyFloorPct ?? OUTPOST_CONSTANTS.AUTO_CONVOY_SAFETY_FLOOR_PCT))),
+      ),
+      direction: String(ac.direction || 'to_citadel') === 'to_outpost' ? 'to_outpost' : 'to_citadel',
+      foodQty: Math.max(0, Math.floor(Number(ac.foodQty ?? 80))),
+      waterQty: Math.max(0, Math.floor(Number(ac.waterQty ?? 40))),
+      workersCount: Math.max(1, Math.floor(Number(ac.workersCount ?? 5))),
+    };
+    autoConvoyDraftByOutpost.set(oid, draft);
+    return draft;
+  }
+
+  function renderOutpostsView(stage, hasOwnCitadel, citadel, citLv, maxOutposts) {
+    const outposts = Array.isArray(state.outposts) ? state.outposts : [];
+    const activeCount = outposts.filter((o) => o && String(o.status || 'active') !== 'ruined').length;
+    const nodes = [];
+    if (notice) nodes.push(makeNoticeBanner(notice.message, notice.tone));
+
+    if (outposts.length === 0) {
+      const selHex = state.selectedHex || { q: citadel.center_q, r: citadel.center_r };
+      const emptyCard = makePanelCard(
+        {
+          eyebrow: `HỆ THỐNG TIỀN ĐỒN VIỄN CHINH • ${activeCount}/${maxOutposts}`,
+          title: 'Chưa Có Tiền Đồn Nào',
+          badgeText: `0 / ${maxOutposts} Tiền Đồn`,
+          badgeTone: 'neutral',
+        },
+        el('p', {
+          className: 'ctrl-hint',
+          text: 'Chuột phải vào bất kỳ ô đất trống đã mở tầm nhìn (kể cả trong lõi 250×250, cách tâm Đế Đô > 10 ô) để chọn Lập Tiền Đồn. Chi phí: 1.200 TL + 10 Vật Liệu Tường + 10 Gỗ Đóng Xe + ≥ 10 Dân Công.',
+        }),
+        el(
+          'div',
+          { className: 'dual-metric-grid tnum' },
+          makeMetricTile('Đồn Điền', '+20% Lương/Nước • -30% Hỏng', 'jade'),
+          makeMetricTile('Quân Trại', '+50% Đồn trú • +25% DEF Đêm', 'gold'),
+          makeMetricTile('Trạm Khoáng', '+60% Kho Thô • -25% Tốc Mỏ', 'azure'),
+          makeMetricTile('Trần Theo Thành', `Thành Lv.${citLv || 1} → Tối đa ${maxOutposts}`, ''),
+        ),
+        hasOwnCitadel && typeof ctx.openDispatchModal === 'function'
+          ? el(
+              'div',
+              { className: 'panel-btn-row' },
+              el('button', {
+                type: 'button',
+                className: 'panel-btn panel-btn--jade',
+                dataset: { action: 'outpost-open-found-selected' },
+                text: `Lập Tiền Đồn Tại Ô (${selHex.q}, ${selHex.r})`,
+                onClick: () => {
+                  const tile = getTileData(selHex.q, selHex.r, state.seasonSeed);
+                  const biome = BIOMES_DATA[tile.biomeId] || BIOMES_DATA[1];
+                  ctx.openDispatchModal({
+                    missionType: 'found_outpost',
+                    specialty: 'farm_estate',
+                    target: { q: selHex.q, r: selHex.r, biomeId: tile.biomeId, title: `${biome.name} (${selHex.q}, ${selHex.r})` },
+                  });
+                },
+              }),
+            )
+          : null,
+      );
+      nodes.push(emptyCard);
+      return nodes;
+    }
+
+    if (!selectedOutpostId || !outposts.some((o) => String(o.outpost_id) === String(selectedOutpostId))) {
+      selectedOutpostId = String(outposts[0].outpost_id);
+      selectedOutpostHexKey = null;
+      selectedOutpostSlotIndex = 0;
+      selectedOutpostFacilityId = null;
+      abandonArmedOutpostId = null;
+    }
+    const activeOpIdx = Math.max(0, outposts.findIndex((o) => String(o.outpost_id) === String(selectedOutpostId)));
+    const outpost = outposts[activeOpIdx] || outposts[0];
+    const oid = String(outpost.outpost_id);
+    const opLv = Math.max(1, Math.min(3, Math.floor(Number(outpost.level || 1))));
+    const spec = OUTPOST_SPECIALTIES[String(outpost.specialty || 'farm_estate')] || OUTPOST_SPECIALTIES.farm_estate;
+    const lvMeta = OUTPOST_LEVELS[opLv] || OUTPOST_LEVELS[1];
+    const status = String(outpost.status || 'active').toLowerCase();
+    const isRuined = status === 'ruined';
+    const isDecaying = status === 'decaying';
+    const isActive = status === 'active';
+    const isInCore = outpost.isInCore !== undefined
+      ? Boolean(outpost.isInCore)
+      : isInsideNoBaseCore(Number(outpost.center_q), Number(outpost.center_r));
+    const upkeepTl = Number(
+      outpost.upkeepTlPerDay
+      ?? outpost.specs?.upkeepTlPerDay
+      ?? (isInCore ? Math.round(lvMeta.upkeepTlPerDay * 1.3) : lvMeta.upkeepTlPerDay),
+    );
+    const garrisonCap = Number(
+      outpost.specs?.garrisonCap
+      ?? (spec.id === 'supply_fort' ? lvMeta.fortGarrisonCap : lvMeta.garrisonCap),
+    );
+    const rawCap = Number(
+      outpost.specs?.rawCap
+      ?? (spec.id === 'mining_camp' ? lvMeta.campRawCap : lvMeta.rawCap),
+    );
+    const foodCap = Number(outpost.specs?.foodCap ?? lvMeta.foodCap);
+    const waterCap = Number(outpost.specs?.waterCap ?? lvMeta.waterCap);
+    const defPower = Number(outpost.def_power ?? outpost.specs?.defPower ?? lvMeta.def);
+    const hp = Number(outpost.hp ?? lvMeta.hp);
+    const maxHp = Number(outpost.max_hp ?? lvMeta.hp);
+    const foodStock = Math.max(0, Math.floor(Number(outpost.food_stock || 0)));
+    const waterStock = Math.max(0, Math.floor(Number(outpost.water_stock || 0)));
+    const visionRadius = getOutpostVisionRadius(outpost);
+    const codexId = isRuined ? OUTPOST_CONSTANTS.RUIN_CODEX_ID : spec.codexId;
+    const fallbackCodexId = isRuined ? 'vg_bld_thap_trinh_sat' : spec.fallbackCodexId;
+
+    const garrisonMap = outpost.garrison_json && typeof outpost.garrison_json === 'object' ? outpost.garrison_json : {};
+    const garrisonEntries = Object.entries(garrisonMap)
+      .map(([k, v]) => [k, Math.max(0, Math.floor(Number(v || 0)))])
+      .filter(([, v]) => v > 0);
+    const garrisonTotal = garrisonEntries.reduce((s, [, v]) => s + v, 0);
+
+    const invMap = outpost.inventory_json && typeof outpost.inventory_json === 'object' ? outpost.inventory_json : {};
+    const rawEntries = Object.entries(invMap)
+      .filter(([k, v]) => k.startsWith('raw_') && Number(v) > 0)
+      .map(([k, v]) => [k, Math.floor(Number(v))]);
+    const rawTotal = rawEntries.reduce((s, [, v]) => s + v, 0);
+
+    // 1. Outpost Selector Strip (#1..#4)
+    const opSelectorStrip = el(
+      'div',
+      { className: 'outpost-selector-strip tnum', role: 'group', ariaLabel: 'Chọn Tiền Đồn để quản lý' },
+      ...outposts.map((op, idx) => {
+        const opSpec = OUTPOST_SPECIALTIES[op.specialty] || OUTPOST_SPECIALTIES.farm_estate;
+        const isSel = String(op.outpost_id) === oid;
+        const st = String(op.status || 'active');
+        return el('button', {
+          type: 'button',
+          className: `outpost-pill-btn${isSel ? ' is-active' : ''}${st === 'ruined' ? ' is-ruined' : (st === 'decaying' ? ' is-decaying' : '')}`,
+          dataset: { selectOutpost: String(op.outpost_id) },
+          ariaPressed: String(isSel),
+          text: `#${idx + 1} ${op.name || opSpec.shortName} • Lv.${op.level || 1}`,
+          onClick: () => {
+            selectedOutpostId = String(op.outpost_id);
+            selectedOutpostHexKey = null;
+            selectedOutpostSlotIndex = 0;
+            selectedOutpostFacilityId = null;
+            abandonArmedOutpostId = null;
+            render();
+          },
+        });
+      }),
+    );
+    nodes.push(opSelectorStrip);
+
+    // 2. Selected Outpost Overview Card
+    const statusLabel = isRuined ? 'Phế Tích' : (isDecaying ? 'Suy Tàn (-50%)' : 'Hoạt Động');
+    const statusTone = isRuined ? 'cinnabar' : (isDecaying ? 'gold' : 'jade');
+    const overviewCard = makePanelCard(
+      {
+        eyebrow: `TIỀN ĐỒN #${activeOpIdx + 1} • (${outpost.center_q}, ${outpost.center_r}) • ${spec.shortName.toUpperCase()}`,
+        title: `${outpost.name || spec.name} Lv.${opLv}`,
+        iconNode: makeSpriteThumb(codexId, outpost.name || spec.name, { size: 44, fallbackCodexId }),
+        badgeText: statusLabel,
+        badgeTone: statusTone,
+      },
+      isInCore
+        ? makeNoticeBanner(`+30% Bảo trì Lõi 250×250 • Phí duy trì: ${formatViNumber(upkeepTl)} TL/ngày`, 'gold')
+        : null,
+      makeNoticeBanner(`${spec.name}: ${spec.buffSummary}`, isRuined ? 'danger' : 'jade'),
+      el(
+        'div',
+        { className: 'dual-metric-grid tnum' },
+        makeMetricTile('Lương Cục Bộ', `${formatViNumber(foodStock)} / ${formatViNumber(foodCap)}t`, 'jade'),
+        makeMetricTile('Nước Cục Bộ', `${formatViNumber(waterStock)} / ${formatViNumber(waterCap)}t`, 'azure'),
+        makeMetricTile('Kho Nguyên Liệu Thô', `${formatViNumber(rawTotal)} / ${formatViNumber(rawCap)}`, 'gold'),
+        makeMetricTile('Quân Đồn Trú', `${formatViNumber(garrisonTotal)} / ${formatViNumber(garrisonCap)}`, ''),
+        makeMetricTile('Phòng Thủ / HP', `${formatViNumber(defPower)} DEF • ${formatViNumber(hp)}/${formatViNumber(maxHp)}`, ''),
+        makeMetricTile('Bảo Trì / Tầm Nhìn', `${formatViNumber(upkeepTl)} TL/ng • ${visionRadius} Ô`, isInCore ? 'gold' : ''),
+      ),
+      rawEntries.length > 0
+        ? el(
+            'div',
+            { className: 'tag-flow tnum' },
+            ...rawEntries.slice(0, 6).map(([rk, qty]) => el('span', {
+              className: 'res-chip',
+              text: `${RAW_RESOURCE_NAMES[rk] || rk}: ${formatViNumber(qty)}`,
+            })),
+          )
+        : null,
+      garrisonEntries.length > 0
+        ? el(
+            'div',
+            { className: 'tag-flow tnum' },
+            ...garrisonEntries.map(([uk, qty]) => el('span', {
+              className: 'res-chip res-chip--demand',
+              text: `${OUTPOST_UNIT_LABELS[uk] || uk}: ${formatViNumber(qty)}`,
+            })),
+          )
+        : el('p', { className: 'ctrl-hint', text: 'Chưa có quân đồn trú — bấm Điều Quân Đồn Trú hoặc Cử Đoàn Tiếp Tế.' }),
+      el(
+        'div',
+        { className: 'panel-btn-row' },
+        el('button', {
+          type: 'button',
+          className: 'panel-btn panel-btn--ghost panel-btn--sm',
+          dataset: { action: 'outpost-focus-map' },
+          text: `Xem Trên Map (${outpost.center_q}, ${outpost.center_r})`,
+          onClick: () => ctx.onAction?.('focus_hex', { q: Number(outpost.center_q), r: Number(outpost.center_r), zoom: 24 }),
+        }),
+      ),
+    );
+    nodes.push(overviewCard);
+
+    // 3. Lv.1 -> Lv.3 Upgrade Card & Checklist
+    const upReadiness = evaluateOutpostUpgradeReadiness(outpost, state);
+    const upChecks = upReadiness.checks || [];
+    const upMetCount = upChecks.filter((c) => c.met).length;
+    const upgradeCard = makePanelCard(
+      {
+        eyebrow: `MỞ RỘNG LÃNH THỔ TIỀN ĐỒN • ${lvMeta.hexes}/3 Ô`,
+        title: opLv >= 3 ? 'Đã Đạt Cấp Tối Đa Lv.3' : `Nâng Cấp Lv.${opLv} → Lv.${opLv + 1}`,
+        badgeText: opLv >= 3 ? 'Tối Đa (12 Slot)' : `${upMetCount}/${upChecks.length} Đạt`,
+        badgeTone: opLv >= 3 || upReadiness.canUpgrade ? 'jade' : 'gold',
+      },
+      opLv < 3
+        ? el(
+            'div',
+            { className: 'upgrade-checklist', dataset: { outpostUpgradeTarget: String(opLv + 1) } },
+            el(
+              'div',
+              { className: 'upgrade-check-list' },
+              ...upChecks.map((c) => {
+                const prog = c.category === 'stage'
+                  ? `(S${c.current}/S${c.required})`
+                  : c.category === 'tri_linh'
+                    ? `(${formatViNumber(c.current)}/${formatViNumber(c.required)} TL)`
+                    : c.category === 'status'
+                      ? (c.met ? '(Hoạt Động)' : '(Không Hoạt Động)')
+                      : `(${formatViNumber(c.current)}/${formatViNumber(c.required)})`;
+                return el(
+                  'div',
+                  { className: `upgrade-check-row ${c.met ? 'is-met' : 'is-unmet'}` },
+                  el(
+                    'span',
+                    { className: 'upgrade-check-left' },
+                    el('span', { className: 'upgrade-check-mark', ariaHidden: 'true', text: c.met ? '✓' : '✕' }),
+                    el('span', { className: 'upgrade-check-label', text: c.label }),
+                  ),
+                  el('span', { className: 'upgrade-check-progress tnum', text: prog }),
+                );
+              }),
+            ),
+          )
+        : makeNoticeBanner('Tiền Đồn đã mở tối đa 3 ô lục giác (12 slot công trình).', 'jade'),
+      opLv < 3
+        ? el(
+            'div',
+            { className: 'panel-btn-row' },
+            el('button', {
+              type: 'button',
+              className: 'panel-btn panel-btn--gold',
+              disabled: !upReadiness.canUpgrade,
+              dataset: { action: 'outpost-upgrade', outpostId: oid },
+              text: upReadiness.canUpgrade
+                ? `Nâng Tiền Đồn Lv.${opLv + 1} (${OUTPOST_LEVELS[opLv + 1].hexes} Ô • ${formatViNumber(upReadiness.costTl)} TL)`
+                : `Chưa Đủ Điều Kiện Lv.${opLv + 1} (${upMetCount}/${upChecks.length})`,
+              onClick: async () => {
+                if (!upReadiness.canUpgrade) return;
+                const res = await ctx.onAction?.('outpost_upgrade', { outpostId: oid });
+                if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                render();
+              },
+            }),
+          )
+        : null,
+    );
+    nodes.push(upgradeCard);
+
+    // 4. 4-Slot Building Picker (Strictly Filtered to Specialty Allowlist)
+    const opFootprint = Array.isArray(outpost.hexes) && outpost.hexes.length > 0
+      ? outpost.hexes.map((h) => ({ q: Math.trunc(Number(h.q)), r: Math.trunc(Number(h.r)) }))
+      : computeOutpostHexes(Number(outpost.center_q), Number(outpost.center_r), opLv);
+    const opFacilities = collectNormalizedOutpostFacilities(outpost);
+    if (!selectedOutpostHexKey || !opFootprint.some((h) => `${h.q},${h.r}` === selectedOutpostHexKey)) {
+      selectedOutpostHexKey = `${opFootprint[0].q},${opFootprint[0].r}`;
+    }
+    const [activeHexQ, activeHexR] = selectedOutpostHexKey.split(',').map(Number);
+    const activeTileSlots = opFacilities.filter((f) => f.q === activeHexQ && f.r === activeHexR);
+
+    const allowedFacs = getAllowedFacilitiesForOutpost(spec.id);
+    if (!selectedOutpostFacilityId || !allowedFacs.some((f) => f.buildingId === selectedOutpostFacilityId || f.id === selectedOutpostFacilityId)) {
+      selectedOutpostFacilityId = allowedFacs[0]?.buildingId || 'agr_01_ruong_lua';
+    }
+    const chosenOpFac = resolveFacility(selectedOutpostFacilityId) || allowedFacs[0];
+    const opBuildCheck = validateOutpostTileFacilityBuild({
+      specialty: spec.id,
+      slotIndex: selectedOutpostSlotIndex,
+      facilityId: chosenOpFac?.buildingId,
+      existingSlots: activeTileSlots,
+      currentStage: stage,
+    });
+
+    const opHexStrip = el(
+      'div',
+      { className: 'hex-selector-strip tnum', role: 'group', ariaLabel: 'Chọn ô lục giác Tiền Đồn' },
+      ...opFootprint.map((h, idx) => {
+        const hk = `${h.q},${h.r}`;
+        const cnt = opFacilities.filter((f) => f.q === h.q && f.r === h.r).length;
+        const isSel = hk === selectedOutpostHexKey;
+        return el('button', {
+          type: 'button',
+          className: `hex-chip-btn${isSel ? ' is-active' : ''}${cnt > 0 ? ' is-built' : ''}`,
+          dataset: { outpostHexKey: hk },
+          text: idx === 0 ? `Tâm (${h.q},${h.r}) [${cnt}/4]` : `Ô #${idx + 1} (${h.q},${h.r}) [${cnt}/4]`,
+          onClick: () => {
+            selectedOutpostHexKey = hk;
+            render();
+          },
+        });
+      }),
+    );
+
+    const opSlotButtons = [0, 1, 2, 3].map((idx) => {
+      const occ = activeTileSlots.find((s) => Number(s.slotIndex) === idx);
+      const fac = occ ? resolveFacility(occ.buildingId || occ.facilityId) : null;
+      const thumb = fac?.codexId ? makeSpriteThumb(fac.codexId, fac.name, { size: 26, fallbackCodexId: fac.fallbackCodexId }) : null;
+      return el(
+        'button',
+        {
+          type: 'button',
+          className: `slot-btn${selectedOutpostSlotIndex === idx ? ' is-active' : ''}${occ ? ' is-occupied' : ''}`,
+          dataset: { outpostSlotIdx: String(idx) },
+          onClick: () => {
+            selectedOutpostSlotIndex = idx;
+            render();
+          },
+        },
+        el(
+          'div',
+          { className: 'slot-btn-head' },
+          thumb,
+          el(
+            'div',
+            { className: 'slot-btn-meta-col' },
+            el('span', { className: 'slot-btn-idx tnum', text: `Ô ${idx + 1}` }),
+            el('span', { className: 'slot-btn-sub tnum', text: occ ? `Lv.${occ.level || 1}` : 'Trống' }),
+          ),
+        ),
+        el('strong', { className: 'slot-btn-name', text: fac ? fac.name : 'Trống' }),
+      );
+    });
+
+    const opFacSelect = el(
+      'select',
+      {
+        id: 'outpostFacilitySelect',
+        className: 'panel-select',
+        ariaLabel: 'Chọn công trình được phép xây tại Tiền Đồn',
+        onChange: (ev) => {
+          selectedOutpostFacilityId = String(ev.target.value);
+          render();
+        },
+      },
+      ...allowedFacs.map((f) => el('option', {
+        value: f.buildingId,
+        selected: f.buildingId === chosenOpFac?.buildingId ? 'selected' : null,
+        text: `${f.name} • ${formatViNumber(f.baseCostTl)} TL${f.unlockStage > stage ? ` (Khóa S${f.unlockStage})` : ''}`,
+      })),
+    );
+    if (chosenOpFac) opFacSelect.value = chosenOpFac.buildingId;
+
+    const opBuildCard = makePanelCard(
+      {
+        eyebrow: `CÔNG TRÌNH TIỀN ĐỒN (${selectedOutpostHexKey}) • ĐÃ LỌC THEO ${spec.shortName.toUpperCase()}`,
+        title: 'Xây 4 Slot / Lục Giác',
+        badgeText: `${activeTileSlots.length}/4 Ô`,
+        badgeTone: 'gold',
+      },
+      opHexStrip,
+      el('div', { className: 'slot-grid-4' }, ...opSlotButtons),
+      el(
+        'div',
+        { className: 'field-group' },
+        el('label', { className: 'field-label', for: 'outpostFacilitySelect', text: `Công Trình Hỗ Trợ (${allowedFacs.length} loại)` }),
+        opFacSelect,
+        chosenOpFac
+          ? el(
+              'div',
+              { className: 'selected-good-preview' },
+              makeSpriteThumb(chosenOpFac.codexId, chosenOpFac.name, { size: 26, fallbackCodexId: chosenOpFac.fallbackCodexId }),
+              el(
+                'div',
+                { className: 'selected-good-copy' },
+                el('strong', { className: 'selected-good-title tnum', text: `${chosenOpFac.name} • ${formatViNumber(chosenOpFac.baseCostTl)} TL` }),
+                el('p', { className: 'ctrl-hint', text: chosenOpFac.effect }),
+              ),
+            )
+          : null,
+      ),
+      !opBuildCheck.valid ? makeNoticeBanner(opBuildCheck.reason, 'danger') : null,
+      el(
+        'div',
+        { className: 'panel-btn-row' },
+        el('button', {
+          type: 'button',
+          className: 'panel-btn panel-btn--gold',
+          disabled: !isActive || !opBuildCheck.valid,
+          dataset: { action: 'outpost-build', outpostId: oid },
+          text: isActive ? `Xây Tại Ô ${selectedOutpostSlotIndex + 1}` : 'Tiền Đồn Không Hoạt Động',
+          onClick: async () => {
+            if (!isActive || !opBuildCheck.valid || !chosenOpFac) return;
+            const res = await ctx.onAction?.('outpost_build', {
+              outpostId: oid,
+              q: activeHexQ,
+              r: activeHexR,
+              slotIndex: selectedOutpostSlotIndex,
+              buildingId: chosenOpFac.buildingId,
+            });
+            if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+            render();
+          },
+        }),
+      ),
+    );
+    nodes.push(opBuildCard);
+
+    // 5. Supply Convoy & Stage 2+ Auto-Convoy Card
+    const acDraft = getOrInitAutoConvoyDraft(outpost);
+    const autoConvoyUnlocked = stage >= OUTPOST_CONSTANTS.AUTO_CONVOY_MIN_STAGE;
+
+    const acEnabledCheck = el('input', {
+      type: 'checkbox',
+      id: 'outpostAutoConvoyEnabled',
+      checked: acDraft.enabled,
+      disabled: !autoConvoyUnlocked || !isActive,
+      onChange: (ev) => {
+        acDraft.enabled = Boolean(ev.target.checked);
+        render();
+      },
+    });
+    const acDirSelect = el(
+      'select',
+      {
+        id: 'outpostAutoConvoyDir',
+        className: 'panel-select',
+        disabled: !autoConvoyUnlocked || !isActive,
+        ariaLabel: 'Hướng tuyến Vận Lương Tự Động',
+        onChange: (ev) => {
+          acDraft.direction = String(ev.target.value) === 'to_outpost' ? 'to_outpost' : 'to_citadel';
+          render();
+        },
+      },
+      el('option', { value: 'to_citadel', selected: acDraft.direction === 'to_citadel' ? 'selected' : null, text: 'Tiền Đồn → Thành Chính (Rút Lương/Quặng)' }),
+      el('option', { value: 'to_outpost', selected: acDraft.direction === 'to_outpost' ? 'selected' : null, text: 'Thành Chính → Tiền Đồn (Bơm Tiếp Tế)' }),
+    );
+    acDirSelect.value = acDraft.direction;
+
+    const acIntervalStrip = el(
+      'div',
+      { className: 'fac-filter-strip tnum', role: 'group', ariaLabel: 'Chu kỳ Vận Lương Tự Động' },
+      ...OUTPOST_CONSTANTS.AUTO_CONVOY_INTERVALS_HOURS.map((hrs) => el('button', {
+        type: 'button',
+        className: `fac-filter-pill${acDraft.intervalHours === hrs ? ' is-active' : ''}`,
+        dataset: { autoConvoyInterval: String(hrs) },
+        ariaPressed: String(acDraft.intervalHours === hrs),
+        disabled: !autoConvoyUnlocked || !isActive,
+        text: `${hrs} giờ`,
+        onClick: () => {
+          acDraft.intervalHours = hrs;
+          render();
+        },
+      })),
+    );
+
+    const acFloorInput = el('input', {
+      type: 'number',
+      id: 'outpostAutoConvoyFloor',
+      className: 'panel-input panel-input--compact tnum',
+      min: String(OUTPOST_CONSTANTS.AUTO_CONVOY_SAFETY_FLOOR_PCT),
+      max: '90',
+      step: '5',
+      value: String(acDraft.safetyFloorPct),
+      disabled: !autoConvoyUnlocked || !isActive,
+      ariaLabel: 'Sàn dự trữ an toàn kho gốc tối thiểu 25 phần trăm',
+      onInput: (ev) => {
+        const val = Math.floor(Number(ev.target.value) || OUTPOST_CONSTANTS.AUTO_CONVOY_SAFETY_FLOOR_PCT);
+        acDraft.safetyFloorPct = Math.max(OUTPOST_CONSTANTS.AUTO_CONVOY_SAFETY_FLOOR_PCT, Math.min(90, val));
+      },
+    });
+    const acFoodInput = el('input', {
+      type: 'number',
+      className: 'panel-input panel-input--compact tnum',
+      min: '0',
+      max: String(foodCap),
+      step: '10',
+      value: String(acDraft.foodQty),
+      disabled: !autoConvoyUnlocked || !isActive,
+      ariaLabel: 'Số tấn Lương Thực mỗi chuyến tự động',
+      onInput: (ev) => { acDraft.foodQty = Math.max(0, Math.floor(Number(ev.target.value) || 0)); },
+    });
+    const acWaterInput = el('input', {
+      type: 'number',
+      className: 'panel-input panel-input--compact tnum',
+      min: '0',
+      max: String(waterCap),
+      step: '10',
+      value: String(acDraft.waterQty),
+      disabled: !autoConvoyUnlocked || !isActive,
+      ariaLabel: 'Số tấn Nước Sạch mỗi chuyến tự động',
+      onInput: (ev) => { acDraft.waterQty = Math.max(0, Math.floor(Number(ev.target.value) || 0)); },
+    });
+
+    const logisticsCard = makePanelCard(
+      {
+        eyebrow: 'HẬU CẦN & TIẾP TẾ • STAGE 2+ AUTO-CONVOY',
+        title: 'Đoàn Tiếp Tế & Vận Lương Tự Động',
+        badgeText: acDraft.enabled ? `Tự Động ${acDraft.intervalHours}g` : 'Thủ Công',
+        badgeTone: acDraft.enabled ? 'jade' : 'neutral',
+      },
+      el(
+        'div',
+        { className: 'panel-btn-row' },
+        el('button', {
+          type: 'button',
+          className: 'panel-btn panel-btn--jade panel-btn--sm',
+          disabled: isRuined,
+          dataset: { action: 'outpost-convoy-to', outpostId: oid },
+          text: 'Cử Đoàn Tiếp Tế',
+          onClick: () => {
+            if (isRuined) return;
+            ctx.openDispatchModal?.({
+              missionType: 'supply_convoy',
+              fromOutpostId: null,
+              toOutpostId: oid,
+              target: { q: Number(outpost.center_q), r: Number(outpost.center_r), biomeId: Number(outpost.biome_id || 1), title: `Tiếp Tế → ${outpost.name || spec.name}` },
+            });
+          },
+        }),
+        el('button', {
+          type: 'button',
+          className: 'panel-btn panel-btn--gold panel-btn--sm',
+          disabled: !isActive,
+          dataset: { action: 'outpost-convoy-back', outpostId: oid },
+          text: 'Rút Hàng → Thành',
+          onClick: () => {
+            if (!isActive || !state.citadel) return;
+            ctx.openDispatchModal?.({
+              missionType: 'supply_convoy',
+              fromOutpostId: oid,
+              toOutpostId: null,
+              target: { q: Number(state.citadel.center_q), r: Number(state.citadel.center_r), biomeId: Number(state.citadel.biomeId || 1), title: `Chuyển Về ${state.citadel.name || 'Thành Chính'}` },
+            });
+          },
+        }),
+        el('button', {
+          type: 'button',
+          className: 'panel-btn panel-btn--ghost panel-btn--sm',
+          disabled: isRuined,
+          dataset: { action: 'outpost-garrison-transfer', outpostId: oid },
+          text: 'Điều Quân Đồn Trú',
+          onClick: () => {
+            if (isRuined) return;
+            ctx.openDispatchModal?.({
+              missionType: 'garrison_transfer',
+              fromOutpostId: null,
+              toOutpostId: oid,
+              target: { q: Number(outpost.center_q), r: Number(outpost.center_r), biomeId: Number(outpost.biome_id || 1), title: `Đồn Trú → ${outpost.name || spec.name}` },
+            });
+          },
+        }),
+      ),
+      !autoConvoyUnlocked
+        ? makeNoticeBanner('Vận Lương Tự Động (Auto-Convoy 6h/12h/24h) mở khóa tại Stage 2 (Ngày 4+).', 'gold')
+        : null,
+      el(
+        'div',
+        { className: 'outpost-auto-convoy-box' },
+        el('label', { className: 'check-row', for: 'outpostAutoConvoyEnabled' }, acEnabledCheck, el('span', { text: 'Bật Vận Lương Tự Động (giữ lại sàn an toàn ≥ 25% kho gốc)' })),
+        el('div', { className: 'field-group' }, el('label', { className: 'field-label', for: 'outpostAutoConvoyDir', text: 'Hướng Tuyến Tự Động' }), acDirSelect),
+        el('div', { className: 'field-group' }, el('span', { className: 'field-label', text: 'Chu Kỳ Xuất Đoàn (6h / 12h / 24h)' }), acIntervalStrip),
+        el(
+          'div',
+          { className: 'outpost-inline-inputs tnum' },
+          el('label', { className: 'outpost-mini-field' }, el('span', { text: 'Sàn Kho (≥25%)' }), acFloorInput),
+          el('label', { className: 'outpost-mini-field' }, el('span', { text: 'Lương/Chuyến' }), acFoodInput),
+          el('label', { className: 'outpost-mini-field' }, el('span', { text: 'Nước/Chuyến' }), acWaterInput),
+        ),
+        el(
+          'div',
+          { className: 'panel-btn-row' },
+          el('button', {
+            type: 'button',
+            className: 'panel-btn panel-btn--gold panel-btn--sm',
+            disabled: !autoConvoyUnlocked || !isActive,
+            dataset: { action: 'outpost-auto-convoy', outpostId: oid },
+            text: 'Lưu Vận Lương Tự Động',
+            onClick: async () => {
+              if (!autoConvoyUnlocked || !isActive) return;
+              const safeFloor = Math.max(OUTPOST_CONSTANTS.AUTO_CONVOY_SAFETY_FLOOR_PCT, Math.min(90, Math.floor(Number(acDraft.safetyFloorPct || 25))));
+              acDraft.safetyFloorPct = safeFloor;
+              const res = await ctx.onAction?.('outpost_auto_convoy', {
+                outpostId: oid,
+                enabled: Boolean(acDraft.enabled),
+                intervalHours: acDraft.intervalHours,
+                safetyFloorPct: safeFloor,
+                direction: acDraft.direction,
+                foodQty: acDraft.foodQty,
+                waterQty: acDraft.waterQty,
+                workersCount: acDraft.workersCount,
+              });
+              if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+              render();
+            },
+          }),
+        ),
+      ),
+    );
+    nodes.push(logisticsCard);
+
+    // 6. Dismantle / Abandon Card (40% Material Refund + Garrison Evacuation)
+    const refundMap = computeOutpostDismantleRefund(outpost);
+    const refundText = Object.entries(refundMap)
+      .map(([k, qty]) => `+${qty} ${CLIENT_MATERIAL_NAMES[k] || k}`)
+      .join(', ');
+    const isArmed = abandonArmedOutpostId === oid;
+    const dismantleCard = makePanelCard(
+      {
+        eyebrow: 'THU HỒI VẬT LIỆU & DI TẢN ĐỒN TRÚ',
+        title: 'Phá Dỡ & Thu Hồi (40%)',
+        badgeText: isRuined ? 'Đã Thành Phế Tích' : 'Hoàn 40%',
+        badgeTone: 'cinnabar',
+      },
+      el('p', {
+        className: 'ctrl-hint',
+        text: isRuined
+          ? 'Tiền Đồn đã sụp đổ thành Phế Tích (tự dọn dẹp sau 24 giờ), không thể phá dỡ thu hồi vật liệu.'
+          : `Thu hồi 40% vật liệu đã xây (${refundText || 'Vật liệu xây dựng'}) về Thành Chính; toàn bộ quân đồn trú & lương nước còn lại tự động hành quân rút an toàn.`,
+      }),
+      !isArmed
+        ? el(
+            'div',
+            { className: 'panel-btn-row' },
+            el('button', {
+              type: 'button',
+              className: 'panel-btn panel-btn--danger panel-btn--sm',
+              disabled: isRuined,
+              dataset: { action: 'outpost-abandon', outpostId: oid },
+              text: 'Phá Dỡ & Thu Hồi 40%',
+              onClick: () => {
+                if (isRuined) return;
+                abandonArmedOutpostId = oid;
+                render();
+              },
+            }),
+          )
+        : el(
+            'div',
+            { className: 'panel-btn-row' },
+            el('button', {
+              type: 'button',
+              className: 'panel-btn panel-btn--danger panel-btn--sm',
+              dataset: { action: 'outpost-abandon-confirm', outpostId: oid },
+              text: 'Xác Nhận Phá Dỡ Ngay',
+              onClick: async () => {
+                abandonArmedOutpostId = null;
+                const res = await ctx.onAction?.('outpost_abandon', { outpostId: oid });
+                if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                render();
+              },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'panel-btn panel-btn--ghost panel-btn--sm',
+              text: 'Hủy',
+              onClick: () => {
+                abandonArmedOutpostId = null;
+                render();
+              },
+            }),
+          ),
+    );
+    nodes.push(dismantleCard);
+    return nodes;
+  }
 
   function focusMissingBuilding(buildingId) {
     const fac = resolveFacility(buildingId);
@@ -1547,7 +2473,46 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
         : null,
     );
 
-    const nodes = [];
+    const outpostsArr = Array.isArray(state.outposts) ? state.outposts : [];
+    const activeOutpostsCount = outpostsArr.filter((o) => o && String(o.status || 'active') !== 'ruined').length;
+    const maxOutposts = Math.max(
+      1,
+      Math.floor(Number(state.maxOutposts ?? getMaxOutpostsForCitadelLevel(citLv || 1))),
+    );
+    const viewSwitchBar = el(
+      'div',
+      { className: 'citadel-view-switch hairline-ring tnum', role: 'group', ariaLabel: 'Chuyển giữa Thành Chính và Tiền Đồn' },
+      el('button', {
+        type: 'button',
+        className: `citadel-switch-btn${viewMode === 'main' ? ' is-active' : ''}`,
+        dataset: { citadelView: 'main' },
+        ariaPressed: String(viewMode === 'main'),
+        text: 'Thành Chính',
+        onClick: () => {
+          viewMode = 'main';
+          render();
+        },
+      }),
+      el('button', {
+        type: 'button',
+        className: `citadel-switch-btn${viewMode === 'outposts' ? ' is-active' : ''}`,
+        dataset: { citadelView: 'outposts' },
+        ariaPressed: String(viewMode === 'outposts'),
+        text: `Tiền Đồn (${activeOutpostsCount}/${maxOutposts})`,
+        onClick: () => {
+          viewMode = 'outposts';
+          render();
+        },
+      }),
+    );
+
+    if (viewMode === 'outposts') {
+      const outpostNodes = renderOutpostsView(stage, hasOwnCitadel, citadel, citLv, maxOutposts);
+      containerEl.replaceChildren(el('div', { className: 'panel-stack' }, viewSwitchBar, ...outpostNodes));
+      return;
+    }
+
+    const nodes = [viewSwitchBar];
     if (notice) nodes.push(makeNoticeBanner(notice.message, notice.tone));
     nodes.push(stageCard);
     if (placementCard) nodes.push(placementCard);
@@ -1571,7 +2536,19 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
 
   return {
     highlightMissingFacility(buildingId) {
+      viewMode = 'main';
       return focusMissingBuilding(buildingId);
+    },
+    focusOutpost(outpostId) {
+      viewMode = 'outposts';
+      if (outpostId) {
+        selectedOutpostId = String(outpostId);
+        selectedOutpostHexKey = null;
+        selectedOutpostSlotIndex = 0;
+        selectedOutpostFacilityId = null;
+        abandonArmedOutpostId = null;
+      }
+      render();
     },
     update(nextState) {
       if (nextState) state = nextState;

@@ -5,13 +5,24 @@
  * before launching March, Siege, Scout, Mine Harvest, or Regional Trade Caravan missions.
  */
 
-import { BIOMES_DATA, RAW_ID_TO_CODEX_ID, hexDistance } from '../mapEngine.js?v=295';
+import {
+  BIOMES_DATA,
+  CAPITAL_Q,
+  CAPITAL_R,
+  OUTPOST_CONSTANTS,
+  OUTPOST_SPECIALTIES,
+  RAW_ID_TO_CODEX_ID,
+  hexDistance,
+  isInsideNoBaseCore,
+} from '../mapEngine.js?v=296';
 import {
   MAX_WAGONS,
   UNITS_DATA,
+  buildOriginBaseOptions,
   computeMarchPreview,
   formatSurvivalDuration,
-} from './marchPanel.js?v=295';
+  resolveOriginStock,
+} from './marchPanel.js?v=296';
 import {
   el,
   formatPaceVi,
@@ -21,7 +32,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=295';
+} from './panelDom.js?v=296';
 
 const MISSION_META = Object.freeze({
   march: {
@@ -59,6 +70,24 @@ const MISSION_META = Object.freeze({
     badgeTone: 'gold',
     ctaVerb: 'Xuất Phát Đoàn Thương',
     roundTrip: true,
+  },
+  found_outpost: {
+    eyebrow: 'ĐOÀN KHAI HOANG LẬP TIỀN ĐỒN',
+    badgeTone: 'jade',
+    ctaVerb: 'Cử Đoàn Lập Tiền Đồn',
+    roundTrip: false,
+  },
+  supply_convoy: {
+    eyebrow: 'ĐOÀN TIẾP TẾ HẬU CẦN',
+    badgeTone: 'gold',
+    ctaVerb: 'Cử Đoàn Tiếp Tế',
+    roundTrip: false,
+  },
+  garrison_transfer: {
+    eyebrow: 'ĐIỀU QUÂN ĐỒN TRÚ TIỀN ĐỒN',
+    badgeTone: 'azure',
+    ctaVerb: 'Điều Quân Đồn Trú',
+    roundTrip: false,
   },
 });
 
@@ -102,6 +131,13 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
   let currentReq = null;
   let onSubmitCb = null;
   let selectedUnits = {};
+  let selectedFromOutpostId = '';
+  let selectedToOutpostId = '';
+  let selectedSpecialty = 'farm_estate';
+  let outpostNameInputVal = '';
+  let convoyFoodQty = 100;
+  let convoyWaterQty = 60;
+  let convoyTransferRaw = false;
   let wagonsCount = 0;
   let isRiverBoat = false;
   let foodTons = 0;
@@ -116,31 +152,7 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
   }
 
   function getFreeStock(state) {
-    const isLive = Boolean(state.authenticated && state.hasServerInventory);
-    const owned = state.armyUnits || {};
-    const avail = state.availableUnits || null;
-    const freeUnits = {};
-    const totalUnits = {};
-    for (const u of UNITS_DATA) {
-      const own = Math.max(0, Math.floor(Number(owned[u.id] ?? (isLive ? 0 : 80))));
-      const free = avail && avail[u.id] != null
-        ? Math.max(0, Math.floor(Number(avail[u.id])))
-        : own;
-      totalUnits[u.id] = own;
-      freeUnits[u.id] = isLive ? Math.min(own, free) : own;
-    }
-    const ownedWagons = Math.max(0, Math.floor(Number(state.warehouse?.wagons ?? (isLive ? 0 : 2))));
-    const busyWagons = Math.max(0, Math.floor(Number(state.busyWagons || 0)));
-    const freeWagons = isLive ? Math.max(0, ownedWagons - busyWagons) : ownedWagons;
-
-    const ownedBoats = Math.max(0, Math.floor(Number(state.warehouse?.boats ?? (isLive ? 0 : 1))));
-    const busyBoats = Math.max(0, Math.floor(Number(state.busyBoats || 0)));
-    const freeBoats = isLive ? Math.max(0, ownedBoats - busyBoats) : ownedBoats;
-
-    const ownedFood = Math.max(0, Math.floor(Number(state.foodStock ?? state.citadel?.food_stock ?? (isLive ? 0 : 250))));
-    const ownedWater = Math.max(0, Number(state.waterStock ?? state.citadel?.water_stock ?? (isLive ? 0 : 250)));
-
-    return { isLive, freeUnits, totalUnits, ownedWagons, freeWagons, ownedBoats, freeBoats, ownedFood, ownedWater };
+    return resolveOriginStock(state, selectedFromOutpostId || null);
   }
 
   function syncDefaultSupplies(state) {
@@ -162,7 +174,17 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
   }
 
   function seedDefaultSelection(req, state) {
-    const { freeUnits, freeWagons } = getFreeStock(state);
+    const mission = req?.missionType || 'march';
+    selectedFromOutpostId = mission === 'found_outpost' ? '' : String(req?.fromOutpostId || '').trim();
+    selectedToOutpostId = String(req?.toOutpostId || '').trim();
+    selectedSpecialty = Object.hasOwn(OUTPOST_SPECIALTIES, String(req?.specialty || ''))
+      ? String(req.specialty)
+      : 'farm_estate';
+    const nextIdx = (Array.isArray(state.outposts) ? state.outposts.length : 0) + 1;
+    outpostNameInputVal = String(req?.name || `${OUTPOST_SPECIALTIES[selectedSpecialty].shortName} #${nextIdx}`);
+
+    const stock = getFreeStock(state);
+    const { freeUnits, freeWagons } = stock;
     const stage = clampInt(state.currentStage || 1, 1, 4);
     selectedUnits = {};
     for (const u of UNITS_DATA) selectedUnits[u.id] = 0;
@@ -171,9 +193,24 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
     foodManual = false;
     waterManual = false;
     confirmBreakShieldChecked = false;
+    convoyFoodQty = Math.min(100, Math.floor(stock.ownedFood * 0.5));
+    convoyWaterQty = Math.min(60, Math.floor(stock.ownedWater * 0.5));
+    convoyTransferRaw = Boolean(stock.isOutpost && stock.rawTotal > 0);
 
-    const mission = req?.missionType || 'march';
-    if (mission === 'harvest') {
+    if (mission === 'found_outpost') {
+      selectedUnits.worker = Math.min(Math.max(OUTPOST_CONSTANTS.MIN_FOUNDING_WORKERS, 10), freeUnits.worker || 0);
+    } else if (mission === 'supply_convoy') {
+      if ((freeUnits.worker || 0) > 0) selectedUnits.worker = Math.min(10, freeUnits.worker);
+      else if ((freeUnits.infantry || 0) > 0) selectedUnits.infantry = Math.min(10, freeUnits.infantry);
+      else if ((freeUnits.cavalry || 0) > 0) selectedUnits.cavalry = Math.min(10, freeUnits.cavalry);
+    } else if (mission === 'garrison_transfer') {
+      for (const uid of ['infantry', 'cavalry', 'archer', 'shield', 'worker']) {
+        if ((freeUnits[uid] || 0) > 0) {
+          selectedUnits[uid] = Math.min(30, freeUnits[uid]);
+          break;
+        }
+      }
+    } else if (mission === 'harvest') {
       selectedUnits.worker = Math.min(100, freeUnits.worker || 0);
     } else if (mission === 'trade') {
       const qty = Math.max(1, Math.floor(Number(req?.tradeInfo?.qty || 10)));
@@ -213,7 +250,7 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
       else if ((freeUnits.cavalry || 0) > 0) selectedUnits.cavalry = Math.min(20, freeUnits.cavalry);
       else if ((freeUnits.infantry || 0) > 0) selectedUnits.infantry = Math.min(20, freeUnits.infantry);
     } else {
-      for (const uid of ['infantry', 'cavalry', 'archer', 'shield']) {
+      for (const uid of ['infantry', 'cavalry', 'archer', 'shield', 'scout', 'worker']) {
         if ((freeUnits[uid] || 0) > 0) {
           selectedUnits[uid] = Math.min(100, freeUnits[uid]);
           break;
@@ -240,17 +277,190 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
     const stage = clampInt(state.currentStage || 1, 1, 4);
     const mission = currentReq.missionType || 'march';
     const isSiegeMission = mission === 'attack' || mission === 'siege';
+    const isFoundOutpost = mission === 'found_outpost';
+    const isConvoyMission = mission === 'supply_convoy' || mission === 'garrison_transfer';
     const meta = MISSION_META[mission] || MISSION_META.march;
     const shieldMs = Math.max(0, Number(state.newbieShieldRemainingMs || 0));
     const needsShieldConfirm = isSiegeMission && shieldMs > 0;
 
-    const origin = state.citadel
-      ? { q: Number(state.citadel.center_q), r: Number(state.citadel.center_r) }
-      : { q: 296, r: 558 };
+    const originOptions = buildOriginBaseOptions(state);
+    if (selectedFromOutpostId && !originOptions.some((o) => o.id === selectedFromOutpostId)) {
+      selectedFromOutpostId = '';
+    }
+    const origin = stock.origin;
     const target = currentReq.target || state.selectedHex || { q: 308, r: 459 };
     const dist = hexDistance(origin.q, origin.r, Number(target.q), Number(target.r));
     const targetBiome = BIOMES_DATA[Number(target.biomeId ?? 1)] || BIOMES_DATA[1];
     const tradeQty = mission === 'trade' ? Math.max(1, Math.floor(Number(currentReq.tradeInfo?.qty || 1))) : 0;
+    const isTargetInCore = isInsideNoBaseCore(Number(target.q), Number(target.r))
+      && hexDistance(Number(target.q), Number(target.r), CAPITAL_Q, CAPITAL_R) > OUTPOST_CONSTANTS.MIN_CAPITAL_CENTER_DISTANCE;
+    const miningCampBonusActive = mission === 'harvest'
+      && stock.isOutpost
+      && stock.outpost?.specialty === 'mining_camp'
+      && dist <= OUTPOST_CONSTANTS.MINING_CAMP_HARVEST_RADIUS;
+
+    const originSelectEl = (!isFoundOutpost && mission !== 'trade')
+      ? el(
+          'select',
+          {
+            id: 'dispatchOriginSelect',
+            className: 'panel-select',
+            dataset: { field: 'origin-base' },
+            ariaLabel: 'Chọn căn cứ xuất quân (Thành Chính hoặc Tiền Đồn)',
+            onChange: (ev) => {
+              selectedFromOutpostId = String(ev.target.value || '');
+              const nextStock = getFreeStock(getLiveState());
+              for (const u of UNITS_DATA) {
+                selectedUnits[u.id] = Math.min(selectedUnits[u.id] || 0, nextStock.freeUnits[u.id] || 0);
+              }
+              const sum = Object.values(selectedUnits).reduce((s, n) => s + Number(n || 0), 0);
+              if (sum === 0) {
+                const prefOrder = mission === 'harvest'
+                  ? ['worker']
+                  : (mission === 'scout' ? ['scout', 'cavalry', 'infantry'] : ['infantry', 'cavalry', 'archer', 'shield', 'scout', 'worker']);
+                for (const uid of prefOrder) {
+                  if ((nextStock.freeUnits[uid] || 0) > 0) {
+                    selectedUnits[uid] = Math.min(50, nextStock.freeUnits[uid]);
+                    break;
+                  }
+                }
+              }
+              foodManual = false;
+              waterManual = false;
+              convoyFoodQty = Math.min(100, Math.floor(nextStock.ownedFood * 0.5));
+              convoyWaterQty = Math.min(60, Math.floor(nextStock.ownedWater * 0.5));
+              convoyTransferRaw = Boolean(nextStock.isOutpost && nextStock.rawTotal > 0);
+              syncDefaultSupplies(getLiveState());
+              buildModalDom();
+            },
+          },
+          ...originOptions.map((opt) => el('option', {
+            value: opt.id,
+            selected: opt.id === selectedFromOutpostId ? 'selected' : null,
+            text: opt.label,
+          })),
+        )
+      : null;
+    if (originSelectEl) originSelectEl.value = selectedFromOutpostId;
+
+    const originControlRow = originSelectEl
+      ? el(
+          'div',
+          { className: 'dispatch-origin-bar' },
+          el('label', { className: 'field-label', for: 'dispatchOriginSelect', text: 'Xuất quân từ:' }),
+          originSelectEl,
+        )
+      : null;
+
+    const foundSpecialtySlot = isFoundOutpost
+      ? el(
+          'div',
+          { className: 'dispatch-outpost-setup' },
+          el('span', { className: 'insp-section-title', text: 'Chọn Chuyên Hóa Tiền Đồn' }),
+          el(
+            'div',
+            { className: 'outpost-spec-grid', role: 'group', ariaLabel: 'Chọn chuyên hóa Tiền Đồn' },
+            ...Object.values(OUTPOST_SPECIALTIES).map((sp) => el(
+              'button',
+              {
+                type: 'button',
+                className: `outpost-spec-btn${selectedSpecialty === sp.id ? ' is-active' : ''}`,
+                dataset: { foundSpecialty: sp.id },
+                ariaPressed: String(selectedSpecialty === sp.id),
+                onClick: () => {
+                  const prevSpec = OUTPOST_SPECIALTIES[selectedSpecialty];
+                  selectedSpecialty = sp.id;
+                  if (!outpostNameInputVal || outpostNameInputVal.startsWith(prevSpec?.shortName || '')) {
+                    const idx = (Array.isArray(state.outposts) ? state.outposts.length : 0) + 1;
+                    outpostNameInputVal = `${sp.shortName} #${idx}`;
+                  }
+                  buildModalDom();
+                },
+              },
+              makeSpriteThumb(sp.codexId, sp.name, { size: 28, fallbackCodexId: sp.fallbackCodexId }),
+              el(
+                'div',
+                { className: 'outpost-spec-copy' },
+                el('strong', { text: sp.shortName }),
+                el('span', { text: sp.buffSummary }),
+              ),
+            )),
+          ),
+          el(
+            'div',
+            { className: 'field-group' },
+            el('label', { className: 'field-label', for: 'dispatchOutpostName', text: 'Tên Tiền Đồn (tùy chọn)' }),
+            el('input', {
+              type: 'text',
+              id: 'dispatchOutpostName',
+              className: 'panel-input',
+              maxlength: '48',
+              value: outpostNameInputVal,
+              placeholder: 'Ví dụ: Đồn Điền Giang Châu',
+              onInput: (ev) => { outpostNameInputVal = String(ev.target.value || ''); },
+            }),
+          ),
+        )
+      : null;
+
+    const convoyCargoBox = mission === 'supply_convoy'
+      ? el(
+          'div',
+          { className: 'dispatch-supplies-box' },
+          el('span', { className: 'insp-section-title', text: 'Hàng Hóa & Lương Nước Tiếp Tế' }),
+          el(
+            'div',
+            { className: 'outpost-inline-inputs tnum' },
+            el(
+              'label',
+              { className: 'outpost-mini-field' },
+              el('span', { text: `Lương chuyển (≤${formatViNumber(stock.ownedFood)}t)` }),
+              el('input', {
+                type: 'number',
+                id: 'convoyFoodInput',
+                className: 'panel-input panel-input--compact tnum',
+                min: '0',
+                max: String(stock.ownedFood),
+                step: '10',
+                value: String(convoyFoodQty),
+                onInput: (ev) => {
+                  convoyFoodQty = clampInt(ev.target.value, 0, stock.ownedFood);
+                },
+              }),
+            ),
+            el(
+              'label',
+              { className: 'outpost-mini-field' },
+              el('span', { text: `Nước chuyển (≤${formatViNumber(Math.floor(stock.ownedWater))}t)` }),
+              el('input', {
+                type: 'number',
+                id: 'convoyWaterInput',
+                className: 'panel-input panel-input--compact tnum',
+                min: '0',
+                max: String(Math.floor(stock.ownedWater)),
+                step: '10',
+                value: String(convoyWaterQty),
+                onInput: (ev) => {
+                  convoyWaterQty = clampInt(ev.target.value, 0, Math.floor(stock.ownedWater));
+                },
+              }),
+            ),
+          ),
+          stock.isOutpost && stock.rawTotal > 0
+            ? el(
+                'label',
+                { className: 'check-row', for: 'convoyTransferRawCheck' },
+                el('input', {
+                  type: 'checkbox',
+                  id: 'convoyTransferRawCheck',
+                  checked: convoyTransferRaw,
+                  onChange: (ev) => { convoyTransferRaw = Boolean(ev.target.checked); },
+                }),
+                el('span', { text: `Chuyển kèm ${formatViNumber(stock.rawTotal)} nguyên liệu thô về Thành Chính` }),
+              )
+            : null,
+        )
+      : null;
 
     const missionContextSlot = el('div', { className: 'panel-stack-inner' });
     const stackCountBadge = el('span', { className: 'coord-badge tnum', text: '0 Quân • 0 Ô' });
@@ -484,7 +694,31 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
       }
 
       const contextNodes = [];
-      if (mission === 'harvest' && currentReq.harvestInfo) {
+      if (isFoundOutpost) {
+        const sp = OUTPOST_SPECIALTIES[selectedSpecialty] || OUTPOST_SPECIALTIES.farm_estate;
+        const upkeepDay = isTargetInCore ? Math.round(120 * 1.3) : 120;
+        contextNodes.push(
+          el(
+            'div',
+            { className: 'dispatch-mission-box' },
+            makeSpriteThumb(sp.codexId, sp.name, { size: 36, fallbackCodexId: sp.fallbackCodexId }),
+            el(
+              'div',
+              { className: 'dispatch-mission-copy' },
+              el('strong', { text: `${sp.name} • Đất ${targetBiome.soil} • ${targetBiome.water}` }),
+              el('span', {
+                className: 'tnum',
+                text: `Chi phí lập trại: 1.200 TL + 10 Vật Liệu Tường + 10 Gỗ Đóng Xe + ≥10 Dân Công • Bảo trì: ${upkeepDay} TL/ngày`,
+              }),
+            ),
+          ),
+        );
+        if (isTargetInCore) {
+          contextNodes.push(
+            makeNoticeBanner('+30% Bảo trì Lõi 250×250: Vị trí nằm trong lõi trung tâm quanh Đế Đô (156 TL/ngày thay vì 120 TL/ngày).', 'gold'),
+          );
+        }
+      } else if (mission === 'harvest' && currentReq.harvestInfo) {
         const hi = currentReq.harvestInfo;
         const estYield = workersSel * 2;
         contextNodes.push(
@@ -496,8 +730,24 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
               'div',
               { className: 'dispatch-mission-copy' },
               el('strong', { text: `Khai thác ${hi.rawName} • Dự kiến +${formatViNumber(estYield)} thô` }),
-              el('span', { text: 'Dân Công hành quân tới mỏ rồi gùi tài nguyên về Thành mới nhập kho. Có thể cử thêm quân hộ tống.' }),
+              el('span', {
+                text: miningCampBonusActive
+                  ? 'Trạm Khai Khoáng ≤ 20 ô: Giảm 25% thời gian khai thác và tự động nhập kho cục bộ Tiền Đồn!'
+                  : 'Dân Công hành quân tới mỏ rồi gùi tài nguyên về căn cứ mới nhập kho. Có thể cử thêm quân hộ tống.',
+              }),
             ),
+          ),
+        );
+        if (miningCampBonusActive) {
+          contextNodes.push(makeNoticeBanner('Trạm Khai Khoáng: -25% thời gian hành quân & khai thác mỏ (≤ 20 ô).', 'jade'));
+        }
+      } else if (isConvoyMission) {
+        contextNodes.push(
+          makeNoticeBanner(
+            mission === 'garrison_transfer'
+              ? 'Quân điều chuyển sẽ đồn trú cố định tại căn cứ đích (tối đa theo sức chứa Tiền Đồn).'
+              : 'Đoàn Tiếp Tế chở Lương, Nước và Nguyên Liệu Thô giữa Thành Chính và Tiền Đồn.',
+            'jade',
           ),
         );
       } else if (mission === 'trade' && currentReq.tradeInfo) {
@@ -535,8 +785,9 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
       }
       setChildren(missionContextSlot, ...contextNodes);
 
-      const legLabel = formatEtaShort(preview.etaMinutes);
-      const roundTripLabel = formatEtaShort(preview.etaMinutes * 2);
+      const effectiveEtaMin = miningCampBonusActive ? preview.etaMinutes * 0.75 : preview.etaMinutes;
+      const legLabel = formatEtaShort(effectiveEtaMin);
+      const roundTripLabel = formatEtaShort(effectiveEtaMin * 2);
       setChildren(
         summaryStripSlot,
         makeMetricTile('Tốc Độ Đoàn', `${formatPaceVi(preview.effectivePaceMinPerHex, 2)}p/ô`, 'azure'),
@@ -547,11 +798,30 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
       );
 
       const validationIssues = [];
-      if (dist <= 0) validationIssues.push('Điểm đến trùng với Thành Chính.');
+      if (dist <= 0) validationIssues.push('Điểm đến trùng với điểm xuất phát.');
       if (totalSel <= 0) validationIssues.push('Vui lòng chọn ít nhất 1 binh sĩ để xuất phát.');
+      if (isFoundOutpost && workersSel < OUTPOST_CONSTANTS.MIN_FOUNDING_WORKERS) {
+        validationIssues.push(`Lập Tiền Đồn yêu cầu tối thiểu ${OUTPOST_CONSTANTS.MIN_FOUNDING_WORKERS} Dân Công Khai Khoáng (đang chọn ${workersSel}).`);
+      }
+      if (isFoundOutpost && liveStock.isLive) {
+        const availTl = Math.floor(Number(liveState.economy?.pureTl || 0)) + Math.floor(Number(liveState.economy?.pvpLootTl || 0));
+        if (availTl < OUTPOST_CONSTANTS.FOUNDING_COST_TL) {
+          validationIssues.push(`Thiếu Tri Linh lập Tiền Đồn (cần ${formatViNumber(OUTPOST_CONSTANTS.FOUNDING_COST_TL)} TL).`);
+        }
+        const inv = { ...(liveState.citadel?.inventory_json || {}), ...(liveState.warehouse?.items || {}), ...(liveState.warehouse?.refined || {}) };
+        if (Number(inv.ref_19_vat_lieu_tuong || 0) < 10) {
+          validationIssues.push('Thiếu Vật Liệu Tường Thành (cần 10) để lập Tiền Đồn.');
+        }
+        if (Number(inv.ref_21_go_dong_xe || 0) < 10) {
+          validationIssues.push('Thiếu Gỗ Đóng Xe & Thuyền (cần 10) để lập Tiền Đồn.');
+        }
+      }
       if (isSiegeMission && stage < 3) validationIssues.push('Công Thành & Xâm Lược mở khóa ở Stage 3 (Ngày 7+).');
       if (isSiegeMission && combatEscortCount <= 0) validationIssues.push('Công Thành cần ít nhất 1 binh sĩ chiến đấu (không thể chỉ cử Dân Công).');
       if (mission === 'harvest' && workersSel <= 0) validationIssues.push('Nhiệm vụ Khai Thác cần ít nhất 1 Dân Công Khai Khoáng.');
+      if (mission === 'harvest' && dist > 24) {
+        validationIssues.push(`Mỏ cách điểm xuất phát ${dist} ô (> 24 ô tầm Dân Công). Hãy chọn Tiền Đồn gần hơn!`);
+      }
       if (mission === 'trade' && preview.tradeCap < tradeQty) {
         validationIssues.push(`Tải trọng hiện tại (${preview.tradeCap}t) nhỏ hơn lượng hàng (${tradeQty}t). Hãy chọn thêm lính hoặc Xe Thồ!`);
       }
@@ -588,17 +858,36 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
       errorMsg = null;
       refreshModalLive();
       try {
+        const liveStockNow = getFreeStock(getLiveState());
+        const convoyItems = (mission === 'supply_convoy' && convoyTransferRaw && liveStockNow.isOutpost)
+          ? { ...liveStockNow.rawItems }
+          : {};
         const res = await onSubmitCb({
           missionType: isSiegeMission ? 'siege' : mission,
           confirmBreakShield: isSiegeMission && (confirmBreakShieldChecked || !needsShieldConfirm),
           origin,
           target,
+          fromOutpostId: selectedFromOutpostId || null,
+          toOutpostId: selectedToOutpostId || null,
+          ...(isFoundOutpost ? {
+            q: Number(target.q),
+            r: Number(target.r),
+            specialty: selectedSpecialty,
+            name: String(outpostNameInputVal || '').trim() || undefined,
+            keepWorkersAtOutpost: true,
+          } : {}),
+          ...(isConvoyMission ? {
+            food: mission === 'supply_convoy' ? convoyFoodQty : 0,
+            water: mission === 'supply_convoy' ? convoyWaterQty : 0,
+            items: convoyItems,
+            stayAtDestination: mission === 'garrison_transfer',
+          } : {}),
           units: { ...selectedUnits },
           wagonsCount,
           isRiverBoat,
           useLinhChu: isRiverBoat,
           cargo: { foodTons, waterTons },
-          etaMinutes: latestPreview.etaMinutes,
+          etaMinutes: miningCampBonusActive ? Number((latestPreview.etaMinutes * 0.75).toFixed(2)) : latestPreview.etaMinutes,
           harvestInfo: currentReq.harvestInfo || null,
           tradeInfo: currentReq.tradeInfo || null,
         });
@@ -666,11 +955,14 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
       el(
         'div',
         { className: 'dispatch-modal-scroll' },
+        originControlRow,
+        foundSpecialtySlot,
         missionContextSlot,
+        convoyCargoBox,
         el(
           'div',
           { className: 'dispatch-section-head' },
-          el('span', { className: 'insp-section-title', text: 'Chọn Binh Chủng Tham Gia (Lính Đang Rảnh Tại Thành)' }),
+          el('span', { className: 'insp-section-title', text: stock.isOutpost ? 'Chọn Binh Chủng (Quân Đồn Trú Tại Tiền Đồn)' : 'Chọn Binh Chủng Tham Gia (Lính Đang Rảnh Tại Thành)' }),
           stackCountBadge,
         ),
         el('div', { className: 'dispatch-unit-grid' }, ...unitCards),
