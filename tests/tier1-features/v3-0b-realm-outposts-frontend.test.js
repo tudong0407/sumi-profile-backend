@@ -387,7 +387,7 @@ test('mapEngine.js: caches cachedOutpostRenderList, stamps O(1) revealedBitmap v
         status: 'active',
         food_stock: 220,
         water_stock: 180,
-        facilities: [],
+        facilities: [{ q: 298, r: 552, slot_index: 0, building_id: 'agr_01_ruong_lua', level: 1 }],
         autoConvoy: { enabled: true, intervalHours: 6, safetyFloorPct: 25, direction: 'to_citadel' },
       },
       {
@@ -585,10 +585,15 @@ test('citadelPanel.js: switches Main Citadel <-> Outposts #1..#4, filters specia
       ],
     };
 
+    let failNextAutoConvoy = false;
     const panel = citadelPanelMod.mountCitadelPanel(slot, {
       state,
       onAction: async (type, payload) => {
         actions.push({ type, payload });
+        if (type === 'outpost_auto_convoy' && failNextAutoConvoy) {
+          failNextAutoConvoy = false;
+          return { ok: false, message: 'Từ chối lưu Auto-Convoy' };
+        }
         return { ok: true, message: 'OK' };
       },
       openDispatchModal: (req) => {
@@ -638,7 +643,19 @@ test('citadelPanel.js: switches Main Citadel <-> Outposts #1..#4, filters specia
     assert.equal(openConvoyReqs[0].missionType, 'supply_convoy');
     assert.equal(openConvoyReqs[0].toOutpostId, 'op_1');
 
-    // Stage 2+ Auto-Convoy config: pick 12h, enforce >= 25% safety floor, submit
+    // Stage 2+ Auto-Convoy config: toggling checkbox unsaved MUST NOT flip persisted header badge!
+    const acCheck = slot.querySelector('#outpostAutoConvoyEnabled');
+    assert.ok(acCheck, 'Auto-Convoy checkbox must exist');
+    assert.equal(acCheck.checked, false);
+    assert.match(slot.textContent, /Thủ Công/, 'Persisted status badge must start as Thủ Công');
+    assert.equal(/Tự Động 6g|Tự Động 12g|Tự Động 24g/.test(slot.textContent), false, 'Unsaved disabled outpost must not show active Auto-Convoy badge');
+
+    acCheck.checked = true;
+    acCheck.dispatchEvent({ type: 'change', target: acCheck });
+    // After unsaved toggle, header badge must STILL reflect persisted server state ('Thủ Công')!
+    assert.equal(/Tự Động 6g|Tự Động 12g|Tự Động 24g/.test(slot.textContent), false, 'Unsaved checkbox toggle must NOT flip persisted header badge');
+
+    // Pick 12h, enforce >= 25% safety floor, submit
     const int12Btn = slot.querySelector('[data-auto-convoy-interval="12"]');
     assert.ok(int12Btn, 'Auto-Convoy 12h interval button must exist');
     int12Btn.click();
@@ -650,6 +667,44 @@ test('citadelPanel.js: switches Main Citadel <-> Outposts #1..#4, filters specia
     assert.equal(acAction.payload.outpostId, 'op_1');
     assert.equal(acAction.payload.intervalHours, 12);
     assert.equal(acAction.payload.safetyFloorPct >= 25, true);
+
+    // Server refresh updates persisted autoConvoy -> draft and header badge MUST reconcile cleanly!
+    const nextStateFromServer = {
+      ...state,
+      outposts: state.outposts.map((o) => (
+        o.outpost_id === 'op_1'
+          ? {
+              ...o,
+              autoConvoy: {
+                enabled: true,
+                intervalHours: 24,
+                safetyFloorPct: 30,
+                direction: 'to_outpost',
+                foodQty: 120,
+                waterQty: 50,
+                workersCount: 5,
+              },
+            }
+          : o
+      )),
+    };
+    panel.update(nextStateFromServer);
+    assert.match(slot.textContent, /Tự Động 24g/, 'Persisted header badge must update after server autoConvoy refresh');
+    const syncedCheck = slot.querySelector('#outpostAutoConvoyEnabled');
+    assert.equal(syncedCheck.checked, true, 'Draft checkbox must resync with fresh server autoConvoy');
+    const syncedDir = slot.querySelector('#outpostAutoConvoyDir');
+    assert.equal(syncedDir.value, 'to_outpost', 'Draft direction must resync with fresh server autoConvoy');
+    const syncedFloor = slot.querySelector('#outpostAutoConvoyFloor');
+    assert.equal(syncedFloor.value, '30', 'Draft safetyFloorPct must resync with fresh server autoConvoy');
+
+    // Failed Save must revert dirty draft back to persisted server snapshot
+    syncedCheck.checked = false;
+    syncedCheck.dispatchEvent({ type: 'change', target: syncedCheck });
+    failNextAutoConvoy = true;
+    slot.querySelector('[data-action="outpost-auto-convoy"]').click();
+    await Promise.resolve();
+    const revertedCheck = slot.querySelector('#outpostAutoConvoyEnabled');
+    assert.equal(revertedCheck.checked, true, 'Failed Auto-Convoy save must reset draft back to persisted server state');
 
     // Dismantle / Abandon (40% refund)
     const abandonBtn = slot.querySelector('[data-action="outpost-abandon"]');
@@ -764,7 +819,59 @@ test('dispatchModal.js & marchPanel.js: support Origin Base dropdown (fromOutpos
     assert.equal(submitted.fromOutpostId, 'op_fort_1', 'Relay march must pass fromOutpostId');
     assert.deepEqual(submitted.origin, { q: 345, r: 540 }, 'Relay march origin must match Outpost center');
 
-    // 4b. Dispatch Modal: supply_convoy mode submits food/water/toOutpostId
+    // 4b. Dispatch Modal: supply_convoy hides unused march-ration sliders, live-refreshes cargo inputs, blocks 0 cargo, and labels kho Tiền Đồn on shortage
+    submitted = null;
+    modal.open(
+      {
+        missionType: 'supply_convoy',
+        fromOutpostId: 'op_fort_1',
+        toOutpostId: null,
+        target: { q: 296, r: 558, biomeId: 1, title: 'Rút hàng về Thành Chính' },
+      },
+      async (payload) => {
+        submitted = payload;
+        return { ok: true };
+      },
+    );
+    assert.equal(
+      backdrop.querySelector('.dispatch-supply-sliders'),
+      null,
+      'supply_convoy must hide unused march-ration sliders',
+    );
+    const convoyFoodEl = backdrop.querySelector('#convoyFoodInput');
+    const convoyWaterEl = backdrop.querySelector('#convoyWaterInput');
+    const convoyRawCheck = backdrop.querySelector('#convoyTransferRawCheck');
+    const convoyConfirm = backdrop.querySelector('[data-action="dispatch-confirm"]');
+    assert.ok(convoyFoodEl && convoyWaterEl && convoyRawCheck && convoyConfirm);
+
+    // Zero cargo (0 food, 0 water, unchecked raw) must disable submit live!
+    convoyFoodEl.value = '0';
+    convoyFoodEl.dispatchEvent({ type: 'input', target: convoyFoodEl });
+    convoyWaterEl.value = '0';
+    convoyWaterEl.dispatchEvent({ type: 'input', target: convoyWaterEl });
+    convoyRawCheck.checked = false;
+    convoyRawCheck.dispatchEvent({ type: 'change', target: convoyRawCheck });
+    assert.equal(convoyConfirm.disabled, true, 'supply_convoy with 0 cargo must disable submit');
+    assert.match(backdrop.textContent, /ít nhất 1 tấn Lương/);
+
+    // Exceeding Outpost food stock (9999 > 300) must disable submit & show "kho Tiền Đồn" (not "kho Thành")
+    convoyFoodEl.value = '9999';
+    convoyFoodEl.dispatchEvent({ type: 'input', target: convoyFoodEl });
+    assert.equal(convoyConfirm.disabled, true, 'supply_convoy exceeding local stock must disable submit');
+    assert.match(backdrop.textContent, /kho Tiền Đồn/, 'Outpost shortage banner must say kho Tiền Đồn');
+    assert.equal(/vượt kho Thành/.test(backdrop.textContent), false, 'Outpost shortage banner must NOT say vượt kho Thành');
+
+    // Valid cargo restores submit button live
+    convoyFoodEl.value = '50';
+    convoyFoodEl.dispatchEvent({ type: 'input', target: convoyFoodEl });
+    assert.equal(convoyConfirm.disabled, false, 'Valid cargo input must re-enable submit live');
+    convoyConfirm.click();
+    await Promise.resolve();
+    assert.equal(submitted.missionType, 'supply_convoy');
+    assert.equal(submitted.fromOutpostId, 'op_fort_1');
+    assert.equal(submitted.food, 50);
+
+    // 4b-2. Dispatch Modal: supply_convoy Citadel -> Outpost submits toOutpostId
     submitted = null;
     modal.open(
       {
@@ -778,9 +885,9 @@ test('dispatchModal.js & marchPanel.js: support Origin Base dropdown (fromOutpos
         return { ok: true };
       },
     );
-    const convoyConfirm = backdrop.querySelector('[data-action="dispatch-confirm"]');
-    assert.ok(convoyConfirm && !convoyConfirm.disabled);
-    convoyConfirm.click();
+    const convoyToConfirm = backdrop.querySelector('[data-action="dispatch-confirm"]');
+    assert.ok(convoyToConfirm && !convoyToConfirm.disabled);
+    convoyToConfirm.click();
     await Promise.resolve();
     assert.equal(submitted.missionType, 'supply_convoy');
     assert.equal(submitted.toOutpostId, 'op_fort_1');
@@ -833,6 +940,20 @@ test('dispatchModal.js & marchPanel.js: support Origin Base dropdown (fromOutpos
     assert.ok(dispatched, 'marchPanel dispatch must fire march_dispatch');
     assert.equal(dispatched.payload.fromOutpostId, 'op_fort_1', 'marchPanel must pass fromOutpostId when Outpost origin selected');
     assert.match(marchSlot.textContent, /Tiếp Tế/, 'marchPanel active marches list must label supply_convoy clearly');
+
+    // Also verify selectOriginOutpost() API and Outpost shortage label ('kho Tiền Đồn')
+    assert.equal(typeof mPanel.selectOriginOutpost, 'function', 'marchPanel must expose selectOriginOutpost()');
+    const lowFoodState = {
+      ...state,
+      outposts: state.outposts.map((o) => ({ ...o, food_stock: 1, water_stock: 0 })),
+    };
+    mPanel.update(lowFoodState);
+    const foodRangeEl = marchSlot.querySelectorAll('input').find((el) => el.getAttribute('aria-label')?.includes('Lương Thực'));
+    assert.ok(foodRangeEl, 'marchPanel food range slider must exist');
+    foodRangeEl.value = '20';
+    foodRangeEl.dispatchEvent({ type: 'input', target: foodRangeEl });
+    assert.match(marchSlot.textContent, /kho Tiền Đồn/, 'marchPanel Outpost food shortage must say kho Tiền Đồn');
+    assert.equal(/vượt kho Thành/.test(marchSlot.textContent), false, 'marchPanel Outpost food shortage must NOT say vượt kho Thành');
 
     mPanel.destroy();
     modal.destroy();
@@ -987,6 +1108,9 @@ test('app.js: right-click on revealed empty core hex shows Lập Tiền Đồn +
     assert.equal(pop.hidden, false, 'Right-click popover must open on empty revealed land hex');
     assert.match(pop.textContent, /Lập Tiền Đồn/, 'Right-click popover must expose Lập Tiền Đồn action');
     assert.match(pop.textContent, /\+30% Bảo trì Lõi 250×250/, 'Core empty land hex must display +30% Bảo trì Lõi 250×250 badge');
+    // Minor #1: inspEntitySlot must also receive extraNodes (outpost specialty bar + core badge)
+    const inspSlot = doc.getElementById('inspEntitySlot');
+    assert.match(inspSlot.textContent, /\+30% Bảo trì Lõi 250×250/, 'inspEntitySlot must also render extraNodes');
 
     const foundBtn = pop.querySelector('[data-action="context-found-outpost"]');
     assert.ok(foundBtn && !foundBtn.disabled, 'Lập Tiền Đồn button must be enabled');
@@ -1032,6 +1156,44 @@ test('app.js: right-click on revealed empty core hex shows Lập Tiền Đồn +
     const relayCall = apiCalls.find((c) => c.url.endsWith('/api/realm/marches/dispatch'));
     assert.ok(relayCall, 'Relay march dispatch must call POST /api/realm/marches/dispatch');
     assert.equal(relayCall.body.fromOutpostId, 'op_live_1', 'Relay march must send fromOutpostId');
+
+    // Important #1 Regression: Clicking owned active Outpost -> "Xuất Quân Từ Đây" must NOT open a dead-end dist===0 Dispatch Modal;
+    // instead it selects op_live_1 in marchPanel + appState.preferredOriginOutpostId and defaults subsequent right-click marches to it!
+    const opTile = mapEngineMod.getTileData(308, 550);
+    app.renderInspector({
+      ...opTile,
+      biome: mapEngineMod.BIOMES_DATA[opTile.biomeId],
+      fog: 2,
+      trigger: 'click',
+      screenX: 240,
+      screenY: 260,
+    });
+    const relayOriginBtn = pop.querySelector('[data-action="popover-relay-outpost"]');
+    assert.ok(relayOriginBtn, 'Owned active Outpost popover must render Xuất Quân Từ Đây button');
+    relayOriginBtn.click();
+    assert.equal(modalSlot.hidden, true, 'Xuất Quân Từ Đây must NOT open a dead-end dist===0 Dispatch Modal');
+    assert.equal(app.appState.preferredOriginOutpostId, 'op_live_1', 'preferredOriginOutpostId must be set to op_live_1');
+    const marchOriginSel = doc.getElementById('panelSlotMarch').querySelector('#marchOriginSelect');
+    assert.equal(marchOriginSel?.value, 'op_live_1', 'marchPanel origin dropdown must be preselected to op_live_1');
+    assert.match(doc.getElementById('realmToast').textContent, /Đã chọn Tiền Đồn làm điểm xuất phát/);
+
+    // Subsequent right-click on a different target hex -> Hành Quân must default Dispatch Modal origin to op_live_1 with non-zero dist!
+    app.renderInspector({
+      ...coreTile,
+      biome: mapEngineMod.BIOMES_DATA[coreTile.biomeId],
+      fog: 2,
+      trigger: 'contextmenu',
+      screenX: 320,
+      screenY: 320,
+    });
+    const ctxMarchBtn = pop.querySelector('[data-action="context-march-here"]');
+    assert.ok(ctxMarchBtn, 'Context popover must render Hành Quân button');
+    ctxMarchBtn.click();
+    assert.equal(modalSlot.hidden, false, 'Right-click Hành Quân must open Dispatch Modal');
+    const modalOriginSel = modalSlot.querySelector('#dispatchOriginSelect');
+    assert.equal(modalOriginSel?.value, 'op_live_1', 'Dispatch Modal must inherit preferredOriginOutpostId on subsequent right-click march');
+    const modalConfirmBtn = modalSlot.querySelector('[data-action="dispatch-confirm"]');
+    assert.equal(modalConfirmBtn?.disabled, false, 'Subsequent relay march to distinct target hex must have enabled submit (dist > 0)');
 
     app.destroy();
   } finally {

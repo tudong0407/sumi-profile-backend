@@ -1095,13 +1095,11 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
   let notice = null;
   let destroyed = false;
 
-  function getOrInitAutoConvoyDraft(outpost) {
-    const oid = String(outpost.outpost_id || '');
-    if (autoConvoyDraftByOutpost.has(oid)) return autoConvoyDraftByOutpost.get(oid);
-    const ac = (outpost.autoConvoy && typeof outpost.autoConvoy === 'object')
+  function normalizePersistedAutoConvoy(outpost) {
+    const ac = (outpost?.autoConvoy && typeof outpost.autoConvoy === 'object')
       ? outpost.autoConvoy
-      : ((outpost.auto_convoy_json && typeof outpost.auto_convoy_json === 'object') ? outpost.auto_convoy_json : {});
-    const draft = {
+      : ((outpost?.auto_convoy_json && typeof outpost.auto_convoy_json === 'object') ? outpost.auto_convoy_json : {});
+    return {
       enabled: Boolean(ac.enabled),
       intervalHours: OUTPOST_CONSTANTS.AUTO_CONVOY_INTERVALS_HOURS.includes(Number(ac.intervalHours))
         ? Number(ac.intervalHours)
@@ -1115,8 +1113,31 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
       waterQty: Math.max(0, Math.floor(Number(ac.waterQty ?? 40))),
       workersCount: Math.max(1, Math.floor(Number(ac.workersCount ?? 5))),
     };
-    autoConvoyDraftByOutpost.set(oid, draft);
-    return draft;
+  }
+
+  function serializeAutoConvoySnap(ac) {
+    return JSON.stringify([
+      Boolean(ac.enabled),
+      Number(ac.intervalHours),
+      Number(ac.safetyFloorPct),
+      String(ac.direction),
+      Number(ac.foodQty),
+      Number(ac.waterQty),
+      Number(ac.workersCount),
+    ]);
+  }
+
+  function getOrInitAutoConvoyDraft(outpost) {
+    const oid = String(outpost.outpost_id || '');
+    const persisted = normalizePersistedAutoConvoy(outpost);
+    const serverSig = serializeAutoConvoySnap(persisted);
+    const cached = autoConvoyDraftByOutpost.get(oid);
+    if (cached && cached.serverSig === serverSig) {
+      return { draft: cached.draft, persisted };
+    }
+    const freshDraft = { ...persisted };
+    autoConvoyDraftByOutpost.set(oid, { draft: freshDraft, serverSig });
+    return { draft: freshDraft, persisted };
   }
 
   function renderOutpostsView(stage, hasOwnCitadel, citadel, citLv, maxOutposts) {
@@ -1528,7 +1549,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     nodes.push(opBuildCard);
 
     // 5. Supply Convoy & Stage 2+ Auto-Convoy Card
-    const acDraft = getOrInitAutoConvoyDraft(outpost);
+    const { draft: acDraft, persisted: persistedAc } = getOrInitAutoConvoyDraft(outpost);
     const autoConvoyUnlocked = stage >= OUTPOST_CONSTANTS.AUTO_CONVOY_MIN_STAGE;
 
     const acEnabledCheck = el('input', {
@@ -1617,8 +1638,8 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
       {
         eyebrow: 'HẬU CẦN & TIẾP TẾ • STAGE 2+ AUTO-CONVOY',
         title: 'Đoàn Tiếp Tế & Vận Lương Tự Động',
-        badgeText: acDraft.enabled ? `Tự Động ${acDraft.intervalHours}g` : 'Thủ Công',
-        badgeTone: acDraft.enabled ? 'jade' : 'neutral',
+        badgeText: persistedAc.enabled ? `Tự Động ${persistedAc.intervalHours}g` : 'Thủ Công',
+        badgeTone: persistedAc.enabled ? 'jade' : 'neutral',
       },
       el(
         'div',
@@ -1711,6 +1732,9 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
                 waterQty: acDraft.waterQty,
                 workersCount: acDraft.workersCount,
               });
+              if (res?.ok === false) {
+                autoConvoyDraftByOutpost.delete(oid);
+              }
               if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
               render();
             },

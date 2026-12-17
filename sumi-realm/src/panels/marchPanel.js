@@ -714,6 +714,33 @@ export function mountMarchPanel(containerEl, ctx = {}) {
     tradeTons = Math.min(totalSel + wagonsCount * 100, ownedRef);
   }
 
+  function applyOriginSelection(outpostId, { notifyParent = false } = {}) {
+    const cleanId = String(outpostId || '').trim();
+    const validOpts = buildOriginBaseOptions(state);
+    selectedOriginOutpostId = validOpts.some((o) => o.id === cleanId) ? cleanId : '';
+    const nextStock = resolveOriginStock(state, selectedOriginOutpostId || null);
+    for (const u of UNITS_DATA) {
+      draftUnits[u.id] = Math.min(draftUnits[u.id] || 0, nextStock.freeUnits[u.id] || 0);
+    }
+    const sumAfter = Object.values(draftUnits).reduce((s, n) => s + Number(n || 0), 0);
+    if (sumAfter === 0) {
+      for (const uid of ['infantry', 'cavalry', 'archer', 'shield', 'scout', 'worker']) {
+        if ((nextStock.freeUnits[uid] || 0) > 0) {
+          draftUnits[uid] = Math.min(50, nextStock.freeUnits[uid]);
+          break;
+        }
+      }
+    }
+    const newTotal = Object.values(draftUnits).reduce((s, n) => s + Number(n || 0), 0);
+    foodTons = Math.min(newTotal, nextStock.ownedFood);
+    waterTons = Math.min(Number((newTotal * 0.1).toFixed(2)), nextStock.ownedWater);
+    tradeTons = 0;
+    if (notifyParent && typeof ctx.onOriginChange === 'function') {
+      ctx.onOriginChange(selectedOriginOutpostId || null);
+    }
+    render();
+  }
+
   function render() {
     if (destroyed) return;
     syncDraftToLiveStock();
@@ -892,14 +919,15 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       if (next.isRiverBoat && ownedBoats <= 0) {
         issues.push('Chưa có Linh Chu trong bến (mở ở Stage 2 — 450 TL/thuyền).');
       }
+      const warehouseLabel = isFromOutpost ? 'kho Tiền Đồn' : 'kho Thành';
       if (foodTons > ownedFood) {
-        issues.push(`Lương Thực mang theo (${formatViNumber(foodTons, 1)}t) vượt kho Thành (${ownedFood}t).`);
+        issues.push(`Lương Thực mang theo (${formatViNumber(foodTons, 1)}t) vượt ${warehouseLabel} (${ownedFood}t).`);
       }
       if (waterTons > ownedWater) {
-        issues.push(`Nước Sạch mang theo (${formatViNumber(waterTons, 1)}t) vượt kho Thành (${ownedWater}t).`);
+        issues.push(`Nước Sạch mang theo (${formatViNumber(waterTons, 1)}t) vượt ${warehouseLabel} (${ownedWater}t).`);
       }
       if (tradeTons > ownedCargoTotal) {
-        issues.push(`Hàng Thương Mại (${tradeTons}t) vượt đặc sản hiện có trong kho (${ownedCargoTotal}t).`);
+        issues.push(`Hàng Thương Mại (${tradeTons}t) vượt đặc sản hiện có trong ${warehouseLabel} (${ownedCargoTotal}t).`);
       }
       return issues;
     }
@@ -1117,25 +1145,7 @@ export function mountMarchPanel(containerEl, ctx = {}) {
         dataset: { field: 'origin-base' },
         ariaLabel: 'Chọn căn cứ xuất quân (Thành Chính hoặc Tiền Đồn)',
         onChange: (ev) => {
-          selectedOriginOutpostId = String(ev.target.value || '');
-          const nextStock = resolveOriginStock(state, selectedOriginOutpostId || null);
-          for (const u of UNITS_DATA) {
-            draftUnits[u.id] = Math.min(draftUnits[u.id] || 0, nextStock.freeUnits[u.id] || 0);
-          }
-          const sumAfter = Object.values(draftUnits).reduce((s, n) => s + Number(n || 0), 0);
-          if (sumAfter === 0) {
-            for (const uid of ['infantry', 'cavalry', 'archer', 'shield', 'scout', 'worker']) {
-              if ((nextStock.freeUnits[uid] || 0) > 0) {
-                draftUnits[uid] = Math.min(50, nextStock.freeUnits[uid]);
-                break;
-              }
-            }
-          }
-          const newTotal = Object.values(draftUnits).reduce((s, n) => s + Number(n || 0), 0);
-          foodTons = Math.min(newTotal, nextStock.ownedFood);
-          waterTons = Math.min(Number((newTotal * 0.1).toFixed(2)), nextStock.ownedWater);
-          tradeTons = 0;
-          render();
+          applyOriginSelection(ev.target.value, { notifyParent: true });
         },
       },
       ...originOptions.map((opt) => el('option', {
@@ -1831,6 +1841,12 @@ export function mountMarchPanel(containerEl, ctx = {}) {
   render();
 
   return {
+    selectOriginOutpost(outpostId) {
+      applyOriginSelection(outpostId, { notifyParent: false });
+    },
+    getSelectedOriginOutpostId() {
+      return selectedOriginOutpostId || null;
+    },
     update(nextState) {
       if (nextState) state = nextState;
       render();

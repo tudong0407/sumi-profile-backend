@@ -3466,6 +3466,22 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
           ctx.stroke();
           ctx.restore();
         }
+
+        // Center-hex corner-socket facility badges (keeps Lv.1 Outpost facilities visible on map)
+        const centerFacilities = tileBuildingsMap.get(`${cq},${cr}`) || [];
+        if (centerFacilities.length > 0 && sz >= 12 && !isRuined) {
+          const cornerOffsets = [[-0.46, -0.34], [0.46, -0.34], [-0.46, 0.34], [0.46, 0.34]];
+          const count = Math.min(4, centerFacilities.length);
+          for (let bi = 0; bi < count; bi += 1) {
+            drawFacilityMiniSprite(
+              centerFacilities[bi],
+              cs.x + cornerOffsets[bi][0] * sz,
+              cs.y + cornerOffsets[bi][1] * sz,
+              sz * 0.46,
+              isMine,
+            );
+          }
+        }
       } else {
         // LOD 2 crisp diamond beacon (distinct from circular Citadel beacon)
         const r = 5.0;

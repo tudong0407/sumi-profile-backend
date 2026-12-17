@@ -515,6 +515,7 @@ export async function bootRealmApp(opts = {}) {
   const sfx = createSfxEngine();
   let mountedPanels = [];
   let citadelPanel = null;
+  let marchPanel = null;
   let tradePanel = null;
   let contextOutpostSpecialty = 'farm_estate';
   let suppressNextSelectSfx = true;
@@ -1152,16 +1153,20 @@ export async function bootRealmApp(opts = {}) {
           ...stats.map(([label, val, tone]) => makeMetricTile(label, val, tone)),
         );
       }
+      let popExtras = [];
       if (entityPopoverActions) {
-        const extras = typeof extraNodes === 'function' ? extraNodes(true) : (Array.isArray(extraNodes) ? extraNodes : []);
-        setChildren(entityPopoverActions, ...extras, ...(makeActions ? makeActions(true) : []));
+        popExtras = typeof extraNodes === 'function' ? extraNodes(true) : (Array.isArray(extraNodes) ? extraNodes : []);
+        setChildren(entityPopoverActions, ...popExtras, ...(makeActions ? makeActions(true) : []));
       }
+      entityPopoverEl.hidden = false;
       if (Number.isFinite(screenX) && Number.isFinite(screenY) && entityPopoverEl.style) {
         const stageRect = mapStageEl?.getBoundingClientRect?.() || { width: 1092, height: 800 };
         const stageW = Math.max(320, stageRect.width || 1092);
         const stageH = Math.max(260, stageRect.height || 800);
         const popW = Math.min(312, stageW - 24);
-        const popH = 228;
+        const measuredH = Math.round(entityPopoverEl.getBoundingClientRect?.().height || 0);
+        const fallbackH = popExtras.length > 0 ? 320 : 244;
+        const popH = Math.max(228, measuredH > 0 ? measuredH : fallbackH);
         const winW = typeof window !== 'undefined' ? Number(window.innerWidth || stageW) : stageW;
         const drawerRectW = (drawerOpen && winW > 640 && inspectorPanelEl)
           ? Math.max(320, Math.round(inspectorPanelEl.getBoundingClientRect?.().width || 392)) + 20
@@ -1172,7 +1177,7 @@ export async function bootRealmApp(opts = {}) {
           desiredLeft = Math.round(screenX - popW - 14);
         }
         const left = Math.max(12, Math.min(safeRightEdge - popW, desiredLeft));
-        const top = Math.max(58, Math.min(stageH - popH - 18, Math.round(screenY - 24)));
+        const top = Math.max(58, Math.min(Math.max(58, stageH - popH - 18), Math.round(screenY - 24)));
         entityPopoverEl.classList.add('is-anchored');
         entityPopoverEl.style.left = `${left}px`;
         entityPopoverEl.style.top = `${top}px`;
@@ -1183,7 +1188,6 @@ export async function bootRealmApp(opts = {}) {
           entityPopoverEl.style.top = '';
         }
       }
-      entityPopoverEl.hidden = false;
     }
 
     if (inspEntitySlot) {
@@ -1203,6 +1207,8 @@ export async function bootRealmApp(opts = {}) {
       if (stats.length > 0) {
         slotNodes.push(el('div', { className: 'dual-metric-grid tnum' }, ...stats.map(([l, v, t]) => makeMetricTile(l, v, t))));
       }
+      const inspExtras = typeof extraNodes === 'function' ? extraNodes(false) : (Array.isArray(extraNodes) ? extraNodes : []);
+      if (inspExtras.length > 0) slotNodes.push(...inspExtras.filter(Boolean));
       if (makeActions) {
         const btns = makeActions(false).filter(Boolean);
         if (btns.length > 0) slotNodes.push(el('div', { className: 'panel-btn-row' }, ...btns));
@@ -1529,11 +1535,12 @@ export async function bootRealmApp(opts = {}) {
                       className: mini ? 'entity-mini-btn' : 'panel-btn panel-btn--ghost',
                       dataset: { action: 'popover-relay-outpost' },
                       text: 'Xuất Quân Từ Đây',
-                      onClick: () => openDispatchModal({
-                        missionType: 'march',
-                        fromOutpostId: outpostCell.outpostId,
-                        target: { q: appState.selectedHex?.q ?? outpostCell.centerQ + 4, r: appState.selectedHex?.r ?? outpostCell.centerR, biomeId: tileInfo.biomeId, title: 'Hành quân tiếp sức' },
-                      }),
+                      onClick: () => {
+                        appState.preferredOriginOutpostId = outpostCell.outpostId;
+                        marchPanel?.selectOriginOutpost?.(outpostCell.outpostId);
+                        openTabFromPopover('march');
+                        showToast('Đã chọn Tiền Đồn làm điểm xuất phát — chuột phải ô đích trên bản đồ hoặc nhập tọa độ để xuất quân', 'jade');
+                      },
                     })
                   : null,
               ].filter(Boolean)
@@ -2027,10 +2034,29 @@ export async function bootRealmApp(opts = {}) {
 
   const dispatchBackdrop = document.getElementById('modalSlotDispatch');
   const dispatchModal = mountDispatchModal(dispatchBackdrop, { getState: () => appState });
+  const resolvePreferredOriginForRequest = (request) => {
+    if (!request || request.fromOutpostId !== undefined) return request;
+    const m = request.missionType || 'march';
+    if (!['march', 'scout', 'siege', 'attack'].includes(m)) return request;
+    const prefId = appState.preferredOriginOutpostId;
+    if (!prefId) return request;
+    const op = (appState.outposts || []).find((o) => String(o?.outpost_id) === String(prefId) && String(o?.status || 'active') === 'active');
+    if (!op) {
+      appState.preferredOriginOutpostId = null;
+      return request;
+    }
+    const tq = Number(request.target?.q);
+    const tr = Number(request.target?.r);
+    if (Number.isFinite(tq) && Number.isFinite(tr) && tq === Number(op.center_q) && tr === Number(op.center_r)) {
+      return request;
+    }
+    return { ...request, fromOutpostId: op.outpost_id };
+  };
+
   const openDispatchModal = (request) => {
     sfx.play('entity_open');
     closeEntityPopover();
-    dispatchModal.open(request, async (dispatchPayload) => {
+    dispatchModal.open(resolvePreferredOriginForRequest(request), async (dispatchPayload) => {
       if (dispatchPayload.missionType === 'found_outpost') {
         return handlePanelAction('outpost_found', {
           q: Number(dispatchPayload.q ?? dispatchPayload.target?.q),
@@ -2396,15 +2422,25 @@ export async function bootRealmApp(opts = {}) {
         const op = (appState.outposts || []).find((o) => String(o.outpost_id) === String(payload.outpostId));
         if (op) {
           op.facilities ||= [];
-          op.facilities.push({
-            q: payload.q,
-            r: payload.r,
-            slotIndex: payload.slotIndex,
-            buildingId: payload.buildingId,
-            facilityId: payload.buildingId,
-            level: 1,
-          });
-          message = `Đã xây công trình tại ${op.name} Ô ${Number(payload.slotIndex) + 1}${guestSuffix}`;
+          const existing = op.facilities.find((f) => (
+            Number(f.q) === Number(payload.q)
+            && Number(f.r) === Number(payload.r)
+            && Number(f.slotIndex ?? f.slot_index) === Number(payload.slotIndex)
+          ));
+          if (existing) {
+            existing.level = Math.min(3, Math.max(1, Number(existing.level || 1)) + 1);
+            message = `Đã nâng công trình tại ${op.name} Ô ${Number(payload.slotIndex) + 1} lên Lv.${existing.level}${guestSuffix}`;
+          } else {
+            op.facilities.push({
+              q: payload.q,
+              r: payload.r,
+              slotIndex: payload.slotIndex,
+              buildingId: payload.buildingId,
+              facilityId: payload.buildingId,
+              level: 1,
+            });
+            message = `Đã xây công trình tại ${op.name} Ô ${Number(payload.slotIndex) + 1}${guestSuffix}`;
+          }
         }
         break;
       }
@@ -2451,6 +2487,10 @@ export async function bootRealmApp(opts = {}) {
       }
       case 'outpost_abandon': {
         appState.outposts = (appState.outposts || []).filter((o) => String(o.outpost_id) !== String(payload.outpostId));
+        if (String(appState.preferredOriginOutpostId || '') === String(payload.outpostId)) {
+          appState.preferredOriginOutpostId = null;
+          marchPanel?.selectOriginOutpost?.('');
+        }
         message = `Đã phá dỡ Tiền Đồn & thu hồi 40% vật liệu về Thành Chính${guestSuffix}`;
         break;
       }
@@ -2753,15 +2793,19 @@ export async function bootRealmApp(opts = {}) {
   const panelCtx = {
     state: appState,
     onAction: handlePanelAction,
+    onOriginChange: (originOutpostId) => {
+      appState.preferredOriginOutpostId = originOutpostId || null;
+    },
     openPetPermadeathModal,
     openDispatchModal,
   };
 
   citadelPanel = mountCitadelPanel(document.getElementById('panelSlotCitadel'), panelCtx);
+  marchPanel = mountMarchPanel(document.getElementById('panelSlotMarch'), panelCtx);
   tradePanel = mountTradeDiplomacyPanel(document.getElementById('panelSlotTrade'), panelCtx);
   mountedPanels = [
     citadelPanel,
-    mountMarchPanel(document.getElementById('panelSlotMarch'), panelCtx),
+    marchPanel,
     tradePanel,
     mountLabyrinthPanel(document.getElementById('panelSlotLabyrinth'), panelCtx),
     mountBridgeShopPanel(document.getElementById('panelSlotBridge'), panelCtx),
@@ -3061,6 +3105,12 @@ export async function bootRealmApp(opts = {}) {
     appState.otherCitadels = Array.isArray(src.otherCitadels) ? src.otherCitadels : [];
     appState.outposts = Array.isArray(src.outposts) ? src.outposts : [];
     appState.visibleOutposts = Array.isArray(src.visibleOutposts) ? src.visibleOutposts : [];
+    if (
+      appState.preferredOriginOutpostId
+      && !appState.outposts.some((o) => String(o?.outpost_id) === String(appState.preferredOriginOutpostId) && String(o?.status || 'active') === 'active')
+    ) {
+      appState.preferredOriginOutpostId = null;
+    }
     appState.maxOutposts = Math.max(
       1,
       Math.floor(Number(src.maxOutposts ?? getMaxOutpostsForCitadelLevel(src.citadel?.level || 1))),

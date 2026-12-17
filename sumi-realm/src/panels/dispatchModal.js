@@ -193,8 +193,8 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
     foodManual = false;
     waterManual = false;
     confirmBreakShieldChecked = false;
-    convoyFoodQty = Math.min(100, Math.floor(stock.ownedFood * 0.5));
-    convoyWaterQty = Math.min(60, Math.floor(stock.ownedWater * 0.5));
+    convoyFoodQty = stock.ownedFood > 0 ? Math.max(1, Math.min(100, Math.floor(stock.ownedFood * 0.5))) : 0;
+    convoyWaterQty = Math.floor(stock.ownedWater) > 0 ? Math.max(1, Math.min(60, Math.floor(stock.ownedWater * 0.5))) : 0;
     convoyTransferRaw = Boolean(stock.isOutpost && stock.rawTotal > 0);
 
     if (mission === 'found_outpost') {
@@ -278,7 +278,8 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
     const mission = currentReq.missionType || 'march';
     const isSiegeMission = mission === 'attack' || mission === 'siege';
     const isFoundOutpost = mission === 'found_outpost';
-    const isConvoyMission = mission === 'supply_convoy' || mission === 'garrison_transfer';
+    const isSupplyConvoy = mission === 'supply_convoy';
+    const isConvoyMission = isSupplyConvoy || mission === 'garrison_transfer';
     const meta = MISSION_META[mission] || MISSION_META.march;
     const shieldMs = Math.max(0, Number(state.newbieShieldRemainingMs || 0));
     const needsShieldConfirm = isSiegeMission && shieldMs > 0;
@@ -327,8 +328,8 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
               }
               foodManual = false;
               waterManual = false;
-              convoyFoodQty = Math.min(100, Math.floor(nextStock.ownedFood * 0.5));
-              convoyWaterQty = Math.min(60, Math.floor(nextStock.ownedWater * 0.5));
+              convoyFoodQty = nextStock.ownedFood > 0 ? Math.max(1, Math.min(100, Math.floor(nextStock.ownedFood * 0.5))) : 0;
+              convoyWaterQty = Math.floor(nextStock.ownedWater) > 0 ? Math.max(1, Math.min(60, Math.floor(nextStock.ownedWater * 0.5))) : 0;
               convoyTransferRaw = Boolean(nextStock.isOutpost && nextStock.rawTotal > 0);
               syncDefaultSupplies(getLiveState());
               buildModalDom();
@@ -403,7 +404,11 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
         )
       : null;
 
-    const convoyCargoBox = mission === 'supply_convoy'
+    const convoySummaryEl = isSupplyConvoy
+      ? el('span', { className: 'ctrl-hint tnum', text: '' })
+      : null;
+
+    const convoyCargoBox = isSupplyConvoy
       ? el(
           'div',
           { className: 'dispatch-supplies-box' },
@@ -424,7 +429,8 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
                 step: '10',
                 value: String(convoyFoodQty),
                 onInput: (ev) => {
-                  convoyFoodQty = clampInt(ev.target.value, 0, stock.ownedFood);
+                  convoyFoodQty = Math.max(0, Math.floor(Number(ev.target.value) || 0));
+                  refreshModalLive();
                 },
               }),
             ),
@@ -441,7 +447,8 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
                 step: '10',
                 value: String(convoyWaterQty),
                 onInput: (ev) => {
-                  convoyWaterQty = clampInt(ev.target.value, 0, Math.floor(stock.ownedWater));
+                  convoyWaterQty = Math.max(0, Math.floor(Number(ev.target.value) || 0));
+                  refreshModalLive();
                 },
               }),
             ),
@@ -454,11 +461,15 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
                   type: 'checkbox',
                   id: 'convoyTransferRawCheck',
                   checked: convoyTransferRaw,
-                  onChange: (ev) => { convoyTransferRaw = Boolean(ev.target.checked); },
+                  onChange: (ev) => {
+                    convoyTransferRaw = Boolean(ev.target.checked);
+                    refreshModalLive();
+                  },
                 }),
                 el('span', { text: `Chuyển kèm ${formatViNumber(stock.rawTotal)} nguyên liệu thô về Thành Chính` }),
               )
             : null,
+          convoySummaryEl,
         )
       : null;
 
@@ -676,8 +687,15 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
       waterSlider.setAttribute('max', String(Math.max(0, waterCap)));
       waterSlider.value = String(waterTons);
 
-      const foodOverStock = liveStock.isLive && foodTons > liveStock.ownedFood;
-      const waterOverStock = liveStock.isLive && waterTons > liveStock.ownedWater;
+      const foodOverStock = !isSupplyConvoy && liveStock.isLive && foodTons > liveStock.ownedFood;
+      const waterOverStock = !isSupplyConvoy && liveStock.isLive && waterTons > liveStock.ownedWater;
+      const stockLabel = liveStock.isOutpost ? 'kho Tiền Đồn' : 'kho Thành';
+      const convoyRawCarried = (isSupplyConvoy && convoyTransferRaw && liveStock.isOutpost) ? liveStock.rawTotal : 0;
+      const convoyTotalCargo = convoyFoodQty + convoyWaterQty + convoyRawCarried;
+      if (convoySummaryEl) {
+        const rawPart = convoyRawCarried > 0 ? ` • ${formatViNumber(convoyRawCarried)} thô` : '';
+        convoySummaryEl.textContent = `Tổng hàng tiếp tế: ${formatViNumber(convoyFoodQty)}t Lương • ${formatViNumber(convoyWaterQty)}t Nước${rawPart}`;
+      }
       foodReadout.textContent = `${formatViNumber(foodTons, 1)}/${formatViNumber(foodCap, 1)}t (Kho ${formatViNumber(liveStock.ownedFood)}t)`;
       foodReadout.className = foodOverStock ? 'tnum meta-v--danger' : 'tnum';
       waterReadout.textContent = `${formatViNumber(waterTons, 1)}/${formatViNumber(waterCap, 1)}t (Kho ${formatViNumber(liveStock.ownedWater, 1)}t)`;
@@ -825,8 +843,19 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
       if (mission === 'trade' && preview.tradeCap < tradeQty) {
         validationIssues.push(`Tải trọng hiện tại (${preview.tradeCap}t) nhỏ hơn lượng hàng (${tradeQty}t). Hãy chọn thêm lính hoặc Xe Thồ!`);
       }
-      if (foodOverStock) validationIssues.push(`Lương Thực mang theo (${foodTons}t) vượt kho Thành (${liveStock.ownedFood}t).`);
-      if (waterOverStock) validationIssues.push(`Nước Sạch mang theo (${waterTons}t) vượt kho Thành (${liveStock.ownedWater}t).`);
+      if (isSupplyConvoy) {
+        if (convoyTotalCargo <= 0) {
+          validationIssues.push('Đoàn Tiếp Tế cần chở ít nhất 1 tấn Lương, 1 tấn Nước hoặc Nguyên Liệu Thô.');
+        }
+        if (liveStock.isLive && convoyFoodQty > liveStock.ownedFood) {
+          validationIssues.push(`Lương Thực chuyển (${formatViNumber(convoyFoodQty)}t) vượt ${stockLabel} (${formatViNumber(liveStock.ownedFood)}t).`);
+        }
+        if (liveStock.isLive && convoyWaterQty > Math.floor(liveStock.ownedWater)) {
+          validationIssues.push(`Nước Sạch chuyển (${formatViNumber(convoyWaterQty)}t) vượt ${stockLabel} (${formatViNumber(Math.floor(liveStock.ownedWater))}t).`);
+        }
+      }
+      if (foodOverStock) validationIssues.push(`Lương Thực mang theo (${foodTons}t) vượt ${stockLabel} (${liveStock.ownedFood}t).`);
+      if (waterOverStock) validationIssues.push(`Nước Sạch mang theo (${waterTons}t) vượt ${stockLabel} (${liveStock.ownedWater}t).`);
       if (needsShieldConfirm && !confirmBreakShieldChecked) {
         validationIssues.push('Cần đánh dấu xác nhận hủy Khiên Tân Thủ 5 ngày trước khi Công Thành.');
       }
@@ -834,6 +863,7 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
       const tacticalNodes = [];
       for (const w of preview.warnings) {
         if (w.code === 'CARGO_OVERLOAD') continue;
+        if (isSupplyConvoy && w.code === 'LOW_SUPPLIES_FOR_ETA') continue;
         tacticalNodes.push(makeNoticeBanner(w.message, w.tone));
       }
       if (errorMsg) {
@@ -979,7 +1009,7 @@ export function mountDispatchModal(backdropEl, ctx = {}) {
           ),
           boatBtn,
         ),
-        suppliesBlock,
+        isSupplyConvoy ? null : suppliesBlock,
         summaryStripSlot,
         shieldConfirmRow,
         warningsSlot,
