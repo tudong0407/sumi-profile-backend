@@ -158,9 +158,35 @@ function buildEmptyTruytinhState(uid, todayKey, nowIso, rng = Math.random) {
   };
 }
 
+function isUniqueConflictError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').trim();
+  if (code === '23505') return true;
+  return /duplicate key|unique constraint|23505/i.test(String(err.message || ''));
+}
+
+function computeNextCasUpdatedAt(prevUpdatedAt, nowIso) {
+  const nowMs = Date.parse(nowIso);
+  const prevMs = prevUpdatedAt ? Date.parse(prevUpdatedAt) : NaN;
+  if (Number.isFinite(prevMs) && (!Number.isFinite(nowMs) || nowMs <= prevMs)) {
+    return new Date(prevMs + 1).toISOString();
+  }
+  const candidate = Number.isFinite(nowMs) ? nowIso : new Date().toISOString();
+  if (prevUpdatedAt && String(candidate) === String(prevUpdatedAt)) {
+    return new Date((Number.isFinite(nowMs) ? nowMs : Date.now()) + 1).toISOString();
+  }
+  return candidate;
+}
+
 function normalizeTruytinhState(row, uid, todayKey, nowIso, rng = Math.random) {
   if (!row || typeof row !== 'object') {
-    return { state: buildEmptyTruytinhState(uid, todayKey, nowIso, rng), isNew: true, needsPersist: true };
+    return {
+      state: buildEmptyTruytinhState(uid, todayKey, nowIso, rng),
+      isNew: true,
+      needsPersist: true,
+      prevUpdatedAt: null,
+      prevRow: null,
+    };
   }
   const sameDay = String(row.daily_date || '') === todayKey;
   const rawOmen = String(row.current_omen || '').trim();
@@ -187,7 +213,25 @@ function normalizeTruytinhState(row, uid, todayKey, nowIso, rng = Math.random) {
     state,
     isNew: false,
     needsPersist: !sameDay || !TRUYTINH_OMEN_BY_ID[rawOmen] || !Number.isFinite(jarStartedMs),
+    prevUpdatedAt: row.updated_at ?? null,
+    prevRow: { ...row },
   };
+}
+
+function buildConcurrentConflictResult() {
+  const conflictMsg = 'Thao tác vừa được xử lý ở tiến trình khác — vui lòng thử lại!';
+  return buildDiscordResult({
+    success: false,
+    status: 409,
+    error: 'CONCURRENT_STATE_CONFLICT',
+    title: `${uiEm('ui_warn')} XUNG ĐỘT DỮ LIỆU ĐỒNG THỜI`,
+    description: `• ${conflictMsg}`,
+    color: '#f59e0b',
+    extra: {
+      ok: false,
+      message: conflictMsg,
+    },
+  });
 }
 
 function buildDiscordResult({
@@ -508,7 +552,8 @@ async function fetchTruytinhState(db, uid, todayKey, nowIso, rng = Math.random) 
   return normalizeTruytinhState(row, uid, todayKey, nowIso, rng);
 }
 
-async function persistTruytinhState(db, state, nowIso) {
+async function commitTruytinhStateCas(db, state, { isNew = false, prevUpdatedAt = null, nowIso } = {}) {
+  const nextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowIso);
   const payload = {
     user_id: state.user_id,
     tool_tier: state.tool_tier,
@@ -521,13 +566,90 @@ async function persistTruytinhState(db, state, nowIso) {
     codex_unlocked: state.codex_unlocked,
     lifetime_lt: state.lifetime_lt,
     lifetime_turns: state.lifetime_turns,
-    updated_at: nowIso,
+    updated_at: nextUpdatedAt,
   };
-  const { error } = await db
+
+  if (isNew) {
+    const { error } = await db
+      .from('user_truytinh_state')
+      .insert(payload);
+    if (error) {
+      if (isUniqueConflictError(error)) {
+        return { ok: false, conflict: true, payload: null };
+      }
+      throw new Error(error.message || 'TRUYTINH_STATE_INSERT_FAILED');
+    }
+    return { ok: true, conflict: false, payload };
+  }
+
+  let updQuery = db
     .from('user_truytinh_state')
-    .upsert(payload, { onConflict: 'user_id' });
-  if (error) throw new Error(error.message || 'TRUYTINH_STATE_UPSERT_FAILED');
-  return payload;
+    .update(payload)
+    .eq('user_id', state.user_id);
+
+  if (prevUpdatedAt === null || prevUpdatedAt === undefined) {
+    if (typeof updQuery.is === 'function') {
+      updQuery = updQuery.is('updated_at', null);
+    }
+  } else {
+    updQuery = updQuery.eq('updated_at', prevUpdatedAt);
+  }
+  if (typeof updQuery.select === 'function') {
+    updQuery = updQuery.select('user_id');
+  }
+
+  const { data: rows, error } = await updQuery;
+  if (error) throw new Error(error.message || 'TRUYTINH_STATE_UPDATE_FAILED');
+  if (Array.isArray(rows) && rows.length === 0) {
+    return { ok: false, conflict: true, payload: null };
+  }
+  return { ok: true, conflict: false, payload };
+}
+
+async function restoreTruytinhStateSafe(db, uid, { isNew = false, prevRow = null, committedUpdatedAt = null } = {}, actionLabel = 'restore') {
+  try {
+    if (isNew) {
+      const tbl = db.from('user_truytinh_state');
+      if (tbl && typeof tbl.delete === 'function') {
+        let delQuery = tbl.delete().eq('user_id', uid);
+        if (committedUpdatedAt !== null && committedUpdatedAt !== undefined) {
+          delQuery = delQuery.eq('updated_at', committedUpdatedAt);
+        }
+        const { error: delErr } = await delQuery;
+        if (delErr) {
+          console.error(`[TruyTinh] CRITICAL state delete rollback failed (${actionLabel}):`, uid, delErr.message || delErr);
+        }
+      }
+      return;
+    }
+    if (!prevRow) return;
+    const restorePayload = {
+      tool_tier: prevRow.tool_tier,
+      tinh_huy: prevRow.tinh_huy ?? 0,
+      daily_date: prevRow.daily_date ?? null,
+      turns_used_today: prevRow.turns_used_today ?? 0,
+      current_omen: prevRow.current_omen,
+      jar_started_at: prevRow.jar_started_at,
+      jar_claims_today: prevRow.jar_claims_today ?? 0,
+      codex_unlocked: prevRow.codex_unlocked ?? [],
+      lifetime_lt: prevRow.lifetime_lt ?? 0,
+      lifetime_turns: prevRow.lifetime_turns ?? 0,
+      ...(prevRow.updated_at !== undefined && prevRow.updated_at !== null ? { updated_at: prevRow.updated_at } : {}),
+    };
+    let updQuery = db
+      .from('user_truytinh_state')
+      .update(restorePayload)
+      .eq('user_id', uid);
+    if (committedUpdatedAt !== null && committedUpdatedAt !== undefined) {
+      updQuery = updQuery.eq('updated_at', committedUpdatedAt);
+    }
+    const { error: updErr } = await updQuery;
+    if (updErr) {
+      console.error(`[TruyTinh] CRITICAL state restore rollback failed (${actionLabel}):`, uid, updErr.message || updErr);
+    }
+  } catch (rbErr) {
+    console.error(`[TruyTinh] CRITICAL state restore rollback threw (${actionLabel}):`, uid, rbErr?.message || rbErr);
+  }
 }
 
 function validateUserIdOrErr(userId) {
@@ -588,9 +710,14 @@ export async function getTruytinhHub(userId, opts = {}) {
       });
     }
 
-    const { state, needsPersist } = await fetchTruytinhState(db, uid, todayKey, nowIso, rng);
+    let { state, isNew, prevUpdatedAt, needsPersist } = await fetchTruytinhState(db, uid, todayKey, nowIso, rng);
     if (needsPersist) {
-      await persistTruytinhState(db, state, nowIso);
+      const casRes = await commitTruytinhStateCas(db, state, { isNew, prevUpdatedAt, nowIso });
+      if (casRes.conflict) {
+        ({ state } = await fetchTruytinhState(db, uid, todayKey, nowIso, rng));
+      } else {
+        state = { ...state, updated_at: casRes.payload.updated_at };
+      }
     }
 
     const multInfo = computeTruytinhInternalMultiplier({
@@ -698,7 +825,7 @@ export async function observeTruytinh(userId, actionInput, opts = {}) {
       });
     }
 
-    const { state } = await fetchTruytinhState(db, uid, todayKey, nowIso, rng);
+    const { state, isNew, prevUpdatedAt, prevRow } = await fetchTruytinhState(db, uid, todayKey, nowIso, rng);
     if (state.turns_used_today >= TRUYTINH_DAILY_TURNS) {
       return buildDiscordResult({
         success: false,
@@ -731,22 +858,7 @@ export async function observeTruytinh(userId, actionInput, opts = {}) {
       rng,
     });
 
-    const ltRes = await adjustUserLinhThachAtomic(uid, reward.ltGained, {
-      client: db,
-      reason: 'truytinh_reward',
-    });
-    if (!ltRes?.ok) {
-      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'observe');
-      return buildDiscordResult({
-        success: false,
-        status: 500,
-        error: safeCode,
-        title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
-        description: '• Không thể cộng Linh Thạch lúc này. Lượt quan tinh của bạn vẫn được giữ nguyên.',
-        color: '#ef4444',
-      });
-    }
-
+    // Write-Ahead Optimistic CAS: commit state transition BEFORE crediting LT (zero double-mint on conflict!)
     const nextOmen = rollNextOmen(rng);
     const nextCodex = reward.isNewDiscovery
       ? [...state.codex_unlocked, reward.constellation.id]
@@ -763,20 +875,37 @@ export async function observeTruytinh(userId, actionInput, opts = {}) {
       updated_at: nowIso,
     };
 
+    const casRes = await commitTruytinhStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
+    if (casRes.conflict) {
+      return buildConcurrentConflictResult();
+    }
+    nextState.updated_at = casRes.payload.updated_at;
+
+    let ltRes;
     try {
-      await persistTruytinhState(db, nextState, nowIso);
-    } catch (persistErr) {
-      const rbRes = await adjustUserLinhThachAtomic(uid, -reward.ltGained, {
+      ltRes = await adjustUserLinhThachAtomic(uid, reward.ltGained, {
         client: db,
-        reason: 'truytinh_reward_rollback',
-      }).catch((rbErr) => {
-        console.error('[TruyTinh] CRITICAL rollback failed (observe):', uid, reward.ltGained, rbErr?.message || rbErr);
-        return { ok: false };
+        reason: 'truytinh_reward',
       });
-      if (!rbRes?.ok) {
-        console.error('[TruyTinh] CRITICAL rollback failed (observe):', uid, reward.ltGained, rbRes?.error || 'UNKNOWN');
-      }
-      throw persistErr;
+    } catch (ltErr) {
+      ltRes = { ok: false, error: ltErr?.message || 'LT_SETTLEMENT_FAILED' };
+    }
+    if (!ltRes?.ok) {
+      await restoreTruytinhStateSafe(
+        db,
+        uid,
+        { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
+        'observe',
+      );
+      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'observe');
+      return buildDiscordResult({
+        success: false,
+        status: 500,
+        error: safeCode,
+        title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
+        description: '• Không thể cộng Linh Thạch lúc này. Lượt quan tinh của bạn vẫn được giữ nguyên.',
+        color: '#ef4444',
+      });
     }
 
     const newBalance = Number.isFinite(ltRes.newBalance) ? ltRes.newBalance : (user.linh_thach + reward.ltGained);
@@ -867,7 +996,7 @@ export async function claimTruytinhJar(userId, opts = {}) {
       });
     }
 
-    const { state } = await fetchTruytinhState(db, uid, todayKey, nowIso, rng);
+    const { state, isNew, prevUpdatedAt, prevRow } = await fetchTruytinhState(db, uid, todayKey, nowIso, rng);
     const multInfo = computeTruytinhInternalMultiplier({
       toolTier: state.tool_tier,
       codexCount: state.codex_unlocked.length,
@@ -903,22 +1032,7 @@ export async function claimTruytinhJar(userId, opts = {}) {
       petLevel: user.petLevel,
     });
 
-    const ltRes = await adjustUserLinhThachAtomic(uid, jarReward.ltGained, {
-      client: db,
-      reason: 'truytinh_reward',
-    });
-    if (!ltRes?.ok) {
-      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'claimJar');
-      return buildDiscordResult({
-        success: false,
-        status: 500,
-        error: safeCode,
-        title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
-        description: '• Không thể cộng Linh Thạch từ Bình Lưu Ly lúc này. Tinh lộ của bạn vẫn còn nguyên.',
-        color: '#ef4444',
-      });
-    }
-
+    // Write-Ahead Optimistic CAS: commit jar reset BEFORE crediting LT (zero double-mint on conflict!)
     const nextState = {
       ...state,
       tinh_huy: state.tinh_huy + jarReward.tinhHuyGained,
@@ -928,20 +1042,37 @@ export async function claimTruytinhJar(userId, opts = {}) {
       updated_at: nowIso,
     };
 
+    const casRes = await commitTruytinhStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
+    if (casRes.conflict) {
+      return buildConcurrentConflictResult();
+    }
+    nextState.updated_at = casRes.payload.updated_at;
+
+    let ltRes;
     try {
-      await persistTruytinhState(db, nextState, nowIso);
-    } catch (persistErr) {
-      const rbRes = await adjustUserLinhThachAtomic(uid, -jarReward.ltGained, {
+      ltRes = await adjustUserLinhThachAtomic(uid, jarReward.ltGained, {
         client: db,
-        reason: 'truytinh_reward_rollback',
-      }).catch((rbErr) => {
-        console.error('[TruyTinh] CRITICAL rollback failed (claimJar):', uid, jarReward.ltGained, rbErr?.message || rbErr);
-        return { ok: false };
+        reason: 'truytinh_reward',
       });
-      if (!rbRes?.ok) {
-        console.error('[TruyTinh] CRITICAL rollback failed (claimJar):', uid, jarReward.ltGained, rbRes?.error || 'UNKNOWN');
-      }
-      throw persistErr;
+    } catch (ltErr) {
+      ltRes = { ok: false, error: ltErr?.message || 'LT_SETTLEMENT_FAILED' };
+    }
+    if (!ltRes?.ok) {
+      await restoreTruytinhStateSafe(
+        db,
+        uid,
+        { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
+        'claimJar',
+      );
+      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'claimJar');
+      return buildDiscordResult({
+        success: false,
+        status: 500,
+        error: safeCode,
+        title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
+        description: '• Không thể cộng Linh Thạch từ Bình Lưu Ly lúc này. Tinh lộ của bạn vẫn còn nguyên.',
+        color: '#ef4444',
+      });
     }
 
     const newBalance = Number.isFinite(ltRes.newBalance) ? ltRes.newBalance : (user.linh_thach + jarReward.ltGained);
@@ -1012,7 +1143,7 @@ export async function upgradeTruytinhTool(userId, opts = {}) {
       });
     }
 
-    const { state } = await fetchTruytinhState(db, uid, todayKey, nowIso, rng);
+    const { state, isNew, prevUpdatedAt } = await fetchTruytinhState(db, uid, todayKey, nowIso, rng);
     const nextTier = TRUYTINH_TOOL_BY_TIER[state.tool_tier + 1] || null;
     if (!nextTier) {
       return buildDiscordResult({
@@ -1046,14 +1177,18 @@ export async function upgradeTruytinhTool(userId, opts = {}) {
       });
     }
 
-    // Strictly consumes ONLY Tinh Huy (0 LT touched!)
+    // Strictly consumes ONLY Tinh Huy (0 LT touched!) via Optimistic CAS
     const nextState = {
       ...state,
       tool_tier: nextTier.tier,
       tinh_huy: state.tinh_huy - nextTier.cost_tinh_huy,
       updated_at: nowIso,
     };
-    await persistTruytinhState(db, nextState, nowIso);
+    const casRes = await commitTruytinhStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
+    if (casRes.conflict) {
+      return buildConcurrentConflictResult();
+    }
+    nextState.updated_at = casRes.payload.updated_at;
 
     const nextMultInfo = computeTruytinhInternalMultiplier({
       toolTier: nextState.tool_tier,

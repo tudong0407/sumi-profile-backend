@@ -1125,7 +1125,16 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
                 for (const u of teamB) u.domainRuntime = u === leaderB ? runtimeB : cloneDomainRuntime(runtimeB);
                 const oppTeam = striker.side === 'A' ? teamB : teamA;
                 const allyTeam = striker.side === 'A' ? teamA : teamB;
-                for (const u of allyTeam) syncVampireModeShockState(u, oppTeam, turn, null, gCtxOpts);
+                const shockEvents = [];
+                for (const u of allyTeam) syncVampireModeShockState(u, oppTeam, turn, shockEvents, gCtxOpts);
+                for (const sev of shockEvents) {
+                  turnEvents.push(sev);
+                  const sTxt = cleanInlineMarkdown(sev.desc || sev.skill || '');
+                  if (sTxt) {
+                    pushSubStep('on_hit', sev.skill || sTxt);
+                    highlights.push(`**Hiệp ${turn}:** ${sev.desc || sev.skill}`);
+                  }
+                }
               }
             }
           }

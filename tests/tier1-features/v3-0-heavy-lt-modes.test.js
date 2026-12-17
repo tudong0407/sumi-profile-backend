@@ -202,6 +202,12 @@ function createHeavyModesMockSupabase(seed = {}) {
     async function exec() {
       const firstRow = Array.isArray(writePayload) ? writePayload[0] : writePayload;
       if (
+        typeof tables.onBeforeWrite === 'function'
+        && (action === 'insert' || action === 'upsert' || action === 'update' || action === 'delete')
+      ) {
+        await tables.onBeforeWrite({ tableName, action, payload: firstRow, filters, tables });
+      }
+      if (
         tables.delayOnTable
         && tables.delayOnTable === tableName
         && (!tables.delayOnAction || tables.delayOnAction === action)
@@ -237,7 +243,21 @@ function createHeavyModesMockSupabase(seed = {}) {
         if (isMaybeSingle) return { data: rows[0] || null, error: null };
         return { data: rows, error: null };
       }
-      if (action === 'insert' || action === 'upsert') {
+      if (action === 'insert') {
+        const list = Array.isArray(writePayload) ? writePayload : [writePayload];
+        const store = tables[tableName];
+        if (store instanceof Map) {
+          for (const row of list) {
+            const key = String(row.user_id);
+            if (store.has(key)) {
+              return { data: null, error: { code: '23505', message: `duplicate key value violates unique constraint "${tableName}_pkey"` } };
+            }
+          }
+        }
+        const saved = list.map((row) => upsertRow(tableName, row));
+        return { data: isSingle || isMaybeSingle ? (saved[0] || null) : saved, error: null };
+      }
+      if (action === 'upsert') {
         const list = Array.isArray(writePayload) ? writePayload : [writePayload];
         const saved = list.map((row) => upsertRow(tableName, row));
         return { data: isSingle || isMaybeSingle ? (saved[0] || null) : saved, error: null };
@@ -255,6 +275,19 @@ function createHeavyModesMockSupabase(seed = {}) {
           }
         }
         return { data: isSingle || isMaybeSingle ? (updated[0] || null) : updated, error: null };
+      }
+      if (action === 'delete') {
+        const store = tables[tableName];
+        const deleted = [];
+        if (store instanceof Map) {
+          for (const [k, row] of [...store.entries()]) {
+            if (matchesFilters(row)) {
+              deleted.push(clone(row));
+              store.delete(k);
+            }
+          }
+        }
+        return { data: deleted, error: null };
       }
       return { data: [], error: null };
     }
@@ -624,7 +657,7 @@ test('3. /thuongdoan full loop: incremental CapEx (55k->105k->160k->220k), Capta
     db._tables.users.set(hubRaceUid, { user_id: hubRaceUid, username: 'TdHubRacer', level: 55, linh_thach: 200_000 });
     let tdDelayedHubInit = 0;
     db._tables.delayOnTable = 'user_thuongdoan_state';
-    db._tables.delayOnAction = 'upsert';
+    db._tables.delayOnAction = 'insert';
     db._tables.delayMs = 25;
     db._tables.delayPredicate = (payload) => {
       if (payload?.ship_tier === 0) {
@@ -650,7 +683,7 @@ test('3. /thuongdoan full loop: incremental CapEx (55k->105k->160k->220k), Capta
     const rbUid = '550000000000000099';
     db._tables.users.set(rbUid, { user_id: rbUid, username: 'RollbackMerchant', level: 55, linh_thach: 100_000 });
     db._tables.throwOnTable = 'user_thuongdoan_state';
-    db._tables.throwOnAction = 'upsert';
+    db._tables.throwOnAction = 'insert';
     await assert.rejects(() => upgradeThuongdoanShip(rbUid, { now: t0 }));
     assert.equal(db._tables.users.get(rbUid).linh_thach, 100_000, 'CapEx must roll back cleanly on DB upsert failure');
     db._tables.throwOnTable = null;
@@ -797,7 +830,7 @@ test('4. /tulong full loop: incremental CapEx (65k->120k->185k->250k), 100% priv
     db._tables.users.set(tlHubRaceUid, { user_id: tlHubRaceUid, username: 'TlHubRacer', level: 85, linh_thach: 200_000 });
     let tlDelayedHubInit = 0;
     db._tables.delayOnTable = 'user_tulong_state';
-    db._tables.delayOnAction = 'upsert';
+    db._tables.delayOnAction = 'insert';
     db._tables.delayMs = 25;
     db._tables.delayPredicate = (payload) => {
       if (payload?.array_tier === 0) {
@@ -823,7 +856,7 @@ test('4. /tulong full loop: incremental CapEx (65k->120k->185k->250k), 100% priv
     const tlRbUid = '750000000000000099';
     db._tables.users.set(tlRbUid, { user_id: tlRbUid, username: 'RollbackArray', level: 85, linh_thach: 100_000 });
     db._tables.throwOnTable = 'user_tulong_state';
-    db._tables.throwOnAction = 'upsert';
+    db._tables.throwOnAction = 'insert';
     await assert.rejects(() => upgradeTulongArray(tlRbUid, { now: t0 }));
     assert.equal(db._tables.users.get(tlRbUid).linh_thach, 100_000, 'CapEx must roll back cleanly on DB upsert failure');
     db._tables.throwOnTable = null;
@@ -1341,5 +1374,196 @@ test('8. Express router smoke tests for all 10 /api/v30/{thuongdoan,tulong}/* en
     __resetTulongTestStore();
     if (prevApiKey === undefined) delete process.env.BACKEND_API_KEY;
     else process.env.BACKEND_API_KEY = prevApiKey;
+  }
+});
+
+test('9. Write-Ahead Optimistic CAS concurrency guard on /thuongdoan & /tulong: 409 CONCURRENT_STATE_CONFLICT with 0 double LT minted & 0 double LT debited', async () => {
+  const t0 = new Date('2026-12-17T00:00:00.000Z');
+  const t24h = new Date(t0.getTime() + 24 * 3_600_000);
+  const uid = '919191919191919191';
+  const freshUid = '919191919191919192';
+
+  const readyCycleTd = {
+    cycle_tier: 1,
+    tier_multiplier: 1.0,
+    opex_paid: 7_500,
+    expected_base_net: 4_821,
+    route_id: 'thanh_long_hai_dao',
+    route_spread: 0.04,
+    captain_pet: { pet_id: null, pet_name: 'Thuyền Phó Thương Hội', has_route_synergy: false },
+    started_at: t0.toISOString(),
+    event_spawns_at: new Date(t0.getTime() + 4 * 3_600_000).toISOString(),
+    ends_at: t24h.toISOString(),
+    event_id: 'bao_linh_khi',
+    event_resolved: true,
+    event_factor: 1.0,
+  };
+  const readyCycleTl = {
+    cycle_tier: 1,
+    tier_multiplier: 1.0,
+    opex_paid: 7_300,
+    expected_base_net: 4_821,
+    vein_id: 'huyen_bang_mach',
+    vein_spread: 0.04,
+    pve_protected: true,
+    started_at: t0.toISOString(),
+    event_spawns_at: new Date(t0.getTime() + 4 * 3_600_000).toISOString(),
+    ends_at: t24h.toISOString(),
+    event_id: 'dia_hoa_xung_mach',
+    event_resolved: true,
+    event_factor: 1.0,
+  };
+
+  const db = createHeavyModesMockSupabase({
+    users: [
+      { user_id: uid, username: 'CasHeavyTester', level: 85, linh_thach: 300_000 },
+      { user_id: freshUid, username: 'CasFreshHeavy', level: 85, linh_thach: 300_000 },
+    ],
+    user_thuongdoan_state: [{
+      user_id: uid,
+      ship_tier: 1,
+      capex_invested: 55_000,
+      active_cycle: readyCycleTd,
+      lifetime_cycles: 0,
+      lifetime_opex_paid: 0,
+      lifetime_gross_lt: 0,
+      lifetime_net_lt: 0,
+      updated_at: '2026-12-17T00:00:00.000Z',
+    }],
+    user_tulong_state: [{
+      user_id: uid,
+      array_tier: 1,
+      capex_invested: 65_000,
+      active_cycle: readyCycleTl,
+      lifetime_cycles: 0,
+      lifetime_opex_paid: 0,
+      lifetime_gross_lt: 0,
+      lifetime_net_lt: 0,
+      updated_at: '2026-12-17T00:00:00.000Z',
+    }],
+  });
+  __setSupabaseMockForThuongdoan(db);
+  __setSupabaseMockForTulong(db);
+
+  try {
+    const bumpUpdatedAtOnUpdate = (targetTable) => {
+      let fired = false;
+      db._tables.onBeforeWrite = ({ tableName, action, tables }) => {
+        if (!fired && tableName === targetTable && action === 'update') {
+          fired = true;
+          const row = tables[tableName].get(uid);
+          if (row) {
+            row.updated_at = '2026-12-17T23:59:59.999Z';
+            tables[tableName].set(uid, row);
+          }
+        }
+      };
+    };
+
+    // 9a. Payout paths: stale updated_at -> 409 CONCURRENT_STATE_CONFLICT with ZERO LT minted and ZERO RPC calls!
+    const rpcCountBeforeTdClaim = db._rpcCalls.length;
+    bumpUpdatedAtOnUpdate('user_thuongdoan_state');
+    const tdClaimConflict = await claimThuongdoanVoyage(uid, { now: t24h, rng: createSeededRng(10) });
+    assert.equal(tdClaimConflict.ok, false);
+    assert.equal(tdClaimConflict.success, false);
+    assert.equal(tdClaimConflict.status, 409);
+    assert.equal(tdClaimConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(uid).linh_thach, 300_000, 'Conflicted claimThuongdoanVoyage MUST mint 0 LT');
+    assert.equal(db._rpcCalls.length, rpcCountBeforeTdClaim, 'Write-Ahead CAS must block BEFORE calling rpc_adjust_user_lt');
+    assertCleanDiscordPayload(tdClaimConflict, 'thuongdoan.claim.conflict');
+
+    const rpcCountBeforeTlHarv = db._rpcCalls.length;
+    bumpUpdatedAtOnUpdate('user_tulong_state');
+    const tlHarvConflict = await harvestTulongArray(uid, { now: t24h, rng: createSeededRng(11) });
+    assert.equal(tlHarvConflict.ok, false);
+    assert.equal(tlHarvConflict.success, false);
+    assert.equal(tlHarvConflict.status, 409);
+    assert.equal(tlHarvConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(uid).linh_thach, 300_000, 'Conflicted harvestTulongArray MUST mint 0 LT');
+    assert.equal(db._rpcCalls.length, rpcCountBeforeTlHarv);
+
+    // 9b. Debit paths (upgrade + dispatch/activate): stale updated_at -> 409 AND immediate LT refund (0 net LT debited)!
+    db._tables.user_thuongdoan_state.get(uid).active_cycle = null;
+    db._tables.user_thuongdoan_state.get(uid).updated_at = '2026-12-17T01:00:00.000Z';
+    bumpUpdatedAtOnUpdate('user_thuongdoan_state');
+    const tdUpConflict = await upgradeThuongdoanShip(uid, { now: t24h });
+    assert.equal(tdUpConflict.ok, false);
+    assert.equal(tdUpConflict.status, 409);
+    assert.equal(tdUpConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(uid).linh_thach, 300_000, 'Conflicted upgradeThuongdoanShip MUST refund CapEx');
+    assert.equal(db._tables.user_thuongdoan_state.get(uid).ship_tier, 1);
+
+    db._tables.user_thuongdoan_state.get(uid).updated_at = '2026-12-17T02:00:00.000Z';
+    bumpUpdatedAtOnUpdate('user_thuongdoan_state');
+    const tdDispConflict = await dispatchThuongdoanVoyage(uid, { routeId: 'thanh_long_hai_dao', now: t24h, rng: createSeededRng(12) });
+    assert.equal(tdDispConflict.ok, false);
+    assert.equal(tdDispConflict.status, 409);
+    assert.equal(tdDispConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(uid).linh_thach, 300_000, 'Conflicted dispatchThuongdoanVoyage MUST refund OpEx');
+    assert.equal(db._tables.user_thuongdoan_state.get(uid).active_cycle, null);
+
+    db._tables.user_tulong_state.get(uid).active_cycle = null;
+    db._tables.user_tulong_state.get(uid).updated_at = '2026-12-17T01:00:00.000Z';
+    bumpUpdatedAtOnUpdate('user_tulong_state');
+    const tlUpConflict = await upgradeTulongArray(uid, { now: t24h });
+    assert.equal(tlUpConflict.ok, false);
+    assert.equal(tlUpConflict.status, 409);
+    assert.equal(tlUpConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(uid).linh_thach, 300_000, 'Conflicted upgradeTulongArray MUST refund CapEx');
+    assert.equal(db._tables.user_tulong_state.get(uid).array_tier, 1);
+
+    db._tables.user_tulong_state.get(uid).updated_at = '2026-12-17T02:00:00.000Z';
+    bumpUpdatedAtOnUpdate('user_tulong_state');
+    const tlActConflict = await activateTulongArray(uid, { veinId: 'huyen_bang_mach', now: t24h, rng: createSeededRng(13) });
+    assert.equal(tlActConflict.ok, false);
+    assert.equal(tlActConflict.status, 409);
+    assert.equal(tlActConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(uid).linh_thach, 300_000, 'Conflicted activateTulongArray MUST refund OpEx');
+    assert.equal(db._tables.user_tulong_state.get(uid).active_cycle, null);
+
+    // 9c. Brand-new user insert 23505 race on upgrade -> 409 + immediate LT refund (0 double debit)!
+    db._tables.onBeforeWrite = ({ tableName, action, tables }) => {
+      if (tableName === 'user_thuongdoan_state' && action === 'insert') {
+        tables.user_thuongdoan_state.set(freshUid, {
+          user_id: freshUid, ship_tier: 1, capex_invested: 55_000, active_cycle: null,
+          lifetime_cycles: 0, lifetime_opex_paid: 0, lifetime_gross_lt: 0, lifetime_net_lt: 0,
+          updated_at: '2026-12-17T00:00:00.001Z',
+        });
+      }
+      if (tableName === 'user_tulong_state' && action === 'insert') {
+        tables.user_tulong_state.set(freshUid, {
+          user_id: freshUid, array_tier: 1, capex_invested: 65_000, active_cycle: null,
+          lifetime_cycles: 0, lifetime_opex_paid: 0, lifetime_gross_lt: 0, lifetime_net_lt: 0,
+          updated_at: '2026-12-17T00:00:00.001Z',
+        });
+      }
+    };
+    const tdInsRace = await upgradeThuongdoanShip(freshUid, { now: t0 });
+    assert.equal(tdInsRace.status, 409);
+    assert.equal(tdInsRace.error, 'CONCURRENT_STATE_CONFLICT');
+    const tlInsRace = await upgradeTulongArray(freshUid, { now: t0 });
+    assert.equal(tlInsRace.status, 409);
+    assert.equal(tlInsRace.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(freshUid).linh_thach, 300_000, 'Insert 23505 race on CapEx upgrade MUST refund LT');
+
+    // 9d. Payout ledger failure AFTER Write-Ahead CAS commit -> compensating restore preserves active_cycle!
+    db._tables.onBeforeWrite = null;
+    db._tables.user_thuongdoan_state.get(uid).active_cycle = readyCycleTd;
+    db._tables.user_tulong_state.get(uid).active_cycle = readyCycleTl;
+    db._tables.rpcError = { code: '08006', message: 'ledger down' };
+    db._tables.rpcErrorFn = 'rpc_adjust_user_lt';
+    const failTdClaim = await claimThuongdoanVoyage(uid, { now: t24h, rng: createSeededRng(14) });
+    assert.equal(failTdClaim.success, false);
+    assert.equal(failTdClaim.status, 500);
+    assert.ok(db._tables.user_thuongdoan_state.get(uid).active_cycle, 'Compensating restore must restore /thuongdoan active_cycle');
+    const failTlHarv = await harvestTulongArray(uid, { now: t24h, rng: createSeededRng(15) });
+    assert.equal(failTlHarv.success, false);
+    assert.equal(failTlHarv.status, 500);
+    assert.ok(db._tables.user_tulong_state.get(uid).active_cycle, 'Compensating restore must restore /tulong active_cycle');
+    db._tables.rpcError = null;
+    db._tables.rpcErrorFn = null;
+  } finally {
+    __resetThuongdoanTestStore();
+    __resetTulongTestStore();
   }
 });

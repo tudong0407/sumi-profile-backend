@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+
+const execFileAsync = promisify(execFile);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -46,8 +49,10 @@ export function diffManifestKeys(prevManifest = {}, nextManifest = {}) {
   return { added, changed, removed };
 }
 
-const REQUIRED_WIKI_JSONS = [
+export const REQUIRED_WIKI_JSONS = [
   'meta_icons.json',
+  'meta_v30.json',
+  'phap_tuong.json',
   'pets.json',
   'equipment.json',
   'domains.json',
@@ -61,7 +66,7 @@ const REQUIRED_WIKI_JSONS = [
   'fishing.json',
 ];
 
-const WIKI_HTML_ROUTES = ['/', '/guides/', '/glossary/', '/commands/', '/quanli/', '/cauca/', '/me/'];
+export const WIKI_HTML_ROUTES = ['/', '/meta/', '/guides/', '/glossary/', '/commands/', '/quanli/', '/cauca/', '/me/'];
 
 function collectAllHttpUrls(val, out = []) {
   if (typeof val === 'string') {
@@ -314,6 +319,64 @@ function runWrangler(args) {
   execFileSync(cmd, fullArgs, { cwd: ROOT, stdio: 'inherit' });
 }
 
+async function runWranglerAsync(args) {
+  const isWin = process.platform === 'win32';
+  const cmd = isWin ? 'cmd.exe' : 'npx';
+  const fullArgs = isWin ? ['/c', 'npx', 'wrangler', ...args] : ['wrangler', ...args];
+  await execFileAsync(cmd, fullArgs, {
+    cwd: ROOT,
+    windowsHide: true,
+    maxBuffer: 10 * 1024 * 1024,
+  });
+}
+
+export async function uploadToR2WithWranglerPool(
+  wranglerUploadList = [],
+  nextManifest = {},
+  { concurrency = 8, uploadFn = runWranglerAsync } = {},
+) {
+  const total = wranglerUploadList.length;
+  if (total === 0) return { uploaded: 0, concurrency: 0 };
+  const workerCount = Math.max(1, Math.min(Number(concurrency) || 8, total));
+  let cursor = 0;
+  let uploaded = 0;
+
+  async function worker() {
+    while (true) {
+      const idx = cursor;
+      cursor += 1;
+      if (idx >= total) return;
+      const relPath = wranglerUploadList[idx];
+      const v2Key = nextManifest[relPath];
+      if (!v2Key) {
+        throw new Error(`Missing manifest key for wrangler upload: ${relPath}`);
+      }
+      const ext = path.extname(relPath).toLowerCase();
+      const mime = MIME_BY_EXT[ext] || 'application/octet-stream';
+      await uploadFn([
+        'r2',
+        'object',
+        'put',
+        `${R2_BUCKET}/${v2Key}`,
+        '--file',
+        relPath,
+        '--content-type',
+        mime,
+        '--cache-control',
+        'public, max-age=31536000, immutable',
+        '--remote',
+      ]);
+      uploaded += 1;
+      if (uploaded === total || uploaded % 25 === 0) {
+        console.log(JSON.stringify({ step: 'wrangler_r2_upload_progress', uploaded, total, concurrency: workerCount }));
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return { uploaded, concurrency: workerCount };
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
@@ -359,24 +422,7 @@ async function main() {
     : toUpload;
 
   if (!dryRun && !skipR2 && wranglerUploadList.length > 0) {
-    for (const relPath of wranglerUploadList) {
-      const v2Key = nextManifest[relPath];
-      const ext = path.extname(relPath).toLowerCase();
-      const mime = MIME_BY_EXT[ext] || 'application/octet-stream';
-      runWrangler([
-        'r2',
-        'object',
-        'put',
-        `${R2_BUCKET}/${v2Key}`,
-        '--file',
-        relPath,
-        '--content-type',
-        mime,
-        '--cache-control',
-        'public, max-age=31536000, immutable',
-        '--remote',
-      ]);
-    }
+    await uploadToR2WithWranglerPool(wranglerUploadList, nextManifest, { concurrency: 8 });
   }
 
   runNodeScript('scripts/build_sumi_wiki.mjs');

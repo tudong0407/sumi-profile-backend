@@ -60,11 +60,39 @@ export function pickOwnedDomainId(domains, targetId, entityKind, hasDomainInvent
   }
   const owned = domains.some((d) => (
     d
-    && (d.entity_id === targetId || d.domain_id === targetId)
+    && (d.entity_id === targetId || d.domain_id === targetId || d.sense_id === targetId || d.realm_id === targetId)
     && (!d.entity_kind || !entityKind || d.entity_kind === entityKind)
     && Number(d.quantity ?? 1) > 0
   ));
   return owned ? targetId : null;
+}
+
+export function pickOwnedDomainRow(domains, targetId, entityKind, hasDomainInventory = true) {
+  if (!targetId || !hasDomainInventory || !Array.isArray(domains)) return null;
+  const matches = domains.filter((d) => (
+    d
+    && (d.entity_id === targetId || d.domain_id === targetId || d.sense_id === targetId || d.realm_id === targetId)
+    && (!d.entity_kind || !entityKind || d.entity_kind === entityKind)
+    && Number(d.quantity ?? 1) > 0
+  ));
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => {
+    const stageDiff = Number(b.signature_stage || 0) - Number(a.signature_stage || 0);
+    if (stageDiff !== 0) return stageDiff;
+    const refineDiff = Number(b.signature_refine || 0) - Number(a.signature_refine || 0);
+    if (refineDiff !== 0) return refineDiff;
+    return (ENCHANT_RANK[String(b.enchant_grade || 'D').toUpperCase()] || 1)
+      - (ENCHANT_RANK[String(a.enchant_grade || 'D').toUpperCase()] || 1);
+  });
+  const best = matches[0];
+  const resolvedId = String(best.entity_id || best.domain_id || best.sense_id || best.realm_id || targetId);
+  const { id: _dbRowId, ...rest } = best;
+  return {
+    ...rest,
+    id: resolvedId,
+    entity_id: resolvedId,
+    entity_kind: entityKind || best.entity_kind || null,
+  };
 }
 
 function resolvePetForLoadout(loadout, pets = []) {
@@ -124,6 +152,13 @@ export function buildSyntheticProfile(
     ?? 0,
   ) || 0;
 
+  const domainId = pickOwnedDomainId(domains, loadout.domain_id, 'domain', hasDomainInventory);
+  const senseId = pickOwnedDomainId(domains, loadout.sense_id, 'sense', hasDomainInventory);
+  const realmId = pickOwnedDomainId(domains, loadout.realm_id, 'realm', hasDomainInventory);
+  const domainRow = domainId ? pickOwnedDomainRow(domains, domainId, 'domain', hasDomainInventory) : null;
+  const senseRow = senseId ? pickOwnedDomainRow(domains, senseId, 'sense', hasDomainInventory) : null;
+  const realmRow = realmId ? pickOwnedDomainRow(domains, realmId, 'realm', hasDomainInventory) : null;
+
   return {
     user_id: `${cleanId}_bo${slotIndex}`,
     ownerUserId: cleanId,
@@ -142,9 +177,12 @@ export function buildSyntheticProfile(
     equipped_roles: Array.isArray(baseProfile?.equipped_roles) ? baseProfile.equipped_roles : [],
     pet,
     domain_loadout: {
-      domain_id: pickOwnedDomainId(domains, loadout.domain_id, 'domain', hasDomainInventory),
-      sense_id: pickOwnedDomainId(domains, loadout.sense_id, 'sense', hasDomainInventory),
-      realm_id: pickOwnedDomainId(domains, loadout.realm_id, 'realm', hasDomainInventory),
+      domain_id: domainId,
+      sense_id: senseId,
+      realm_id: realmId,
+      domain: domainRow,
+      sense: senseRow,
+      realm: realmRow,
     },
   };
 }

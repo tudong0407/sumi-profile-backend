@@ -790,6 +790,7 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
     const battle = simulateTeamBattle(challengerUnits, defenderUnits, {
       mode: isPvpTakeover ? '3v3' : '3vBoss',
       maxTurns: 60,
+      defenderWinsOnTimeout: !isPvpTakeover,
       veinLabel: `MỎ #${vein.slot_index || 1} • HẠNG ${vein.tier_code} • ${vein.boss_name}`,
       rng: opts.rng,
     });

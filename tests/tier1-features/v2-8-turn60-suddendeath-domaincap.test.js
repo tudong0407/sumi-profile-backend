@@ -191,9 +191,10 @@ test('1. Default maxTurns = 60 across 1v1, 1v1 fast, 3v3 & PvE Boss modes (+ Sol
   assert.match(questSrc, /battleKind:\s*'tower',\s*maxTurns:\s*60,\s*defenderWinsOnTimeout:\s*true/s);
   assert.match(teamTowerSrc, /mode:\s*guardian\.mode,\s*maxTurns:\s*60,\s*defenderWinsOnTimeout:\s*true/s);
   assert.equal((dungeonSrc.match(/maxTurns:\s*60/g) || []).length >= 2, true, 'dungeonService boss/miniboss must use maxTurns: 60');
+  assert.equal((dungeonSrc.match(/defenderWinsOnTimeout:\s*true/g) || []).length >= 2, true, 'dungeonService boss/miniboss must set defenderWinsOnTimeout: true');
   assert.doesNotMatch(dungeonSrc, /maxTurns:\s*30/);
-  assert.match(spiritVeinSrc, /mode:\s*isPvpTakeover\s*\?\s*'3v3'\s*:\s*'3vBoss',\s*maxTurns:\s*60/s);
-  assert.match(fishingSrc, /mode:\s*'sea_boss',\s*maxTurns:\s*60/s);
+  assert.match(spiritVeinSrc, /mode:\s*isPvpTakeover\s*\?\s*'3v3'\s*:\s*'3vBoss',\s*maxTurns:\s*60,\s*defenderWinsOnTimeout:\s*!isPvpTakeover/s);
+  assert.match(fishingSrc, /mode:\s*'sea_boss',\s*maxTurns:\s*60,\s*defenderWinsOnTimeout:\s*true/s);
 
   // 1e. Live Solo Tower Boss anti-cheese regression: Stall player with higher %HP at Turn 30 cannot cheese win at T30,
   // continues to Turn 51+ Sudden Death (Player 10%/turn vs Boss 5%/turn) and loses!

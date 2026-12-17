@@ -1226,6 +1226,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     const battleResult = await simulateBattle(playerIn, bossCompiled, {
       mode: 'dungeon',
       maxTurns: 60,
+      defenderWinsOnTimeout: true,
       dungeonRules: true,
       ignoreDiscontent: true,
       playerInitialHp: currentHp,
@@ -1395,6 +1396,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     const battleResult = await simulateBattle(playerIn, mbCompiled, {
       mode: 'dungeon',
       maxTurns: 60,
+      defenderWinsOnTimeout: true,
       dungeonRules: true,
       ignoreDiscontent: true,
       playerInitialHp: currentHp,

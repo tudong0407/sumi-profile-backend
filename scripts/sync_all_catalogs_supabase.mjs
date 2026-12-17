@@ -1,6 +1,6 @@
 /**
  * scripts/sync_all_catalogs_supabase.mjs
- * Đồng bộ toàn bộ PET_CATALOG (241), EQUIPMENT_CATALOG (334), user_pets & user_roles lên Supabase/Local PG
+ * Đồng bộ toàn bộ PET_CATALOG (294), EQUIPMENT_CATALOG (601), user_pets & user_roles lên Supabase/Local PG
  * qua batched .upsert() (chunks of 100), kích hoạt đồng bộ tức thì 3 nút (legacy, tuf, supa)
  * và xác minh đủ số bản ghi + 0 bản ghi lệch chuẩn trên cả 3 nút sau khi chạy.
  */
@@ -14,6 +14,8 @@ import {
   supabase,
   refreshDbControlState,
   getDbNodeUrlMap,
+  normalizeBaseUrl,
+  isLanUrlReachableOnLocalSubnet,
   stopDbControlStatePoller,
 } from '../src/config/supabase.js';
 import { getValidSyncTokens } from '../src/services/autoSyncService.js';
@@ -30,8 +32,13 @@ export const REQUIRED_CANARY_PET_TYPES = [
   'hong_mong_huyen_lang',
   'kim_si_dai_bang_co',
   'hoang_tuyen_bi_ngan_elf',
+  'huyet_to_nu_so_vampire',
 ];
-export const REQUIRED_CANARY_ITEM_IDS = ['weapon_mythic_78'];
+export const REQUIRED_CANARY_ITEM_IDS = [
+  'weapon_mythic_78',
+  'weapon_v30_u_1',
+  'sig_weapon_canh_kim_angel',
+];
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -187,15 +194,113 @@ function parseExactCountFromContentRange(headerVal) {
   return m ? Number(m[1]) : null;
 }
 
-async function postSyncEndpointWithBusyRetry(url, headers, bodyObj, maxAttempts = 6) {
+const LAN_PROBE_TIMEOUT_MS = 2500;
+const REMOTE_FETCH_TIMEOUT_MS = 12000;
+const UNREACHABLE_HTTP_STATUSES = new Set([520, 521, 522, 523, 524, 525, 526, 530]);
+
+function isPrivateLanIpv4Url(rawUrl) {
+  try {
+    const host = new URL(normalizeBaseUrl(rawUrl)).hostname.replace(/^\[|\]$/g, '');
+    return /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host);
+  } catch {
+    return false;
+  }
+}
+
+function dedupeUrls(candidates) {
+  const out = [];
+  for (const raw of candidates) {
+    const clean = normalizeBaseUrl(raw);
+    if (clean && !out.includes(clean)) out.push(clean);
+  }
+  return out;
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = REMOTE_FETCH_TIMEOUT_MS, fetchImpl = fetch) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(new Error(`Request timed out after ${timeoutMs}ms: ${url}`)), timeoutMs);
+  timer.unref?.();
+  try {
+    return await fetchImpl(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function getAdminSyncBaseCandidates(nodeName, env = process.env) {
+  if (nodeName === 'legacy') {
+    const legacyExplicit = normalizeBaseUrl(env?.LEGACY_ADMIN_URL);
+    const legacyFallback = legacyExplicit || 'https://legacy.thodong.com';
+    const lanUrl = 'http://192.168.1.4:3000';
+    if (legacyExplicit) {
+      return dedupeUrls([legacyExplicit, lanUrl, 'https://legacy.thodong.com']);
+    }
+    return isLanUrlReachableOnLocalSubnet(lanUrl)
+      ? dedupeUrls([lanUrl, legacyFallback])
+      : dedupeUrls([legacyFallback, lanUrl]);
+  }
+  if (nodeName === 'tuf') {
+    return dedupeUrls([
+      env?.TUF_ADMIN_URL,
+      'http://127.0.0.1:3000',
+      'https://tuf.thodong.com',
+    ]);
+  }
+  return [];
+}
+
+export function getVerifyNodeUrlCandidates(env = process.env) {
+  const map = getDbNodeUrlMap(env);
+  const legacyExplicit = normalizeBaseUrl(env?.DB_URL_LEGACY);
+  const legacyCandidates = dedupeUrls([
+    legacyExplicit,
+    map.DB_URL_LEGACY,
+    'http://192.168.1.4:5435',
+    map.DB_URL_LEGACY_FALLBACK,
+    'https://supa.thodong.com',
+  ]);
+  const tufCandidates = dedupeUrls([
+    env?.DB_URL_TUF,
+    map.DB_URL_TUF,
+    'http://127.0.0.1:5435',
+    map.DB_URL_TUF_FALLBACK,
+    'https://tuf-supa.thodong.com',
+  ]);
+  const supaCandidates = dedupeUrls([
+    env?.DB_URL_SUPA,
+    map.DB_URL_SUPA,
+  ]);
+  return {
+    legacy: legacyCandidates,
+    tuf: tufCandidates,
+    supa: supaCandidates,
+  };
+}
+
+async function postSyncEndpointWithBusyRetry(
+  url,
+  headers,
+  bodyObj,
+  maxAttempts = 6,
+  { fetchImpl = fetch, timeoutMs = null, maxNetworkAttempts = null } = {},
+) {
+  const isLan = isPrivateLanIpv4Url(url);
+  const effectiveTimeout = timeoutMs ?? (isLan ? LAN_PROBE_TIMEOUT_MS : REMOTE_FETCH_TIMEOUT_MS);
+  const effectiveMaxNetErrors = maxNetworkAttempts ?? (isLan ? 1 : 2);
   let last = null;
+  let networkErrors = 0;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(bodyObj),
-      });
+      const resp = await fetchWithTimeout(
+        url,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(bodyObj),
+        },
+        effectiveTimeout,
+        fetchImpl,
+      );
       const body = await resp.json().catch(() => null);
       last = { status: resp.status, body };
       if (resp.status === 409 || body?.busy) {
@@ -206,86 +311,110 @@ async function postSyncEndpointWithBusyRetry(url, headers, bodyObj, maxAttempts 
       }
       return last;
     } catch (err) {
-      last = { error: err.message };
-      if (attempt < maxAttempts - 1) {
-        await sleep(300 * (attempt + 1));
+      networkErrors += 1;
+      last = { error: err?.message || String(err) };
+      if (networkErrors >= effectiveMaxNetErrors || attempt >= maxAttempts - 1) {
+        return last;
       }
+      await sleep(300 * (attempt + 1));
     }
   }
   return last;
 }
 
-export async function triggerCatalogThreeNodeSync(activeWriter) {
-  const syncKey = getValidSyncTokens()[0] || process.env.BACKEND_API_KEY || '';
+async function postSyncEndpointWithFallback(
+  baseCandidates,
+  endpointPath,
+  headers,
+  bodyObj,
+  options = {},
+) {
+  let last = null;
+  for (const baseUrl of baseCandidates) {
+    const res = await postSyncEndpointWithBusyRetry(
+      `${baseUrl}${endpointPath}`,
+      headers,
+      bodyObj,
+      options.maxAttempts ?? 6,
+      options,
+    );
+    last = { ...res, baseUrl };
+    if (!res?.error && res?.status && !UNREACHABLE_HTTP_STATUSES.has(res.status)) {
+      return last;
+    }
+  }
+  return last;
+}
+
+export async function triggerCatalogThreeNodeSync(activeWriter, options = {}) {
+  const env = options.env || process.env;
+  const fetchImpl = options.fetchImpl || fetch;
+  const syncKey = getValidSyncTokens()[0] || env.BACKEND_API_KEY || '';
   const headers = {
     'Content-Type': 'application/json',
     ...(syncKey ? { 'x-sync-key': syncKey } : {}),
-    ...(process.env.BACKEND_API_KEY ? { 'x-api-key': process.env.BACKEND_API_KEY } : {}),
+    ...(env.BACKEND_API_KEY ? { 'x-api-key': env.BACKEND_API_KEY } : {}),
   };
 
+  const legacyBases = getAdminSyncBaseCandidates('legacy', env);
+  const tufBases = getAdminSyncBaseCandidates('tuf', env);
+
   const out = {};
-  for (const [nodeName, baseUrl] of [
-    ['legacy', 'http://192.168.1.4:3000'],
-    ['tuf', 'http://127.0.0.1:3000'],
+  for (const [nodeName, baseCandidates] of [
+    ['legacy', legacyBases],
+    ['tuf', tufBases],
   ]) {
-    out[`${nodeName}_sync_now`] = await postSyncEndpointWithBusyRetry(
-      `${baseUrl}/api/admin/db-sync-now`,
+    out[`${nodeName}_sync_now`] = await postSyncEndpointWithFallback(
+      baseCandidates,
+      '/api/admin/db-sync-now',
       headers,
       { reason: 'catalog-upsert-sync' },
+      { fetchImpl },
     );
   }
 
   if (activeWriter === 'tuf') {
-    out.legacy_catchup = await postSyncEndpointWithBusyRetry(
-      'http://192.168.1.4:3000/api/admin/db-catchup',
+    out.legacy_catchup = await postSyncEndpointWithFallback(
+      legacyBases,
+      '/api/admin/db-catchup',
       headers,
       { restoreWriter: false, reason: 'catalog-upsert-sync' },
+      { fetchImpl },
     );
   }
 
   return out;
 }
 
-export async function verifyCatalogThreeNodeParity({
-  expectedPets = PET_CATALOG.length,
-  expectedItems = EQUIPMENT_CATALOG.length,
-  maxWaitAttempts = 10,
-  waitDelayMs = 800,
-} = {}) {
-  const map = getDbNodeUrlMap(process.env);
-  const supaKey = process.env.SUPABASE_KEY;
-  const headers = {
-    apikey: supaKey,
-    Authorization: `Bearer ${supaKey}`,
-    Prefer: 'count=exact',
-  };
-  const nodes = {
-    legacy: map.DB_URL_LEGACY || 'http://192.168.1.4:5435',
-    tuf: map.DB_URL_TUF || 'http://127.0.0.1:5435',
-    supa: map.DB_URL_SUPA,
-  };
-
-  let lastSnapshot = null;
-  let lastMismatchReason = null;
-
-  for (let attempt = 0; attempt < maxWaitAttempts; attempt += 1) {
-    const perNode = {};
-    let allMatch = true;
-    let mismatch = null;
-
-    for (const [name, base] of Object.entries(nodes)) {
+async function probeSingleNodeCatalogParity(candidates, headers, fetchImpl = fetch) {
+  let lastErr = null;
+  for (const base of candidates) {
+    const timeoutMs = isPrivateLanIpv4Url(base) ? LAN_PROBE_TIMEOUT_MS : REMOTE_FETCH_TIMEOUT_MS;
+    try {
       const [petsHead, itemsHead, canaryPetsResp, canaryItemsResp] = await Promise.all([
-        fetch(`${base}/rest/v1/pets?select=pet_type&limit=1`, { headers }),
-        fetch(`${base}/rest/v1/pet_items?select=item_id&limit=1`, { headers }),
-        fetch(
+        fetchWithTimeout(`${base}/rest/v1/pets?select=pet_type&limit=1`, { headers }, timeoutMs, fetchImpl),
+        fetchWithTimeout(`${base}/rest/v1/pet_items?select=item_id&limit=1`, { headers }, timeoutMs, fetchImpl),
+        fetchWithTimeout(
           `${base}/rest/v1/pets?pet_type=in.(${REQUIRED_CANARY_PET_TYPES.join(',')})&select=pet_type`,
           { headers },
+          timeoutMs,
+          fetchImpl,
         ),
-        fetch(
+        fetchWithTimeout(
           `${base}/rest/v1/pet_items?item_id=in.(${REQUIRED_CANARY_ITEM_IDS.join(',')})&select=item_id`,
           { headers },
+          timeoutMs,
+          fetchImpl,
         ),
       ]);
+
+      if (
+        UNREACHABLE_HTTP_STATUSES.has(petsHead.status)
+        || UNREACHABLE_HTTP_STATUSES.has(itemsHead.status)
+      ) {
+        lastErr = new Error(`HTTP ${petsHead.status}/${itemsHead.status} from ${base}`);
+        continue;
+      }
 
       const petsRange = petsHead.headers.get('content-range');
       const itemsRange = itemsHead.headers.get('content-range');
@@ -299,7 +428,8 @@ export async function verifyCatalogThreeNodeParity({
       const missingCanaryPets = REQUIRED_CANARY_PET_TYPES.filter((id) => !foundCanaryPets.has(id));
       const missingCanaryItems = REQUIRED_CANARY_ITEM_IDS.filter((id) => !foundCanaryItems.has(id));
 
-      perNode[name] = {
+      return {
+        ok: petsHead.ok && itemsHead.ok,
         endpoint: base,
         petsCountRange: petsRange,
         petsCount,
@@ -308,17 +438,69 @@ export async function verifyCatalogThreeNodeParity({
         missingCanaryPets,
         missingCanaryItems,
       };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  return {
+    ok: false,
+    endpoint: candidates[0] || '',
+    error: lastErr?.message || 'All candidate endpoints unreachable',
+    petsCountRange: null,
+    petsCount: null,
+    petItemsCountRange: null,
+    petItemsCount: null,
+    missingCanaryPets: [...REQUIRED_CANARY_PET_TYPES],
+    missingCanaryItems: [...REQUIRED_CANARY_ITEM_IDS],
+  };
+}
+
+export async function verifyCatalogThreeNodeParity({
+  expectedPets = PET_CATALOG.length,
+  expectedItems = EQUIPMENT_CATALOG.length,
+  maxWaitAttempts = 10,
+  waitDelayMs = 800,
+  env = process.env,
+  fetchImpl = fetch,
+} = {}) {
+  const supaKey = env.SUPABASE_KEY;
+  const headers = {
+    apikey: supaKey,
+    Authorization: `Bearer ${supaKey}`,
+    Prefer: 'count=exact',
+  };
+  const nodeCandidates = getVerifyNodeUrlCandidates(env);
+
+  let lastSnapshot = null;
+  let lastMismatchReason = null;
+
+  for (let attempt = 0; attempt < maxWaitAttempts; attempt += 1) {
+    const perNode = {};
+    let allMatch = true;
+    let mismatch = null;
+
+    for (const [name, candidates] of Object.entries(nodeCandidates)) {
+      const probe = await probeSingleNodeCatalogParity(candidates, headers, fetchImpl);
+      perNode[name] = {
+        endpoint: probe.endpoint,
+        petsCountRange: probe.petsCountRange,
+        petsCount: probe.petsCount,
+        petItemsCountRange: probe.petItemsCountRange,
+        petItemsCount: probe.petItemsCount,
+        missingCanaryPets: probe.missingCanaryPets,
+        missingCanaryItems: probe.missingCanaryItems,
+        ...(probe.error ? { error: probe.error } : {}),
+      };
 
       if (
-        !petsHead.ok
-        || !itemsHead.ok
-        || petsCount !== expectedPets
-        || itemsCount !== expectedItems
-        || missingCanaryPets.length > 0
-        || missingCanaryItems.length > 0
+        !probe.ok
+        || probe.petsCount !== expectedPets
+        || probe.petItemsCount !== expectedItems
+        || probe.missingCanaryPets.length > 0
+        || probe.missingCanaryItems.length > 0
       ) {
         allMatch = false;
-        mismatch = `Node ${name} (${base}) parity mismatch: pets=${petsCount}/${expectedPets}, pet_items=${itemsCount}/${expectedItems}, missingPets=[${missingCanaryPets.join(',')}], missingItems=[${missingCanaryItems.join(',')}]`;
+        mismatch = `Node ${name} (${probe.endpoint}) parity mismatch: pets=${probe.petsCount}/${expectedPets}, pet_items=${probe.petItemsCount}/${expectedItems}, missingPets=[${probe.missingCanaryPets.join(',')}], missingItems=[${probe.missingCanaryItems.join(',')}]${probe.error ? `, error=${probe.error}` : ''}`;
       }
     }
 

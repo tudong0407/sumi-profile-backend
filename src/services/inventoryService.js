@@ -4469,7 +4469,7 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
       }
     }
 
-    if (!targetRow && (matchedKind === 'domain' || matchedKind === '')) {
+    if (!targetRow && (matchedKind === 'domain' || matchedKind === 'item' || matchedKind === '')) {
       const sigDomains = domains.filter((d) =>
         Boolean(d?.is_signature_domain || V30_VAMPIRE_SIG_DOMAIN_BY_ID[d?.entity_id]),
       );

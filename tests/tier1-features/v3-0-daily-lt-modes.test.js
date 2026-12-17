@@ -203,6 +203,12 @@ function createDailyModesMockSupabase(seed = {}) {
     async function exec() {
       const firstRow = Array.isArray(writePayload) ? writePayload[0] : writePayload;
       if (
+        typeof tables.onBeforeWrite === 'function'
+        && (action === 'insert' || action === 'upsert' || action === 'update' || action === 'delete')
+      ) {
+        await tables.onBeforeWrite({ tableName, action, payload: firstRow, filters, tables });
+      }
+      if (
         tables.delayOnTable
         && tables.delayOnTable === tableName
         && (!tables.delayOnAction || tables.delayOnAction === action)
@@ -231,7 +237,21 @@ function createDailyModesMockSupabase(seed = {}) {
         if (isMaybeSingle) return { data: rows[0] || null, error: null };
         return { data: rows, error: null };
       }
-      if (action === 'insert' || action === 'upsert') {
+      if (action === 'insert') {
+        const list = Array.isArray(writePayload) ? writePayload : [writePayload];
+        const store = tables[tableName];
+        if (store instanceof Map) {
+          for (const row of list) {
+            const key = String(row.user_id);
+            if (store.has(key)) {
+              return { data: null, error: { code: '23505', message: `duplicate key value violates unique constraint "${tableName}_pkey"` } };
+            }
+          }
+        }
+        const saved = list.map((row) => upsertRow(tableName, row));
+        return { data: isSingle || isMaybeSingle ? (saved[0] || null) : saved, error: null };
+      }
+      if (action === 'upsert') {
         const list = Array.isArray(writePayload) ? writePayload : [writePayload];
         const saved = list.map((row) => upsertRow(tableName, row));
         return { data: isSingle || isMaybeSingle ? (saved[0] || null) : saved, error: null };
@@ -250,6 +270,19 @@ function createDailyModesMockSupabase(seed = {}) {
         }
         return { data: isSingle || isMaybeSingle ? (updated[0] || null) : updated, error: null };
       }
+      if (action === 'delete') {
+        const store = tables[tableName];
+        const deleted = [];
+        if (store instanceof Map) {
+          for (const [k, row] of [...store.entries()]) {
+            if (matchesFilters(row)) {
+              deleted.push(clone(row));
+              store.delete(k);
+            }
+          }
+        }
+        return { data: deleted, error: null };
+      }
       return { data: [], error: null };
     }
 
@@ -264,6 +297,9 @@ function createDailyModesMockSupabase(seed = {}) {
     },
     async rpc(fnName, params) {
       rpcCalls.push({ fnName, params: clone(params) });
+      if (tables.rpcError && (!tables.rpcErrorFn || tables.rpcErrorFn === fnName)) {
+        return { data: null, error: clone(tables.rpcError) };
+      }
       if (fnName === 'rpc_adjust_user_lt') {
         const uid = String(params.p_user_id);
         const delta = Number(params.p_delta);
@@ -882,7 +918,7 @@ test('6. Express router smoke test for all 8 /api/v30/{truytinh,batdiep}/* endpo
     // the committed action back to `turns_used_today === 0`.
     let ttDelayedHubUpserts = 0;
     db._tables.delayOnTable = 'user_truytinh_state';
-    db._tables.delayOnAction = 'upsert';
+    db._tables.delayOnAction = 'update';
     db._tables.delayMs = 25;
     db._tables.delayPredicate = (payload) => {
       if (payload?.turns_used_today === 0) {
@@ -958,5 +994,175 @@ test('6. Express router smoke test for all 8 /api/v30/{truytinh,batdiep}/* endpo
     __resetBatdiepTestStore();
     if (prevApiKey === undefined) delete process.env.BACKEND_API_KEY;
     else process.env.BACKEND_API_KEY = prevApiKey;
+  }
+});
+
+test('7. Write-Ahead Optimistic CAS concurrency guard on /truytinh & /batdiep: 409 CONCURRENT_STATE_CONFLICT with 0 double LT minted/debited + compensating restore', async () => {
+  const now = new Date('2026-12-17T10:00:00.000Z');
+  const past6h = new Date(now.getTime() - 6 * 3_600_000).toISOString();
+  const uid = '777888999000111222';
+  const freshUid = '777888999000111223';
+
+  const db = createDailyModesMockSupabase({
+    users: [
+      { user_id: uid, username: 'CasDailyTester', level: 50, linh_thach: 10_000 },
+      { user_id: freshUid, username: 'CasFreshDaily', level: 10, linh_thach: 5_000 },
+    ],
+    user_truytinh_state: [{
+      user_id: uid,
+      tool_tier: 1,
+      tinh_huy: 500,
+      daily_date: '2026-12-17',
+      turns_used_today: 0,
+      current_omen: 'sao_bang',
+      jar_started_at: past6h,
+      jar_claims_today: 0,
+      codex_unlocked: [],
+      lifetime_lt: 0,
+      lifetime_turns: 0,
+      updated_at: '2026-12-17T09:00:00.000Z',
+    }],
+    user_batdiep_state: [{
+      user_id: uid,
+      net_tier: 1,
+      phan_tien: 500,
+      daily_date: '2026-12-17',
+      turns_used_today: 0,
+      current_rhythm: 'dau_nhuy',
+      chime_1_started_at: past6h,
+      chime_2_started_at: past6h,
+      chime_claims_today: 0,
+      codex_unlocked: [],
+      lifetime_lt: 0,
+      lifetime_turns: 0,
+      updated_at: '2026-12-17T09:00:00.000Z',
+    }],
+  });
+  __setSupabaseMockForTruytinh(db);
+  __setSupabaseMockForBatdiep(db);
+
+  try {
+    // Helper: simulate concurrent node advancing updated_at right before CAS update
+    const bumpUpdatedAtOnUpdate = (targetTable) => {
+      let fired = false;
+      db._tables.onBeforeWrite = ({ tableName, action, tables }) => {
+        if (!fired && tableName === targetTable && action === 'update') {
+          fired = true;
+          const row = tables[tableName].get(uid);
+          if (row) {
+            row.updated_at = '2026-12-17T09:59:59.999Z';
+            tables[tableName].set(uid, row);
+          }
+        }
+      };
+    };
+
+    // 7a. observeTruytinh stale updated_at -> 409 CONCURRENT_STATE_CONFLICT, 0 LT minted, 0 RPC calls!
+    const rpcCountBeforeObs = db._rpcCalls.length;
+    bumpUpdatedAtOnUpdate('user_truytinh_state');
+    const obsConflict = await observeTruytinh(uid, 'thu_tinh_vong', { now, rng: createSeededRng(1) });
+    assert.equal(obsConflict.ok, false);
+    assert.equal(obsConflict.success, false);
+    assert.equal(obsConflict.status, 409);
+    assert.equal(obsConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(uid).linh_thach, 10_000, 'Conflicted observeTruytinh MUST mint 0 LT');
+    assert.equal(db._rpcCalls.length, rpcCountBeforeObs, 'Write-Ahead CAS must reject BEFORE calling rpc_adjust_user_lt');
+    assertCleanDiscordPayload(obsConflict, 'truytinh.observe.conflict');
+
+    // 7b. claimTruytinhJar stale updated_at -> 409, 0 LT minted!
+    db._tables.user_truytinh_state.get(uid).updated_at = '2026-12-17T09:10:00.000Z';
+    bumpUpdatedAtOnUpdate('user_truytinh_state');
+    const jarConflict = await claimTruytinhJar(uid, { now });
+    assert.equal(jarConflict.ok, false);
+    assert.equal(jarConflict.success, false);
+    assert.equal(jarConflict.status, 409);
+    assert.equal(jarConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(uid).linh_thach, 10_000, 'Conflicted claimTruytinhJar MUST mint 0 LT');
+
+    // 7c. upgradeTruytinhTool stale updated_at -> 409, 0 Tinh Huy debited!
+    db._tables.user_truytinh_state.get(uid).updated_at = '2026-12-17T09:20:00.000Z';
+    bumpUpdatedAtOnUpdate('user_truytinh_state');
+    const ttUpConflict = await upgradeTruytinhTool(uid, { now });
+    assert.equal(ttUpConflict.ok, false);
+    assert.equal(ttUpConflict.success, false);
+    assert.equal(ttUpConflict.status, 409);
+    assert.equal(ttUpConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.user_truytinh_state.get(uid).tool_tier, 1);
+    assert.equal(db._tables.user_truytinh_state.get(uid).tinh_huy, 500);
+
+    // 7d. catchBatdiep, claimBatdiepChime, upgradeBatdiepNet stale updated_at -> 409, 0 LT minted, 0 Phấn Tiên debited!
+    const rpcCountBeforeBd = db._rpcCalls.length;
+    bumpUpdatedAtOnUpdate('user_batdiep_state');
+    const catchConflict = await catchBatdiep(uid, 'vot_nhe', { now, rng: createSeededRng(2) });
+    assert.equal(catchConflict.ok, false);
+    assert.equal(catchConflict.success, false);
+    assert.equal(catchConflict.status, 409);
+    assert.equal(catchConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(uid).linh_thach, 10_000);
+    assert.equal(db._rpcCalls.length, rpcCountBeforeBd);
+
+    db._tables.user_batdiep_state.get(uid).updated_at = '2026-12-17T09:10:00.000Z';
+    bumpUpdatedAtOnUpdate('user_batdiep_state');
+    const chimeConflict = await claimBatdiepChime(uid, { now });
+    assert.equal(chimeConflict.ok, false);
+    assert.equal(chimeConflict.status, 409);
+    assert.equal(chimeConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(uid).linh_thach, 10_000);
+
+    db._tables.user_batdiep_state.get(uid).updated_at = '2026-12-17T09:20:00.000Z';
+    bumpUpdatedAtOnUpdate('user_batdiep_state');
+    const bdUpConflict = await upgradeBatdiepNet(uid, { now });
+    assert.equal(bdUpConflict.ok, false);
+    assert.equal(bdUpConflict.status, 409);
+    assert.equal(bdUpConflict.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.user_batdiep_state.get(uid).net_tier, 1);
+    assert.equal(db._tables.user_batdiep_state.get(uid).phan_tien, 500);
+
+    // 7e. Brand-new user insert 23505 race on observeTruytinh & catchBatdiep -> 409 with 0 LT minted!
+    db._tables.onBeforeWrite = ({ tableName, action, tables }) => {
+      if (tableName === 'user_truytinh_state' && action === 'insert') {
+        tables.user_truytinh_state.set(freshUid, {
+          user_id: freshUid, tool_tier: 1, tinh_huy: 0, daily_date: '2026-12-17',
+          turns_used_today: 1, current_omen: 'sao_bang', jar_started_at: now.toISOString(),
+          jar_claims_today: 0, codex_unlocked: [], lifetime_lt: 100, lifetime_turns: 1,
+          updated_at: '2026-12-17T10:00:00.001Z',
+        });
+      }
+      if (tableName === 'user_batdiep_state' && action === 'insert') {
+        tables.user_batdiep_state.set(freshUid, {
+          user_id: freshUid, net_tier: 1, phan_tien: 0, daily_date: '2026-12-17',
+          turns_used_today: 1, current_rhythm: 'dau_nhuy', chime_1_started_at: now.toISOString(),
+          chime_2_started_at: now.toISOString(), chime_claims_today: 0, codex_unlocked: [],
+          lifetime_lt: 100, lifetime_turns: 1, updated_at: '2026-12-17T10:00:00.001Z',
+        });
+      }
+    };
+    const insRaceTt = await observeTruytinh(freshUid, 'thu_tinh_vong', { now, rng: createSeededRng(3) });
+    assert.equal(insRaceTt.status, 409);
+    assert.equal(insRaceTt.error, 'CONCURRENT_STATE_CONFLICT');
+    const insRaceBd = await catchBatdiep(freshUid, 'vot_nhe', { now, rng: createSeededRng(4) });
+    assert.equal(insRaceBd.status, 409);
+    assert.equal(insRaceBd.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(db._tables.users.get(freshUid).linh_thach, 5_000, 'Insert 23505 race MUST mint 0 LT');
+
+    // 7f. Payout ledger failure AFTER Write-Ahead CAS commit -> compensating restore preserves turns & jar!
+    db._tables.onBeforeWrite = null;
+    db._tables.rpcError = { code: '08006', message: 'ledger down' };
+    db._tables.rpcErrorFn = 'rpc_adjust_user_lt';
+    const prevTtTurns = db._tables.user_truytinh_state.get(uid).turns_used_today;
+    const prevBdTurns = db._tables.user_batdiep_state.get(uid).turns_used_today;
+    const failObs = await observeTruytinh(uid, 'thu_tinh_vong', { now, rng: createSeededRng(5) });
+    assert.equal(failObs.success, false);
+    assert.equal(failObs.status, 500);
+    assert.equal(db._tables.user_truytinh_state.get(uid).turns_used_today, prevTtTurns, 'Compensating restore must revert turns_used_today');
+    const failCatch = await catchBatdiep(uid, 'vot_nhe', { now, rng: createSeededRng(6) });
+    assert.equal(failCatch.success, false);
+    assert.equal(failCatch.status, 500);
+    assert.equal(db._tables.user_batdiep_state.get(uid).turns_used_today, prevBdTurns, 'Compensating restore must revert turns_used_today');
+    db._tables.rpcError = null;
+    db._tables.rpcErrorFn = null;
+  } finally {
+    __resetTruytinhTestStore();
+    __resetBatdiepTestStore();
   }
 });

@@ -287,9 +287,9 @@ function collectFilesRecursive(dir, exts) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Static Guardrails: ZERO backdrop-filter, ZERO structural emoji, ?v=296
+// 1. Static Guardrails: ZERO backdrop-filter, ZERO structural emoji, ?v=300 & Ver 3.0
 // ---------------------------------------------------------------------------
-test('Phase 3.0B Static Guardrails: zero backdrop-filter blur, zero raw Unicode emoji, consistent ?v=296 cache-bust', () => {
+test('Phase 3.0B Static Guardrails: zero backdrop-filter blur, zero raw Unicode emoji, Ver 3.0 meta & consistent ?v=300 cache-bust', () => {
   const tokensCss = fs.readFileSync('sumi-realm/styles/tokens.css', 'utf8');
   const appCss = fs.readFileSync('sumi-realm/styles/app.css', 'utf8');
   assert.equal(/backdrop-filter\s*:/i.test(tokensCss), false, 'tokens.css must have ZERO backdrop-filter');
@@ -297,17 +297,19 @@ test('Phase 3.0B Static Guardrails: zero backdrop-filter blur, zero raw Unicode 
 
   const indexHtml = fs.readFileSync('sumi-realm/index.html', 'utf8');
   const appJs = fs.readFileSync('sumi-realm/src/app.js', 'utf8');
-  assert.match(indexHtml, /\?v=296/, 'index.html must bump cache-bust to ?v=296');
-  assert.match(appJs, /\?v=296/, 'app.js must bump module imports to ?v=296');
-  assert.equal(/\?v=295/.test(indexHtml), false, 'index.html must not contain stale ?v=295');
-  assert.equal(/\?v=295/.test(appJs), false, 'app.js must not contain stale ?v=295');
+  assert.match(indexHtml, /<title>[^<]*SuMi Ver 3\.0[^<]*<\/title>/, 'index.html title must reflect SuMi Ver 3.0');
+  assert.match(indexHtml, /<meta name="description" content="[^"]*SuMi Ver 3\.0[^"]*">/, 'index.html description must reflect SuMi Ver 3.0');
+  assert.match(indexHtml, /\?v=300/, 'index.html must bump cache-bust to ?v=300');
+  assert.match(appJs, /\?v=300/, 'app.js must bump module imports to ?v=300');
+  assert.equal(/\?v=29[56]/.test(indexHtml), false, 'index.html must not contain stale ?v=295/?v=296');
+  assert.equal(/\?v=29[56]/.test(appJs), false, 'app.js must not contain stale ?v=295/?v=296');
 
   const allRealmFiles = collectFilesRecursive('sumi-realm', ['.html', '.css', '.js']);
   for (const file of allRealmFiles) {
     const src = fs.readFileSync(file, 'utf8');
     assert.equal(EMOJI_RE.test(src), false, `Raw structural Unicode emoji found in ${file}`);
-    if (file.endsWith('.js') && !file.endsWith('manifest.js')) {
-      assert.equal(/\?v=295/.test(src), false, `Stale ?v=295 import found in ${file}`);
+    if ((file.endsWith('.js') && !file.endsWith('manifest.js')) || file.endsWith('.html')) {
+      assert.equal(/\?v=29[56]/.test(src), false, `Stale ?v=295/?v=296 import found in ${file}`);
     }
   }
 });

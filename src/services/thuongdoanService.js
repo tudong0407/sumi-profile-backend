@@ -152,9 +152,35 @@ function buildEmptyThuongdoanState(uid, nowIso) {
   };
 }
 
+function isUniqueConflictError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').trim();
+  if (code === '23505') return true;
+  return /duplicate key|unique constraint|23505/i.test(String(err.message || ''));
+}
+
+function computeNextCasUpdatedAt(prevUpdatedAt, nowIso) {
+  const nowMs = Date.parse(nowIso);
+  const prevMs = prevUpdatedAt ? Date.parse(prevUpdatedAt) : NaN;
+  if (Number.isFinite(prevMs) && (!Number.isFinite(nowMs) || nowMs <= prevMs)) {
+    return new Date(prevMs + 1).toISOString();
+  }
+  const candidate = Number.isFinite(nowMs) ? nowIso : new Date().toISOString();
+  if (prevUpdatedAt && String(candidate) === String(prevUpdatedAt)) {
+    return new Date((Number.isFinite(nowMs) ? nowMs : Date.now()) + 1).toISOString();
+  }
+  return candidate;
+}
+
 function normalizeThuongdoanState(row, uid, nowIso) {
   if (!row || typeof row !== 'object') {
-    return { state: buildEmptyThuongdoanState(uid, nowIso), isNew: true, needsPersist: true };
+    return {
+      state: buildEmptyThuongdoanState(uid, nowIso),
+      isNew: true,
+      needsPersist: true,
+      prevUpdatedAt: null,
+      prevRow: null,
+    };
   }
   return {
     state: {
@@ -170,7 +196,25 @@ function normalizeThuongdoanState(row, uid, nowIso) {
     },
     isNew: false,
     needsPersist: false,
+    prevUpdatedAt: row.updated_at ?? null,
+    prevRow: { ...row },
   };
+}
+
+function buildConcurrentConflictResult() {
+  const conflictMsg = 'Thao tác vừa được xử lý ở tiến trình khác — vui lòng thử lại!';
+  return buildDiscordResult({
+    success: false,
+    status: 409,
+    error: 'CONCURRENT_STATE_CONFLICT',
+    title: `${uiEm('ui_warn')} XUNG ĐỘT DỮ LIỆU ĐỒNG THỜI`,
+    description: `• ${conflictMsg}`,
+    color: '#f59e0b',
+    extra: {
+      ok: false,
+      message: conflictMsg,
+    },
+  });
 }
 
 function buildDiscordResult({
@@ -561,7 +605,8 @@ async function fetchThuongdoanState(db, uid, nowIso) {
   return normalizeThuongdoanState(row, uid, nowIso);
 }
 
-async function persistThuongdoanState(db, state, nowIso) {
+async function commitThuongdoanStateCas(db, state, { isNew = false, prevUpdatedAt = null, nowIso } = {}) {
+  const nextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowIso);
   const payload = {
     user_id: state.user_id,
     ship_tier: state.ship_tier,
@@ -571,13 +616,87 @@ async function persistThuongdoanState(db, state, nowIso) {
     lifetime_opex_paid: state.lifetime_opex_paid,
     lifetime_gross_lt: state.lifetime_gross_lt,
     lifetime_net_lt: state.lifetime_net_lt,
-    updated_at: nowIso,
+    updated_at: nextUpdatedAt,
   };
-  const { error } = await db
+
+  if (isNew) {
+    const { error } = await db
+      .from('user_thuongdoan_state')
+      .insert(payload);
+    if (error) {
+      if (isUniqueConflictError(error)) {
+        return { ok: false, conflict: true, payload: null };
+      }
+      throw new Error(error.message || 'THUONGDOAN_STATE_INSERT_FAILED');
+    }
+    return { ok: true, conflict: false, payload };
+  }
+
+  let updQuery = db
     .from('user_thuongdoan_state')
-    .upsert(payload, { onConflict: 'user_id' });
-  if (error) throw new Error(error.message || 'THUONGDOAN_STATE_UPSERT_FAILED');
-  return payload;
+    .update(payload)
+    .eq('user_id', state.user_id);
+
+  if (prevUpdatedAt === null || prevUpdatedAt === undefined) {
+    if (typeof updQuery.is === 'function') {
+      updQuery = updQuery.is('updated_at', null);
+    }
+  } else {
+    updQuery = updQuery.eq('updated_at', prevUpdatedAt);
+  }
+  if (typeof updQuery.select === 'function') {
+    updQuery = updQuery.select('user_id');
+  }
+
+  const { data: rows, error } = await updQuery;
+  if (error) throw new Error(error.message || 'THUONGDOAN_STATE_UPDATE_FAILED');
+  if (Array.isArray(rows) && rows.length === 0) {
+    return { ok: false, conflict: true, payload: null };
+  }
+  return { ok: true, conflict: false, payload };
+}
+
+async function restoreThuongdoanStateSafe(db, uid, { isNew = false, prevRow = null, committedUpdatedAt = null } = {}, actionLabel = 'restore') {
+  try {
+    if (isNew) {
+      const tbl = db.from('user_thuongdoan_state');
+      if (tbl && typeof tbl.delete === 'function') {
+        let delQuery = tbl.delete().eq('user_id', uid);
+        if (committedUpdatedAt !== null && committedUpdatedAt !== undefined) {
+          delQuery = delQuery.eq('updated_at', committedUpdatedAt);
+        }
+        const { error: delErr } = await delQuery;
+        if (delErr) {
+          console.error(`[ThuongDoan] CRITICAL state delete rollback failed (${actionLabel}):`, uid, delErr.message || delErr);
+        }
+      }
+      return;
+    }
+    if (!prevRow) return;
+    const restorePayload = {
+      ship_tier: prevRow.ship_tier,
+      capex_invested: prevRow.capex_invested,
+      active_cycle: prevRow.active_cycle ?? null,
+      lifetime_cycles: prevRow.lifetime_cycles ?? 0,
+      lifetime_opex_paid: prevRow.lifetime_opex_paid ?? 0,
+      lifetime_gross_lt: prevRow.lifetime_gross_lt ?? 0,
+      lifetime_net_lt: prevRow.lifetime_net_lt ?? 0,
+      ...(prevRow.updated_at !== undefined && prevRow.updated_at !== null ? { updated_at: prevRow.updated_at } : {}),
+    };
+    let updQuery = db
+      .from('user_thuongdoan_state')
+      .update(restorePayload)
+      .eq('user_id', uid);
+    if (committedUpdatedAt !== null && committedUpdatedAt !== undefined) {
+      updQuery = updQuery.eq('updated_at', committedUpdatedAt);
+    }
+    const { error: updErr } = await updQuery;
+    if (updErr) {
+      console.error(`[ThuongDoan] CRITICAL state restore rollback failed (${actionLabel}):`, uid, updErr.message || updErr);
+    }
+  } catch (rbErr) {
+    console.error(`[ThuongDoan] CRITICAL state restore rollback threw (${actionLabel}):`, uid, rbErr?.message || rbErr);
+  }
 }
 
 // =========================================================================
@@ -621,9 +740,14 @@ export async function getThuongdoanHub(userId, opts = {}) {
       return buildLevelLockedErr(user.level);
     }
 
-    const { state, needsPersist } = await fetchThuongdoanState(db, uid, nowIso);
+    let { state, isNew, prevUpdatedAt, needsPersist } = await fetchThuongdoanState(db, uid, nowIso);
     if (needsPersist) {
-      await persistThuongdoanState(db, state, nowIso);
+      const casRes = await commitThuongdoanStateCas(db, state, { isNew, prevUpdatedAt, nowIso });
+      if (casRes.conflict) {
+        ({ state } = await fetchThuongdoanState(db, uid, nowIso));
+      } else {
+        state = { ...state, updated_at: casRes.payload.updated_at };
+      }
     }
 
     const shipMeta = state.ship_tier >= 1 ? THUONGDOAN_SHIP_BY_TIER[state.ship_tier] : null;
@@ -741,7 +865,7 @@ export async function upgradeThuongdoanShip(userId, opts = {}) {
       return buildLevelLockedErr(user.level);
     }
 
-    const { state } = await fetchThuongdoanState(db, uid, nowIso);
+    const { state, isNew, prevUpdatedAt } = await fetchThuongdoanState(db, uid, nowIso);
     const quote = getHeavyUpgradeQuote('thuongdoan', state.ship_tier);
     const ltEm = em('su_linhthach', '[LT]');
 
@@ -803,12 +927,18 @@ export async function upgradeThuongdoanShip(userId, opts = {}) {
       updated_at: nowIso,
     };
 
+    let casRes;
     try {
-      await persistThuongdoanState(db, nextState, nowIso);
+      casRes = await commitThuongdoanStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
     } catch (persistErr) {
       await rollbackLinhThachSafe(db, uid, charge, 'thuongdoan_capex_rollback', 'upgrade');
       throw persistErr;
     }
+    if (casRes.conflict) {
+      await rollbackLinhThachSafe(db, uid, charge, 'thuongdoan_capex_conflict_rollback', 'upgrade_conflict');
+      return buildConcurrentConflictResult();
+    }
+    nextState.updated_at = casRes.payload.updated_at;
 
     const newBalance = Number.isFinite(debitRes.newBalance) ? debitRes.newBalance : (user.linh_thach - charge);
     const cycleStatus = computeCycleStatus(nextState.active_cycle, nowMs);
@@ -893,7 +1023,7 @@ export async function dispatchThuongdoanVoyage(userId, payload = {}, opts = {}) 
       return buildLevelLockedErr(user.level);
     }
 
-    const { state } = await fetchThuongdoanState(db, uid, nowIso);
+    const { state, isNew, prevUpdatedAt } = await fetchThuongdoanState(db, uid, nowIso);
     const ltEm = em('su_linhthach', '[LT]');
 
     if (state.ship_tier < 1) {
@@ -1012,12 +1142,18 @@ export async function dispatchThuongdoanVoyage(userId, payload = {}, opts = {}) 
       updated_at: nowIso,
     };
 
+    let casRes;
     try {
-      await persistThuongdoanState(db, nextState, nowIso);
+      casRes = await commitThuongdoanStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
     } catch (persistErr) {
       await rollbackLinhThachSafe(db, uid, opex, 'thuongdoan_opex_rollback', 'dispatch');
       throw persistErr;
     }
+    if (casRes.conflict) {
+      await rollbackLinhThachSafe(db, uid, opex, 'thuongdoan_opex_conflict_rollback', 'dispatch_conflict');
+      return buildConcurrentConflictResult();
+    }
+    nextState.updated_at = casRes.payload.updated_at;
 
     const newBalance = Number.isFinite(debitRes.newBalance) ? debitRes.newBalance : (user.linh_thach - opex);
     const cycleStatus = computeCycleStatus(activeCycle, nowMs);
@@ -1090,7 +1226,7 @@ export async function resolveThuongdoanEvent(userId, payload = {}, opts = {}) {
       return buildLevelLockedErr(user.level);
     }
 
-    const { state } = await fetchThuongdoanState(db, uid, nowIso);
+    const { state, isNew, prevUpdatedAt } = await fetchThuongdoanState(db, uid, nowIso);
     if (!state.active_cycle) {
       return buildDiscordResult({
         success: false,
@@ -1174,7 +1310,11 @@ export async function resolveThuongdoanEvent(userId, payload = {}, opts = {}) {
       active_cycle: updatedCycle,
       updated_at: nowIso,
     };
-    await persistThuongdoanState(db, nextState, nowIso);
+    const casRes = await commitThuongdoanStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
+    if (casRes.conflict) {
+      return buildConcurrentConflictResult();
+    }
+    nextState.updated_at = casRes.payload.updated_at;
 
     const nextCycleStatus = computeCycleStatus(updatedCycle, nowMs);
     const evIcon = v30Em(ev.emoji_key);
@@ -1242,7 +1382,7 @@ export async function claimThuongdoanVoyage(userId, opts = {}) {
       return buildLevelLockedErr(user.level);
     }
 
-    const { state } = await fetchThuongdoanState(db, uid, nowIso);
+    const { state, isNew, prevUpdatedAt, prevRow } = await fetchThuongdoanState(db, uid, nowIso);
     if (!state.active_cycle) {
       return buildDiscordResult({
         success: false,
@@ -1285,22 +1425,7 @@ export async function claimThuongdoanVoyage(userId, opts = {}) {
       rng,
     });
 
-    const creditRes = await adjustUserLinhThachAtomic(uid, settlement.grossPayout, {
-      client: db,
-      reason: 'thuongdoan_claim',
-    });
-    if (!creditRes?.ok) {
-      const { safeCode } = normalizeLedgerSettlementError(creditRes, uid, 'claim');
-      return buildDiscordResult({
-        success: false,
-        status: 500,
-        error: safeCode,
-        title: `${uiEm('ui_warn')} LỖI QUYẾT TOÁN LINH THẠCH`,
-        description: '• Không thể cộng Linh Thạch quyết toán lúc này. Chuyến hàng của bạn vẫn được giữ nguyên để nhận lại.',
-        color: '#ef4444',
-      });
-    }
-
+    // Write-Ahead Optimistic CAS: commit state transition BEFORE crediting LT (zero double-mint on conflict!)
     // CapEx ship_tier and capex_invested are STRICTLY preserved (100% principal safety!)
     const nextState = {
       ...state,
@@ -1314,11 +1439,37 @@ export async function claimThuongdoanVoyage(userId, opts = {}) {
       updated_at: nowIso,
     };
 
+    const casRes = await commitThuongdoanStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
+    if (casRes.conflict) {
+      return buildConcurrentConflictResult();
+    }
+    nextState.updated_at = casRes.payload.updated_at;
+
+    let creditRes;
     try {
-      await persistThuongdoanState(db, nextState, nowIso);
-    } catch (persistErr) {
-      await rollbackLinhThachSafe(db, uid, -settlement.grossPayout, 'thuongdoan_claim_rollback', 'claim');
-      throw persistErr;
+      creditRes = await adjustUserLinhThachAtomic(uid, settlement.grossPayout, {
+        client: db,
+        reason: 'thuongdoan_claim',
+      });
+    } catch (creditErr) {
+      creditRes = { ok: false, error: creditErr?.message || 'LT_SETTLEMENT_FAILED' };
+    }
+    if (!creditRes?.ok) {
+      await restoreThuongdoanStateSafe(
+        db,
+        uid,
+        { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
+        'claim',
+      );
+      const { safeCode } = normalizeLedgerSettlementError(creditRes, uid, 'claim');
+      return buildDiscordResult({
+        success: false,
+        status: 500,
+        error: safeCode,
+        title: `${uiEm('ui_warn')} LỖI QUYẾT TOÁN LINH THẠCH`,
+        description: '• Không thể cộng Linh Thạch quyết toán lúc này. Chuyến hàng của bạn vẫn được giữ nguyên để nhận lại.',
+        color: '#ef4444',
+      });
     }
 
     const newBalance = Number.isFinite(creditRes.newBalance) ? creditRes.newBalance : (user.linh_thach + settlement.grossPayout);

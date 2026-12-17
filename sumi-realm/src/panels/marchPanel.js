@@ -5,7 +5,7 @@
  * and 5 Independent Pets Squadron routed strictly through the 2-step Pet Permadeath modal.
  */
 
-import { BIOMES_DATA, OUTPOST_SPECIALTIES, hexDistance } from '../mapEngine.js?v=296';
+import { BIOMES_DATA, OUTPOST_SPECIALTIES, hexDistance } from '../mapEngine.js?v=300';
 import {
   el,
   formatDurationMs,
@@ -18,7 +18,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=296';
+} from './panelDom.js?v=300';
 
 /**
  * Builds the list of selectable Origin Bases (Main Citadel + active own Outposts).

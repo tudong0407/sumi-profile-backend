@@ -26,7 +26,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from './mapEngine.js?v=296';
+} from './mapEngine.js?v=300';
 import {
   el,
   formatDurationMs,
@@ -36,39 +36,39 @@ import {
   makeNoticeBanner,
   makeSpriteThumb,
   setChildren,
-} from './panels/panelDom.js?v=296';
-import { createSfxEngine } from './sfxEngine.js?v=296';
+} from './panels/panelDom.js?v=300';
+import { createSfxEngine } from './sfxEngine.js?v=300';
 import {
   apiGet,
   apiPost,
   buildDiscordLoginUrl,
   fetchRealmSession,
   logoutRealmSession,
-} from './authClient.js?v=296';
-import { connectRealmHubWs } from './wsClient.js?v=296';
-import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=296';
-import { mountDispatchModal } from './panels/dispatchModal.js?v=296';
+} from './authClient.js?v=300';
+import { connectRealmHubWs } from './wsClient.js?v=300';
+import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=300';
+import { mountDispatchModal } from './panels/dispatchModal.js?v=300';
 import {
   CLIENT_CITADEL_UPGRADE_REQUIREMENTS,
   evaluateClientCitadelUpgradeReadiness,
   formatBasePlacementVerdict,
   mountCitadelPanel,
-} from './panels/citadelPanel.js?v=296';
+} from './panels/citadelPanel.js?v=300';
 import {
   computeLiveMarchSupplyStatus,
   formatMarchSupplySummaryText,
   formatSurvivalDuration,
   mountMarchPanel,
-} from './panels/marchPanel.js?v=296';
-import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=296';
-import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=296';
-import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=296';
+} from './panels/marchPanel.js?v=300';
+import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=300';
+import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=300';
+import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=300';
 import {
   createSandboxFetchWrapper,
   isSandboxModeEnabled,
   mountSandboxHarness,
   resolveSandboxAgentId,
-} from './panels/sandboxHarness.js?v=296';
+} from './panels/sandboxHarness.js?v=300';
 
 const STAGE_INTERVAL_DAYS_CLIENT = 3;
 const STAGE_ROADMAP_CLIENT_DEFS = Object.freeze([

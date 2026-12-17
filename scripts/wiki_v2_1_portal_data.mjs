@@ -23,7 +23,7 @@ import { buildItemsGuidePartB } from './wiki_v2_3b/items_crafted_currencies.mjs'
 
 export const WIKI_METADATA = Object.freeze({
   version: LATEST_VERSION,
-  updated_at: '2026-12-15',
+  updated_at: '2026-12-17',
   title: `SuMi Codex & Wiki Portal Ver ${LATEST_VERSION}`,
 });
 

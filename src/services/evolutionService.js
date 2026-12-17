@@ -774,9 +774,9 @@ export async function getEvolutionHub(userId, options = {}) {
       `• **1. Pet Chân Thần** — Nâng **${uniquePets.length}** Linh Thú Độc Nhất đang có *(cần Lv.${minLevel} • ${minStar}★ • ${crystalsReq} Hồng Mông Tinh)*`,
       `${indent} ${uniquePets.slice(0, 3).map((p) => `${petEmoji(p.pet_type, '', Boolean(p.is_evolved), Boolean(p.is_hon_nguyen))} \`${p.pet_type}\``).join(' • ') || '*Chưa có Pet Độc Nhất*'}`,
       `• **2. Pháp Bảo Chân Thần** — Nâng **${evolvableEquips.length}** Pháp Bảo Độc Nhất đang có *(${evolvableWeapons.length} Vũ Khí • ${evolvableGems.length} Bảo Ngọc • ${evolvableSouls.length} Chiến Hồn • cần Khắc Ấn ${WEAPON_EVO_MIN_GRADE}+ • ${WEAPON_EVO_STONE_COST} Chân Thần Binh Tinh • 100%)*`,
-      `• **3. Hồn Nguyên** — Đột phá **${honNguyenCandidates.length}** linh thú *(54 Thú Nhân, Tinh Linh & Thiên Thần)* lên cảnh giới Tối Thượng Hồn Nguyên *(mở Genesis + Khung/Nền)*`,
+      `• **3. Hồn Nguyên** — Đột phá **${honNguyenCandidates.length}** linh thú *(74 Thú Nhân, Tinh Linh, Thiên Thần & Huyết Tộc Vampire)* lên cảnh giới Tối Thượng Hồn Nguyên *(mở Genesis + Khung/Nền)*`,
       `• **4. Xưởng Rèn Đá** — Rèn **Hồng Mông Tinh** *(${readySummary})* hoặc **Chân Thần Binh Tinh** *(${spareMythicWeapons.length} Vũ Khí phôi dư)*`,
-      `• **5. Dung Luyện Độc Nhất** — Hợp nhất **20 phôi Thần Thoại thường + 85.000 LT** đúc **1 Linh Thú / Vạn Bảo Độc Nhất** chưa có chủ *(CD 7 ngày)*`,
+      `• **5. Dung Luyện Độc Nhất** — Hợp nhất **35 phôi Thần Thoại thường + 120.000 LT** đúc **1 Linh Thú / Vạn Bảo Độc Nhất** chưa có chủ *(CD 14 ngày)*`,
     ];
   }
 

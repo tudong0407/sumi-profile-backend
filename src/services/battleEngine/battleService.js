@@ -1553,6 +1553,7 @@ function executeHit({
   mode = null,
   dungeonRules = false,
   collector = null,
+  domainEvents = null,
 }) {
   const gCtxOpts = { mode, dungeonRules: Boolean(dungeonRules) };
   const resolvedPhase = hitKind || (isExtraStrike ? 'extra_strike' : 'attack');
@@ -1739,7 +1740,16 @@ function executeHit({
                 gCtxOpts,
               );
             }
-            syncVampireModeShockState(actor, [target], turnNumber, null, { ...gCtxOpts, fastMode });
+            const shockEvents = [];
+            syncVampireModeShockState(actor, [target], turnNumber, shockEvents, { ...gCtxOpts, fastMode });
+            if (!fastMode && shockEvents.length > 0) {
+              for (const sev of shockEvents) {
+                if (sev?.skill) pushSubStep('on_hit', sev.skill);
+                if (Array.isArray(domainEvents)) {
+                  domainEvents.push({ ...sev, turn: turnNumber });
+                }
+              }
+            }
           }
         }
       }
@@ -2484,6 +2494,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
         hitKind: 'attack',
         selfHit: isSelfHit,
         collector: turnCollector,
+        domainEvents,
         ...gCtxOpts,
       });
 
@@ -2510,6 +2521,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
           forcedDefPiercePct: pierce,
           hitKind: 'counter',
           collector: turnCollector,
+          domainEvents,
           ...gCtxOpts,
         });
       }
@@ -2534,6 +2546,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
             isExtraStrike: true,
             hitKind: 'extra_strike',
             collector: turnCollector,
+            domainEvents,
             ...gCtxOpts,
           });
         }
@@ -2556,6 +2569,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
             isExtraStrike: true,
             hitKind: 'extra_strike',
             collector: turnCollector,
+            domainEvents,
             ...gCtxOpts,
           });
         }
@@ -2588,6 +2602,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
                   isExtraStrike: true,
                   hitKind: 'extra_strike',
                   collector: turnCollector,
+                  domainEvents,
                   ...gCtxOpts,
                 });
               }
@@ -2611,6 +2626,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
                 isExtraStrike: true,
                 hitKind: 'extra_strike',
                 collector: turnCollector,
+                domainEvents,
                 ...gCtxOpts,
               });
             }
@@ -2642,6 +2658,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
             isExtraStrike: true,
             hitKind: 'extra_strike',
             collector: turnCollector,
+            domainEvents,
             ...gCtxOpts,
           });
         }
@@ -2732,6 +2749,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
             extraEvents: ['Liên Hoàn Đòn (Thêm Lượt)'],
             hitKind: 'extra_strike',
             collector: turnCollector,
+            domainEvents,
             ...gCtxOpts,
           });
         }

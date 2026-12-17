@@ -39,7 +39,10 @@ import {
   enchantTarget,
   __setSupabaseMockForInventory,
 } from '../../src/services/inventoryService.js';
-import { __setSupabaseMockForExplorer } from '../../src/services/explorerService.js';
+import { __setSupabaseMockForExplorer, computeExplorerLoadoutPower } from '../../src/services/explorerService.js';
+import { buildSyntheticProfile } from '../../src/services/buildTestService.js';
+import { computeEligibleItemScore } from '../../src/services/teamTowerService.js';
+import { getEvolutionHub, __resetEvolutionTestStore } from '../../src/services/evolutionService.js';
 import {
   evaluateFodderPetSafetyLock,
   ascendThaiSoPhapTuong,
@@ -335,6 +338,8 @@ function createVampireUnifiedGachaMock(seed = {}) {
       eq(col, val) { filters.push({ op: 'eq', col, val }); return q; },
       in(col, val) { filters.push({ op: 'in', col, val }); return q; },
       is(col, val) { filters.push({ op: 'is', col, val }); return q; },
+      order() { return q; },
+      limit() { return q; },
       maybeSingle() { wantMaybeSingle = true; return execute(); },
       single() { wantSingle = true; return execute(); },
       then(resolve, reject) { return execute().then(resolve, reject); },
@@ -1798,7 +1803,185 @@ test('9. /quaytran Bể Tổng Roll Toàn Bộ (881 món: 219 Cứu Cực + 391 
     assert.equal(res23505.results[0].kind, 'domain');
     assert.equal(res23505.results[0].rarity_key, 'mythic');
     assert.equal(res23505.results[0].is_unique, false);
+    assert.equal(typeof res23505.is_all_public_maxed, 'boolean');
   } finally {
     __setSupabaseMockForSignatureRelics(undefined);
+  }
+});
+
+test('10. Cross-service Vampire parity, /enchant loai:item fallback, _hon_nguyen->_hn guard, standard domain 23505 recovery & /tienhoa copy', async () => {
+  const uid = '900000000000300010';
+  const vampType = 'huyet_to_nu_so_vampire';
+  const vampMeta = cat.PET_BY_TYPE[vampType];
+  const angelWeapon = cat.EQUIPMENT_BY_ID.sig_weapon_loi_phat_angel;
+  const fireSigW = cat.EQUIPMENT_BY_ID.sig_weapon_xich_diem_phuong_hoang_co;
+  const fireSigG = cat.EQUIPMENT_BY_ID.sig_gem_xich_diem_phuong_hoang_co;
+  const fireSigS = cat.EQUIPMENT_BY_ID.sig_soul_xich_diem_phuong_hoang_co;
+
+  // 10a. buildTestService preserves Vampire Huyết Vực Stage 3 + R5 + Grade S through compileCombatant
+  const baseDom = { id: 501, entity_kind: 'domain', entity_id: 'sig_domain_nu_so', quantity: 1, is_signature_domain: true, signature_stage: 1, signature_refine: 1, enchant_grade: 'D' };
+  const maxDom = { id: 502, entity_kind: 'domain', entity_id: 'sig_domain_nu_so', quantity: 1, is_signature_domain: true, signature_stage: 3, signature_refine: 5, enchant_grade: 'S' };
+  const petRow = { pet_id: 1, pet_type: vampType, pet_name: vampMeta.pet_name, element: vampMeta.element, level: 100, star: 10, atk: 5000, def: 4000, spd: 3000, is_evolved: true, is_hon_nguyen: true, enchant_grade: 'S', quantity: 1 };
+  const loadout = { slot_index: 1, pet_id: 1, pet_type: vampType, weapon_id: null, gem_id: null, soul_id: null, domain_id: 'sig_domain_nu_so', sense_id: null, realm_id: null };
+
+  const synthBase = buildSyntheticProfile(uid, 'VampBuilder', { level: 100 }, 1, loadout, [petRow], [], [baseDom], true);
+  const synthMax = buildSyntheticProfile(uid, 'VampBuilder', { level: 100 }, 2, loadout, [petRow], [], [maxDom], true);
+  assert.equal(synthMax.domain_loadout.domain.signature_stage, 3);
+  assert.equal(synthMax.domain_loadout.domain.signature_refine, 5);
+  assert.equal(synthMax.domain_loadout.domain.enchant_grade, 'S');
+  const compBase = await compileCombatant(synthBase, 'attacker', { skipExplorerCheck: true, ignoreDiscontent: true });
+  const compMax = await compileCombatant(synthMax, 'defender', { skipExplorerCheck: true, ignoreDiscontent: true });
+  assert.ok(compMax.atk > compBase.atk && compMax.maxHp > compBase.maxHp, 'buildTestService must preserve Huyết Vực Stage 3 + R5 + Grade S stats');
+
+  // 10b. explorerService applies Vampire 0.70x damp, excludes sig gear from Elemental Set & includes Huyết Vực stats
+  const noBuff = { couplePowerPct: 0, rolePetPowerPct: 0, bondPetPowerPct: 0 };
+  const vampPetExp = { pet_type: 'xich_hong_cong_chua_vampire', element: 'Hỏa', level: 100, atk: 5000, def: 4000, spd: 3000, enchant_grade: 'D' };
+  const nonVampPetExp = { pet_type: 'bach_de_kiem_ho_quan', element: 'Hỏa', level: 100, atk: 5000, def: 4000, spd: 3000, enchant_grade: 'D' };
+  const pVampWithAngelSig = computeExplorerLoadoutPower(vampPetExp, [{ item_id: angelWeapon.item_id, signature_stage: 3, signature_refine: 1, enchant_grade: 'D' }], null, noBuff);
+  const pNonVampWithAngelSig = computeExplorerLoadoutPower(nonVampPetExp, [{ item_id: angelWeapon.item_id, signature_stage: 3, signature_refine: 1, enchant_grade: 'D' }], null, noBuff);
+  assert.ok(pVampWithAngelSig < pNonVampWithAngelSig, 'Explorer power must damp Vampire Cứu Cực Pháp Bảo to 0.70x vs Non-Vampire 1.14x');
+
+  const pVampNoDom = computeExplorerLoadoutPower(vampPetExp, [], null, noBuff);
+  const pVampWithHuyetVuc = computeExplorerLoadoutPower(
+    vampPetExp,
+    [],
+    { entity_kind: 'domain', entity_id: 'sig_domain_cong_chua', is_signature_domain: true, signature_stage: 3, signature_refine: 5, enchant_grade: 'S' },
+    noBuff,
+  );
+  assert.ok(pVampWithHuyetVuc > pVampNoDom, 'Explorer power must include Vampire Huyết Vực user_domains stat bonuses');
+
+  // Verify Vampire with 3 Fire Signature Pháp Bảo gets 0% Elemental Set bonus in Explorer (exact match with sum of individual stats)
+  const fireSigRows = [fireSigW, fireSigG, fireSigS].map((it) => ({ item_id: it.item_id, signature_stage: 1, signature_refine: 1, enchant_grade: 'D' }));
+  const pVampFireSigs = computeExplorerLoadoutPower(vampPetExp, fireSigRows, null, noBuff);
+  const expectedVampBase = 5000 * 3 + 4000 * 2 + 3000 * 2 + 100 * 50;
+  let expectedSigBonus = 0;
+  for (const it of [fireSigW, fireSigG, fireSigS]) {
+    const st = cat.getSignatureRelicStageStats(it, 1, true, 1, vampPetExp.pet_type);
+    expectedSigBonus += st.bonus_atk * 3 + st.bonus_def * 2 + st.bonus_spd * 2 + Math.floor(st.bonus_hp * 0.5);
+  }
+  assert.equal(pVampFireSigs, expectedVampBase + expectedSigBonus, 'Explorer must NOT grant 4/5 Elemental Set to Vampire wearing Cứu Cực Pháp Bảo');
+
+  // 10c. teamTowerService computeEligibleItemScore applies Vampire 0.70x damp
+  const scoreVamp = computeEligibleItemScore({ item_id: angelWeapon.item_id, signature_stage: 3, signature_refine: 1, enchant_grade: 'S' }, vampType);
+  const scoreNonVamp = computeEligibleItemScore({ item_id: angelWeapon.item_id, signature_stage: 3, signature_refine: 1, enchant_grade: 'S' }, 'bach_de_kiem_ho_quan');
+  assert.ok(scoreVamp < scoreNonVamp, `teamTowerService score for Vampire (${scoreVamp}) must be lower than non-Vampire (${scoreNonVamp})`);
+
+  // 10d. /enchant defense-in-depth: cached Discord client sending targetType: 'item' can enchant Huyết Vực Cứu Cực!
+  const enchDb = createVampireUnifiedGachaMock({
+    users: [{ user_id: uid, linh_thach: 500_000 }],
+    user_domains: [{ id: 8801, user_id: uid, entity_kind: 'domain', entity_id: 'sig_domain_nu_so', quantity: 1, is_signature_domain: true, signature_stage: 1, signature_refine: 1, enchant_grade: 'D', enchant_pity: 0 }],
+    user_pet_items: [],
+  });
+  enchDb.tables.user_inventory = [{ id: 1, user_id: uid, item_id: 'enchant_stone', item_category: 'consumable', quantity: 50 }];
+  const origRpc = enchDb.rpc;
+  enchDb.rpc = async (fnName, args) => {
+    if (fnName === 'rpc_adjust_user_lt') return origRpc('rpc_adjust_user_linh_thach', args);
+    if (fnName === 'rpc_adjust_inventory_qty') {
+      const row = enchDb.tables.user_inventory.find((r) => r.user_id === args.p_user_id && r.item_id === args.p_item_id);
+      const cur = Number(row?.quantity || 0);
+      const next = cur + Number(args.p_delta || 0);
+      if (next < 0) return { data: [{ ok: false, new_qty: cur, error: 'INSUFFICIENT_QTY' }], error: null };
+      if (row) row.quantity = next;
+      return { data: [{ ok: true, new_qty: next, error: null }], error: null };
+    }
+    return origRpc(fnName, args);
+  };
+  __setSupabaseMockForInventory(enchDb);
+  __setSupabaseMockForExplorer(enchDb);
+  try {
+    const enchRes = await enchantTarget(uid, 'item', 'sig_domain_nu_so', { rng: () => 0.0 });
+    assert.equal(enchRes.success, true, `Expected loai:item fallback to enchant Huyết Vực, got: ${enchRes.message}`);
+    assert.equal(enchRes.target_type, 'domain');
+    assert.equal(enchRes.target_id, 'sig_domain_nu_so');
+    assert.equal(enchRes.new_grade, 'C');
+  } finally {
+    __setSupabaseMockForInventory(undefined);
+    __setSupabaseMockForExplorer(undefined);
+  }
+
+  // 10d-2. battleService & teamBattleService pass active events array (never null) to syncVampireModeShockState
+  const battleSvcSrc = fs.readFileSync(path.join(WORKTREE_ROOT, 'src/services/battleEngine/battleService.js'), 'utf8');
+  const teamBattleSvcSrc = fs.readFileSync(path.join(WORKTREE_ROOT, 'src/services/battleEngine/teamBattleService.js'), 'utf8');
+  assert.doesNotMatch(battleSvcSrc, /syncVampireModeShockState\([^)]*,\s*null\s*,/);
+  assert.doesNotMatch(teamBattleSvcSrc, /syncVampireModeShockState\([^)]*,\s*null\s*,/);
+
+  // 10e. emojiHelper _hon_nguyen -> _hn guard resolves real uploaded _hn entry before placeholder fallback
+  const realHnEntry = eh.getEmojiEntry('bach_de_kiem_ho_quan_hn');
+  const viaHonNguyen = eh.getEmojiEntry('bach_de_kiem_ho_quan_hon_nguyen');
+  assert.ok(realHnEntry && viaHonNguyen, 'Expected both _hn and _hon_nguyen entries to resolve');
+  assert.equal(viaHonNguyen.id, realHnEntry.id, '_hon_nguyen lookup must resolve to real _hn entry');
+
+  // 10f. signatureRelicService standard non-unique domain 23505 insert race recovers via re-lookup + quantity + 1
+  const stdRaceDb = createVampireUnifiedGachaMock({
+    users: [{
+      user_id: uid,
+      linh_thach: 500_000,
+      red_gold_crystals: 10,
+      signature_tickets: 10,
+      signature_pity: 0,
+      signature_fate_points: 0,
+      signature_wishlist_pet: 'hon_don_so_nguyen_angel',
+    }],
+  });
+  let std23505Fired = false;
+  const std23505Mock = {
+    from(tableName) {
+      const q = stdRaceDb.from(tableName);
+      if (tableName === 'user_domains') {
+        const origInsert = q.insert.bind(q);
+        q.insert = (rows) => {
+          const row = Array.isArray(rows) ? rows[0] : rows;
+          if (row && !row.is_unique && !row.is_signature_domain && !std23505Fired) {
+            std23505Fired = true;
+            // Simulate concurrent writer inserting the row first
+            stdRaceDb.tables.user_domains.push({ id: 9911, ...row, quantity: 1 });
+            return {
+              then(resolve) {
+                return Promise.resolve({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } }).then(resolve);
+              },
+            };
+          }
+          return origInsert(rows);
+        };
+      }
+      return q;
+    },
+    rpc: stdRaceDb.rpc,
+  };
+  __setSupabaseMockForSignatureRelics(std23505Mock);
+  try {
+    // 0.90 -> common tier; 0.5 -> grade; 0.75 -> wantDomain; 0.10 -> domain kind; 0.0 -> first common domain
+    const seqStd = [0.90, 0.5, 0.75, 0.10, 0.0];
+    let idxS = 0;
+    const stdRes = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: () => seqStd[idxS++] ?? 0.0 });
+    assert.equal(stdRes.success, true, `Standard domain 23505 race must recover cleanly, got: ${stdRes.message}`);
+    assert.equal(std23505Fired, true);
+    assert.equal(stdRes.results[0].kind, 'domain');
+    assert.equal(stdRes.results[0].quantity, 2, 'Recovered standard domain must increment quantity from 1 -> 2');
+    assert.equal(stdRes.is_all_public_maxed, false);
+  } finally {
+    __setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  // 10g. evolutionService Overview Hub reflects Ver 3.0 copy (74 Hồn Nguyên + 35 phôi + 120.000 LT + CD 14 ngày)
+  __resetEvolutionTestStore({
+    [uid]: {
+      username: 'HubCopyCheck',
+      level: 100,
+      linh_thach: 500_000,
+      pets: [],
+      items: [],
+      domains: [],
+      inventory: {},
+    },
+  });
+  try {
+    const overviewHub = await getEvolutionHub(uid, { tab: 'overview' });
+    assert.equal(overviewHub.success, true);
+    assert.match(overviewHub.description, /74 Thú Nhân, Tinh Linh, Thiên Thần & Huyết Tộc Vampire/);
+    assert.match(overviewHub.description, /35 phôi Thần Thoại thường \+ 120\.000 LT/);
+    assert.match(overviewHub.description, /CD 14 ngày/);
+  } finally {
+    __resetEvolutionTestStore();
   }
 });

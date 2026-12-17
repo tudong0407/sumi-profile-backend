@@ -1207,16 +1207,16 @@ test('Edge Cases: found_outpost arrival collision safely refunds 1200 TL + mater
     fromOutpostId: myFort.outpost_id,
     food: 100,
     water: 50,
-    items: { raw_11_quang_sat_dong: 20 },
+    items: { raw_11_quang_sat_dong: 5 },
     units: [{ unitType: 'worker', count: 5 }],
     hasBridge: true,
     tileResolver: (q, r) => ({ q, r, biomeId: 1, water: null, road: false }),
   }, start);
   assert.equal(convoyRes.ok, true);
   assert.equal(convoyRes.march.mission_type, 'supply_convoy');
-  assert.equal(myFort.food_stock, 200);
+  assert.equal(myFort.food_stock, 195, 'Must deduct 100 cargo food + 5 departure march rations from outpost');
   assert.equal(myFort.water_stock, 150);
-  assert.equal(myFort.inventory_json.raw_11_quang_sat_dong, 30);
+  assert.equal(myFort.inventory_json.raw_11_quang_sat_dong, 45);
   assert.equal(myFort.garrison_json.worker, 5, 'Dispatched convoy workers must be deducted from outpost garrison');
 
   await assert.rejects(
@@ -1451,6 +1451,12 @@ test('Fix #1 & #2: found_outpost collision refunds exact pvp_spoils_tl/tri_linh 
         return { rows: [{ ...pgState.player }] };
       }
       if (/SELECT \* FROM realm\.citadels WHERE citadel_id = \$1/i.test(sql) || /SELECT \* FROM realm\.citadels WHERE season_id = \$1 AND user_id = \$2/i.test(sql)) {
+        return { rows: [{ ...pgState.citadel }] };
+      }
+      if (/SELECT outpost_id, center_q, center_r, level, status FROM realm\.outposts WHERE season_id = \$1/i.test(sql)) {
+        return { rows: pgState.outposts.map((o) => ({ ...o })) };
+      }
+      if (/SELECT citadel_id, center_q, center_r, level FROM realm\.citadels WHERE season_id = \$1/i.test(sql)) {
         return { rows: [{ ...pgState.citadel }] };
       }
       if (/SELECT outpost_id FROM realm\.outposts WHERE season_id = \$1 AND center_q = \$2 AND center_r = \$3/i.test(sql)) {
@@ -3208,6 +3214,1062 @@ test('IMPORTANT-2 Regression: consecutive GET /api/realm/state polls do NOT spin
     const p3 = await fetch(`${baseUrl}/api/realm/state`, { headers: signEdgeHeaders(EDGE_SECRET, UID_ME) });
     assert.equal(p3.status, 200);
     assert.equal(txOpenCount, 1, 'Foreign overdue hostile march alone must NEVER trigger defender FOR UPDATE write tx');
+  } finally {
+    server.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 14. Realm 3.0B Audit Fixes Regressions (CRITICAL-1, CRITICAL-2, HIGH-2, HIGH-3, HIGH-4, MEDIUM-3, LOW-1)
+// ---------------------------------------------------------------------------
+test('CRITICAL-1, CRITICAL-2, HIGH-3 & MEDIUM-3 Regressions: Zero food/water duplication on 0-stock found/convoy, Lv.1 lock & scaled cost on outpost/build, vehicle/Stage2/self-convoy/overload enforcement, and arrival spacing race (<4 hexes)', async () => {
+  const { dispatchOutpostConvoy } = await import('../../src/services/realm/realmOutpostService.js');
+  const start = Date.UTC(2026, 11, 14, 12, 0, 0);
+  const safeHex = findSafeLandHex(260, 520, { insideCore: false });
+
+  // CRITICAL-1: 0-food / 0-water Citadel MUST mint ZERO supplies on found_outpost (arrival & collision) and supply_convoy
+  const dryCit = {
+    citadel_id: 'cit_dry',
+    season_id: 'season_1',
+    player_id: 'season_1:u_dry',
+    user_id: 'u_dry',
+    center_q: 296,
+    center_r: 558,
+    level: 4,
+    food_stock: 0,
+    water_stock: 0,
+    inventory_json: {
+      ref_19_vat_lieu_tuong: 40,
+      ref_21_go_dong_xe: 40,
+      raw_11_quang_sat_dong: 200,
+      wagon: 1,
+      boat: 1,
+    },
+  };
+  const dryPlayer = {
+    player_id: 'season_1:u_dry',
+    season_id: 'season_1',
+    user_id: 'u_dry',
+    tri_linh: 25_000,
+    pvp_spoils_tl: 0,
+    meta: {},
+  };
+  const tx = {
+    season: { season_id: 'season_1', current_stage: 1, starts_at: new Date(start).toISOString() },
+    citadel: dryCit,
+    citadels: [dryCit],
+    players: [dryPlayer],
+    outposts: [],
+    outpostTiles: [],
+    marches: [],
+    armyUnits: [
+      { citadel_id: 'cit_dry', unit_type: 'worker', count: 50 },
+      { citadel_id: 'cit_dry', unit_type: 'infantry', count: 50 },
+    ],
+  };
+
+  // HIGH-3 on found_outpost: Stage 1 blocks useLinhChu; requesting > free wagons (owned=1, req=2) rejected
+  await assert.rejects(
+    () => dispatchFoundOutpostMarch(tx, 'u_dry', {
+      q: safeHex.q,
+      r: safeHex.r,
+      specialty: 'farm_estate',
+      units: [{ unitType: 'worker', count: 10 }],
+      useLinhChu: true,
+      fog: 2,
+      hasBridge: true,
+    }, start),
+    /STAGE_LOCKED/,
+  );
+  await assert.rejects(
+    () => dispatchFoundOutpostMarch(tx, 'u_dry', {
+      q: safeHex.q,
+      r: safeHex.r,
+      specialty: 'farm_estate',
+      units: [{ unitType: 'worker', count: 10 }],
+      wagonsCount: 2,
+      fog: 2,
+      hasBridge: true,
+    }, start),
+    /INSUFFICIENT_FREE_UNITS/,
+  );
+
+  // CRITICAL-1: Dispatch found_outpost from 0-food/0-water Citadel -> foodTonsStart === 0, waterTonsStart === 0!
+  const dryFound = await dispatchFoundOutpostMarch(tx, 'u_dry', {
+    q: safeHex.q,
+    r: safeHex.r,
+    specialty: 'farm_estate',
+    units: [{ unitType: 'worker', count: 15 }],
+    fog: 2,
+    hasBridge: true,
+  }, start);
+  assert.equal(dryFound.march.cargo_json.foodTonsStart, 0, '0-food Citadel must NOT mint free food on found_outpost');
+  assert.equal(dryFound.march.cargo_json.waterTonsStart, 0, '0-water Citadel must NOT mint free water on found_outpost');
+  assert.equal(dryCit.food_stock, 0);
+  assert.equal(dryCit.water_stock, 0);
+
+  // Spawn on arrival -> new Outpost starts with 0 food_stock & 0 water_stock (ZERO free supply minting!)
+  const spawnedDry = await completeFoundOutpostOnArrival(tx, dryFound.march, Date.parse(dryFound.march.eta_at));
+  assert.equal(spawnedDry.spawned, true);
+  assert.equal(spawnedDry.outpost.food_stock, 0, 'New outpost from 0-food march must start with 0 food_stock');
+  assert.equal(spawnedDry.outpost.water_stock, 0, 'New outpost from 0-water march must start with 0 water_stock');
+
+  // CRITICAL-2: buildOutpostTileFacility ignores untrusted buildingLevel: 10 on empty tile -> strictly Lv.1, then Lv.1->Lv.2 at scaled cost!
+  const tlBeforeBuild = dryPlayer.tri_linh;
+  const b1 = await buildOutpostTileFacility(tx, 'u_dry', spawnedDry.outpost.outpost_id, safeHex.q, safeHex.r, 'bld_13_gieng_nuoc', 0, {
+    seasonStage: 3,
+    buildingLevel: 10,
+  });
+  assert.equal(b1.buildingLevel, 1, 'Empty tile MUST build strictly at Lv.1 even if opts.buildingLevel=10');
+  const lv1Cost = tlBeforeBuild - dryPlayer.tri_linh;
+  assert.equal(b1.costTl, lv1Cost);
+
+  const tlBeforeUpgrade = dryPlayer.tri_linh;
+  const b2 = await buildOutpostTileFacility(tx, 'u_dry', spawnedDry.outpost.outpost_id, safeHex.q, safeHex.r, 'bld_13_gieng_nuoc', 0, {
+    seasonStage: 3,
+    buildingLevel: 10,
+  });
+  assert.equal(b2.buildingLevel, 2, 'Upgrading Lv.1 tile must step to Lv.2 (never jump to Lv.10)');
+  assert.equal(b2.costTl, lv1Cost * 2, 'Lv.2 upgrade must charge scaled Lv.2 cost');
+  assert.equal(tlBeforeUpgrade - dryPlayer.tri_linh, lv1Cost * 2);
+
+  // HIGH-3 on dispatchOutpostConvoy:
+  // 1. Self-convoy (fromOutpostId === toOutpostId) rejected with INVALID_CONVOY_ROUTE
+  await assert.rejects(
+    () => dispatchOutpostConvoy(tx, 'u_dry', {
+      fromOutpostId: spawnedDry.outpost.outpost_id,
+      toOutpostId: spawnedDry.outpost.outpost_id,
+      units: [{ unitType: 'worker', count: 5 }],
+      hasBridge: true,
+    }, start),
+    /INVALID_CONVOY_ROUTE/,
+  );
+
+  // 2. Stage 1 useLinhChu rejected; Stage 2 with 0 free boats rejected; > free wagons rejected
+  await assert.rejects(
+    () => dispatchOutpostConvoy(tx, 'u_dry', {
+      toOutpostId: spawnedDry.outpost.outpost_id,
+      units: [{ unitType: 'worker', count: 5 }],
+      useLinhChu: true,
+      hasBridge: true,
+    }, start),
+    /STAGE_LOCKED/,
+  );
+  tx.season.current_stage = 2;
+  dryCit.inventory_json.boat = 0;
+  await assert.rejects(
+    () => dispatchOutpostConvoy(tx, 'u_dry', {
+      toOutpostId: spawnedDry.outpost.outpost_id,
+      units: [{ unitType: 'worker', count: 5 }],
+      useLinhChu: true,
+      hasBridge: true,
+    }, start),
+    /INSUFFICIENT_FREE_UNITS/,
+  );
+  await assert.rejects(
+    () => dispatchOutpostConvoy(tx, 'u_dry', {
+      toOutpostId: spawnedDry.outpost.outpost_id,
+      units: [{ unitType: 'worker', count: 5 }],
+      wagonsCount: 2,
+      hasBridge: true,
+    }, start),
+    /INSUFFICIENT_FREE_UNITS/,
+  );
+
+  // 3. Cargo overload rejected BEFORE deducting troops or items (5 workers = 5t cap, sending 20 raw_11 > 5t!)
+  const workersBeforeOverload = tx.armyUnits.find((a) => a.unit_type === 'worker').count;
+  const rawBeforeOverload = dryCit.inventory_json.raw_11_quang_sat_dong;
+  await assert.rejects(
+    () => dispatchOutpostConvoy(tx, 'u_dry', {
+      toOutpostId: spawnedDry.outpost.outpost_id,
+      items: { raw_11_quang_sat_dong: 20 },
+      units: [{ unitType: 'worker', count: 5 }],
+      wagonsCount: 0,
+      hasBridge: true,
+    }, start),
+    /INSUFFICIENT_CARGO_CAPACITY/,
+  );
+  assert.equal(tx.armyUnits.find((a) => a.unit_type === 'worker').count, workersBeforeOverload, 'Overload reject must NOT deduct troops');
+  assert.equal(dryCit.inventory_json.raw_11_quang_sat_dong, rawBeforeOverload, 'Overload reject must NOT deduct items');
+
+  // 4. Valid convoy with 1 owned wagon (+100t -> 105t cap) from 0-food/0-water Citadel succeeds & mints ZERO free supplies!
+  const dryConvoy = await dispatchOutpostConvoy(tx, 'u_dry', {
+    toOutpostId: spawnedDry.outpost.outpost_id,
+    items: { raw_11_quang_sat_dong: 80 },
+    units: [{ unitType: 'worker', count: 5 }],
+    wagonsCount: 1,
+    hasBridge: true,
+    tileResolver: (q, r) => ({ q, r, biomeId: 1, water: null, road: false }),
+  }, start);
+  assert.equal(dryConvoy.ok, true);
+  assert.equal(dryConvoy.march.cargo_json.foodTonsStart, 0, '0-food Citadel convoy must NOT mint free food');
+  assert.equal(dryConvoy.march.cargo_json.waterTonsStart, 0, '0-water Citadel convoy must NOT mint free water');
+  // Second convoy trying to reuse the busy wagon must fail!
+  await assert.rejects(
+    () => dispatchOutpostConvoy(tx, 'u_dry', {
+      toOutpostId: spawnedDry.outpost.outpost_id,
+      items: { raw_11_quang_sat_dong: 50 },
+      units: [{ unitType: 'worker', count: 5 }],
+      wagonsCount: 1,
+      hasBridge: true,
+    }, start),
+    /INSUFFICIENT_FREE_UNITS/,
+  );
+
+  // MEDIUM-3: Cross-player found_outpost arrival spacing race (dist = 2 < 4 from rival outpost AND dist = 3 < 4 from rival citadel -> triggers full refund!)
+  const raceHexA = findSafeLandHex(220, 520, { insideCore: false });
+  dryCit.food_stock = 100;
+  dryCit.water_stock = 50;
+  const raceMarch1 = await dispatchFoundOutpostMarch(tx, 'u_dry', {
+    q: raceHexA.q,
+    r: raceHexA.r,
+    specialty: 'mining_camp',
+    units: [{ unitType: 'worker', count: 10 }],
+    fog: 2,
+    hasBridge: true,
+  }, start);
+  // Seeded Citadel deducted 10 food & 1 water departure rations (100->90, 50->49)
+  assert.equal(dryCit.food_stock, 90);
+  assert.equal(dryCit.water_stock, 49);
+  assert.equal(raceMarch1.march.cargo_json.foodTonsStart, 10);
+  assert.equal(raceMarch1.march.cargo_json.waterTonsStart, 1);
+
+  // Rival spawns an outpost at distance 2 (< 4) while raceMarch1 is in transit!
+  tx.outposts.push({
+    outpost_id: 'op_rival_close_race',
+    season_id: 'season_1',
+    player_id: 'season_1:u_rival_race',
+    user_id: 'u_rival_race',
+    center_q: raceHexA.q + 2,
+    center_r: raceHexA.r,
+    level: 1,
+    status: 'active',
+  });
+  const tlBeforeRaceRefund = dryPlayer.tri_linh;
+  const ref19BeforeRaceRefund = dryCit.inventory_json.ref_19_vat_lieu_tuong;
+  const raceCol1 = await completeFoundOutpostOnArrival(tx, raceMarch1.march, Date.parse(raceMarch1.march.eta_at));
+  assert.equal(raceCol1.spawned, false, 'Outpost arrival within dist<4 of rival outpost MUST NOT spawn');
+  assert.equal(raceCol1.collision, true);
+  assert.equal(raceCol1.refunded, true);
+  assert.equal(raceCol1.reason, 'OUTPOST_TOO_CLOSE_TO_OUTPOST_ON_ARRIVAL');
+  assert.equal(dryPlayer.tri_linh, tlBeforeRaceRefund + 1200, 'Spacing collision must refund 1200 TL');
+  assert.equal(dryCit.inventory_json.ref_19_vat_lieu_tuong, ref19BeforeRaceRefund + 10, 'Spacing collision must refund materials');
+
+  // Also test arrival spacing race against a newly placed rival Citadel at distance 3 (< 4)!
+  const raceHexB = findSafeLandHex(220, 580, { insideCore: false });
+  const raceMarch2 = await dispatchFoundOutpostMarch(tx, 'u_dry', {
+    q: raceHexB.q,
+    r: raceHexB.r,
+    specialty: 'supply_fort',
+    units: [{ unitType: 'worker', count: 10 }],
+    fog: 2,
+    hasBridge: true,
+  }, start);
+  tx.citadels.push({
+    citadel_id: 'cit_rival_close_race',
+    season_id: 'season_1',
+    player_id: 'season_1:u_rival_cit',
+    user_id: 'u_rival_cit',
+    center_q: raceHexB.q + 3,
+    center_r: raceHexB.r,
+    level: 1,
+  });
+  const raceCol2 = await completeFoundOutpostOnArrival(tx, raceMarch2.march, Date.parse(raceMarch2.march.eta_at));
+  assert.equal(raceCol2.spawned, false, 'Outpost arrival within dist<4 of rival citadel MUST NOT spawn');
+  assert.equal(raceCol2.collision, true);
+  assert.equal(raceCol2.refunded, true);
+  assert.equal(raceCol2.reason, 'OUTPOST_TOO_CLOSE_TO_CITADEL_ON_ARRIVAL');
+
+  // LOW-1: realmGatewayMiddleware.js must not retain unused REALM_SYNC_TABLES import
+  const gwSrc = fs.readFileSync('src/services/realm/realmGatewayMiddleware.js', 'utf8');
+  assert.equal(/REALM_SYNC_TABLES\b/.test(gwSrc), false, 'Unused REALM_SYNC_TABLES import must be removed from realmGatewayMiddleware.js');
+});
+
+test('HIGH-2, HIGH-4 & CRITICAL-2 HTTP E2E Regressions: Outpost->Citadel supply_convoy & Auto-Convoy return workers to Outpost, starved standard march stays starved_wiped (0 resurrection), /outpost/build strips body.buildingLevel & Auto-Convoy caps items', async () => {
+  const EDGE_SECRET = 'audit-fixes-e2e-secret';
+  const nowMs = Date.UTC(2026, 11, 15, 12, 0, 0);
+  const startMs = nowMs - 8 * DAY_MS; // Stage 3
+  const UID_ME = '757091869183311872';
+
+  const db = {
+    players: [
+      { player_id: `season_1:${UID_ME}`, season_id: 'season_1', user_id: UID_ME, display_name: 'Fuyumi', tri_linh: 20_000, pvp_spoils_tl: 0, alliance_id: 'ally_sumi', army_train_lv: 0, meta: {} },
+    ],
+    citadels: [
+      {
+        citadel_id: 'cit_me',
+        season_id: 'season_1',
+        player_id: `season_1:${UID_ME}`,
+        user_id: UID_ME,
+        name: 'Thành Fuyumi',
+        center_q: 296,
+        center_r: 558,
+        biome_id: 1,
+        level: 3,
+        hp: 1400,
+        max_hp: 1400,
+        def_power: 465,
+        stability: 100,
+        food_stock: 100,
+        water_stock: 100,
+        inventory_json: { raw_11_quang_sat_dong: 0, wagon: 0, boat: 0 },
+        buildings_json: { last_farm_accrual_at: new Date(nowMs).toISOString() },
+        placed_at: new Date(startMs).toISOString(),
+      },
+    ],
+    outposts: [
+      {
+        outpost_id: 'op_convoy_ret',
+        season_id: 'season_1',
+        player_id: `season_1:${UID_ME}`,
+        user_id: UID_ME,
+        name: 'Đồn Điền Hoàn Quân',
+        specialty: 'farm_estate',
+        center_q: 280,
+        center_r: 550,
+        biome_id: 1,
+        level: 1,
+        hp: 600,
+        max_hp: 600,
+        def_power: 120,
+        food_stock: 300,
+        water_stock: 200,
+        inventory_json: { raw_01_lua_gao: 120 },
+        garrison_json: { worker: 10 },
+        auto_convoy_json: {
+          enabled: true,
+          intervalHours: 6,
+          safetyFloorPct: 25,
+          direction: 'to_citadel',
+          foodQty: 50,
+          waterQty: 20,
+          items: { raw_01_lua_gao: 80 }, // 80 > 5 worker cap (0 wagons) -> MUST be clamped to 5 in Auto-Convoy!
+          workersCount: 5,
+          wagonsCount: 2, // 0 wagons owned -> MUST be clamped to 0 in Auto-Convoy!
+          lastRunAt: new Date(nowMs - 8 * HOUR_MS).toISOString(),
+        },
+        status: 'active',
+        last_upkeep_at: new Date(nowMs).toISOString(),
+        updated_at: new Date(nowMs).toISOString(),
+        meta: { last_accrual_at: new Date(nowMs).toISOString() },
+      },
+      {
+        outpost_id: 'op_convoy_inst',
+        season_id: 'season_1',
+        player_id: `season_1:${UID_ME}`,
+        user_id: UID_ME,
+        name: 'Đồn Điền Trả Ngay',
+        specialty: 'farm_estate',
+        center_q: 286,
+        center_r: 558,
+        biome_id: 1,
+        level: 1,
+        hp: 600,
+        max_hp: 600,
+        def_power: 120,
+        food_stock: 150,
+        water_stock: 100,
+        inventory_json: {},
+        garrison_json: { worker: 4 },
+        auto_convoy_json: { enabled: false },
+        status: 'active',
+        last_upkeep_at: new Date(nowMs).toISOString(),
+        updated_at: new Date(nowMs).toISOString(),
+        meta: { last_accrual_at: new Date(nowMs).toISOString() },
+      },
+    ],
+    outpostTiles: [],
+    armyUnits: [
+      { citadel_id: 'cit_me', unit_type: 'worker', count: 20, wounded: 0 },
+      { citadel_id: 'cit_me', unit_type: 'infantry', count: 40, wounded: 0 },
+    ],
+    marches: [
+      // HIGH-2 Case A: Outpost -> Citadel supply_convoy (stayAtDestination: false), arriveMs just passed (return leg still in-flight!)
+      {
+        march_id: 'm_convoy_to_cit_leg',
+        season_id: 'season_1',
+        player_id: `season_1:${UID_ME}`,
+        citadel_id: 'cit_me',
+        mission_type: 'supply_convoy',
+        status: 'marching',
+        from_q: 280,
+        from_r: 550,
+        to_q: 296,
+        to_r: 558,
+        cur_q: 280,
+        cur_r: 550,
+        from_outpost_id: 'op_convoy_ret',
+        to_outpost_id: null,
+        relay_meta: { originOutpostId: 'op_convoy_ret' },
+        units_json: { totalUnits: 5, stacks: [{ unitType: 'worker', count: 5 }] },
+        cargo_json: {
+          unitsDeductedFromSource: true,
+          roundTripLegMs: 60 * 60_000,
+          foodCapTons: 5,
+          foodTonsStart: 5,
+          waterCapTons: 0.5,
+          waterTonsStart: 0.5,
+          suppliesStartedAt: new Date(nowMs - 70 * 60_000).toISOString(),
+          convoyPayload: {
+            food: 60,
+            water: 30,
+            items: { raw_11_quang_sat_dong: 5 },
+            fromOutpostId: 'op_convoy_ret',
+            toOutpostId: null,
+            stayAtDestination: false,
+          },
+        },
+        carts_count: 0,
+        pace_min_per_hex: 5,
+        started_at: new Date(nowMs - 70 * 60_000).toISOString(),
+        eta_at: new Date(nowMs - 10 * 60_000).toISOString(),
+      },
+      // HIGH-2 Case B: Outpost -> Citadel supply_convoy (stayAtDestination: false), both legs elapsed -> instant return to op_convoy_inst!
+      {
+        march_id: 'm_convoy_to_cit_inst',
+        season_id: 'season_1',
+        player_id: `season_1:${UID_ME}`,
+        citadel_id: 'cit_me',
+        mission_type: 'supply_convoy',
+        status: 'marching',
+        from_q: 286,
+        from_r: 558,
+        to_q: 296,
+        to_r: 558,
+        cur_q: 286,
+        cur_r: 558,
+        from_outpost_id: 'op_convoy_inst',
+        to_outpost_id: null,
+        relay_meta: { originOutpostId: 'op_convoy_inst' },
+        units_json: { totalUnits: 6, stacks: [{ unitType: 'worker', count: 6 }] },
+        cargo_json: {
+          unitsDeductedFromSource: true,
+          roundTripLegMs: 10 * 60_000,
+          foodCapTons: 6,
+          foodTonsStart: 6,
+          waterCapTons: 0.6,
+          waterTonsStart: 0.6,
+          suppliesStartedAt: new Date(nowMs - 40 * 60_000).toISOString(),
+          convoyPayload: {
+            food: 40,
+            water: 20,
+            items: {},
+            fromOutpostId: 'op_convoy_inst',
+            toOutpostId: null,
+            stayAtDestination: false,
+          },
+        },
+        carts_count: 0,
+        pace_min_per_hex: 5,
+        started_at: new Date(nowMs - 40 * 60_000).toISOString(),
+        eta_at: new Date(nowMs - 30 * 60_000).toISOString(),
+      },
+      // HIGH-4 Case A: Standard march starved for 60h with 0 food & 0 water -> MUST stay 'starved_wiped', deduct Citadel infantry (40 -> 15), 0 forage, 0 return!
+      {
+        march_id: 'm_starved_standard',
+        season_id: 'season_1',
+        player_id: `season_1:${UID_ME}`,
+        citadel_id: 'cit_me',
+        mission_type: 'march',
+        status: 'marching',
+        from_q: 296,
+        from_r: 558,
+        to_q: 330,
+        to_r: 558,
+        cur_q: 296,
+        cur_r: 558,
+        from_outpost_id: null,
+        to_outpost_id: null,
+        relay_meta: {},
+        units_json: { totalUnits: 25, stacks: [{ unitType: 'infantry', count: 25 }] },
+        cargo_json: {
+          roundTripLegMs: 60 * HOUR_MS,
+          foodDaysLeft: 0,
+          waterDaysLeft: 0,
+          foodCapTons: 25,
+          foodTonsStart: 0,
+          waterCapTons: 2.5,
+          waterTonsStart: 0,
+          suppliesStartedAt: new Date(nowMs - 65 * HOUR_MS).toISOString(),
+          lastSettledAt: new Date(nowMs - 65 * HOUR_MS).toISOString(),
+        },
+        carts_count: 0,
+        pace_min_per_hex: 3,
+        started_at: new Date(nowMs - 65 * HOUR_MS).toISOString(),
+        eta_at: new Date(nowMs - 5 * HOUR_MS).toISOString(),
+      },
+      // HIGH-4 Case B: Standard march with broken wheel pushing ETA past nowMs -> MUST stay 'repairing' (not transition to returning)!
+      {
+        march_id: 'm_wheel_repairing',
+        season_id: 'season_1',
+        player_id: `season_1:${UID_ME}`,
+        citadel_id: 'cit_me',
+        mission_type: 'march',
+        status: 'marching',
+        from_q: 296,
+        from_r: 558,
+        to_q: 310,
+        to_r: 558,
+        cur_q: 309,
+        cur_r: 558,
+        from_outpost_id: null,
+        to_outpost_id: null,
+        relay_meta: {},
+        units_json: { totalUnits: 10, stacks: [{ unitType: 'infantry', count: 10 }] },
+        cargo_json: {
+          roundTripLegMs: 30 * 60_000,
+          foodDaysLeft: 3,
+          waterDaysLeft: 2,
+          foodCapTons: 10,
+          foodTonsStart: 10,
+          waterCapTons: 1,
+          waterTonsStart: 1,
+          wheelBroken: true,
+          wheelRepairApplied: false,
+          suppliesStartedAt: new Date(nowMs - 32 * 60_000).toISOString(),
+          lastSettledAt: new Date(nowMs - 32 * 60_000).toISOString(),
+        },
+        carts_count: 1,
+        pace_min_per_hex: 3,
+        started_at: new Date(nowMs - 32 * 60_000).toISOString(),
+        eta_at: new Date(nowMs - 2 * 60_000).toISOString(), // +15m repair pushes ETA to nowMs + 13m -> repairing!
+      },
+    ],
+  };
+
+  const makeClient = () => ({
+    release() {},
+    async query(rawSql, params = []) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      if (/^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE SAVEPOINT)/i.test(sql)) return { rows: [] };
+      if (/FROM realm\.seasons/i.test(sql)) {
+        return { rows: [{ season_id: 'season_1', name: 'Mùa 1', seed: 202628, grid_size: 900, current_stage: 3, status: 'active', starts_at: new Date(startMs).toISOString() }] };
+      }
+      if (/FROM realm\.players WHERE (?:season_id = \$1 AND user_id = \$2|player_id = \$1)/i.test(sql)) {
+        return { rows: [{ ...db.players[0] }] };
+      }
+      if (/FROM realm\.citadels WHERE (?:season_id = \$1 AND user_id = \$2|citadel_id = \$1|season_id = \$1 AND player_id = \$2)/i.test(sql)) {
+        return { rows: [{ ...db.citadels[0] }] };
+      }
+      if (/FROM realm\.outposts WHERE outpost_id = \$1/i.test(sql)) {
+        const op = db.outposts.find((o) => o.outpost_id === params[0]);
+        return { rows: op ? [{ ...op }] : [] };
+      }
+      if (/FROM realm\.outposts\b.*user_id = \$2/i.test(sql)) {
+        return { rows: db.outposts.filter((o) => o.user_id === params[1]).map((o) => ({ ...o })) };
+      }
+      if (/FROM realm\.outposts\b.*user_id <> \$2/i.test(sql)) {
+        return { rows: [] };
+      }
+      if (/FROM realm\.outpost_tiles WHERE outpost_id = \$1 AND q = \$2 AND r = \$3 AND slot_index = \$4/i.test(sql)) {
+        const hit = db.outpostTiles.find((t) => t.outpost_id === params[0] && t.q === params[1] && t.r === params[2] && t.slot_index === params[3]);
+        return { rows: hit ? [{ ...hit }] : [] };
+      }
+      if (/FROM realm\.outpost_tiles/i.test(sql)) {
+        return { rows: db.outpostTiles.map((t) => ({ ...t })) };
+      }
+      if (/FROM realm\.army_units WHERE citadel_id = \$1/i.test(sql)) {
+        return { rows: db.armyUnits.filter((a) => a.citadel_id === params[0]).map((a) => ({ ...a })) };
+      }
+      if (/FROM realm\.marches\b.*eta_at <= \$3/i.test(sql)) {
+        const cutoff = Date.parse(params[2]);
+        return { rows: db.marches.filter((m) => ['marching', 'returning', 'retreating', 'camping'].includes(m.status) && Date.parse(m.eta_at) <= cutoff).map((m) => ({ ...m })) };
+      }
+      if (/FROM realm\.marches/i.test(sql) && /SELECT/i.test(sql)) {
+        if (/player_id <>/i.test(sql)) return { rows: [] };
+        return { rows: db.marches.filter((m) => ['marching', 'returning', 'retreating', 'camping'].includes(m.status)).map((m) => ({ ...m })) };
+      }
+      if (/INSERT INTO realm\.outpost_tiles/i.test(sql)) {
+        const row = {
+          tile_key: params[0], season_id: params[1], outpost_id: params[2], q: params[3], r: params[4],
+          slot_index: params[5], building_id: params[6], building_level: params[7],
+        };
+        const ex = db.outpostTiles.find((t) => t.tile_key === row.tile_key);
+        if (ex) ex.building_level = row.building_level;
+        else db.outpostTiles.push(row);
+        return { rows: [row] };
+      }
+      if (/INSERT INTO realm\.marches/i.test(sql)) {
+        const m = {
+          march_id: params[0], season_id: params[1], player_id: params[2], citadel_id: params[3],
+          mission_type: params[4], status: 'marching',
+          from_q: params[5], from_r: params[6], to_q: params[7], to_r: params[8],
+          cur_q: params[9], cur_r: params[10],
+          units_json: JSON.parse(params[11]), cargo_json: JSON.parse(params[12]),
+          carts_count: params[13], has_scout: params[14], has_mage: params[15],
+          pace_min_per_hex: params[16], started_at: params[17], eta_at: params[18], updated_at: params[19],
+          from_outpost_id: params[20] ?? null, to_outpost_id: params[21] ?? null,
+          relay_meta: params[22] ? JSON.parse(params[22]) : {},
+        };
+        db.marches.push(m);
+        return { rows: [m] };
+      }
+      if (/INSERT INTO realm\.army_units/i.test(sql)) {
+        const row = db.armyUnits.find((a) => a.citadel_id === params[3] && a.unit_type === params[4]);
+        if (row) row.count += Number(params[5]);
+        else db.armyUnits.push({ citadel_id: params[3], unit_type: params[4], count: Number(params[5]), wounded: 0 });
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.army_units SET count = GREATEST\(0, count - \$1\), updated_at = \$2::timestamptz WHERE citadel_id = \$3 AND unit_type = \$4/i.test(sql)) {
+        const row = db.armyUnits.find((a) => a.citadel_id === params[2] && a.unit_type === params[3]);
+        if (row) row.count = Math.max(0, row.count - Number(params[0]));
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.outposts SET garrison_json = \$1::jsonb, updated_at = \$2::timestamptz WHERE outpost_id = \$3/i.test(sql)) {
+        const op = db.outposts.find((o) => o.outpost_id === params[2]);
+        if (op) op.garrison_json = JSON.parse(params[0]);
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.outposts SET food_stock = GREATEST\(0, food_stock - \$1\), water_stock = GREATEST\(0, water_stock - \$2\), inventory_json = \$3::jsonb/i.test(sql)) {
+        const op = db.outposts.find((o) => o.outpost_id === params[4]);
+        if (op) {
+          op.food_stock = Math.max(0, op.food_stock - Number(params[0]));
+          op.water_stock = Math.max(0, op.water_stock - Number(params[1]));
+          op.inventory_json = JSON.parse(params[2]);
+        }
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.outposts SET food_stock = \$1, water_stock = \$2, inventory_json = \$3::jsonb, garrison_json = \$4::jsonb/i.test(sql)) {
+        const op = db.outposts.find((o) => o.outpost_id === params[5]);
+        if (op) {
+          op.food_stock = Number(params[0]);
+          op.water_stock = Number(params[1]);
+          op.inventory_json = JSON.parse(params[2]);
+          op.garrison_json = JSON.parse(params[3]);
+        }
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.outposts SET auto_convoy_json = \$1::jsonb/i.test(sql)) {
+        const op = db.outposts.find((o) => o.outpost_id === params[2]);
+        if (op) op.auto_convoy_json = JSON.parse(params[0]);
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.citadels SET buildings_json = \$1(?:::jsonb)?, inventory_json = \$2(?:::jsonb)?, food_stock = \$3, water_stock = \$4/i.test(sql)) {
+        db.citadels[0].buildings_json = JSON.parse(params[0]);
+        db.citadels[0].inventory_json = JSON.parse(params[1]);
+        db.citadels[0].food_stock = Number(params[2]);
+        db.citadels[0].water_stock = Number(params[3]);
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.players SET pvp_spoils_tl = pvp_spoils_tl - \$1, tri_linh = tri_linh - \$2/i.test(sql)) {
+        db.players[0].pvp_spoils_tl -= Number(params[0]);
+        db.players[0].tri_linh -= Number(params[1]);
+        db.players[0].meta = JSON.parse(params[2]);
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.players SET tri_linh = \$1, pvp_spoils_tl = \$2, meta = \$3/i.test(sql)) {
+        db.players[0].tri_linh = Number(params[0]);
+        db.players[0].pvp_spoils_tl = Number(params[1]);
+        db.players[0].meta = JSON.parse(params[2]);
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.marches SET status = \$1, cur_q = \$2, cur_r = \$3, units_json = \$4::jsonb, cargo_json = \$5::jsonb, eta_at = \$6::timestamptz, updated_at = \$8::timestamptz WHERE march_id = \$7/i.test(sql)) {
+        const m = db.marches.find((x) => x.march_id === params[6]);
+        if (m) {
+          m.status = params[0];
+          m.cur_q = params[1];
+          m.cur_r = params[2];
+          m.units_json = JSON.parse(params[3]);
+          m.cargo_json = JSON.parse(params[4]);
+          m.eta_at = params[5];
+          return { rows: [{ ...m }] };
+        }
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.marches SET status = 'returning'/i.test(sql)) {
+        const mid = params[params.length - 1];
+        const m = db.marches.find((x) => x.march_id === mid);
+        if (m) {
+          m.status = 'returning';
+          m.from_q = params[0];
+          m.from_r = params[1];
+          m.to_q = params[2];
+          m.to_r = params[3];
+          m.cur_q = params[0];
+          m.cur_r = params[1];
+          if (/to_outpost_id = \$5, started_at = \$6/i.test(sql)) {
+            m.to_outpost_id = params[4];
+            m.started_at = params[5];
+            m.eta_at = params[6];
+            m.cargo_json = JSON.parse(params[7]);
+          }
+        }
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.marches SET status = 'arrived'/i.test(sql)) {
+        const mid = params[params.length - 1];
+        const m = db.marches.find((x) => x.march_id === mid);
+        if (m) m.status = 'arrived';
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+  });
+  const pool = { query: (s, p) => makeClient().query(s, p), connect: async () => makeClient() };
+
+  const app = express();
+  app.use(express.json());
+  mountRealmRoutes(app, {
+    env: { NODE_ROLE: 'tuf', EDGE_AUTH_SECRET: EDGE_SECRET },
+    pool,
+    getNowMs: () => nowMs,
+  });
+  const server = http.createServer(app);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const headers = { 'Content-Type': 'application/json', ...signEdgeHeaders(EDGE_SECRET, UID_ME) };
+
+  try {
+    // 1. CRITICAL-2 HTTP: POST /api/realm/outpost/build with untrusted body.buildingLevel: 10 MUST build Lv.1!
+    const buildRes = await fetch(`${baseUrl}/api/realm/outpost/build`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        outpostId: 'op_convoy_inst',
+        q: 286,
+        r: 558,
+        buildingId: 'bld_13_gieng_nuoc',
+        slotIndex: 0,
+        buildingLevel: 10,
+      }),
+    });
+    assert.equal(buildRes.status, 200);
+    const buildJson = await buildRes.json();
+    assert.equal(buildJson.buildingLevel, 1, 'HTTP /api/realm/outpost/build must ignore untrusted body.buildingLevel=10 and build Lv.1');
+
+    // 2. HIGH-3 HTTP: Self-convoy returns HTTP 400 INVALID_CONVOY_ROUTE
+    const selfConvoyRes = await fetch(`${baseUrl}/api/realm/outpost/convoy`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        fromOutpostId: 'op_convoy_inst',
+        toOutpostId: 'op_convoy_inst',
+        units: [{ unitType: 'worker', count: 2 }],
+      }),
+    });
+    assert.equal(selfConvoyRes.status, 400);
+    assert.equal((await selfConvoyRes.json()).error, 'INVALID_CONVOY_ROUTE');
+
+    // 3. GET /api/realm/state settles:
+    //    - Auto-Convoy on op_convoy_ret clamps wagons 2->0 & raw_01_lua_gao 80->5 (5 worker cap) and dispatches cleanly!
+    //    - HIGH-2 Case A: m_convoy_to_cit_leg unloads +60 food/+30 water/+5 raw_11 to Citadel AND starts returning leg to op_convoy_ret (NOT draining workers into Citadel!)
+    //    - HIGH-2 Case B: m_convoy_to_cit_inst unloads +40 food/+20 water to Citadel AND credits 6 workers back to op_convoy_inst (4 -> 10)!
+    //    - HIGH-4 Case A: m_starved_standard stays 'starved_wiped' (0 resurrection, Citadel infantry 40 -> 15, 0 wild forage!)
+    //    - HIGH-4 Case B: m_wheel_repairing stays 'repairing' (not overwritten to returning!)
+    const stRes = await fetch(`${baseUrl}/api/realm/state`, { headers });
+    assert.equal(stRes.status, 200);
+    const stJson = await stRes.json();
+    assert.equal(stJson.ok, true);
+
+    // Verify Auto-Convoy clamped items to 5t & wagons to 0!
+    const autoConvoyMarch = db.marches.find((m) => m.mission_type === 'supply_convoy' && m.from_outpost_id === 'op_convoy_ret' && m.march_id !== 'm_convoy_to_cit_leg');
+    assert.ok(autoConvoyMarch, 'Auto-Convoy must dispatch cleanly with clamped item/wagon payload');
+    assert.equal(autoConvoyMarch.carts_count, 0, 'Auto-Convoy must clamp wagons to 0 owned');
+    assert.equal(autoConvoyMarch.cargo_json.convoyPayload.items.raw_01_lua_gao, 5, 'Auto-Convoy must cap item payload to 5-worker capacity');
+
+    // Verify HIGH-2 Case A (returning leg started back to op_convoy_ret, Citadel workers stayed 20!)
+    const legMarch = db.marches.find((m) => m.march_id === 'm_convoy_to_cit_leg');
+    assert.equal(legMarch.status, 'returning', 'Outpost->Citadel supply_convoy must start returning leg back to origin outpost');
+    assert.equal(legMarch.to_outpost_id, 'op_convoy_ret');
+    assert.equal(legMarch.cargo_json.convoyPayload, null, 'Returning convoy leg must clear convoyPayload after unloading');
+    assert.equal(db.citadels[0].inventory_json.raw_11_quang_sat_dong, 5, 'Citadel must receive unloaded raw_11 cargo');
+    assert.equal(db.armyUnits.find((a) => a.unit_type === 'worker').count, 20, 'Citadel must NOT absorb outpost convoy workers');
+
+    // Verify HIGH-2 Case B (instant return credited 6 workers back to op_convoy_inst: 4 -> 10!)
+    const instMarch = db.marches.find((m) => m.march_id === 'm_convoy_to_cit_inst');
+    assert.equal(instMarch.status, 'arrived');
+    assert.equal(db.outposts.find((o) => o.outpost_id === 'op_convoy_inst').garrison_json.worker, 10, 'Instant-return supply_convoy must restore 6 workers back to origin outpost');
+    // Citadel food: 100 + 60 + 40 = 200; water: 100 + 30 + 20 = 150 (0 wild forage from starved march!)
+    assert.equal(db.citadels[0].food_stock, 200);
+    assert.equal(db.citadels[0].water_stock, 150);
+    assert.equal(db.citadels[0].inventory_json.raw_03_gia_suc || 0, 0, 'Starved march must NOT yield wild forage');
+
+    // Verify HIGH-4 Case A & B
+    const starvedM = db.marches.find((m) => m.march_id === 'm_starved_standard');
+    assert.equal(starvedM.status, 'starved_wiped', 'Starved standard march must stay starved_wiped and NEVER resurrect');
+    assert.equal(starvedM.units_json.totalUnits, 0);
+    assert.equal(db.armyUnits.find((a) => a.unit_type === 'infantry').count, 15, '25 starved Citadel infantry must be deducted (40 -> 15)');
+
+    const repairM = db.marches.find((m) => m.march_id === 'm_wheel_repairing');
+    assert.equal(repairM.status, 'repairing', 'Wheel-broken standard march must stay repairing until repair finishes');
+  } finally {
+    server.close();
+  }
+});
+
+test('CRITICAL-1 Recall & HIGH-4 Partial Starvation Regressions: 0-stock found_outpost recall mints 0 food/water, and partially starved standard march returns ONLY surviving units', async () => {
+  const EDGE_SECRET = 'recall-partial-starve-secret';
+  const baseNowMs = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const startMs = baseNowMs - 8 * DAY_MS; // Stage 3
+  const UID_ME = '757091869183311872';
+  let currentNowMs = baseNowMs;
+
+  // Pick a land hex inside Citadel Lv.3 vision (aura radius 12) and >= 4 hexes from ALL Lv.3 Citadel hexes
+  let foundTarget = null;
+  for (let dq = 5; dq <= 11 && !foundTarget; dq += 1) {
+    const q = 296 + dq;
+    const r = 558;
+    const t = getTile(q, r, 202628, { WORLD_GRID_SIZE: 900 });
+    if (!t.water && !t.hasMine) foundTarget = { q, r };
+  }
+  assert.ok(foundTarget, 'Must find a revealed land hex within Citadel Lv.3 vision');
+
+  const db = {
+    players: [
+      { player_id: `season_1:${UID_ME}`, season_id: 'season_1', user_id: UID_ME, display_name: 'Fuyumi', tri_linh: 10_000, pvp_spoils_tl: 0, alliance_id: null, army_train_lv: 0, meta: {} },
+    ],
+    citadels: [
+      {
+        citadel_id: 'cit_zero',
+        season_id: 'season_1',
+        player_id: `season_1:${UID_ME}`,
+        user_id: UID_ME,
+        name: 'Thành Khô Cạn',
+        center_q: 296,
+        center_r: 558,
+        biome_id: 1,
+        level: 3,
+        hp: 1400,
+        max_hp: 1400,
+        def_power: 465,
+        stability: 100,
+        food_stock: 0,
+        water_stock: 0,
+        inventory_json: { ref_19_vat_lieu_tuong: 20, ref_21_go_dong_xe: 20 },
+        buildings_json: { last_farm_accrual_at: new Date(baseNowMs).toISOString() },
+        placed_at: new Date(startMs).toISOString(),
+      },
+    ],
+    outposts: [],
+    outpostTiles: [],
+    armyUnits: [
+      { citadel_id: 'cit_zero', unit_type: 'worker', count: 20, wounded: 0 },
+      { citadel_id: 'cit_zero', unit_type: 'infantry', count: 20, wounded: 0 },
+    ],
+    marches: [
+      // Standard march with 20 infantry starved 20h with 0 food & 0 water -> 20 * (0.01 + 0.02) = 60% loss (12 dead, 8 survive!)
+      {
+        march_id: 'm_partial_starve',
+        season_id: 'season_1',
+        player_id: `season_1:${UID_ME}`,
+        citadel_id: 'cit_zero',
+        mission_type: 'march',
+        status: 'marching',
+        from_q: 296,
+        from_r: 558,
+        to_q: 330,
+        to_r: 558,
+        cur_q: 296,
+        cur_r: 558,
+        from_outpost_id: null,
+        to_outpost_id: null,
+        relay_meta: {},
+        units_json: { totalUnits: 20, stacks: [{ unitType: 'infantry', count: 20 }] },
+        cargo_json: {
+          roundTripLegMs: 20 * HOUR_MS,
+          foodDaysLeft: 0,
+          waterDaysLeft: 0,
+          foodCapTons: 20,
+          foodTonsStart: 0,
+          waterCapTons: 2,
+          waterTonsStart: 0,
+          suppliesStartedAt: new Date(baseNowMs - 21 * HOUR_MS).toISOString(),
+          lastSettledAt: new Date(baseNowMs - 21 * HOUR_MS).toISOString(),
+        },
+        carts_count: 0,
+        pace_min_per_hex: 3,
+        started_at: new Date(baseNowMs - 21 * HOUR_MS).toISOString(),
+        eta_at: new Date(baseNowMs - 1 * HOUR_MS).toISOString(),
+      },
+    ],
+  };
+
+  const makeClient = () => ({
+    release() {},
+    async query(rawSql, params = []) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      if (/^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE SAVEPOINT)/i.test(sql)) return { rows: [] };
+      if (/FROM realm\.seasons/i.test(sql)) {
+        return { rows: [{ season_id: 'season_1', name: 'Mùa 1', seed: 202628, grid_size: 900, current_stage: 3, status: 'active', starts_at: new Date(startMs).toISOString() }] };
+      }
+      if (/FROM realm\.players WHERE (?:season_id = \$1 AND user_id = \$2|player_id = \$1)/i.test(sql)) {
+        return { rows: [{ ...db.players[0] }] };
+      }
+      if (/FROM realm\.citadels WHERE (?:season_id = \$1 AND user_id = \$2|citadel_id = \$1|season_id = \$1 AND player_id = \$2)/i.test(sql)) {
+        return { rows: [{ ...db.citadels[0] }] };
+      }
+      if (/FROM realm\.citadels WHERE season_id = \$1/i.test(sql)) {
+        return { rows: [{ ...db.citadels[0] }] };
+      }
+      if (/FROM realm\.outposts/i.test(sql)) return { rows: [] };
+      if (/FROM realm\.outpost_tiles|FROM realm\.citadel_tiles/i.test(sql)) return { rows: [] };
+      if (/FROM realm\.army_units WHERE citadel_id = \$1/i.test(sql)) {
+        return { rows: db.armyUnits.map((a) => ({ ...a })) };
+      }
+      if (/FROM realm\.marches WHERE march_id = \$1 AND player_id = \$2/i.test(sql)) {
+        const hit = db.marches.find((m) => m.march_id === params[0]);
+        return { rows: hit ? [{ ...hit }] : [] };
+      }
+      if (/FROM realm\.marches\b.*eta_at <= \$3/i.test(sql)) {
+        const cutoff = Date.parse(params[2]);
+        return { rows: db.marches.filter((m) => ['marching', 'returning', 'retreating', 'camping'].includes(m.status) && Date.parse(m.eta_at) <= cutoff).map((m) => ({ ...m })) };
+      }
+      if (/FROM realm\.marches/i.test(sql) && /SELECT/i.test(sql)) {
+        if (/player_id <>/i.test(sql)) return { rows: [] };
+        return { rows: db.marches.filter((m) => ['marching', 'returning', 'retreating', 'camping'].includes(m.status)).map((m) => ({ ...m })) };
+      }
+      if (/INSERT INTO realm\.marches/i.test(sql)) {
+        const m = {
+          march_id: params[0], season_id: params[1], player_id: params[2], citadel_id: params[3],
+          mission_type: params[4], status: 'marching',
+          from_q: params[5], from_r: params[6], to_q: params[7], to_r: params[8],
+          cur_q: params[9], cur_r: params[10],
+          units_json: JSON.parse(params[11]), cargo_json: JSON.parse(params[12]),
+          carts_count: params[13], has_scout: params[14], has_mage: params[15],
+          pace_min_per_hex: params[16], started_at: params[17], eta_at: params[18], updated_at: params[19],
+          from_outpost_id: params[20] ?? null, to_outpost_id: params[21] ?? null,
+          relay_meta: params[22] ? JSON.parse(params[22]) : {},
+        };
+        db.marches.push(m);
+        return { rows: [m] };
+      }
+      if (/INSERT INTO realm\.army_units/i.test(sql)) {
+        const row = db.armyUnits.find((a) => a.unit_type === params[4]);
+        if (row) row.count += Number(params[5]);
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.army_units SET count = GREATEST\(0, count - \$1\), updated_at = \$2::timestamptz WHERE citadel_id = \$3 AND unit_type = \$4/i.test(sql)) {
+        const row = db.armyUnits.find((a) => a.unit_type === params[3]);
+        if (row) row.count = Math.max(0, row.count - Number(params[0]));
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.players SET pvp_spoils_tl = pvp_spoils_tl - \$1, tri_linh = tri_linh - \$2/i.test(sql)) {
+        db.players[0].pvp_spoils_tl -= Number(params[0]);
+        db.players[0].tri_linh -= Number(params[1]);
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.players SET tri_linh = \$1, pvp_spoils_tl = \$2, meta = \$3/i.test(sql)) {
+        db.players[0].tri_linh = Number(params[0]);
+        db.players[0].pvp_spoils_tl = Number(params[1]);
+        db.players[0].meta = JSON.parse(params[2]);
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.citadels SET inventory_json = \$1::jsonb/i.test(sql)) {
+        db.citadels[0].inventory_json = JSON.parse(params[0]);
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.citadels SET buildings_json = \$1(?:::jsonb)?, inventory_json = \$2(?:::jsonb)?, food_stock = \$3, water_stock = \$4/i.test(sql)) {
+        db.citadels[0].buildings_json = JSON.parse(params[0]);
+        db.citadels[0].inventory_json = JSON.parse(params[1]);
+        db.citadels[0].food_stock = Number(params[2]);
+        db.citadels[0].water_stock = Number(params[3]);
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.marches SET status = \$1, cur_q = \$2, cur_r = \$3, units_json = \$4::jsonb, cargo_json = \$5::jsonb, eta_at = \$6::timestamptz, updated_at = \$8::timestamptz WHERE march_id = \$7/i.test(sql)) {
+        const m = db.marches.find((x) => x.march_id === params[6]);
+        if (m) {
+          m.status = params[0];
+          m.cur_q = params[1];
+          m.cur_r = params[2];
+          m.units_json = JSON.parse(params[3]);
+          m.cargo_json = JSON.parse(params[4]);
+          m.eta_at = params[5];
+          return { rows: [{ ...m }] };
+        }
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.marches SET status = 'returning'/i.test(sql)) {
+        const mid = params[params.length - 1];
+        const m = db.marches.find((x) => x.march_id === mid);
+        if (m) {
+          m.status = 'returning';
+          m.from_q = params[0];
+          m.from_r = params[1];
+          m.to_q = params[2];
+          m.to_r = params[3];
+          m.cur_q = params[0];
+          m.cur_r = params[1];
+          if (/units_json = \$9/i.test(sql)) {
+            m.to_outpost_id = params[4];
+            m.relay_meta = JSON.parse(params[5]);
+            m.started_at = params[6];
+            m.eta_at = params[7];
+            m.units_json = JSON.parse(params[8]);
+            m.cargo_json = JSON.parse(params[9]);
+          } else if (/to_outpost_id = \$5, relay_meta = \$6/i.test(sql)) {
+            m.to_outpost_id = params[4];
+            m.relay_meta = JSON.parse(params[5]);
+            m.started_at = params[6];
+            m.eta_at = params[7];
+            m.cargo_json = JSON.parse(params[8]);
+          }
+        }
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.marches SET status = 'arrived'/i.test(sql)) {
+        const mid = params[params.length - 1];
+        const m = db.marches.find((x) => x.march_id === mid);
+        if (m) m.status = 'arrived';
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+  });
+  const pool = { query: (s, p) => makeClient().query(s, p), connect: async () => makeClient() };
+
+  const app = express();
+  app.use(express.json());
+  mountRealmRoutes(app, {
+    env: { NODE_ROLE: 'tuf', EDGE_AUTH_SECRET: EDGE_SECRET },
+    pool,
+    getNowMs: () => currentNowMs,
+  });
+  const server = http.createServer(app);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const headers = { 'Content-Type': 'application/json', ...signEdgeHeaders(EDGE_SECRET, UID_ME) };
+
+  try {
+    // 1. Dispatch found_outpost from 0-food/0-water Citadel via HTTP
+    const foundRes = await fetch(`${baseUrl}/api/realm/outpost/found`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        q: foundTarget.q,
+        r: foundTarget.r,
+        specialty: 'farm_estate',
+        units: [{ unitType: 'worker', count: 15 }],
+      }),
+    });
+    assert.equal(foundRes.status, 200);
+    const foundJson = await foundRes.json();
+    assert.equal(foundJson.march.cargo_json.foodTonsStart, 0, 'HTTP /outpost/found from 0-food Citadel must start with 0 foodTonsStart');
+    assert.equal(foundJson.march.cargo_json.waterTonsStart, 0, 'HTTP /outpost/found from 0-water Citadel must start with 0 waterTonsStart');
+
+    // 2. Recall the found_outpost march immediately
+    const recallRes = await fetch(`${baseUrl}/api/realm/marches/recall`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ marchId: foundJson.march.march_id }),
+    });
+    assert.equal(recallRes.status, 200);
+
+    // 3. First state poll settles m_partial_starve (20h starved -> 8 survivors out of 20!) AND advances recalled found_outpost after its return ETA
+    const foundRow = db.marches.find((m) => m.march_id === foundJson.march.march_id);
+    currentNowMs = Math.max(baseNowMs + 60_000, Date.parse(foundRow.eta_at) + 60_000);
+    const stRes = await fetch(`${baseUrl}/api/realm/state`, { headers });
+    assert.equal(stRes.status, 200);
+
+    // CRITICAL-1 Recall check: 0-food/0-water Citadel MUST stay strictly 0 food & 0 water after found_outpost recall!
+    assert.equal(db.citadels[0].food_stock, 0, 'Recalling found_outpost from 0-food Citadel must NOT mint food');
+    assert.equal(db.citadels[0].water_stock, 0, 'Recalling found_outpost from 0-water Citadel must NOT mint water');
+    assert.equal(db.armyUnits.find((a) => a.unit_type === 'worker').count, 20, 'Recalled founding workers restored cleanly');
+
+    // HIGH-4 Partial starvation check: returning march has ONLY 8 survivors (NOT 20!), and Citadel lost 12 infantry (20 -> 8)!
+    const partialM = db.marches.find((m) => m.march_id === 'm_partial_starve');
+    assert.equal(partialM.status, 'returning');
+    assert.equal(partialM.units_json.totalUnits, 8, 'Partially starved standard march must return ONLY 8 surviving infantry');
+    assert.equal(db.armyUnits.find((a) => a.unit_type === 'infantry').count, 8, '12 starved Citadel infantry must be deducted (20 -> 8)');
   } finally {
     server.close();
   }

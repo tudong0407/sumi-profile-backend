@@ -49,6 +49,9 @@ import {
   isSignatureRelicOffOwner,
   normalizeSignatureStage,
   normalizeSignatureRefine,
+  V30_VAMPIRE_SIG_DOMAIN_BY_ID,
+  isVampireSignatureDomainItem,
+  isVampireSignatureDomainOffOwner,
 } from '../data/catalog.js';
 import {
   rollCrossModeResetCard,
@@ -282,6 +285,7 @@ export function computeExplorerLoadoutPower(petRow, equipRows = [], domainRow = 
       : computedBasePower;
   }
 
+  const petType = String(petRow.pet_type || petRow.type || '').trim();
   let bonusAtk = 0;
   let bonusDef = 0;
   let bonusSpd = 0;
@@ -296,8 +300,8 @@ export function computeExplorerLoadoutPower(petRow, equipRows = [], domainRow = 
     if (def.is_signature || eq.is_signature) {
       const sigStage = normalizeSignatureStage(eq.signature_stage ?? 1);
       const sigRefine = normalizeSignatureRefine(eq.signature_refine ?? 1);
-      const isOffOwner = Boolean(petRow?.pet_type && isSignatureRelicOffOwner(eq.item_id, petRow.pet_type));
-      const sigStats = getSignatureRelicStageStats(def, sigStage, isOffOwner, sigRefine);
+      const isOffOwner = Boolean(petType && isSignatureRelicOffOwner(eq.item_id, petType));
+      const sigStats = getSignatureRelicStageStats(def, sigStage, isOffOwner, sigRefine, petType);
       bonusAtk += Math.round((Number(sigStats?.bonus_atk) || 0) * itemMult);
       bonusDef += Math.round((Number(sigStats?.bonus_def) || 0) * itemMult);
       bonusSpd += Math.round((Number(sigStats?.bonus_spd) || 0) * itemMult);
@@ -316,6 +320,63 @@ export function computeExplorerLoadoutPower(petRow, equipRows = [], domainRow = 
     }
   }
 
+  // Vampire Huyết Vực Cứu Cực (user_domains: sig_domain_*, sig_sense_*, sig_realm_*) stat bonuses
+  const domainPieces = [];
+  let primaryDomainRow = null;
+  if (Array.isArray(domainRow)) {
+    for (const d of domainRow) {
+      if (!d) continue;
+      domainPieces.push(d);
+      const kind = String(d.entity_kind || d.kind || '').toLowerCase();
+      if (!primaryDomainRow && (kind === 'domain' || (!kind && (d.domain_id || DOMAIN_BY_ID[d.entity_id || d.id])))) {
+        primaryDomainRow = d;
+      }
+    }
+  } else if (domainRow && (domainRow.domain || domainRow.sense || domainRow.realm)) {
+    if (domainRow.domain) {
+      primaryDomainRow = domainRow.domain;
+      domainPieces.push(domainRow.domain);
+    }
+    if (domainRow.sense) domainPieces.push(domainRow.sense);
+    if (domainRow.realm) domainPieces.push(domainRow.realm);
+  } else if (domainRow) {
+    primaryDomainRow = domainRow;
+    domainPieces.push(domainRow);
+  }
+  if (Array.isArray(buffContext?.domainRows)) {
+    for (const d of buffContext.domainRows) {
+      if (d && !domainPieces.includes(d)) domainPieces.push(d);
+    }
+  } else if (buffContext?.domainLoadout && typeof buffContext.domainLoadout === 'object') {
+    for (const key of ['domain', 'sense', 'realm']) {
+      const d = buffContext.domainLoadout[key];
+      if (d && !domainPieces.includes(d)) {
+        domainPieces.push(d);
+        if (key === 'domain' && !primaryDomainRow) primaryDomainRow = d;
+      }
+    }
+  }
+
+  for (const domPiece of domainPieces) {
+    const pieceId = String(
+      domPiece?.entity_id || domPiece?.domain_id || domPiece?.sense_id || domPiece?.realm_id || domPiece?.item_id || domPiece?.id || '',
+    ).trim();
+    const sigDomMeta = pieceId
+      ? (V30_VAMPIRE_SIG_DOMAIN_BY_ID[pieceId] || DOMAIN_BY_ID[pieceId] || DIVINE_SENSE_BY_ID[pieceId] || DIVINE_REALM_BY_ID[pieceId] || null)
+      : null;
+    const isSigDom = Boolean(domPiece?.is_signature_domain || (sigDomMeta && isVampireSignatureDomainItem(sigDomMeta)));
+    if (!isSigDom || !sigDomMeta) continue;
+    const sigStage = normalizeSignatureStage(domPiece.signature_stage ?? 1);
+    const sigRefine = normalizeSignatureRefine(domPiece.signature_refine ?? 1);
+    const domMult = getEnchantMultiplier(normalizeEnchantGrade(domPiece.enchant_grade || 'D'));
+    const isOffOwner = isVampireSignatureDomainOffOwner(pieceId || sigDomMeta, petType);
+    const sigStats = getSignatureRelicStageStats(sigDomMeta, sigStage, isOffOwner, sigRefine, petType);
+    bonusAtk += Math.round((Number(sigStats?.bonus_atk) || 0) * domMult);
+    bonusDef += Math.round((Number(sigStats?.bonus_def) || 0) * domMult);
+    bonusSpd += Math.round((Number(sigStats?.bonus_spd) || 0) * domMult);
+    bonusHp += Math.round((Number(sigStats?.bonus_hp) || 0) * domMult);
+  }
+
   const bonusPower = (bonusAtk * 3) + (bonusDef * 2) + (bonusSpd * 2) + Math.floor(bonusHp * 0.5);
   const rawTotalPower = basePower + bonusPower;
 
@@ -331,11 +392,14 @@ export function computeExplorerLoadoutPower(petRow, equipRows = [], domainRow = 
     ? Math.round(rawTotalPower * (1 + combinedPct / 100))
     : rawTotalPower;
 
-  const petCatalog = PET_BY_TYPE[petRow.pet_type || petRow.type] || null;
-  const domId = domainRow?.entity_id || domainRow?.domain_id || null;
-  const domCatalog = domId ? DOMAIN_BY_ID[domId] : (domainRow?.element ? domainRow : null);
+  const petCatalog = PET_BY_TYPE[petType] || null;
+  const domId = primaryDomainRow?.entity_id || primaryDomainRow?.domain_id || primaryDomainRow?.id || null;
+  const domCatalog = domId
+    ? (DOMAIN_BY_ID[domId] || V30_VAMPIRE_SIG_DOMAIN_BY_ID[domId] || null)
+    : (primaryDomainRow?.element ? primaryDomainRow : null);
   const setBonus = evaluateSetBonus({
     pet: {
+      pet_type: petType,
       element: petRow.element || petCatalog?.element || '',
       rarity_key: petCatalog?.rarity_key || petRow.rarity_key || 'common',
     },
@@ -576,7 +640,10 @@ async function resolveUserLoadoutDetails(userId) {
     realm = allDomains.find((d) => d.entity_kind === 'realm' && d.is_equipped) || null;
   }
 
-  const power = computeExplorerLoadoutPower(chosenPet, [weapon, gem, soul].filter(Boolean), domain, buffContext);
+  const power = computeExplorerLoadoutPower(chosenPet, [weapon, gem, soul].filter(Boolean), domain, {
+    ...buffContext,
+    domainLoadout: { domain, sense, realm },
+  });
   return {
     activeSlot,
     hasSavedLoadout,

@@ -6225,6 +6225,8 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
     const v26DongPhu = await runScript('migrate_v2_6_dongphu_thutrieu.mjs');
     const v27 = await runScript('migrate_v2_7_mega.mjs');
     const sepayQr = await runScript('migrate_sepay_qr.mjs');
+    const v30Economy = await runScript('migrate_v3_0_economy_modes.mjs');
+    const v30VampireDomains = await runScript('migrate_v3_0_vampire_domains.mjs');
     const triggers = await runScript('migrate_v2_2_sync_triggers.mjs');
     return res.status(200).json({
       ok: true,
@@ -6234,6 +6236,8 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
       migrateV26DongPhu: v26DongPhu.stdout,
       migrateV27: v27.stdout,
       migrateSepayQr: sepayQr.stdout,
+      migrateV30Economy: v30Economy.stdout,
+      migrateV30VampireDomains: v30VampireDomains.stdout,
       syncTriggers: triggers.stdout,
     });
   } catch (err) {

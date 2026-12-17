@@ -5,25 +5,29 @@
  *   1. `buildTruyTinhV30Command()` — `/truytinh` slash command (« Quan Tinh Trích Nguyệt »,
  *      Lv.1+, 0 LT capital, Ack Gate `v3.0`, `who_can_press: 'user'`, 3 Observe buttons
  *      `thu_tinh_vong` / `ngung_nguyet_kinh` / `dan_thien_khi` + `Thu Bình Lưu Ly` +
- *      `Nâng Kính Tinh Bàn` + `Làm Mới Đài`, `Wait 1s` pacing).
+ *      `Nâng Kính Tinh Bàn` + `Làm Mới Đài`, `messageType: 'basic'` on all in-place `editId` edits).
  *   2. `buildBatDiepV30Command()` — `/batdiep` slash command (« Bách Hoa Bộ Điệp »,
  *      Lv.1+, 0 LT capital, Ack Gate `v3.0`, `who_can_press: 'user'`, 3 Catch buttons
  *      `vot_nhe` / `don_gio` / `chieu_huong` + `Thu Chuông Gió` + `Nâng Vợt Tơ Tiên` +
- *      `Làm Mới Vườn`, `Wait 1s` pacing).
+ *      `Làm Mới Vườn`, `messageType: 'basic'` on all in-place `editId` edits).
  *   3. `buildThuongDoanV30Command()` — `/thuongdoan` slash command (« Vân Hải Tiên Chu Thương Đoàn »,
  *      Lv.45+, Heavy Investment 100% principal safety, Ack Gate `v3.0`, `who_can_press: 'user'`,
  *      Route Select Menu (`thanh_long_hai_dao`, `bach_ho_thuong_lo`, `chu_tuoc_van_khung`),
  *      3 Event Resolution buttons (`optimal`, `cautious`, `risky`), `Quyết Toán Chuyến`,
- *      `Nâng Bậc Tiên Chu`, `Làm Mới Bến`, `Wait 1s` pacing).
+ *      `Nâng Bậc Tiên Chu`, `Làm Mới Bến`, `messageType: 'basic'` on all in-place `editId` edits).
  *   4. `buildTuLongV30Command()` — `/tulong` slash command (« Long Mạch Tụ Linh Đại Trận »,
  *      Lv.75+, 100% Private PvE, Ack Gate `v3.0`, `who_can_press: 'user'`, Vein Select Menu
  *      (`huyen_bang_mach`, `xich_hoa_mach`, `hon_don_tuy_mach`), 3 Stabilize buttons
  *      (`optimal`, `cautious`, `risky`), `Thu Hoạch Nguyên Khối`, `Nâng Cấp Đại Trận`,
- *      `Làm Mới Trận`, `Wait 1s` pacing).
+ *      `Làm Mới Trận`, `messageType: 'basic'` on all in-place `editId` edits).
  *   5. `buildUpdatesV30Command()` — `/updates` slash command (`23` versions `3.0 .. 1.1` in
  *      `sel_upds_ver`, `3` page buttons `btn_upds_p1..p3`, `ACK_BTN_V30_LABEL`
  *      `+50.000 LT + 5 Tháp Đơn + 5 Tháp 3 + 1 Tournament`, preserves `upds_btn_wiki_0`).
- *   6. `patchCommandV28ToV30AckLabels(rawElements)` — sweeps `v2.8 -> v3.0` Ack Gate labels
+ *   6. In-place Ver 3.0 command patchers:
+ *      - `patchEnchantV30Command(rawElements)` — adds `"domain"` to `opt_loai.choices` & Huyết Vực copy.
+ *      - `patchQuayTranV30Command(rawElements)` — updates `qt_m_wish` (`73 Pet Công Khai`) & `qt_m_awk` (`sig_domain_*` / Huyết Vực).
+ *      - `patchTienHoaV30Command(rawElements)` — updates Tab 2 buttons & modals (`*_weapon_evo_m_wep`) to `Pháp Bảo Chân Thần (Vũ Khí • Bảo Ngọc • 34 Chiến Hồn)`.
+ *   7. `patchCommandV28ToV30AckLabels(rawElements)` — sweeps `v2.8 -> v3.0` Ack Gate labels
  *      idempotently across existing slash commands without touching URLs, `?v=`, or prices.
  *
  * STRICT HOLD SAFETY:
@@ -74,7 +78,8 @@ const ROOT = path.resolve(__dirname, '..');
 
 export const BACKEND_BASE = 'https://api.thodong.com';
 export const SUMI_GUILD_ID = '1026096141273661450';
-export const PROFILE_GROUP_ID = '1782127263978';
+export const ECONOMY_GROUP_ID = '1797485000003'; // Tu Tiên — Sinh Hoạt & Kinh Tế
+export const PROFILE_GROUP_ID = '1772428218758'; // Tu Tiên — Hồ Sơ & Hệ Thống
 
 export const V30_BOTGHOST_COMMAND_NAMES = Object.freeze([
   'truytinh',
@@ -98,6 +103,7 @@ export const DEFAULT_V30_BACKUP_OUT_PATH = path.join(
 export const DEFAULT_RELEASE_BACKUP_OUT_PATH = DEFAULT_V30_BACKUP_OUT_PATH;
 
 export const DEFAULT_OFFLINE_BACKUPS = [
+  path.resolve(ROOT, '../sumi-profile-backend/tmp/botghost_lendon_v2_pre_apply_backup.json'),
   DEFAULT_V30_BACKUP_OUT_PATH,
   'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\brain\\6c4e030b-fb59-4575-8414-9779337f61d9\\scratch\\botghost_v2_8_pre_release_backup.json',
   'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\brain\\6c4e030b-fb59-4575-8414-9779337f61d9\\scratch\\botghost_v2_7_pre_release_backup.json',
@@ -179,18 +185,6 @@ function apiAction(
           failOnError: Boolean(failOnError),
         },
       },
-      success_handles: false,
-    },
-    pos,
-  );
-}
-
-function waitSec(gb, id, seconds = '1', pos = { x: 0, y: 0 }) {
-  return gb.act(
-    id,
-    'wait_action',
-    {
-      seconds: String(seconds),
       success_handles: false,
     },
     pos,
@@ -355,7 +349,6 @@ function attachPacedActionButton(gb, mainMsgId, {
   btnId,
   apiId,
   resVar,
-  waitId,
   msgId,
   label,
   style,
@@ -377,7 +370,6 @@ function attachPacedActionButton(gb, mainMsgId, {
     { x, y: yBase },
   );
   const api = apiAction(gb, apiId, resVar, method, url, rawBody, { x, y: yBase + 160 });
-  const w1 = waitSec(gb, waitId, '1', { x, y: yBase + 320 });
   const msg = embedMsg(
     gb,
     msgId,
@@ -387,11 +379,11 @@ function attachPacedActionButton(gb, mainMsgId, {
       color,
       footer: `{${resVar}.response.footer}`,
       editId: mainMsgId,
-      messageType: 'advanced',
+      messageType: 'basic',
     },
-    { x, y: yBase + 480 },
+    { x, y: yBase + 320 },
   );
-  gb.chain([btn, api, w1, msg]);
+  gb.chain([btn, api, msg]);
   return btn;
 }
 
@@ -452,7 +444,6 @@ export function buildTruyTinhV30Command() {
       btnId: `tt_btn_${sp.key}`,
       apiId: `tt_api_${sp.key}`,
       resVar: `tt_res_${sp.key}`,
-      waitId: `tt_wait_${sp.key}`,
       msgId: `tt_msg_${sp.key}`,
       label: sp.label,
       style: 'PRIMARY',
@@ -477,7 +468,6 @@ export function buildTruyTinhV30Command() {
     btnId: 'tt_btn_jar',
     apiId: 'tt_api_jar',
     resVar: 'tt_res_jar',
-    waitId: 'tt_wait_jar',
     msgId: 'tt_msg_jar',
     label: 'Thu Bình Lưu Ly',
     style: 'SUCCESS',
@@ -496,7 +486,6 @@ export function buildTruyTinhV30Command() {
     btnId: 'tt_btn_upg',
     apiId: 'tt_api_upg',
     resVar: 'tt_res_upg',
-    waitId: 'tt_wait_upg',
     msgId: 'tt_msg_upg',
     label: 'Nâng Kính Tinh Bàn',
     style: 'SECONDARY',
@@ -515,7 +504,6 @@ export function buildTruyTinhV30Command() {
     btnId: 'tt_btn_ref',
     apiId: 'tt_api_ref',
     resVar: 'tt_res_ref',
-    waitId: 'tt_wait_ref',
     msgId: 'tt_msg_ref',
     label: 'Làm Mới Đài',
     style: 'SECONDARY',
@@ -533,7 +521,7 @@ export function buildTruyTinhV30Command() {
   return {
     name: 'truytinh',
     kind: 'slash',
-    groupId: PROFILE_GROUP_ID,
+    groupId: ECONOMY_GROUP_ID,
     enabled: true,
     elements: gb.elements(),
   };
@@ -596,7 +584,6 @@ export function buildBatDiepV30Command() {
       btnId: `bd_btn_${sp.key}`,
       apiId: `bd_api_${sp.key}`,
       resVar: `bd_res_${sp.key}`,
-      waitId: `bd_wait_${sp.key}`,
       msgId: `bd_msg_${sp.key}`,
       label: sp.label,
       style: 'PRIMARY',
@@ -621,7 +608,6 @@ export function buildBatDiepV30Command() {
     btnId: 'bd_btn_chime',
     apiId: 'bd_api_chime',
     resVar: 'bd_res_chime',
-    waitId: 'bd_wait_chime',
     msgId: 'bd_msg_chime',
     label: 'Thu Chuông Gió',
     style: 'SUCCESS',
@@ -640,7 +626,6 @@ export function buildBatDiepV30Command() {
     btnId: 'bd_btn_upg',
     apiId: 'bd_api_upg',
     resVar: 'bd_res_upg',
-    waitId: 'bd_wait_upg',
     msgId: 'bd_msg_upg',
     label: 'Nâng Vợt Tơ Tiên',
     style: 'SECONDARY',
@@ -659,7 +644,6 @@ export function buildBatDiepV30Command() {
     btnId: 'bd_btn_ref',
     apiId: 'bd_api_ref',
     resVar: 'bd_res_ref',
-    waitId: 'bd_wait_ref',
     msgId: 'bd_msg_ref',
     label: 'Làm Mới Vườn',
     style: 'SECONDARY',
@@ -677,7 +661,7 @@ export function buildBatDiepV30Command() {
   return {
     name: 'batdiep',
     kind: 'slash',
-    groupId: PROFILE_GROUP_ID,
+    groupId: ECONOMY_GROUP_ID,
     enabled: true,
     elements: gb.elements(),
   };
@@ -764,7 +748,6 @@ export function buildThuongDoanV30Command() {
     }),
     { x: -720, y: 920 },
   );
-  const dispatchWait = waitSec(gb, 'td_wait_dispatch', '1', { x: -720, y: 1080 });
   const dispatchMsg = embedMsg(
     gb,
     'td_msg_dispatch',
@@ -774,11 +757,11 @@ export function buildThuongDoanV30Command() {
       color: '#d97706',
       footer: '{td_res_dispatch.response.footer}',
       editId: mainMsg,
-      messageType: 'advanced',
+      messageType: 'basic',
     },
-    { x: -720, y: 1240 },
+    { x: -720, y: 1080 },
   );
-  gb.chain([routeSel, dispatchApi, dispatchWait, dispatchMsg]);
+  gb.chain([routeSel, dispatchApi, dispatchMsg]);
 
   // Row 2: 3 Event Resolution buttons (`optimal`, `cautious`, `risky`)
   const evtSpecs = [
@@ -791,7 +774,6 @@ export function buildThuongDoanV30Command() {
       btnId: `td_btn_evt_${sp.key}`,
       apiId: `td_api_evt_${sp.key}`,
       resVar: `td_res_evt_${sp.key}`,
-      waitId: `td_wait_evt_${sp.key}`,
       msgId: `td_msg_evt_${sp.key}`,
       label: sp.label,
       style: sp.style,
@@ -816,7 +798,6 @@ export function buildThuongDoanV30Command() {
     btnId: 'td_btn_claim',
     apiId: 'td_api_claim',
     resVar: 'td_res_claim',
-    waitId: 'td_wait_claim',
     msgId: 'td_msg_claim',
     label: 'Quyết Toán Chuyến',
     style: 'SUCCESS',
@@ -835,7 +816,6 @@ export function buildThuongDoanV30Command() {
     btnId: 'td_btn_upg',
     apiId: 'td_api_upg',
     resVar: 'td_res_upg',
-    waitId: 'td_wait_upg',
     msgId: 'td_msg_upg',
     label: 'Nâng Bậc Tiên Chu',
     style: 'PRIMARY',
@@ -854,7 +834,6 @@ export function buildThuongDoanV30Command() {
     btnId: 'td_btn_ref',
     apiId: 'td_api_ref',
     resVar: 'td_res_ref',
-    waitId: 'td_wait_ref',
     msgId: 'td_msg_ref',
     label: 'Làm Mới Bến',
     style: 'SECONDARY',
@@ -872,7 +851,7 @@ export function buildThuongDoanV30Command() {
   return {
     name: 'thuongdoan',
     kind: 'slash',
-    groupId: PROFILE_GROUP_ID,
+    groupId: ECONOMY_GROUP_ID,
     enabled: true,
     elements: gb.elements(),
   };
@@ -959,7 +938,6 @@ export function buildTuLongV30Command() {
     }),
     { x: -720, y: 920 },
   );
-  const activateWait = waitSec(gb, 'tl_wait_activate', '1', { x: -720, y: 1080 });
   const activateMsg = embedMsg(
     gb,
     'tl_msg_activate',
@@ -969,11 +947,11 @@ export function buildTuLongV30Command() {
       color: '#0ea5e9',
       footer: '{tl_res_activate.response.footer}',
       editId: mainMsg,
-      messageType: 'advanced',
+      messageType: 'basic',
     },
-    { x: -720, y: 1240 },
+    { x: -720, y: 1080 },
   );
-  gb.chain([veinSel, activateApi, activateWait, activateMsg]);
+  gb.chain([veinSel, activateApi, activateMsg]);
 
   // Row 2: 3 Stabilize Action buttons (`optimal`, `cautious`, `risky`)
   const stbSpecs = [
@@ -986,7 +964,6 @@ export function buildTuLongV30Command() {
       btnId: `tl_btn_stb_${sp.key}`,
       apiId: `tl_api_stb_${sp.key}`,
       resVar: `tl_res_stb_${sp.key}`,
-      waitId: `tl_wait_stb_${sp.key}`,
       msgId: `tl_msg_stb_${sp.key}`,
       label: sp.label,
       style: sp.style,
@@ -1011,7 +988,6 @@ export function buildTuLongV30Command() {
     btnId: 'tl_btn_harv',
     apiId: 'tl_api_harv',
     resVar: 'tl_res_harv',
-    waitId: 'tl_wait_harv',
     msgId: 'tl_msg_harv',
     label: 'Thu Hoạch Nguyên Khối',
     style: 'SUCCESS',
@@ -1030,7 +1006,6 @@ export function buildTuLongV30Command() {
     btnId: 'tl_btn_upg',
     apiId: 'tl_api_upg',
     resVar: 'tl_res_upg',
-    waitId: 'tl_wait_upg',
     msgId: 'tl_msg_upg',
     label: 'Nâng Cấp Đại Trận',
     style: 'PRIMARY',
@@ -1049,7 +1024,6 @@ export function buildTuLongV30Command() {
     btnId: 'tl_btn_ref',
     apiId: 'tl_api_ref',
     resVar: 'tl_res_ref',
-    waitId: 'tl_wait_ref',
     msgId: 'tl_msg_ref',
     label: 'Làm Mới Trận',
     style: 'SECONDARY',
@@ -1067,7 +1041,7 @@ export function buildTuLongV30Command() {
   return {
     name: 'tulong',
     kind: 'slash',
-    groupId: PROFILE_GROUP_ID,
+    groupId: ECONOMY_GROUP_ID,
     enabled: true,
     elements: gb.elements(),
   };
@@ -1273,8 +1247,162 @@ export function buildUpdatesV30Command() {
 }
 
 // ============================================================================
-// 6. Ack Gate Label Sweep (`v2.8 -> v3.0`)
+// 6. In-Place Command Patchers (/enchant, /quaytran, /tienhoa) & Ack Sweep
 // ============================================================================
+export const V30_PATCHED_COMMAND_NAMES = Object.freeze([
+  'enchant',
+  'quaytran',
+  'tienhoa',
+]);
+
+export function patchEnchantV30Command(rawElements) {
+  const els = cloneJson(Array.isArray(rawElements) ? rawElements : rawElements?.elements || []);
+  let patchedCount = 0;
+
+  const nextLoaiDesc = 'Chọn loại mục tiêu Khắc Ấn: pet (Linh Thú), item (Pháp Bảo) hoặc domain (Huyết Vực Cứu Cực)';
+  const nextTargetDesc = 'Mã ID, Emoji hoặc tên Linh Thú / Pháp Bảo / Huyết Vực Cứu Cực (vd: active, sig_domain_nu_so)';
+  const nextRootDesc = 'Khắc Ấn Linh Thú, Pháp Bảo hoặc Huyết Vực Cứu Cực bậc D → S (tăng +0% đến +40% toàn chỉ số)';
+
+  for (const el of els) {
+    if (el.id === 'root' && el.data && typeof el.data.description === 'string') {
+      if (el.data.description !== nextRootDesc && !el.data.description.includes('Huyết Vực')) {
+        el.data.description = nextRootDesc;
+        patchedCount += 1;
+      }
+      continue;
+    }
+
+    const d = el.data?.data;
+    if (!d) continue;
+
+    if (el.id === 'opt_loai' || (el.type === 'option' && d.name === 'loai')) {
+      if (!Array.isArray(d.choices)) {
+        d.choices = ['pet', 'item', 'domain'];
+        patchedCount += 1;
+      } else {
+        const hasDomain = d.choices.some((c) =>
+          typeof c === 'string'
+            ? c.toLowerCase() === 'domain'
+            : String(c?.value || c?.name || '').toLowerCase() === 'domain',
+        );
+        if (!hasDomain) {
+          if (d.choices.length > 0 && typeof d.choices[0] === 'object' && d.choices[0] !== null) {
+            d.choices.push({ name: 'domain', value: 'domain' });
+          } else {
+            d.choices.push('domain');
+          }
+          patchedCount += 1;
+        }
+      }
+      if (d.description !== nextLoaiDesc) {
+        d.description = nextLoaiDesc;
+        patchedCount += 1;
+      }
+    } else if (el.id === 'opt_muc_tieu' || (el.type === 'option' && d.name === 'muc_tieu')) {
+      if (d.description !== nextTargetDesc) {
+        d.description = nextTargetDesc;
+        patchedCount += 1;
+      }
+    }
+  }
+
+  return Object.assign(els, { elements: els, patchedCount });
+}
+
+export function patchQuayTranV30Command(rawElements) {
+  const els = cloneJson(Array.isArray(rawElements) ? rawElements : rawElements?.elements || []);
+  let patchedCount = 0;
+
+  const nextAwkLabel = 'Mã Trấn Bảo / Huyết Vực (sig_weapon/domain)';
+  const nextAwkPlaceholder = 'VD: sig_weapon_kim_si_dai_bang_co, sig_domain_nu_so (Huyết Vực)';
+
+  for (const el of els) {
+    const d = el.data?.data;
+    if (!d || d.type !== 'modal' || !d.modal_settings) continue;
+
+    if (el.id === 'qt_m_wish' || d.modal_id === 'qt_m_wish') {
+      const curTitle = String(d.modal_settings.title || '');
+      const nextTitle = curTitle.replace(/\b53\s+Pet(?:\s+Công\s+Khai)?\b/g, '73 Pet Công Khai');
+      if (nextTitle !== curTitle) {
+        d.modal_settings.title = nextTitle;
+        patchedCount += 1;
+      }
+    } else if (el.id === 'qt_m_awk' || d.modal_id === 'qt_m_awk') {
+      const comp0 = Array.isArray(d.modal_settings.components) ? d.modal_settings.components[0] : null;
+      if (comp0) {
+        if (comp0.label !== nextAwkLabel) {
+          comp0.label = nextAwkLabel;
+          patchedCount += 1;
+        }
+        if (comp0.placeholder !== nextAwkPlaceholder) {
+          comp0.placeholder = nextAwkPlaceholder;
+          patchedCount += 1;
+        }
+      }
+    }
+  }
+
+  return Object.assign(els, { elements: els, patchedCount });
+}
+
+export function patchTienHoaV30Command(rawElements) {
+  const els = cloneJson(Array.isArray(rawElements) ? rawElements : rawElements?.elements || []);
+  let patchedCount = 0;
+
+  const nextTabLabel = '2. Pháp Bảo Chân Thần (Vũ Khí • Bảo Ngọc • 34 Chiến Hồn)';
+  const nextActLabel = 'Tiến Hóa Pháp Bảo Chân Thần';
+  const nextModalTitle = 'Pháp Bảo Chân Thần (VK•Ngọc•34 Chiến Hồn)';
+  const nextC0Label = 'Mã/UID Pháp Bảo (VK•Ngọc•34 Hồn, trống=tự)';
+  const nextC0Placeholder = 'Pháp Bảo Chân Thần (Vũ Khí • Bảo Ngọc • 34 Chiến Hồn): weapon_mythic_1, soul_mythic_1';
+  const nextC1Label = 'Pháp Bảo phôi hiến tế (trống = tự lấy dư)';
+  const nextC1Placeholder = 'Bỏ trống để tự lấy Vũ Khí / Bảo Ngọc / Chiến Hồn Thần Thoại dư';
+
+  for (const el of els) {
+    const d = el.data?.data;
+    if (!d) continue;
+
+    if (el.type === 'advMessageButton' && /(?:^|_)btn_weapon_evo$/.test(String(el.id || ''))) {
+      if (d.label !== nextTabLabel) {
+        d.label = nextTabLabel;
+        patchedCount += 1;
+      }
+    } else if (el.type === 'advMessageButton' && /_weapon_evo_b_wep$/.test(String(el.id || ''))) {
+      if (d.label !== nextActLabel) {
+        d.label = nextActLabel;
+        patchedCount += 1;
+      }
+    } else if (d.type === 'modal' && /_weapon_evo_m_wep$/.test(String(el.id || '')) && d.modal_settings) {
+      if (d.modal_settings.title !== nextModalTitle) {
+        d.modal_settings.title = nextModalTitle;
+        patchedCount += 1;
+      }
+      const comps = Array.isArray(d.modal_settings.components) ? d.modal_settings.components : [];
+      if (comps[0]) {
+        if (comps[0].label !== nextC0Label) {
+          comps[0].label = nextC0Label;
+          patchedCount += 1;
+        }
+        if (comps[0].placeholder !== nextC0Placeholder) {
+          comps[0].placeholder = nextC0Placeholder;
+          patchedCount += 1;
+        }
+      }
+      if (comps[1]) {
+        if (comps[1].label !== nextC1Label) {
+          comps[1].label = nextC1Label;
+          patchedCount += 1;
+        }
+        if (comps[1].placeholder !== nextC1Placeholder) {
+          comps[1].placeholder = nextC1Placeholder;
+          patchedCount += 1;
+        }
+      }
+    }
+  }
+
+  return Object.assign(els, { elements: els, patchedCount });
+}
+
 function replaceV28ToV30AckString(str) {
   if (typeof str !== 'string') return str;
   let next = str;
@@ -1389,6 +1517,27 @@ export function validateV30BotGhostElements(els, label, { strictSymbols = true }
     } catch (e) {
       errs.push(e?.message || String(e));
     }
+
+    // Prevent BotGhost button-wipe bug: editId messages with messageType='advanced' and 0 child components wipe buttons on edit!
+    const componentParents = new Set(
+      els
+        .filter((e) => e?.source && e?.sourceHandle === 'components_source')
+        .map((e) => e.source),
+    );
+    for (const el of els) {
+      const d = el?.data?.data;
+      if (
+        el?.type === 'action'
+        && d?.type === 'advanced_message'
+        && d?.target?.editId
+        && d?.messageType === 'advanced'
+        && !componentParents.has(el.id)
+      ) {
+        errs.push(
+          `[${label}] Button-wipe hazard on ${el.id}: editId message uses messageType='advanced' with 0 component children (must use 'basic')`,
+        );
+      }
+    }
   }
 
   return errs;
@@ -1415,9 +1564,10 @@ export function buildV30BotGhostPlan(inventory = null) {
       ...validateV30BotGhostElements(resolvedEls, `/${spec.raw.name} (v3.0)`, { strictSymbols: true }),
     );
     const existing = (resolvedInv.slash || []).find((c) => c?.name === spec.raw.name);
+    const existingGroupId = existing?.groupId && existing.groupId !== GA_GROUP_ID ? existing.groupId : null;
     commands.push({
       ...spec.raw,
-      groupId: existing?.groupId || spec.raw.groupId || PROFILE_GROUP_ID,
+      groupId: existingGroupId || spec.raw.groupId || PROFILE_GROUP_ID,
       elements: resolvedEls,
       allowCreate: true,
       strictSymbols: true,
@@ -1426,12 +1576,57 @@ export function buildV30BotGhostPlan(inventory = null) {
     });
   }
 
+  // In-place Ver 3.0 patches for existing /enchant, /quaytran, /tienhoa (+ combined Ack Gate sweep)
+  const patchSpecs = [
+    { name: 'enchant', patchFn: patchEnchantV30Command, reason: 'patch-enchant-v3.0-domain' },
+    { name: 'quaytran', patchFn: patchQuayTranV30Command, reason: 'patch-quaytran-v3.0-73pets-domain' },
+    { name: 'tienhoa', patchFn: patchTienHoaV30Command, reason: 'patch-tienhoa-v3.0-tab2-34souls' },
+  ];
+  const patchedCommands = [];
+  const patchedNames = new Set();
+  for (const ps of patchSpecs) {
+    const existing = (resolvedInv.slash || []).find((c) => c?.name === ps.name);
+    if (!existing) continue;
+    const rawEls = decompressBotGhostTree(existing);
+    if (!Array.isArray(rawEls)) continue;
+
+    const patched = ps.patchFn(rawEls);
+    const ackCombined = patchCommandV28ToV30AckLabels(patched.elements);
+
+    const idempPatch = ps.patchFn(ackCombined.elements);
+    if (idempPatch.patchedCount !== 0) {
+      validationErrors.push(`In-place Ver 3.0 patch idempotency check failed for /${ps.name}`);
+    }
+    const idempAck = patchCommandV28ToV30AckLabels(ackCombined.elements);
+    if (idempAck.patchedStrings !== 0) {
+      validationErrors.push(`Ack sweep idempotency check failed for patched /${ps.name}`);
+    }
+    validationErrors.push(
+      ...validateV30BotGhostElements(ackCombined.elements, `patch:/${ps.name}`, { strictSymbols: false }),
+    );
+    patchedNames.add(ps.name);
+    if (patched.patchedCount === 0 && ackCombined.patchedStrings === 0) continue;
+
+    patchedCommands.push({
+      kind: 'slash',
+      name: ps.name,
+      groupId: existing.groupId || PROFILE_GROUP_ID,
+      elements: ackCombined.elements,
+      allowCreate: false,
+      strictSymbols: false,
+      patchedFields: patched.patchedCount,
+      patchedAckStrings: ackCombined.patchedStrings,
+      compressedKb: Number((LZString.compressToBase64(JSON.stringify(ackCombined.elements)).length / 1024).toFixed(2)),
+      reason: ps.reason,
+    });
+  }
+
   // Sweep v2.8 -> v3.0 Ack Gate labels across all other non-retired slash commands
   const sweptCommands = [];
   let sweptStrings = 0;
   const rebuiltNames = new Set(V30_BOTGHOST_COMMAND_NAMES);
   for (const cmd of resolvedInv.slash || []) {
-    if (!cmd || rebuiltNames.has(cmd.name) || retiredSet.has(cmd.name)) continue;
+    if (!cmd || rebuiltNames.has(cmd.name) || patchedNames.has(cmd.name) || retiredSet.has(cmd.name)) continue;
     const rawEls = decompressBotGhostTree(cmd);
     if (!Array.isArray(rawEls)) continue;
     const ackSwept = patchCommandV28ToV30AckLabels(rawEls);
@@ -1447,7 +1642,7 @@ export function buildV30BotGhostPlan(inventory = null) {
     sweptCommands.push({
       kind: 'slash',
       name: cmd.name,
-      groupId: cmd.groupId || GA_GROUP_ID,
+      groupId: cmd.groupId || PROFILE_GROUP_ID,
       elements: ackSwept.elements,
       allowCreate: false,
       strictSymbols: false,
@@ -1459,12 +1654,23 @@ export function buildV30BotGhostPlan(inventory = null) {
   return {
     ok: validationErrors.length === 0,
     commands,
+    patchedCommands,
     sweptCommands,
     validationErrors,
     summary: {
       commands: commands.map((c) => ({
         name: c.name,
+        groupId: c.groupId,
         elements: c.elements.length,
+        compressedKb: c.compressedKb,
+        reason: c.reason,
+      })),
+      patchedCommands: patchedCommands.map((c) => ({
+        name: c.name,
+        groupId: c.groupId,
+        elements: c.elements.length,
+        patchedFields: c.patchedFields,
+        patchedAckStrings: c.patchedAckStrings,
         compressedKb: c.compressedKb,
         reason: c.reason,
       })),
@@ -1500,6 +1706,24 @@ export function verifyPostSaveV30Inventory(postInv) {
   const updatesLatestValue = updVerSel?.data?.data?.basic_options?.[0]?.value || null;
   const updatesHasWikiBtn = updDecomp.some((e) => e.id === 'upds_btn_wiki_0');
 
+  const patchChecks = {
+    enchantDomainChoice: null,
+    quaytranV30Copy: null,
+    tienhoaTab2Copy: null,
+  };
+  const encDecomp = getSlashDecomp('enchant');
+  if (encDecomp.length > 0) {
+    patchChecks.enchantDomainChoice = patchEnchantV30Command(encDecomp).patchedCount === 0;
+  }
+  const qtDecomp = getSlashDecomp('quaytran');
+  if (qtDecomp.length > 0) {
+    patchChecks.quaytranV30Copy = patchQuayTranV30Command(qtDecomp).patchedCount === 0;
+  }
+  const thDecomp = getSlashDecomp('tienhoa');
+  if (thDecomp.length > 0) {
+    patchChecks.tienhoaTab2Copy = patchTienHoaV30Command(thDecomp).patchedCount === 0;
+  }
+
   const retiredSet = new Set(RETIRED_V27_COMMANDS);
   const staleRefs = [];
   for (const cmd of postInv?.slash || []) {
@@ -1519,6 +1743,7 @@ export function verifyPostSaveV30Inventory(postInv) {
     updatesVersionChoices,
     updatesLatestValue,
     updatesHasWikiBtn,
+    patchChecks,
     staleV28AckCount: staleRefs.length,
     staleRefs,
   };
@@ -1528,6 +1753,9 @@ export function verifyPostSaveV30Inventory(postInv) {
     || updatesVersionChoices !== 23
     || updatesLatestValue !== '3.0'
     || !updatesHasWikiBtn
+    || patchChecks.enchantDomainChoice === false
+    || patchChecks.quaytranV30Copy === false
+    || patchChecks.tienhoaTab2Copy === false
     || staleRefs.length > 0
   ) {
     throw new Error(`Post-save v3.0 BotGhost verification failed: ${JSON.stringify(summary)}`);
@@ -1587,6 +1815,14 @@ export async function applyV30ReleaseViaLiveCDP({
     savedCommands.push(await deployWithRetry(cmd, `slash /${cmd.name}`));
   }
 
+  const savedPatched = [];
+  for (const cmd of plan.patchedCommands || []) {
+    console.log(
+      `[deploy_v3_0_release_botghost] Patching /${cmd.name} (${cmd.reason}: ${cmd.patchedFields} fields, ${cmd.patchedAckStrings} ack strings)...`,
+    );
+    savedPatched.push(await deployWithRetry(cmd, `patch /${cmd.name}`));
+  }
+
   const savedSwept = [];
   for (let i = 0; i < plan.sweptCommands.length; i += 1) {
     const cmd = plan.sweptCommands[i];
@@ -1605,6 +1841,7 @@ export async function applyV30ReleaseViaLiveCDP({
     mode: 'live-cdp-apply',
     backup_saved_to: backupOutPath,
     saved_commands: savedCommands.length,
+    saved_patched: savedPatched.length,
     saved_ack_swept: savedSwept.length,
     audit,
   };

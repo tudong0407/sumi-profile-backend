@@ -103,18 +103,36 @@ import {
   ACK_BTN_V30_LABEL,
   ACK_DONE_TITLE_V30,
   DEFAULT_V30_BACKUP_OUT_PATH,
+  ECONOMY_GROUP_ID,
+  PROFILE_GROUP_ID,
   V30_BOTGHOST_COMMAND_NAMES,
+  V30_PATCHED_COMMAND_NAMES,
   buildTruyTinhV30Command,
   buildBatDiepV30Command,
   buildThuongDoanV30Command,
   buildTuLongV30Command,
   buildUpdatesV30Command,
+  patchEnchantV30Command,
+  patchQuayTranV30Command,
+  patchTienHoaV30Command,
   patchCommandV28ToV30AckLabels,
   validateV30BotGhostElements,
   buildV30BotGhostPlan,
   verifyPostSaveV30Inventory,
   executeV30ReleaseDeploy,
 } from '../../scripts/deploy_v3_0_release_botghost.mjs';
+import {
+  REQUIRED_CANARY_PET_TYPES,
+  REQUIRED_CANARY_ITEM_IDS,
+  getAdminSyncBaseCandidates,
+  getVerifyNodeUrlCandidates,
+} from '../../scripts/sync_all_catalogs_supabase.mjs';
+import {
+  REQUIRED_WIKI_JSONS,
+  WIKI_HTML_ROUTES,
+  uploadToR2WithWranglerPool,
+} from '../../scripts/sync_discord_and_wiki.mjs';
+import { WIKI_METADATA } from '../../scripts/wiki_v2_1_portal_data.mjs';
 import { validateGraph, validateRegexSafety } from '../../scripts/ga_builder_lib.mjs';
 import { assertStrictBotGhostGraph } from '../../scripts/deploy_v2_2_wave5_botghost.mjs';
 import {
@@ -844,6 +862,11 @@ test('4. deploy_v3_0_release_botghost builds valid V8 DAGs (/truytinh,/batdiep,/
 
   assert.match(DEFAULT_V30_BACKUP_OUT_PATH.replace(/\\/g, '/'), /tmp\/botghost_v3_0_pre_release_backup\.json$/);
   assert.deepEqual([...V30_BOTGHOST_COMMAND_NAMES], ['truytinh', 'batdiep', 'thuongdoan', 'tulong', 'updates']);
+  assert.deepEqual([...V30_PATCHED_COMMAND_NAMES], ['enchant', 'quaytran', 'tienhoa']);
+  assert.equal(ECONOMY_GROUP_ID, '1797485000003');
+  assert.equal(PROFILE_GROUP_ID, '1772428218758');
+  assert.notEqual(ECONOMY_GROUP_ID, '1782127263978');
+  assert.notEqual(PROFILE_GROUP_ID, '1782127263978');
 
   // ACK button label must stay <= 80 chars (Discord API hard limit) and advertise full Ver 3.0 gift
   assert.ok(ACK_BTN_V30_LABEL.length <= 80, `ACK_BTN_V30_LABEL too long: ${ACK_BTN_V30_LABEL.length}`);
@@ -861,7 +884,7 @@ test('4. deploy_v3_0_release_botghost builds valid V8 DAGs (/truytinh,/batdiep,/
     buildUpdatesV30Command(),
   ];
 
-  // Validate every DAG strictly against BotGhost V8 schema, regex safety, Wait 1s pacing & zero Unicode pictographs
+  // Validate every DAG strictly against BotGhost V8 schema, group IDs, button-wipe safety, 0 hot-path waits & zero Unicode pictographs
   const expectedEndpoints = {
     truytinh: ['/api/v30/truytinh/hub/', '/api/v30/truytinh/observe', '/api/v30/truytinh/claim-jar', '/api/v30/truytinh/upgrade-tool'],
     batdiep: ['/api/v30/batdiep/hub/', '/api/v30/batdiep/catch', '/api/v30/batdiep/claim-chime', '/api/v30/batdiep/upgrade-net'],
@@ -870,9 +893,16 @@ test('4. deploy_v3_0_release_botghost builds valid V8 DAGs (/truytinh,/batdiep,/
     updates: ['/api/update?page=1&bg=1', '/api/update/ack?bg=1', '/api/update?version=3.0&page=1&bg=1', '/api/update?version={sel_upds_ver}&page=1&bg=1'],
   };
 
+  let totalEconomyEditNodes = 0;
+
   for (const cmd of built) {
     assert.equal(cmd.kind, 'slash');
     assert.equal(cmd.enabled, true);
+    if (cmd.name === 'updates') {
+      assert.equal(cmd.groupId, '1772428218758', '/updates must route to PROFILE_GROUP_ID (1772428218758)');
+    } else {
+      assert.equal(cmd.groupId, '1797485000003', `/${cmd.name} must route to ECONOMY_GROUP_ID (1797485000003)`);
+    }
     const els = cmd.elements;
     const vgErrs = validateGraph(els);
     assert.deepEqual(vgErrs, [], `validateGraph failed for /${cmd.name}: ${vgErrs.join('; ')}`);
@@ -886,8 +916,31 @@ test('4. deploy_v3_0_release_botghost builds valid V8 DAGs (/truytinh,/batdiep,/
       assert.equal(json.includes(ep), true, `/${cmd.name} missing expected endpoint ${ep}`);
     }
 
-    // Check regex safety, who_can_press & Wait 1s pacing
-    let wait1sCount = 0;
+    // Build adjacency map from root to detect any hot-path wait_action (outside error_handler)
+    const adjFromSource = new Map();
+    const componentParents = new Set();
+    for (const el of els) {
+      if (el.source && el.target) {
+        if (!adjFromSource.has(el.source)) adjFromSource.set(el.source, []);
+        adjFromSource.get(el.source).push(el.target);
+        if (el.sourceHandle === 'components_source') componentParents.add(el.source);
+      }
+    }
+    const hotPathNodeIds = new Set();
+    const queue = ['root'];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      if (hotPathNodeIds.has(cur)) continue;
+      hotPathNodeIds.add(cur);
+      for (const nxt of adjFromSource.get(cur) || []) {
+        if (!hotPathNodeIds.has(nxt)) queue.push(nxt);
+      }
+    }
+
+    // Check regex safety, who_can_press, zero button-wipe editId nodes & zero hot-path wait_action
+    let hotPathWaitCount = 0;
+    let editBasicCount = 0;
+    let editAdvancedZeroChildCount = 0;
     for (const el of els) {
       if (el.type === 'conditionChild') {
         const cd = el.data?.data;
@@ -899,8 +952,15 @@ test('4. deploy_v3_0_release_botghost builds valid V8 DAGs (/truytinh,/batdiep,/
           assert.doesNotThrow(() => new RegExp(val.trim(), 'i'));
         }
       }
-      if (el.type === 'action' && el.data?.data?.type === 'wait_action' && String(el.data.data.seconds) === '1') {
-        wait1sCount += 1;
+      if (el.type === 'action' && el.data?.data?.type === 'wait_action' && hotPathNodeIds.has(el.id)) {
+        hotPathWaitCount += 1;
+      }
+      if (el.type === 'action' && el.data?.data?.type === 'advanced_message' && el.data?.data?.target?.editId) {
+        if (el.data.data.messageType === 'basic') {
+          editBasicCount += 1;
+        } else if (el.data.data.messageType === 'advanced' && !componentParents.has(el.id)) {
+          editAdvancedZeroChildCount += 1;
+        }
       }
       if (el.type === 'advMessageButton' && el.data?.data?.style !== 'LINK') {
         assert.equal(el.data?.data?.who_can_press, 'user', `Button ${el.id} on /${cmd.name} must lock who_can_press='user'`);
@@ -909,10 +969,78 @@ test('4. deploy_v3_0_release_botghost builds valid V8 DAGs (/truytinh,/batdiep,/
         assert.equal(el.data?.data?.who_can_press, 'user', `Select menu ${el.id} on /${cmd.name} must lock who_can_press='user'`);
       }
     }
+    assert.equal(hotPathWaitCount, 0, `/${cmd.name} must have 0 hot-path wait_action nodes to avoid 3s Discord timeout`);
+    assert.equal(editAdvancedZeroChildCount, 0, `/${cmd.name} must have 0 editId messages with messageType='advanced' and 0 children`);
     if (cmd.name !== 'updates') {
-      assert.ok(wait1sCount >= 1, `/${cmd.name} must include Wait 1s pacing block(s)`);
+      totalEconomyEditNodes += editBasicCount;
     }
   }
+  assert.equal(totalEconomyEditNodes, 26, 'All 26 in-place editId handlers across /truytinh, /batdiep, /thuongdoan, /tulong must use messageType="basic"');
+
+  // Verify idempotent in-place patchers for /enchant, /quaytran & /tienhoa
+  const sampleEnchant = [
+    { id: 'root', type: 'root', data: { description: 'Khắc Ấn Linh Thú hoặc Pháp Bảo từ bậc D → S' } },
+    {
+      id: 'opt_loai',
+      type: 'option',
+      data: { data: { type: 'string', name: 'loai', description: 'Chọn loại mục tiêu muốn Khắc Ấn', choices: ['pet', 'item'] } },
+    },
+    {
+      id: 'opt_muc_tieu',
+      type: 'option',
+      data: { data: { type: 'string', name: 'muc_tieu', description: 'Mã ID, Emoji hoặc tên Linh Thú / Pháp Bảo' } },
+    },
+  ];
+  const encPatch1 = patchEnchantV30Command(sampleEnchant);
+  assert.ok(encPatch1.patchedCount >= 3);
+  assert.deepEqual(encPatch1.elements.find((e) => e.id === 'opt_loai').data.data.choices, ['pet', 'item', 'domain']);
+  assert.match(encPatch1.elements.find((e) => e.id === 'opt_muc_tieu').data.data.description, /Huyết Vực Cứu Cực/);
+  assert.equal(patchEnchantV30Command(encPatch1.elements).patchedCount, 0, '/enchant patcher must be strictly idempotent');
+
+  const sampleQuayTran = [
+    {
+      id: 'qt_m_wish',
+      type: 'action',
+      data: { data: { type: 'modal', modal_id: 'qt_m_wish', modal_settings: { title: 'Chọn Pet Tâm Nguyện (53 Pet Công Khai)', components: [{ label: 'Mã Pet', placeholder: 'VD: ...' }] } } },
+    },
+    {
+      id: 'qt_m_awk',
+      type: 'action',
+      data: { data: { type: 'modal', modal_id: 'qt_m_awk', modal_settings: { title: 'Thức Tỉnh Trấn', components: [{ label: 'Mã Trấn Bảo (item_id)', placeholder: 'VD: sig_weapon_kim_si_dai_bang_co' }] } } },
+    },
+  ];
+  const qtPatch1 = patchQuayTranV30Command(sampleQuayTran);
+  assert.equal(qtPatch1.patchedCount, 3);
+  assert.equal(qtPatch1.elements[0].data.data.modal_settings.title, 'Chọn Pet Tâm Nguyện (73 Pet Công Khai)');
+  assert.match(qtPatch1.elements[1].data.data.modal_settings.components[0].label, /Huyết Vực/);
+  assert.match(qtPatch1.elements[1].data.data.modal_settings.components[0].placeholder, /sig_domain_/);
+  assert.equal(patchQuayTranV30Command(qtPatch1.elements).patchedCount, 0, '/quaytran patcher must be strictly idempotent');
+
+  const sampleTienHoa = [
+    { id: 'th_c0_btn_weapon_evo', type: 'advMessageButton', data: { data: { label: '2. Vũ Khí Chân Thần' } } },
+    { id: 'th_c0_weapon_evo_b_wep', type: 'advMessageButton', data: { data: { label: 'Tiến Hóa Vũ Khí' } } },
+    {
+      id: 'th_c0_weapon_evo_m_wep',
+      type: 'action',
+      data: {
+        data: {
+          type: 'modal',
+          modal_settings: {
+            title: 'Tiến Hóa Vũ Khí Chân Thần',
+            components: [
+              { label: 'Mã hoặc UID Vũ Khí (bỏ trống = tự chọn)', variable: 'item_id', placeholder: 'VD: weapon_mythic_1 (hoặc bỏ trống)' },
+              { label: 'Vũ Khí phôi hiến tế (bỏ trống = tự lấy dư)', variable: 'sac_id', placeholder: 'Bỏ trống để tự lấy Vũ Khí Thần Thoại dư' },
+            ],
+          },
+        },
+      },
+    },
+  ];
+  const thPatch1 = patchTienHoaV30Command(sampleTienHoa);
+  assert.equal(thPatch1.patchedCount, 7);
+  assert.match(thPatch1.elements[0].data.data.label, /Pháp Bảo Chân Thần \(Vũ Khí • Bảo Ngọc • 34 Chiến Hồn\)/);
+  assert.match(thPatch1.elements[2].data.data.modal_settings.components[0].placeholder, /Pháp Bảo Chân Thần \(Vũ Khí • Bảo Ngọc • 34 Chiến Hồn\)/);
+  assert.equal(patchTienHoaV30Command(thPatch1.elements).patchedCount, 0, '/tienhoa patcher must be strictly idempotent');
 
   // Verify /updates specifics (23 versions 3.0..1.1, 3 pages, Wiki link button preserved)
   const upd = built.find((c) => c.name === 'updates');
@@ -1165,6 +1293,26 @@ test('4B. E2E contract: v30EconomyRoutes enforces requireUpdateAck gate & expose
     'x-api-key': 'test-v30-contract-key',
   };
 
+  // MEDIUM-2: 401 auth failure on v30EconomyRoutes MUST still match BotGhost variable contract (title, description, footer, needs_update_ack)
+  const unauthRes = await fetch(`${baseUrl}/api/v30/truytinh/observe?bg=1`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': 'wrong-api-key' },
+    body: JSON.stringify({ userId: ACKED_UID, action: 'thu_tinh_vong' }),
+  });
+  assert.equal(unauthRes.status, 401, 'Missing/invalid x-api-key must return HTTP 401');
+  const unauthData = await unauthRes.json();
+  assert.equal(unauthData.success, false);
+  assert.equal(typeof unauthData.title, 'string');
+  assert.ok(unauthData.title.length > 0, '401 response must include non-empty title');
+  assert.equal(typeof unauthData.description, 'string');
+  assert.ok(unauthData.description.length > 0, '401 response must include non-empty description');
+  assert.equal(typeof unauthData.footer, 'string');
+  assert.ok(unauthData.footer.length > 0, '401 response must include non-empty footer');
+  assert.equal(unauthData.needs_update_ack, 'false');
+  assert.equal(unauthData.update_title, '');
+  assert.equal(unauthData.update_description, '');
+  assert.equal(UNICODE_PICTO_RE.test(`${unauthData.title} ${unauthData.description} ${unauthData.footer}`), false);
+
   // CRITICAL-2: Un-acked user MUST be blocked by requireUpdateAck with needs_update_ack: 'true' on leaf GET & POST routes
   const gateGetRes = await fetch(`${baseUrl}/api/v30/truytinh/hub/${UNACKED_UID}?bg=1`, { headers: reqHeaders });
   assert.equal(gateGetRes.status, 200);
@@ -1303,6 +1451,49 @@ test('5. All 3 Ver 3.0 DB migrations pass --dry-run with RLS + service_role on p
     () => runOutpostsMigration(['--target', 'all', '--dry-run']),
     /SUPA_FORBIDDEN_FOR_REALM/,
   );
+
+  // CRITICAL-2: POST /api/admin/migrate-local-db in src/server.js runs both Ver 3.0 public.* migrations strictly BEFORE migrate_v2_2_sync_triggers.mjs
+  const serverSrc = fs.readFileSync(path.join(WORKTREE_ROOT, 'src', 'server.js'), 'utf8');
+  const migrateBlockIdx = serverSrc.indexOf("app.post('/api/admin/migrate-local-db'");
+  assert.ok(migrateBlockIdx > 0, 'Missing POST /api/admin/migrate-local-db in src/server.js');
+  const migrateBlock = serverSrc.slice(migrateBlockIdx, migrateBlockIdx + 2400);
+  const idxV30Econ = migrateBlock.indexOf("migrate_v3_0_economy_modes.mjs");
+  const idxV30Vamp = migrateBlock.indexOf("migrate_v3_0_vampire_domains.mjs");
+  const idxTriggers = migrateBlock.indexOf("migrate_v2_2_sync_triggers.mjs");
+  assert.ok(idxV30Econ > 0, 'POST /api/admin/migrate-local-db must execute migrate_v3_0_economy_modes.mjs');
+  assert.ok(idxV30Vamp > 0, 'POST /api/admin/migrate-local-db must execute migrate_v3_0_vampire_domains.mjs');
+  assert.ok(idxV30Econ < idxTriggers && idxV30Vamp < idxTriggers, 'Ver 3.0 public.* migrations must execute strictly BEFORE migrate_v2_2_sync_triggers.mjs');
+
+  // CRITICAL-1 + HIGH-2-S1 + HIGH-3-S3 + LOW-2-S1: Catalog sync fallbacks/canaries, parallel R2 pool & Wiki metadata
+  assert.equal(REQUIRED_CANARY_PET_TYPES.includes('huyet_to_nu_so_vampire'), true);
+  assert.equal(REQUIRED_CANARY_ITEM_IDS.includes('weapon_v30_u_1'), true);
+  assert.equal(REQUIRED_CANARY_ITEM_IDS.includes('sig_weapon_canh_kim_angel'), true);
+  const legacyAdminCandidates = getAdminSyncBaseCandidates('legacy', { LEGACY_ADMIN_URL: 'https://custom-legacy.thodong.com' });
+  assert.equal(legacyAdminCandidates[0], 'https://custom-legacy.thodong.com');
+  assert.equal(getAdminSyncBaseCandidates('legacy', {}).includes('https://legacy.thodong.com'), true);
+  const verifyCandidates = getVerifyNodeUrlCandidates({ DB_URL_LEGACY: 'http://192.168.1.91:5435' });
+  assert.equal(verifyCandidates.legacy[0], 'http://192.168.1.91:5435');
+  assert.equal(verifyCandidates.legacy.includes('https://supa.thodong.com'), true);
+
+  assert.equal(WIKI_HTML_ROUTES.includes('/meta/'), true);
+  assert.equal(REQUIRED_WIKI_JSONS.includes('meta_v30.json'), true);
+  assert.equal(REQUIRED_WIKI_JSONS.includes('phap_tuong.json'), true);
+  assert.equal(WIKI_METADATA.updated_at, '2026-12-17');
+
+  let activeUploads = 0;
+  let maxConcurrentUploads = 0;
+  const mockManifest = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`assets/test_${i}.webp`, `v2/deadbeef/assets/test_${i}.webp`]));
+  const poolRes = await uploadToR2WithWranglerPool(Object.keys(mockManifest), mockManifest, {
+    concurrency: 8,
+    uploadFn: async () => {
+      activeUploads += 1;
+      maxConcurrentUploads = Math.max(maxConcurrentUploads, activeUploads);
+      await new Promise((r) => setTimeout(r, 10));
+      activeUploads -= 1;
+    },
+  });
+  assert.equal(poolRes.uploaded, 16);
+  assert.ok(maxConcurrentUploads > 1 && maxConcurrentUploads <= 8, `Expected parallel pool <= 8, got maxConcurrent=${maxConcurrentUploads}`);
 });
 
 // =============================================================================

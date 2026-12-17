@@ -21,7 +21,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from '../mapEngine.js?v=296';
+} from '../mapEngine.js?v=300';
 import {
   el,
   formatDurationMs,
@@ -30,7 +30,7 @@ import {
   makeNoticeBanner,
   makePanelCard,
   makeSpriteThumb,
-} from './panelDom.js?v=296';
+} from './panelDom.js?v=300';
 
 export { OUTPOST_CONSTANTS, OUTPOST_LEVELS, OUTPOST_SPECIALTIES };
 

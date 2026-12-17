@@ -90,10 +90,23 @@ function requireBackendApiKey(req, res, next) {
   const b = Buffer.from(provided, 'utf8');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
     res.set('Cache-Control', 'no-store');
+    const errTitle = `${uiEm('ui_warn')} LỖI XÁC THỰC`;
+    const errDesc = 'Thiếu hoặc sai khóa xác thực x-api-key.';
     return res.status(401).json({
       success: false,
+      status: 401,
       error: 'Unauthorized',
-      message: 'Thiếu hoặc sai khóa xác thực x-api-key.',
+      title: errTitle,
+      description: errDesc,
+      message: errDesc,
+      footer: 'SuMi Family • Ver 3.0',
+      top_text: `## ${errTitle}`,
+      body_text: errDesc,
+      color: '#ef4444',
+      update_required: 'false',
+      needs_update_ack: 'false',
+      update_title: '',
+      update_description: '',
     });
   }
   return next();

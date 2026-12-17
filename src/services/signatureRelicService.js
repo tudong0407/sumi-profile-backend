@@ -1140,6 +1140,23 @@ async function grantOrUpgradeStandardDomainRow(cleanId, entityKind, domainMeta) 
   };
   const { error: insErr } = await supabase.from('user_domains').insert(row);
   if (insErr) {
+    if (!domainMeta.is_unique && isUniqueConflictError(insErr)) {
+      const racedRow = await lookupOwnedStandardDomainRow(cleanId, entityKind, entityId);
+      if (racedRow) {
+        const prevQty = Math.max(1, Number(racedRow.quantity || 1));
+        const nextQty = prevQty + 1;
+        const { error: retryUpdErr } = await supabase
+          .from('user_domains')
+          .update({ quantity: nextQty, updated_at: nowIso })
+          .eq('id', racedRow.id);
+        if (retryUpdErr) {
+          const err = new Error(`Domain update failed: ${retryUpdErr.message}`);
+          if (retryUpdErr.code) err.code = retryUpdErr.code;
+          throw err;
+        }
+        return { existed: true, quantity: nextQty };
+      }
+    }
     const err = new Error(`Domain insert failed: ${insErr.message}`);
     if (insErr.code) err.code = insErr.code;
     throw err;
@@ -1948,6 +1965,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
       signature_pity: currentPity,
       signature_fate_points: currentFatePoints,
       is_wishlist_all_r5: finalPool.isWishlistAllR5,
+      is_all_public_maxed: finalPool.isAllPublicMaxed,
       total_public_maxed_count: finalPool.totalPublicMaxedCount,
       remaining_eligible_count: finalPool.wishlistCandidates.length,
       results,

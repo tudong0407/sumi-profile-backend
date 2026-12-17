@@ -117,6 +117,13 @@ export function getEmojiEntry(name) {
     if (emojiMap[`su_pet_${key}`]) return emojiMap[`su_pet_${key}`];
   }
 
+  if (key.endsWith('_hon_nguyen')) {
+    const hnKey = `${key.slice(0, -11)}_hn`;
+    if (emojiMap[hnKey]) return emojiMap[hnKey];
+    const mappedHnAlias = LEGACY_TO_UID_ALIAS[hnKey];
+    if (mappedHnAlias && emojiMap[mappedHnAlias]) return emojiMap[mappedHnAlias];
+  }
+
   const v26FallbackKey = V26_PLACEHOLDER_EMOJI_FALLBACKS[key]
     || (key.startsWith('su_') ? V26_PLACEHOLDER_EMOJI_FALLBACKS[key.slice('su_'.length)] : '');
   if (v26FallbackKey && emojiMap[v26FallbackKey]) {

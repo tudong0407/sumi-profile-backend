@@ -780,8 +780,8 @@ test('Frontend Phase 3.0A: zero backdrop-filter blur, ?v=295 cache-bust, header 
 
   const indexHtml = fs.readFileSync('sumi-realm/index.html', 'utf8');
   const appJs = fs.readFileSync('sumi-realm/src/app.js', 'utf8');
-  assert.match(indexHtml, /\?v=29[5-9]/);
-  assert.match(appJs, /\?v=29[5-9]/);
+  assert.match(indexHtml, /\?v=(29[5-9]|3\d\d)/);
+  assert.match(appJs, /\?v=(29[5-9]|3\d\d)/);
   assert.equal(/\?v=294/.test(indexHtml), false, 'index.html must not have stale ?v=294');
   assert.equal(/\?v=294/.test(appJs), false, 'app.js must not have stale ?v=294');
   assert.equal(indexHtml.includes('stageRoadmapPopover'), true, 'index.html must expose #stageRoadmapPopover');

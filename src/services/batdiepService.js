@@ -162,9 +162,35 @@ function buildEmptyBatdiepState(uid, todayKey, nowIso, rng = Math.random) {
   };
 }
 
+function isUniqueConflictError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').trim();
+  if (code === '23505') return true;
+  return /duplicate key|unique constraint|23505/i.test(String(err.message || ''));
+}
+
+function computeNextCasUpdatedAt(prevUpdatedAt, nowIso) {
+  const nowMs = Date.parse(nowIso);
+  const prevMs = prevUpdatedAt ? Date.parse(prevUpdatedAt) : NaN;
+  if (Number.isFinite(prevMs) && (!Number.isFinite(nowMs) || nowMs <= prevMs)) {
+    return new Date(prevMs + 1).toISOString();
+  }
+  const candidate = Number.isFinite(nowMs) ? nowIso : new Date().toISOString();
+  if (prevUpdatedAt && String(candidate) === String(prevUpdatedAt)) {
+    return new Date((Number.isFinite(nowMs) ? nowMs : Date.now()) + 1).toISOString();
+  }
+  return candidate;
+}
+
 function normalizeBatdiepState(row, uid, todayKey, nowIso, rng = Math.random) {
   if (!row || typeof row !== 'object') {
-    return { state: buildEmptyBatdiepState(uid, todayKey, nowIso, rng), isNew: true, needsPersist: true };
+    return {
+      state: buildEmptyBatdiepState(uid, todayKey, nowIso, rng),
+      isNew: true,
+      needsPersist: true,
+      prevUpdatedAt: null,
+      prevRow: null,
+    };
   }
   const sameDay = String(row.daily_date || '') === todayKey;
   const rawRhythm = String(row.current_rhythm || '').trim();
@@ -194,7 +220,25 @@ function normalizeBatdiepState(row, uid, todayKey, nowIso, rng = Math.random) {
     state,
     isNew: false,
     needsPersist: !sameDay || !BATDIEP_RHYTHM_BY_ID[rawRhythm] || !Number.isFinite(c1Ms) || !Number.isFinite(c2Ms),
+    prevUpdatedAt: row.updated_at ?? null,
+    prevRow: { ...row },
   };
+}
+
+function buildConcurrentConflictResult() {
+  const conflictMsg = 'Thao tác vừa được xử lý ở tiến trình khác — vui lòng thử lại!';
+  return buildDiscordResult({
+    success: false,
+    status: 409,
+    error: 'CONCURRENT_STATE_CONFLICT',
+    title: `${uiEm('ui_warn')} XUNG ĐỘT DỮ LIỆU ĐỒNG THỜI`,
+    description: `• ${conflictMsg}`,
+    color: '#f59e0b',
+    extra: {
+      ok: false,
+      message: conflictMsg,
+    },
+  });
 }
 
 function buildDiscordResult({
@@ -550,7 +594,8 @@ async function fetchBatdiepState(db, uid, todayKey, nowIso, rng = Math.random) {
   return normalizeBatdiepState(row, uid, todayKey, nowIso, rng);
 }
 
-async function persistBatdiepState(db, state, nowIso) {
+async function commitBatdiepStateCas(db, state, { isNew = false, prevUpdatedAt = null, nowIso } = {}) {
+  const nextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowIso);
   const payload = {
     user_id: state.user_id,
     net_tier: state.net_tier,
@@ -564,13 +609,91 @@ async function persistBatdiepState(db, state, nowIso) {
     codex_unlocked: state.codex_unlocked,
     lifetime_lt: state.lifetime_lt,
     lifetime_turns: state.lifetime_turns,
-    updated_at: nowIso,
+    updated_at: nextUpdatedAt,
   };
-  const { error } = await db
+
+  if (isNew) {
+    const { error } = await db
+      .from('user_batdiep_state')
+      .insert(payload);
+    if (error) {
+      if (isUniqueConflictError(error)) {
+        return { ok: false, conflict: true, payload: null };
+      }
+      throw new Error(error.message || 'BATDIEP_STATE_INSERT_FAILED');
+    }
+    return { ok: true, conflict: false, payload };
+  }
+
+  let updQuery = db
     .from('user_batdiep_state')
-    .upsert(payload, { onConflict: 'user_id' });
-  if (error) throw new Error(error.message || 'BATDIEP_STATE_UPSERT_FAILED');
-  return payload;
+    .update(payload)
+    .eq('user_id', state.user_id);
+
+  if (prevUpdatedAt === null || prevUpdatedAt === undefined) {
+    if (typeof updQuery.is === 'function') {
+      updQuery = updQuery.is('updated_at', null);
+    }
+  } else {
+    updQuery = updQuery.eq('updated_at', prevUpdatedAt);
+  }
+  if (typeof updQuery.select === 'function') {
+    updQuery = updQuery.select('user_id');
+  }
+
+  const { data: rows, error } = await updQuery;
+  if (error) throw new Error(error.message || 'BATDIEP_STATE_UPDATE_FAILED');
+  if (Array.isArray(rows) && rows.length === 0) {
+    return { ok: false, conflict: true, payload: null };
+  }
+  return { ok: true, conflict: false, payload };
+}
+
+async function restoreBatdiepStateSafe(db, uid, { isNew = false, prevRow = null, committedUpdatedAt = null } = {}, actionLabel = 'restore') {
+  try {
+    if (isNew) {
+      const tbl = db.from('user_batdiep_state');
+      if (tbl && typeof tbl.delete === 'function') {
+        let delQuery = tbl.delete().eq('user_id', uid);
+        if (committedUpdatedAt !== null && committedUpdatedAt !== undefined) {
+          delQuery = delQuery.eq('updated_at', committedUpdatedAt);
+        }
+        const { error: delErr } = await delQuery;
+        if (delErr) {
+          console.error(`[BatDiep] CRITICAL state delete rollback failed (${actionLabel}):`, uid, delErr.message || delErr);
+        }
+      }
+      return;
+    }
+    if (!prevRow) return;
+    const restorePayload = {
+      net_tier: prevRow.net_tier,
+      phan_tien: prevRow.phan_tien ?? 0,
+      daily_date: prevRow.daily_date ?? null,
+      turns_used_today: prevRow.turns_used_today ?? 0,
+      current_rhythm: prevRow.current_rhythm,
+      chime_1_started_at: prevRow.chime_1_started_at,
+      chime_2_started_at: prevRow.chime_2_started_at,
+      chime_claims_today: prevRow.chime_claims_today ?? 0,
+      codex_unlocked: prevRow.codex_unlocked ?? [],
+      lifetime_lt: prevRow.lifetime_lt ?? 0,
+      lifetime_turns: prevRow.lifetime_turns ?? 0,
+      ...(prevRow.updated_at !== undefined && prevRow.updated_at !== null ? { updated_at: prevRow.updated_at } : {}),
+    };
+    let updQuery = db
+      .from('user_batdiep_state')
+      .update(restorePayload)
+      .eq('user_id', uid);
+    if (committedUpdatedAt !== null && committedUpdatedAt !== undefined) {
+      updQuery = updQuery.eq('updated_at', committedUpdatedAt);
+    }
+    const { error: updErr } = await updQuery;
+    if (updErr) {
+      console.error(`[BatDiep] CRITICAL state restore rollback failed (${actionLabel}):`, uid, updErr.message || updErr);
+    }
+  } catch (rbErr) {
+    console.error(`[BatDiep] CRITICAL state restore rollback threw (${actionLabel}):`, uid, rbErr?.message || rbErr);
+  }
 }
 
 function validateUserIdOrErr(userId) {
@@ -632,9 +755,14 @@ export async function getBatdiepHub(userId, opts = {}) {
       });
     }
 
-    const { state, needsPersist } = await fetchBatdiepState(db, uid, todayKey, nowIso, rng);
+    let { state, isNew, prevUpdatedAt, needsPersist } = await fetchBatdiepState(db, uid, todayKey, nowIso, rng);
     if (needsPersist) {
-      await persistBatdiepState(db, state, nowIso);
+      const casRes = await commitBatdiepStateCas(db, state, { isNew, prevUpdatedAt, nowIso });
+      if (casRes.conflict) {
+        ({ state } = await fetchBatdiepState(db, uid, todayKey, nowIso, rng));
+      } else {
+        state = { ...state, updated_at: casRes.payload.updated_at };
+      }
     }
 
     const multInfo = computeBatdiepInternalMultiplier({
@@ -749,7 +877,7 @@ export async function catchBatdiep(userId, actionInput, opts = {}) {
       });
     }
 
-    const { state } = await fetchBatdiepState(db, uid, todayKey, nowIso, rng);
+    const { state, isNew, prevUpdatedAt, prevRow } = await fetchBatdiepState(db, uid, todayKey, nowIso, rng);
     if (state.turns_used_today >= BATDIEP_DAILY_TURNS) {
       return buildDiscordResult({
         success: false,
@@ -783,22 +911,7 @@ export async function catchBatdiep(userId, actionInput, opts = {}) {
       rng,
     });
 
-    const ltRes = await adjustUserLinhThachAtomic(uid, reward.ltGained, {
-      client: db,
-      reason: 'batdiep_reward',
-    });
-    if (!ltRes?.ok) {
-      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'catch');
-      return buildDiscordResult({
-        success: false,
-        status: 500,
-        error: safeCode,
-        title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
-        description: '• Không thể cộng Linh Thạch lúc này. Lượt bắt điệp của bạn vẫn được giữ nguyên.',
-        color: '#ef4444',
-      });
-    }
-
+    // Write-Ahead Optimistic CAS: commit state transition BEFORE crediting LT (zero double-mint on conflict!)
     const nextRhythm = rollNextRhythm(rng);
     const nextCodex = reward.isNewDiscovery
       ? [...state.codex_unlocked, reward.butterfly.id]
@@ -815,20 +928,37 @@ export async function catchBatdiep(userId, actionInput, opts = {}) {
       updated_at: nowIso,
     };
 
+    const casRes = await commitBatdiepStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
+    if (casRes.conflict) {
+      return buildConcurrentConflictResult();
+    }
+    nextState.updated_at = casRes.payload.updated_at;
+
+    let ltRes;
     try {
-      await persistBatdiepState(db, nextState, nowIso);
-    } catch (persistErr) {
-      const rbRes = await adjustUserLinhThachAtomic(uid, -reward.ltGained, {
+      ltRes = await adjustUserLinhThachAtomic(uid, reward.ltGained, {
         client: db,
-        reason: 'batdiep_reward_rollback',
-      }).catch((rbErr) => {
-        console.error('[BatDiep] CRITICAL rollback failed (catch):', uid, reward.ltGained, rbErr?.message || rbErr);
-        return { ok: false };
+        reason: 'batdiep_reward',
       });
-      if (!rbRes?.ok) {
-        console.error('[BatDiep] CRITICAL rollback failed (catch):', uid, reward.ltGained, rbRes?.error || 'UNKNOWN');
-      }
-      throw persistErr;
+    } catch (ltErr) {
+      ltRes = { ok: false, error: ltErr?.message || 'LT_SETTLEMENT_FAILED' };
+    }
+    if (!ltRes?.ok) {
+      await restoreBatdiepStateSafe(
+        db,
+        uid,
+        { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
+        'catch',
+      );
+      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'catch');
+      return buildDiscordResult({
+        success: false,
+        status: 500,
+        error: safeCode,
+        title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
+        description: '• Không thể cộng Linh Thạch lúc này. Lượt bắt điệp của bạn vẫn được giữ nguyên.',
+        color: '#ef4444',
+      });
     }
 
     const newBalance = Number.isFinite(ltRes.newBalance) ? ltRes.newBalance : (user.linh_thach + reward.ltGained);
@@ -921,7 +1051,7 @@ export async function claimBatdiepChime(userId, opts = {}) {
       });
     }
 
-    const { state } = await fetchBatdiepState(db, uid, todayKey, nowIso, rng);
+    const { state, isNew, prevUpdatedAt, prevRow } = await fetchBatdiepState(db, uid, todayKey, nowIso, rng);
     const multInfo = computeBatdiepInternalMultiplier({
       netTier: state.net_tier,
       codexCount: state.codex_unlocked.length,
@@ -960,22 +1090,7 @@ export async function claimBatdiepChime(userId, opts = {}) {
       petLevel: user.petLevel,
     });
 
-    const ltRes = await adjustUserLinhThachAtomic(uid, chimeReward.ltGained, {
-      client: db,
-      reason: 'batdiep_reward',
-    });
-    if (!ltRes?.ok) {
-      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'claimChime');
-      return buildDiscordResult({
-        success: false,
-        status: 500,
-        error: safeCode,
-        title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
-        description: '• Không thể cộng Linh Thạch từ Chuông Gió lúc này. Linh mật vẫn còn nguyên trong chuông.',
-        color: '#ef4444',
-      });
-    }
-
+    // Write-Ahead Optimistic CAS: commit chime reset BEFORE crediting LT (zero double-mint on conflict!)
     const claimedSlotNums = readySelected.map((s) => s.slot);
     const nextState = {
       ...state,
@@ -987,20 +1102,37 @@ export async function claimBatdiepChime(userId, opts = {}) {
       updated_at: nowIso,
     };
 
+    const casRes = await commitBatdiepStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
+    if (casRes.conflict) {
+      return buildConcurrentConflictResult();
+    }
+    nextState.updated_at = casRes.payload.updated_at;
+
+    let ltRes;
     try {
-      await persistBatdiepState(db, nextState, nowIso);
-    } catch (persistErr) {
-      const rbRes = await adjustUserLinhThachAtomic(uid, -chimeReward.ltGained, {
+      ltRes = await adjustUserLinhThachAtomic(uid, chimeReward.ltGained, {
         client: db,
-        reason: 'batdiep_reward_rollback',
-      }).catch((rbErr) => {
-        console.error('[BatDiep] CRITICAL rollback failed (claimChime):', uid, chimeReward.ltGained, rbErr?.message || rbErr);
-        return { ok: false };
+        reason: 'batdiep_reward',
       });
-      if (!rbRes?.ok) {
-        console.error('[BatDiep] CRITICAL rollback failed (claimChime):', uid, chimeReward.ltGained, rbRes?.error || 'UNKNOWN');
-      }
-      throw persistErr;
+    } catch (ltErr) {
+      ltRes = { ok: false, error: ltErr?.message || 'LT_SETTLEMENT_FAILED' };
+    }
+    if (!ltRes?.ok) {
+      await restoreBatdiepStateSafe(
+        db,
+        uid,
+        { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
+        'claimChime',
+      );
+      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'claimChime');
+      return buildDiscordResult({
+        success: false,
+        status: 500,
+        error: safeCode,
+        title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
+        description: '• Không thể cộng Linh Thạch từ Chuông Gió lúc này. Linh mật vẫn còn nguyên trong chuông.',
+        color: '#ef4444',
+      });
     }
 
     const newBalance = Number.isFinite(ltRes.newBalance) ? ltRes.newBalance : (user.linh_thach + chimeReward.ltGained);
@@ -1071,7 +1203,7 @@ export async function upgradeBatdiepNet(userId, opts = {}) {
       });
     }
 
-    const { state } = await fetchBatdiepState(db, uid, todayKey, nowIso, rng);
+    const { state, isNew, prevUpdatedAt } = await fetchBatdiepState(db, uid, todayKey, nowIso, rng);
     const nextTier = BATDIEP_NET_BY_TIER[state.net_tier + 1] || null;
     if (!nextTier) {
       return buildDiscordResult({
@@ -1105,14 +1237,18 @@ export async function upgradeBatdiepNet(userId, opts = {}) {
       });
     }
 
-    // Strictly consumes ONLY Phấn Tiên (0 LT touched!)
+    // Strictly consumes ONLY Phấn Tiên (0 LT touched!) via Optimistic CAS
     const nextState = {
       ...state,
       net_tier: nextTier.tier,
       phan_tien: state.phan_tien - nextTier.cost_phan_tien,
       updated_at: nowIso,
     };
-    await persistBatdiepState(db, nextState, nowIso);
+    const casRes = await commitBatdiepStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
+    if (casRes.conflict) {
+      return buildConcurrentConflictResult();
+    }
+    nextState.updated_at = casRes.payload.updated_at;
 
     const nextMultInfo = computeBatdiepInternalMultiplier({
       netTier: nextState.net_tier,
