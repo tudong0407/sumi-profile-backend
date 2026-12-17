@@ -9,6 +9,9 @@
 import {
   REALM_CONSTANTS,
   CITADEL_LEVELS,
+  OUTPOST_SPECIALTIES,
+  OUTPOST_LEVELS,
+  OUTPOST_CONSTANTS,
   BIOMES,
   BIOMES_BY_ID,
   UNIT_BY_ID,
@@ -20,6 +23,7 @@ import {
   isRoadHex,
   isWaterFeature,
   isImperialCapitalHex,
+  isInsideNoBaseCore,
   computeBiomeId,
   getTile,
   hash2,
@@ -654,6 +658,28 @@ function collectViewerVisionSources(viewerState = {}) {
     });
   }
 
+  for (const op of Array.isArray(viewerState.outposts) ? viewerState.outposts : []) {
+    if (!op || op.status === 'ruined') continue;
+    const q = parseFiniteCoordInt(op.center_q ?? op.q);
+    const r = parseFiniteCoordInt(op.center_r ?? op.r);
+    if (q === null || r === null) continue;
+    const spec = OUTPOST_SPECIALTIES[String(op.specialty || 'farm_estate')] || OUTPOST_SPECIALTIES.farm_estate;
+    const facs = Array.isArray(op.facilities) ? op.facilities : [];
+    const hasWt = Boolean(
+      op.has_watchtower
+      || op.hasWatchtower
+      || facs.some((f) => String(f?.building_id || f?.buildingId || f?.facilityId || '') === 'bld_10_thap_trinh_sat'),
+    );
+    const rawRadius = Number(
+      op.visionRadius ?? op.vision_radius ?? (hasWt ? spec.watchtowerVisionRadius : spec.visionRadius),
+    );
+    fixedSources.push({
+      q,
+      r,
+      radius: Number.isFinite(rawRadius) && rawRadius >= 0 ? rawRadius : spec.visionRadius,
+    });
+  }
+
   const unitSources = [];
   const mobiles = [
     ...(Array.isArray(viewerState.marches) ? viewerState.marches : []),
@@ -804,6 +830,7 @@ export function resolveFogVisibilityMap(viewerState = {}, tiles = [], opts = {})
         q,
         r,
         layer: 2,
+        fog: 2,
         revealedDetails: true,
         liveUnitsVisible: true,
         biomeId,
@@ -825,6 +852,7 @@ export function resolveFogVisibilityMap(viewerState = {}, tiles = [], opts = {})
         q,
         r,
         layer: 1,
+        fog: 1,
         revealedDetails: true,
         liveUnitsVisible: false,
         biomeId,
@@ -840,6 +868,7 @@ export function resolveFogVisibilityMap(viewerState = {}, tiles = [], opts = {})
       q,
       r,
       layer: 0,
+      fog: 0,
       revealedDetails: false,
       liveUnitsVisible: false,
       biomeId,
@@ -850,4 +879,421 @@ export function resolveFogVisibilityMap(viewerState = {}, tiles = [], opts = {})
     return new Map(entries.map((item) => [item.key, item]));
   }
   return entries;
+}
+
+const OUTPOST_SEASON_MULT = Object.freeze({
+  spring: 1.15,
+  summer: 1.0,
+  autumn: 1.25,
+  winter: 0.7,
+});
+
+const OUTPOST_SEASON_SPOILAGE = Object.freeze({
+  spring: 1.0,
+  summer: 1.35,
+  autumn: 0.9,
+  winter: 0.3,
+});
+
+/**
+ * Computes local Outpost Food/Water/Raw production & spoilage strictly from coordinate soilScore,
+ * water feature/wells, season, specialty buffs (`farm_estate` +20% yield & -30% spoilage;
+ * `mining_camp` +60% raw warehouse cap), and decay state (`decaying` = -50% yield, `ruined` = 0).
+ */
+export function computeOutpostProduction(outpost, facilitiesList = [], seasonStateOrName = 'summer', elapsedHours = 1, opts = {}) {
+  const hours = Math.max(0, Math.min(24, Number(elapsedHours || 0)));
+  const lv = Math.max(1, Math.min(3, Math.floor(Number(outpost?.level || 1) || 1)));
+  const lvMeta = OUTPOST_LEVELS[lv] || OUTPOST_LEVELS[1];
+  const spec = OUTPOST_SPECIALTIES[String(outpost?.specialty || 'farm_estate')] || OUTPOST_SPECIALTIES.farm_estate;
+
+  const foodCap = lvMeta.foodCap;
+  const waterCap = lvMeta.waterCap;
+  const rawCap = spec.id === 'mining_camp' ? lvMeta.campRawCap : lvMeta.rawCap;
+
+  const seasonName = typeof seasonStateOrName === 'string'
+    ? seasonStateOrName.trim().toLowerCase()
+    : String(seasonStateOrName?.season || 'summer').trim().toLowerCase();
+  const baseSpoilageMult = typeof seasonStateOrName === 'object' && seasonStateOrName?.foodSpoilageMult != null
+    ? Number(seasonStateOrName.foodSpoilageMult)
+    : (OUTPOST_SEASON_SPOILAGE[seasonName] ?? 1.0);
+  const seasonMult = OUTPOST_SEASON_MULT[seasonName] ?? 1.0;
+
+  let iceVaultLv = 0;
+  let grainLv = 0;
+  let fruitLv = 0;
+  let livestockLv = 0;
+  let wellLv = 0;
+  for (const f of Array.isArray(facilitiesList) ? facilitiesList : []) {
+    if (!f) continue;
+    const bid = String(f.building_id || f.buildingId || f.facilityId || '').trim();
+    const bLv = Math.max(1, Math.floor(Number(f.building_level ?? f.level ?? 1) || 1));
+    if (bid === 'agr_01_ruong_lua' || bid === 'ruong_lua') grainLv += bLv;
+    else if (bid === 'agr_02_vuon_linh_qua' || bid === 'vuon_linh_qua') fruitLv += bLv;
+    else if (bid === 'agr_03_trai_gia_suc' || bid === 'trai_gia_suc') livestockLv += bLv;
+    else if (bid === 'bld_13_gieng_nuoc' || bid === 'gieng_nuoc') wellLv += bLv;
+    else if (bid === 'bld_12_kho_ham_bang' || bid === 'kho_ham_bang') iceVaultLv += bLv;
+  }
+
+  const specialtySpoilageMult = 1 - (Number(spec.spoilageReductionPct || 0) / 100);
+  const iceVaultMult = Math.max(0.4, 1 - Math.min(0.5, iceVaultLv * 0.1));
+  const effectiveSpoilageMult = Number((baseSpoilageMult * specialtySpoilageMult * iceVaultMult).toFixed(4));
+
+  if (!outpost || outpost.status === 'ruined' || hours <= 0) {
+    return {
+      foodGain: 0,
+      waterGain: 0,
+      rawGains: {},
+      spoilageLostFood: 0,
+      effectiveSpoilageMult,
+      yieldMult: 0,
+      foodCap,
+      waterCap,
+      rawCap,
+      soilScore: 1,
+      biomeId: Number(outpost?.biome_id ?? 1),
+    };
+  }
+
+  const { seasonSeed, cfg } = resolveWorldContext(opts);
+  const q = Math.trunc(Number(outpost.center_q ?? outpost.q ?? 0));
+  const r = Math.trunc(Number(outpost.center_r ?? outpost.r ?? 0));
+  const tile = typeof opts.tileResolver === 'function'
+    ? opts.tileResolver(q, r)
+    : getTile(q, r, seasonSeed, cfg);
+  const biomeId = Number(outpost.biome_id ?? tile?.biomeId ?? 1);
+  const biome = BIOMES_BY_ID[biomeId] || BIOMES_BY_ID[1];
+  const soilScore = Math.max(1, Number(biome?.soilScore || 2));
+  const soilMult = 0.5 + soilScore * 0.2;
+
+  const statusYieldMult = outpost.status === 'decaying'
+    ? 1 - (OUTPOST_CONSTANTS.DECAYING_YIELD_PENALTY_PCT / 100)
+    : 1.0;
+  const specialtyYieldMult = Number(spec.foodWaterYieldMult || 1.0);
+  const combinedYieldMult = Number((statusYieldMult * specialtyYieldMult).toFixed(4));
+
+  // Water supply from local river/lake/oasis proximity + wells
+  let nearFreshWater = tile?.water === 'river' || tile?.water === 'lake' || tile?.water === 'oasis';
+  if (!nearFreshWater) {
+    for (const [dq, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nb = isWaterFeature(q + dq, r + dr, seasonSeed, cfg);
+      if (nb === 'river' || nb === 'lake' || nb === 'oasis') {
+        nearFreshWater = true;
+        break;
+      }
+    }
+  }
+  const baseWaterPerHour = (biomeId === 4 || biomeId === 10)
+    ? (nearFreshWater ? 14 : 4)
+    : (biomeId === 9 || biomeId === 14 ? 18 : (nearFreshWater ? 16 : 8));
+  const waterRate = (baseWaterPerHour + wellLv * 12) * combinedYieldMult;
+
+  const rawGains = {};
+  const grainQty = grainLv > 0 ? Math.floor(grainLv * 18 * soilMult * seasonMult * combinedYieldMult * hours) : 0;
+  const vegQty = fruitLv > 0 ? Math.floor(fruitLv * 10 * soilMult * seasonMult * combinedYieldMult * hours) : 0;
+  const fruitQty = fruitLv > 0 ? Math.floor(fruitLv * 4 * soilMult * seasonMult * combinedYieldMult * hours) : 0;
+  const meatQty = livestockLv > 0 ? Math.floor(livestockLv * 16 * seasonMult * combinedYieldMult * hours) : 0;
+  if (grainQty > 0) rawGains.raw_01_lua_gao = grainQty;
+  if (vegQty > 0) rawGains.raw_05_rau_xanh = vegQty;
+  if (fruitQty > 0) rawGains.raw_07_linh_nhan_qua = fruitQty;
+  if (meatQty > 0) rawGains.raw_03_gia_suc = meatQty;
+
+  const foodGain = Math.floor((grainQty + vegQty + fruitQty + meatQty) * 0.85);
+  const livestockWaterUse = Math.floor(livestockLv * 3 * hours);
+  const waterGain = Math.max(0, Math.floor(waterRate * hours) - livestockWaterUse);
+
+  const curFood = Math.max(0, Math.floor(Number(outpost.food_stock ?? 0)));
+  const spoilageLostFood = curFood > 0
+    ? Math.min(curFood, Math.floor(curFood * 0.005 * effectiveSpoilageMult * hours))
+    : 0;
+
+  return {
+    foodGain,
+    waterGain,
+    rawGains,
+    spoilageLostFood,
+    effectiveSpoilageMult,
+    yieldMult: statusYieldMult,
+    specialtyYieldMult,
+    foodCap,
+    waterCap,
+    rawCap,
+    soilScore,
+    biomeId,
+    waterRate: Number(waterRate.toFixed(2)),
+  };
+}
+
+/**
+ * Evaluates and settles 24h Outpost Tri Linh upkeep (+30% surcharge inside 250x250 core),
+ * 48h unpaid -> `decaying` (-50% yield, outbound marches locked),
+ * 72h unpaid -> `ruined` (`vg_bld_phe_tich`), and +24h post-ruin cleanup.
+ */
+export function settleOutpostUpkeepAndDecay(outpost, player, nowMs = Date.now(), opts = {}) {
+  const now = toEpochMs(nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+  const prevStatus = String(outpost?.status || 'active');
+  const lv = Math.max(1, Math.min(3, Math.floor(Number(outpost?.level || 1) || 1)));
+  const lvMeta = OUTPOST_LEVELS[lv] || OUTPOST_LEVELS[1];
+  const { cfg } = resolveWorldContext(opts);
+  const q = Math.trunc(Number(outpost?.center_q ?? outpost?.q ?? 0));
+  const r = Math.trunc(Number(outpost?.center_r ?? outpost?.r ?? 0));
+  const isInCore = isInsideNoBaseCore(q, r, cfg);
+  const upkeepPerDayTl = Math.round(
+    lvMeta.upkeepTlPerDay * (isInCore ? (1 + OUTPOST_CONSTANTS.CORE_UPKEEP_SURCHARGE_PCT / 100) : 1),
+  );
+
+  // Already ruined -> check 24h cleanup window
+  if (prevStatus === 'ruined') {
+    const ruinedAtMs = toEpochMs(outpost?.ruined_at ?? outpost?.meta?.ruined_at ?? outpost?.updated_at, now);
+    const ruinedHours = Math.max(0, (now - ruinedAtMs) / 3_600_000);
+    const shouldCleanup = ruinedHours >= OUTPOST_CONSTANTS.RUIN_CLEANUP_HOURS;
+    return {
+      status: 'ruined',
+      previousStatus: prevStatus,
+      upkeepChargedTl: 0,
+      unpaidHours: OUTPOST_CONSTANTS.RUINED_AFTER_HOURS,
+      isInCore,
+      upkeepPerDayTl,
+      yieldMult: 0,
+      outboundBlocked: true,
+      shouldCleanup,
+      ruinedHours: Number(ruinedHours.toFixed(2)),
+      ruinCodexId: OUTPOST_CONSTANTS.RUIN_CODEX_ID,
+    };
+  }
+
+  const lastUpkeepMs = toEpochMs(outpost?.last_upkeep_at ?? outpost?.created_at, now);
+  const elapsedHours = Math.max(0, (now - lastUpkeepMs) / 3_600_000);
+  const cyclesDue = Math.floor(elapsedHours / OUTPOST_CONSTANTS.UPKEEP_INTERVAL_HOURS);
+
+  let upkeepChargedTl = 0;
+  let paidCycles = 0;
+  if (cyclesDue > 0 && player && typeof player === 'object') {
+    let availPvp = Math.max(0, Math.floor(Number(player.pvp_spoils_tl || 0)));
+    let availPure = Math.max(0, Math.floor(Number(player.tri_linh || 0)));
+    for (let i = 0; i < cyclesDue; i += 1) {
+      if (availPvp + availPure < upkeepPerDayTl) break;
+      const takePvp = Math.min(availPvp, upkeepPerDayTl);
+      const takePure = upkeepPerDayTl - takePvp;
+      availPvp -= takePvp;
+      availPure -= takePure;
+      upkeepChargedTl += upkeepPerDayTl;
+      paidCycles += 1;
+    }
+    if (paidCycles > 0 && opts.mutate !== false) {
+      player.pvp_spoils_tl = availPvp;
+      player.tri_linh = availPure;
+    }
+  }
+
+  const nextLastUpkeepMs = lastUpkeepMs + paidCycles * OUTPOST_CONSTANTS.UPKEEP_INTERVAL_HOURS * 3_600_000;
+  const unpaidHours = Math.max(0, (now - nextLastUpkeepMs) / 3_600_000);
+
+  let nextStatus = 'active';
+  let ruinedAtIso = null;
+  if (unpaidHours >= OUTPOST_CONSTANTS.RUINED_AFTER_HOURS) {
+    nextStatus = 'ruined';
+    ruinedAtIso = new Date(nextLastUpkeepMs + OUTPOST_CONSTANTS.RUINED_AFTER_HOURS * 3_600_000).toISOString();
+  } else if (unpaidHours >= OUTPOST_CONSTANTS.DECAYING_AFTER_HOURS) {
+    nextStatus = 'decaying';
+  }
+
+  const shouldCleanup = nextStatus === 'ruined'
+    && ((now - Date.parse(ruinedAtIso)) / 3_600_000) >= OUTPOST_CONSTANTS.RUIN_CLEANUP_HOURS;
+
+  if (outpost && typeof outpost === 'object' && opts.mutate !== false) {
+    outpost.status = nextStatus;
+    outpost.last_upkeep_at = new Date(nextLastUpkeepMs).toISOString();
+    outpost.updated_at = nowIso;
+    if (nextStatus === 'ruined') {
+      outpost.hp = 0;
+      outpost.def_power = 0;
+      outpost.ruined_at = ruinedAtIso;
+      outpost.meta = {
+        ...(outpost.meta && typeof outpost.meta === 'object' ? outpost.meta : {}),
+        ruined_at: ruinedAtIso,
+        ruin_codex_id: OUTPOST_CONSTANTS.RUIN_CODEX_ID,
+      };
+    }
+  }
+
+  return {
+    status: nextStatus,
+    previousStatus: prevStatus,
+    upkeepChargedTl,
+    paidCycles,
+    unpaidHours: Number(unpaidHours.toFixed(2)),
+    isInCore,
+    upkeepPerDayTl,
+    yieldMult: nextStatus === 'active' ? 1.0 : (nextStatus === 'decaying' ? 0.5 : 0),
+    outboundBlocked: nextStatus !== 'active',
+    shouldCleanup,
+    ruinedAt: ruinedAtIso,
+    ruinCodexId: nextStatus === 'ruined' ? OUTPOST_CONSTANTS.RUIN_CODEX_ID : null,
+  };
+}
+
+/**
+ * Applies the `-25%` mine harvest duration reduction when dispatching from an active `mining_camp`
+ * to a resource node within `<= 20` hexes.
+ */
+export function computeMiningCampHarvestDuration(baseDurationMinutes, outpost, mineCoord) {
+  const base = Math.max(0, Number(baseDurationMinutes || 0));
+  if (!outpost || outpost.status !== 'active' || outpost.specialty !== 'mining_camp' || !mineCoord) {
+    return base;
+  }
+  const oq = parseFiniteCoordInt(outpost.center_q ?? outpost.q);
+  const or = parseFiniteCoordInt(outpost.center_r ?? outpost.r);
+  const mq = parseFiniteCoordInt(mineCoord.q);
+  const mr = parseFiniteCoordInt(mineCoord.r);
+  if (oq === null || or === null || mq === null || mr === null) return base;
+  const dist = hexDistance(oq, or, mq, mr);
+  if (dist > OUTPOST_CONSTANTS.MINING_CAMP_HARVEST_RADIUS) return base;
+  const mult = 1 - (OUTPOST_CONSTANTS.MINING_CAMP_HARVEST_TIME_REDUCTION_PCT / 100);
+  return Number((base * mult).toFixed(4));
+}
+
+/**
+ * Evaluates Stage 2+ Outpost `Auto-Convoy` scheduling, escort/worker availability, and
+ * strict `25%` source safety stock floor so automated convoys NEVER drain the origin warehouse.
+ */
+export function evaluateAutoConvoyDispatch(outpost, sourceStock = {}, destCaps = {}, stageState = null, nowMs = Date.now()) {
+  const now = toEpochMs(nowMs, Date.now());
+  const currentStage = typeof stageState === 'number'
+    ? Math.floor(stageState)
+    : Math.floor(Number(stageState?.currentStage ?? stageState?.stage ?? 1) || 1);
+
+  if (currentStage < OUTPOST_CONSTANTS.AUTO_CONVOY_MIN_STAGE) {
+    return { shouldDispatch: false, reason: 'STAGE_LOCKED', requiredStage: OUTPOST_CONSTANTS.AUTO_CONVOY_MIN_STAGE };
+  }
+  if (!outpost || outpost.status !== 'active') {
+    return { shouldDispatch: false, reason: 'OUTPOST_NOT_ACTIVE' };
+  }
+  const cfg = outpost.auto_convoy_json && typeof outpost.auto_convoy_json === 'object'
+    ? outpost.auto_convoy_json
+    : {};
+  if (!cfg.enabled) {
+    return { shouldDispatch: false, reason: 'AUTO_CONVOY_DISABLED' };
+  }
+
+  const rawInterval = Math.floor(Number(cfg.intervalHours ?? 6));
+  const intervalHours = OUTPOST_CONSTANTS.AUTO_CONVOY_INTERVALS_HOURS.includes(rawInterval) ? rawInterval : 6;
+  const lastRunMs = toEpochMs(cfg.lastRunAt ?? cfg.last_run_at, 0) ?? 0;
+  const intervalMs = intervalHours * 3_600_000;
+  if (lastRunMs > 0 && now - lastRunMs < intervalMs) {
+    return {
+      shouldDispatch: false,
+      reason: 'INTERVAL_NOT_ELAPSED',
+      nextRunAt: new Date(lastRunMs + intervalMs).toISOString(),
+    };
+  }
+
+  // Check escort & worker availability
+  const availUnits = sourceStock.availableUnits && typeof sourceStock.availableUnits === 'object'
+    ? sourceStock.availableUnits
+    : null;
+  const escortUnits = cfg.escortUnits && typeof cfg.escortUnits === 'object' ? cfg.escortUnits : {};
+  const workersNeeded = Math.max(0, Math.floor(Number(cfg.workersCount ?? 0)));
+  if (availUnits) {
+    if (workersNeeded > Math.max(0, Math.floor(Number(availUnits.worker || 0)))) {
+      return { shouldDispatch: false, reason: 'INSUFFICIENT_ESCORT_OR_WORKERS' };
+    }
+    for (const [ut, reqCnt] of Object.entries(escortUnits)) {
+      const need = Math.max(0, Math.floor(Number(reqCnt || 0)));
+      if (need > Math.max(0, Math.floor(Number(availUnits[ut] || 0)))) {
+        return { shouldDispatch: false, reason: 'INSUFFICIENT_ESCORT_OR_WORKERS' };
+      }
+    }
+  }
+
+  // Enforce >= 25% source safety floor
+  const floorPct = Math.max(
+    OUTPOST_CONSTANTS.AUTO_CONVOY_SAFETY_FLOOR_PCT,
+    Math.min(90, Math.floor(Number(cfg.safetyFloorPct ?? OUTPOST_CONSTANTS.AUTO_CONVOY_SAFETY_FLOOR_PCT))),
+  );
+  const floorRatio = floorPct / 100;
+
+  const srcFood = Math.max(0, Math.floor(Number(sourceStock.food ?? 0)));
+  const srcWater = Math.max(0, Math.floor(Number(sourceStock.water ?? 0)));
+  const capFood = Math.max(srcFood, Math.floor(Number(sourceStock.capFood ?? sourceStock.foodCap ?? srcFood)));
+  const capWater = Math.max(srcWater, Math.floor(Number(sourceStock.capWater ?? sourceStock.waterCap ?? srcWater)));
+
+  const foodFloor = Math.ceil(capFood * floorRatio);
+  const waterFloor = Math.ceil(capWater * floorRatio);
+  const sendableFood = Math.max(0, srcFood - foodFloor);
+  const sendableWater = Math.max(0, srcWater - waterFloor);
+
+  const reqFood = Math.max(0, Math.floor(Number(cfg.foodQty ?? 0)));
+  const reqWater = Math.max(0, Math.floor(Number(cfg.waterQty ?? 0)));
+  const foodRoom = destCaps.foodRoom != null ? Math.max(0, Math.floor(Number(destCaps.foodRoom))) : Number.MAX_SAFE_INTEGER;
+  const waterRoom = destCaps.waterRoom != null ? Math.max(0, Math.floor(Number(destCaps.waterRoom))) : Number.MAX_SAFE_INTEGER;
+
+  const sendFood = Math.min(reqFood, sendableFood, foodRoom);
+  const sendWater = Math.min(reqWater, sendableWater, waterRoom);
+
+  const sendItems = {};
+  const remainingItems = { ...(sourceStock.items && typeof sourceStock.items === 'object' ? sourceStock.items : {}) };
+  const reqItems = cfg.items && typeof cfg.items === 'object' ? cfg.items : {};
+  let totalRawSent = 0;
+  const rawRoom = destCaps.rawRoom != null ? Math.max(0, Math.floor(Number(destCaps.rawRoom))) : Number.MAX_SAFE_INTEGER;
+  const capRaw = Math.max(0, Math.floor(Number(sourceStock.capRaw ?? sourceStock.rawCap ?? 0)));
+  const totalSrcRaw = Object.values(remainingItems).reduce((s, n) => s + Math.max(0, Math.floor(Number(n || 0))), 0);
+  const totalRawFloor = capRaw > 0 ? Math.ceil(capRaw * floorRatio) : 0;
+  let totalRawSendableBudget = capRaw > 0 ? Math.max(0, totalSrcRaw - totalRawFloor) : Number.MAX_SAFE_INTEGER;
+
+  for (const [itemId, rawNeed] of Object.entries(reqItems)) {
+    const need = Math.max(0, Math.floor(Number(rawNeed || 0)));
+    if (need <= 0) continue;
+    const owned = Math.max(0, Math.floor(Number(remainingItems[itemId] || 0)));
+    const perItemFloor = Math.ceil(owned * floorRatio);
+    const perItemSendable = Math.max(0, owned - perItemFloor);
+    const sendQty = Math.min(need, perItemSendable, totalRawSendableBudget, Math.max(0, rawRoom - totalRawSent));
+    if (sendQty > 0) {
+      sendItems[itemId] = sendQty;
+      remainingItems[itemId] = owned - sendQty;
+      totalRawSent += sendQty;
+      if (Number.isFinite(totalRawSendableBudget)) totalRawSendableBudget -= sendQty;
+    }
+  }
+
+  if (sendFood <= 0 && sendWater <= 0 && totalRawSent <= 0) {
+    return {
+      shouldDispatch: false,
+      reason: 'SOURCE_BELOW_SAFETY_FLOOR',
+      safetyFloorPct: floorPct,
+      foodFloor,
+      waterFloor,
+      nextRunAt: new Date(now + intervalMs).toISOString(),
+    };
+  }
+
+  const units = [];
+  if (workersNeeded > 0) units.push({ unitType: 'worker', count: workersNeeded });
+  for (const [ut, cnt] of Object.entries(escortUnits)) {
+    const n = Math.max(0, Math.floor(Number(cnt || 0)));
+    if (n > 0 && ut !== 'worker') units.push({ unitType: ut, count: n });
+  }
+  if (units.length === 0) units.push({ unitType: 'worker', count: 5 });
+
+  return {
+    shouldDispatch: true,
+    reason: 'OK',
+    safetyFloorPct: floorPct,
+    intervalHours,
+    direction: String(cfg.direction || 'to_citadel'),
+    payload: {
+      food: sendFood,
+      water: sendWater,
+      items: sendItems,
+      units,
+      wagonsCount: Math.max(0, Math.min(3, Math.floor(Number(cfg.wagonsCount || 0)))),
+      useLinhChu: Boolean(cfg.useLinhChu),
+    },
+    remainingSourceAfter: {
+      food: srcFood - sendFood,
+      water: srcWater - sendWater,
+      items: remainingItems,
+    },
+    nextRunAt: new Date(now + intervalMs).toISOString(),
+  };
 }

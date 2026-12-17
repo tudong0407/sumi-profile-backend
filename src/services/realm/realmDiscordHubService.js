@@ -38,6 +38,7 @@ function resolveTierCapLt(summaryOrPlayer) {
 
 function normalizeDmKind(rawKind) {
   const k = String(rawKind || '').trim().toUpperCase();
+  if (k === 'RADAR_OUTPOST_RAID') return 'RADAR_OUTPOST_RAID';
   if (k === 'RADAR_HOSTILE_MARCH' || k === 'RADAR_SIEGE_WARNING') return 'RADAR_SIEGE_WARNING';
   if (k === 'PET_PERMADEATH') return 'PET_PERMADEATH';
   if (k === 'NEWBIE_SHIELD_EXPIRED') return 'NEWBIE_SHIELD_EXPIRED';
@@ -101,6 +102,30 @@ export function formatRadarWarningDmEmbed(item = {}) {
       ].join('\n'),
       color: GOLD_COLOR,
       footer: 'Vạn Giới Chinh Đồ • Ngoại Giao Chiến Trường',
+    };
+  }
+
+  if (kind === 'RADAR_OUTPOST_RAID') {
+    const attackerName = String(p.attackerName || p.originLabel || 'Đội Quân Địch');
+    const outpostName = String(p.outpostName || 'Tiền Đồn Viễn Chinh');
+    const targetCoords = p.targetCoords || (p.center_q != null && p.center_r != null ? { q: p.center_q, r: p.center_r } : null);
+    const coordStr = targetCoords ? `(${targetCoords.q}, ${targetCoords.r})` : 'tiền tuyến';
+    const distHexes = Math.max(0, Math.floor(Number(p.distHexes ?? 24) || 0));
+    const radarRadius = Math.max(24, Math.floor(Number(p.radarRadius ?? 24) || 24));
+    const etaMinutes = p.etaMinutes != null
+      ? Math.max(1, Math.round(Number(p.etaMinutes)))
+      : Math.max(1, Math.round(Number(p.etaSec || 600) / 60));
+
+    return {
+      title: `${safeEm('ui_warn')} CẢNH BÁO RADAR TIỀN ĐỒN — ĐỊCH ĐANG TẬP KÍCH`,
+      description: [
+        `• **Tiền Đồn Bị Tập Kích:** **${outpostName}** tại tọa độ **${coordStr}** (tầm quét **\`${radarRadius}\`** ô).`,
+        `\u00A0\u00A0↳ **Địch Áp Sát:** **${attackerName}** đang cách **\`${distHexes}\`** ô • ETA khoảng **\`${etaMinutes} phút\`**.`,
+        `\u00A0\u00A0↳ **Hành Động Khẩn:** Chuyển bớt kho vật tư hoặc điều viện quân bảo vệ tuyến tiếp tế.`,
+        `• **Mở Bản Đồ Ứng Chiến:** ${REALM_PORTAL_URL}`,
+      ].join('\n'),
+      color: WARN_COLOR,
+      footer: 'Vạn Giới Chinh Đồ • Radar Tiền Đồn 24–36 Ô',
     };
   }
 

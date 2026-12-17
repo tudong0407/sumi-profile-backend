@@ -21,18 +21,27 @@ import {
   PET_BY_TYPE,
   isSignatureRelicItem,
 } from '../../data/catalog.js';
-import { CITADEL_LEVELS } from '../../data/v28RealmCatalog.js';
+import {
+  CITADEL_LEVELS,
+  OUTPOST_CONSTANTS,
+  OUTPOST_LEVELS,
+  OUTPOST_SPECIALTIES,
+  UNIT_BY_ID,
+} from '../../data/v28RealmCatalog.js';
 import { invalidateInventoryCache } from '../inventoryService.js';
 import { invalidateUniqueOwnersMapCache } from '../wikiService.js';
 import { adjustUserLinhThachAtomic } from '../../utils/atomicLedger.js';
 import { withGlobalUserLock } from '../../utils/userMutex.js';
 import {
   applyEliteTrainingLv10,
+  getSeasonAndDaylightState,
   makeRealmError,
   resolveWorldContext,
   toEpochMs,
 } from './realmLogisticsEngine.js';
-import { breakNewbieShieldOnPvp } from './realmCitadelService.js';
+import { breakNewbieShieldOnPvp, getPlayerShieldState } from './realmCitadelService.js';
+import { resolveArmyClash } from './realmCombatEngine.js';
+import { computeOutpostHexes, getOutpostSpecs } from './realmOutpostService.js';
 import {
   cubeToOddR,
   getTile,
@@ -1704,4 +1713,580 @@ export async function executeRealPetPermadeath(userId, petDeployRow, killerInfo 
       shrineResult,
     };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3.0B: Outpost Radar DM (24 hex / 36 hex w/ Watchtower) & PvP Supply-Cut Raids
+// ---------------------------------------------------------------------------
+
+function extractUnitsMapForRaid(marchOrGarrison) {
+  const out = {};
+  if (!marchOrGarrison || typeof marchOrGarrison !== 'object') return out;
+  const uj = marchOrGarrison.units_json;
+  if (uj && typeof uj === 'object') {
+    if (Array.isArray(uj.stacks)) {
+      for (const st of uj.stacks) {
+        const ut = String(st?.unitType || st?.unit_type || '').trim();
+        const cnt = Math.max(0, Math.floor(Number(st?.count || 0)));
+        if (ut && cnt > 0) out[ut] = (out[ut] || 0) + cnt;
+      }
+      return out;
+    }
+    if (uj.units && typeof uj.units === 'object') {
+      for (const [ut, cnt] of Object.entries(uj.units)) {
+        const n = Math.max(0, Math.floor(Number(cnt || 0)));
+        if (ut && n > 0) out[ut] = (out[ut] || 0) + n;
+      }
+      return out;
+    }
+  }
+  for (const [ut, cnt] of Object.entries(marchOrGarrison)) {
+    if (ut === 'stacks' || ut === 'totalUnits') continue;
+    const n = Math.max(0, Math.floor(Number(cnt || 0)));
+    if (ut && n > 0 && UNIT_BY_ID[ut]) out[ut] = (out[ut] || 0) + n;
+  }
+  return out;
+}
+
+function buildRaidCombatGroup(unitsMap = {}, trainLv = 0, wallDefBonus = 0) {
+  let bestType = 'infantry';
+  let bestCount = 0;
+  let totalCombat = 0;
+  let weightedAtk = 0;
+  let weightedDef = 0;
+  for (const [ut, rawCnt] of Object.entries(unitsMap || {})) {
+    const cnt = Math.max(0, Math.floor(Number(rawCnt || 0)));
+    if (cnt <= 0 || ut === 'worker') continue;
+    const meta = UNIT_BY_ID[ut];
+    if (!meta) continue;
+    totalCombat += cnt;
+    weightedAtk += meta.atk * cnt;
+    weightedDef += meta.def * cnt;
+    if (cnt > bestCount) {
+      bestCount = cnt;
+      bestType = ut;
+    }
+  }
+  if (totalCombat <= 0) {
+    return { type: 'infantry', count: 0, trainLv, atk: 0, def: wallDefBonus, shieldBonusDef: wallDefBonus };
+  }
+  return {
+    type: bestType,
+    count: totalCombat,
+    trainLv: Math.max(0, Math.min(10, Math.floor(Number(trainLv || 0)))),
+    atk: weightedAtk / totalCombat,
+    def: weightedDef / totalCombat,
+    shieldBonusDef: wallDefBonus,
+  };
+}
+
+function computeSurvivingCarryCapacity(unitsMap = {}, survivorRatio = 1, wagonsCount = 0, useLinhChu = false) {
+  let baseCarry = 0;
+  for (const [ut, rawCnt] of Object.entries(unitsMap || {})) {
+    const surviving = Math.max(0, Math.floor(Number(rawCnt || 0) * survivorRatio));
+    const unitCarry = Number(UNIT_BY_ID[ut]?.carry ?? 20);
+    baseCarry += surviving * unitCarry;
+  }
+  const carts = Math.max(0, Math.min(3, Math.floor(Number(wagonsCount || 0))));
+  const total = useLinhChu ? baseCarry * 5 : (baseCarry + carts * 100);
+  return Math.max(0, Math.floor(total));
+}
+
+function scaleUnitMapBySurvivors(unitsMap = {}, survivingCount = 0) {
+  const entries = Object.entries(unitsMap)
+    .filter(([ut, cnt]) => ut !== 'worker' && Number(cnt) > 0)
+    .map(([ut, cnt]) => [ut, Math.floor(Number(cnt))]);
+  const totalCombat = entries.reduce((s, [, c]) => s + c, 0);
+  const out = {};
+  const workers = Math.max(0, Math.floor(Number(unitsMap.worker || 0)));
+  if (workers > 0) out.worker = workers;
+  if (totalCombat <= 0 || survivingCount <= 0) return out;
+
+  const ratio = Math.min(1, survivingCount / totalCombat);
+  let assigned = 0;
+  for (const [ut, c] of entries) {
+    const keep = Math.min(c, Math.floor(c * ratio));
+    if (keep > 0) out[ut] = keep;
+    assigned += keep;
+  }
+  let rem = Math.max(0, Math.min(totalCombat, survivingCount) - assigned);
+  for (const [ut, c] of entries) {
+    if (rem <= 0) break;
+    const cur = out[ut] || 0;
+    if (cur < c) {
+      out[ut] = cur + 1;
+      rem -= 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * Scans an incoming hostile march against an Outpost's 24-hex radar (36 hexes with Watchtower)
+ * and enqueues a `radar_outpost_raid` DM alert in `realm.dm_outbox`.
+ */
+export async function scanOutpostRadarAndEnqueueDm(tx, marchRow, targetOutpost, nowMs = Date.now(), opts = {}) {
+  const now = toEpochMs(nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+  const facilities = Array.isArray(opts?.facilities)
+    ? opts.facilities
+    : (Array.isArray(targetOutpost?.facilities) ? targetOutpost.facilities : []);
+  const hasWatchtower = Boolean(
+    opts?.hasWatchtower
+    || targetOutpost?.has_watchtower
+    || facilities.some((f) => String(f?.building_id || f?.buildingId || f?.facilityId || '') === 'bld_10_thap_trinh_sat'),
+  );
+  const radarRadius = hasWatchtower
+    ? OUTPOST_CONSTANTS.RADAR_WATCHTOWER_HEXES
+    : OUTPOST_CONSTANTS.RADAR_BASE_HEXES;
+
+  const curQ = Number(marchRow?.cur_q ?? marchRow?.from_q ?? 0);
+  const curR = Number(marchRow?.cur_r ?? marchRow?.from_r ?? 0);
+  const opQ = Number(targetOutpost?.center_q ?? targetOutpost?.q ?? 0);
+  const opR = Number(targetOutpost?.center_r ?? targetOutpost?.r ?? 0);
+
+  const distHexes = marchRow?.distHexes != null
+    ? Number(marchRow.distHexes)
+    : hexDistance(curQ, curR, opQ, opR);
+
+  if (!Number.isFinite(distHexes) || distHexes < 0 || distHexes > radarRadius) {
+    return {
+      alertQueued: false,
+      outOfRange: true,
+      distHexes,
+      radarRadius,
+      hasWatchtower,
+    };
+  }
+
+  if (marchRow?.early_warned_at && !opts?.force) {
+    return {
+      alertQueued: false,
+      alreadyWarned: true,
+      distHexes,
+      radarRadius,
+      hasWatchtower,
+    };
+  }
+
+  const paceRaw = Number(marchRow?.paceMinPerHex ?? marchRow?.pace_min_per_hex ?? 3.0);
+  const paceMinPerHex = Number.isFinite(paceRaw) && paceRaw > 0 ? paceRaw : 3.0;
+  const etaMinutes = Number((distHexes * paceMinPerHex).toFixed(2));
+  const etaAt = new Date(now + etaMinutes * MS_PER_MINUTE).toISOString();
+  const seasonId = String(marchRow?.season_id || targetOutpost?.season_id || opts?.seasonId || 'season_1');
+  const targetUserId = String(targetOutpost?.user_id || opts?.targetUserId || '');
+  const attackerId = String(marchRow?.attackerId ?? marchRow?.user_id ?? marchRow?.player_id ?? 'unknown');
+  const enemyCount = countMarchUnits(marchRow);
+  const direction = computeBearingDirection(opQ, opR, curQ, curR);
+  const outpostName = String(targetOutpost?.name || OUTPOST_SPECIALTIES[targetOutpost?.specialty]?.name || 'Tiền Đồn');
+
+  const payload = {
+    outpostId: targetOutpost?.outpost_id || null,
+    outpostName,
+    specialty: targetOutpost?.specialty || 'farm_estate',
+    center_q: opQ,
+    center_r: opR,
+    targetCoords: { q: opQ, r: opR },
+    marchId: marchRow?.march_id || null,
+    attackerId,
+    attackerName: String(opts?.attackerName || marchRow?.attackerName || 'Đội Quân Địch'),
+    enemyCount,
+    distHexes,
+    radarRadius,
+    hasWatchtower,
+    paceMinPerHex,
+    etaMinutes,
+    etaAt,
+    direction,
+  };
+
+  const outboxId = String(
+    opts?.outboxId
+    || (marchRow?.march_id
+      ? (opts?.force ? `dm_op_radar_${seasonId}_${marchRow.march_id}_${now}` : `dm_op_radar_${seasonId}_${marchRow.march_id}`)
+      : `dm_op_radar_${seasonId}_${crypto.randomUUID()}`),
+  );
+
+  if (isPgTx(tx)) {
+    if (marchRow?.march_id) {
+      const updRes = await tx.query(
+        `UPDATE realm.marches
+         SET early_warned_at = COALESCE(early_warned_at, $1::timestamptz),
+             updated_at = $1::timestamptz
+         WHERE march_id = $2
+           AND (early_warned_at IS NULL OR $3::boolean)
+         RETURNING *;`,
+        [nowIso, String(marchRow.march_id), Boolean(opts?.force)],
+      );
+      if (!updRes?.rows?.length && !opts?.force) {
+        return { alertQueued: false, alreadyWarned: true, distHexes, radarRadius, hasWatchtower };
+      }
+    }
+    await tx.query(
+      `INSERT INTO realm.dm_outbox (
+         outbox_id, season_id, user_id, event_type, payload, status, attempts, created_at, updated_at
+       )
+       VALUES ($1, $2, $3, 'radar_outpost_raid', $4::jsonb, 'pending', 0, $5::timestamptz, $5::timestamptz)
+       ON CONFLICT (outbox_id) DO NOTHING;`,
+      [outboxId, seasonId, targetUserId, JSON.stringify(payload), nowIso],
+    );
+  } else {
+    if (marchRow && typeof marchRow === 'object') {
+      marchRow.early_warned_at = nowIso;
+    }
+    const outboxList = Array.isArray(tx?.dmOutbox)
+      ? tx.dmOutbox
+      : (Array.isArray(tx?.dm_outbox) ? tx.dm_outbox : null);
+    if (outboxList) {
+      outboxList.push({
+        outbox_id: outboxId,
+        season_id: seasonId,
+        user_id: targetUserId,
+        event_type: 'radar_outpost_raid',
+        payload,
+        status: 'pending',
+        attempts: 0,
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+    }
+  }
+
+  return {
+    alertQueued: true,
+    outboxId,
+    userId: targetUserId,
+    distHexes,
+    radarRadius,
+    hasWatchtower,
+    etaMinutes,
+    etaAt,
+    payload,
+  };
+}
+
+/**
+ * Resolves a PvP Supply-Cut Raid against an enemy Outpost:
+ * - Respects defender's 5-day Newbie Shield (`NEWBIE_SHIELD_ACTIVE`).
+ * - On attacker victory:
+ *   - `0%` Vassalage (NEVER modifies `vassal_lord_id`).
+ *   - `0` Tri Linh cash stolen (`stolenTriLinh = 0`).
+ *   - Loots `50%` physical Food, Water, and Raw resources capped by surviving carry capacity,
+ *     tagged `pvp_spoils` (`is_pvp_spoils: true`).
+ *   - Downgrades outpost `-1` level (`Lv.3->2`, `Lv.2->1`), OR razes Lv.1 into `24h` `vg_bld_phe_tich`
+ *     ruin with surviving garrison retreating safely to defender's Main Citadel (`0` stranded troops).
+ */
+export async function resolveOutpostSupplyCutRaid(tx, attackerMarch, targetOutpost, opts = {}) {
+  const now = toEpochMs(opts?.nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+  const seasonId = String(targetOutpost?.season_id || attackerMarch?.season_id || opts?.seasonId || 'season_1');
+
+  if (!targetOutpost || targetOutpost.status === 'ruined') {
+    throw makeRealmError('OUTPOST_NOT_ACTIVE', 'Tiền Đồn mục tiêu đã là phế tích.');
+  }
+
+  let defenderPlayer = opts?.defenderPlayer || null;
+  let attackerPlayer = opts?.attackerPlayer || null;
+  let defenderCitadel = opts?.defenderCitadel || null;
+  let facilities = Array.isArray(opts?.facilities) ? opts.facilities : [];
+
+  if (isPgTx(tx)) {
+    if (!defenderPlayer && targetOutpost.player_id) {
+      const r = await tx.query(`SELECT * FROM realm.players WHERE player_id = $1 LIMIT 1 FOR UPDATE;`, [targetOutpost.player_id]);
+      defenderPlayer = r?.rows?.[0] || null;
+    }
+    if (!attackerPlayer && attackerMarch?.player_id) {
+      const r = await tx.query(`SELECT * FROM realm.players WHERE player_id = $1 LIMIT 1 FOR UPDATE;`, [attackerMarch.player_id]);
+      attackerPlayer = r?.rows?.[0] || null;
+    }
+    if (!defenderCitadel && targetOutpost.player_id) {
+      const r = await tx.query(
+        `SELECT * FROM realm.citadels WHERE season_id = $1 AND player_id = $2 ORDER BY placed_at ASC LIMIT 1;`,
+        [seasonId, targetOutpost.player_id],
+      );
+      defenderCitadel = r?.rows?.[0] || null;
+    }
+    if (facilities.length === 0 && targetOutpost.outpost_id) {
+      const r = await tx.query(`SELECT * FROM realm.outpost_tiles WHERE outpost_id = $1;`, [targetOutpost.outpost_id]);
+      facilities = r?.rows || [];
+    }
+  } else {
+    if (!defenderPlayer && Array.isArray(tx?.players)) {
+      defenderPlayer = tx.players.find((p) => p && (String(p.player_id) === String(targetOutpost.player_id) || String(p.user_id) === String(targetOutpost.user_id))) || null;
+    }
+    if (!attackerPlayer && Array.isArray(tx?.players)) {
+      attackerPlayer = tx.players.find((p) => p && String(p.player_id) === String(attackerMarch?.player_id)) || null;
+    }
+    if (!defenderCitadel && Array.isArray(tx?.citadels)) {
+      defenderCitadel = tx.citadels.find((c) => c && (String(c.player_id) === String(targetOutpost.player_id) || String(c.user_id) === String(targetOutpost.user_id))) || null;
+    }
+    if (facilities.length === 0 && Array.isArray(tx?.outpostTiles)) {
+      facilities = tx.outpostTiles.filter((t) => t && String(t.outpost_id) === String(targetOutpost.outpost_id));
+    }
+  }
+
+  // Defender 5-day Newbie Shield protects their Outposts too
+  if (defenderPlayer && getPlayerShieldState(defenderPlayer, now).active) {
+    throw makeRealmError('NEWBIE_SHIELD_ACTIVE', 'Chủ Tiền Đồn đang được Khiên Tân Thủ 5 ngày bảo hộ, chưa thể tấn công!');
+  }
+
+  if (opts?.confirmBreakShield === true && attackerPlayer && getPlayerShieldState(attackerPlayer, now).active) {
+    await breakNewbieShieldOnPvp(tx, String(attackerPlayer.user_id), { confirmed: true, nowMs: now, seasonId });
+  }
+
+  const prevLevel = Math.max(1, Math.min(3, Math.floor(Number(targetOutpost.level || 1))));
+  const specs = getOutpostSpecs(targetOutpost.specialty, prevLevel, facilities, {
+    q: targetOutpost.center_q,
+    r: targetOutpost.center_r,
+  });
+  const seasonState = getSeasonAndDaylightState(now, opts);
+  const isSupplyFortNight = targetOutpost.specialty === 'supply_fort' && seasonState.isNight;
+
+  const atkUnitsMap = extractUnitsMapForRaid(attackerMarch);
+  const defUnitsMap = extractUnitsMapForRaid(targetOutpost.garrison_json || {});
+  const atkGroup = buildRaidCombatGroup(atkUnitsMap, Number(attackerPlayer?.army_train_lv || 0), 0);
+  const wallDefBonus = Math.round(specs.defPower / 10);
+  const defGroup = buildRaidCombatGroup(defUnitsMap, Number(defenderPlayer?.army_train_lv || 0), wallDefBonus);
+
+  const clash = resolveArmyClash(atkGroup, defGroup, {
+    isCitadelDefense: true,
+    defenderCampedAtNight: isSupplyFortNight,
+    attackerNightFatigue: seasonState.isNight ? 0.15 : 0,
+  });
+
+  const survivingDefMap = scaleUnitMapBySurvivors(defUnitsMap, clash.defenderSurvivors);
+
+  if (!clash.attackerWon) {
+    if (isPgTx(tx)) {
+      await tx.query(
+        `UPDATE realm.outposts SET garrison_json = $1::jsonb, updated_at = $2::timestamptz WHERE outpost_id = $3;`,
+        [JSON.stringify(survivingDefMap), nowIso, targetOutpost.outpost_id],
+      );
+    }
+    targetOutpost.garrison_json = survivingDefMap;
+    targetOutpost.updated_at = nowIso;
+    return {
+      ok: true,
+      attackerWon: false,
+      vassalized: false,
+      stolenTriLinh: 0,
+      lootTag: 'pvp_spoils',
+      is_pvp_spoils: true,
+      loot: { food: 0, water: 0, raw: {} },
+      razed: false,
+      previousLevel: prevLevel,
+      newLevel: prevLevel,
+      clash,
+    };
+  }
+
+  // Attacker Won: Compute 50% physical stock loot capped by surviving carry capacity
+  const survivorRatio = atkGroup.count > 0 ? Math.max(0, clash.attackerSurvivors / atkGroup.count) : 1;
+  const carryCapacity = opts?.carryCapacity != null
+    ? Math.max(0, Math.floor(Number(opts.carryCapacity)))
+    : computeSurvivingCarryCapacity(
+        atkUnitsMap,
+        survivorRatio,
+        attackerMarch?.carts_count ?? 0,
+        Boolean(attackerMarch?.cargo_json?.useLinhChu),
+      );
+
+  const curFood = Math.max(0, Math.floor(Number(targetOutpost.food_stock || 0)));
+  const curWater = Math.max(0, Math.floor(Number(targetOutpost.water_stock || 0)));
+  const curInv = { ...(targetOutpost.inventory_json && typeof targetOutpost.inventory_json === 'object' ? targetOutpost.inventory_json : {}) };
+
+  const halfFood = Math.floor(curFood * OUTPOST_CONSTANTS.PVP_LOOT_RATIO);
+  const halfWater = Math.floor(curWater * OUTPOST_CONSTANTS.PVP_LOOT_RATIO);
+  const halfRaw = {};
+  for (const [k, v] of Object.entries(curInv)) {
+    if (!k.startsWith('raw_')) continue;
+    const qty = Math.floor(Math.max(0, Math.floor(Number(v || 0))) * OUTPOST_CONSTANTS.PVP_LOOT_RATIO);
+    if (qty > 0) halfRaw[k] = qty;
+  }
+
+  let capLeft = carryCapacity;
+  const lootFood = Math.min(halfFood, capLeft);
+  capLeft -= lootFood;
+  const lootWater = Math.min(halfWater, capLeft);
+  capLeft -= lootWater;
+  const lootRaw = {};
+  for (const [rawId, avail] of Object.entries(halfRaw)) {
+    if (capLeft <= 0) break;
+    const take = Math.min(avail, capLeft);
+    if (take > 0) {
+      lootRaw[rawId] = take;
+      capLeft -= take;
+      curInv[rawId] = Math.max(0, Math.floor(Number(curInv[rawId] || 0)) - take);
+    }
+  }
+
+  const nextFood = Math.max(0, curFood - lootFood);
+  const nextWater = Math.max(0, curWater - lootWater);
+
+  // Level downgrade (-1) OR raze at Lv.1 into 24h vg_bld_phe_tich ruin + retreat garrison to defender Main Citadel
+  let razed = false;
+  let newLevel = prevLevel;
+  let nextStatus = targetOutpost.status;
+  let nextHp = targetOutpost.hp;
+  let nextMaxHp = targetOutpost.max_hp;
+  let nextDefPower = targetOutpost.def_power;
+  let ruinedAtIso = null;
+  let cleanupAtIso = null;
+  let retreatingGarrison = null;
+  let nextGarrison = survivingDefMap;
+
+  if (prevLevel > 1) {
+    newLevel = prevLevel - 1;
+    const keptHexes = new Set(
+      computeOutpostHexes(Number(targetOutpost.center_q), Number(targetOutpost.center_r), newLevel)
+        .map((h) => `${h.q},${h.r}`),
+    );
+    const keptFacs = facilities.filter((f) => keptHexes.has(`${f.q},${f.r}`));
+    const nextSpecs = getOutpostSpecs(targetOutpost.specialty, newLevel, keptFacs, {
+      q: targetOutpost.center_q,
+      r: targetOutpost.center_r,
+    });
+    nextMaxHp = nextSpecs.maxHp;
+    nextHp = Math.max(100, Math.floor(nextMaxHp * 0.5));
+    nextDefPower = nextSpecs.defPower;
+
+    if (isPgTx(tx)) {
+      const removedTiles = facilities.filter((f) => !keptHexes.has(`${f.q},${f.r}`));
+      for (const rt of removedTiles) {
+        if (rt.tile_key) {
+          await tx.query(`DELETE FROM realm.outpost_tiles WHERE tile_key = $1;`, [rt.tile_key]);
+        }
+      }
+    } else if (Array.isArray(tx?.outpostTiles)) {
+      tx.outpostTiles = tx.outpostTiles.filter(
+        (t) => String(t?.outpost_id) !== String(targetOutpost.outpost_id) || keptHexes.has(`${t.q},${t.r}`),
+      );
+    }
+  } else {
+    // Lv.1 -> Razed completely into 24h vg_bld_phe_tich ruin; surviving defenders retreat to defender Main Citadel
+    razed = true;
+    newLevel = 1;
+    nextStatus = 'ruined';
+    nextHp = 0;
+    nextDefPower = 0;
+    ruinedAtIso = nowIso;
+    cleanupAtIso = new Date(now + OUTPOST_CONSTANTS.RUIN_CLEANUP_HOURS * 3_600_000).toISOString();
+    nextGarrison = {};
+
+    const totalRetreating = Object.values(survivingDefMap).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0);
+    retreatingGarrison = {
+      units: { ...survivingDefMap },
+      totalUnits: totalRetreating,
+      toCitadelId: defenderCitadel?.citadel_id || null,
+      toCoords: defenderCitadel ? { q: Number(defenderCitadel.center_q), r: Number(defenderCitadel.center_r) } : null,
+      retreatedAt: nowIso,
+    };
+
+    if (defenderCitadel && totalRetreating > 0) {
+      if (isPgTx(tx)) {
+        for (const [ut, cnt] of Object.entries(survivingDefMap)) {
+          if (cnt <= 0) continue;
+          await tx.query(
+            `INSERT INTO realm.army_units (
+               unit_stack_id, season_id, player_id, citadel_id, unit_type, count, wounded, train_level, updated_at
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7::timestamptz)
+             ON CONFLICT (citadel_id, unit_type)
+             DO UPDATE SET count = realm.army_units.count + EXCLUDED.count, updated_at = EXCLUDED.updated_at;`,
+            [`stack_${defenderCitadel.citadel_id}_${ut}`, seasonId, defenderCitadel.player_id, defenderCitadel.citadel_id, ut, cnt, nowIso],
+          );
+        }
+      } else if (Array.isArray(tx?.armyUnits)) {
+        for (const [ut, cnt] of Object.entries(survivingDefMap)) {
+          if (cnt <= 0) continue;
+          const row = tx.armyUnits.find((a) => a && String(a.citadel_id) === String(defenderCitadel.citadel_id) && String(a.unit_type) === ut);
+          if (row) row.count = Math.max(0, Math.floor(Number(row.count || 0))) + cnt;
+          else tx.armyUnits.push({ citadel_id: defenderCitadel.citadel_id, unit_type: ut, count: cnt, wounded: 0 });
+        }
+      }
+    }
+  }
+
+  const nextMeta = {
+    ...(targetOutpost.meta && typeof targetOutpost.meta === 'object' ? targetOutpost.meta : {}),
+    ...(razed
+      ? {
+          ruined_at: ruinedAtIso,
+          cleanup_at: cleanupAtIso,
+          ruin_codex_id: OUTPOST_CONSTANTS.RUIN_CODEX_ID,
+          razed_by_player_id: attackerMarch?.player_id || null,
+        }
+      : {}),
+  };
+
+  if (isPgTx(tx)) {
+    await tx.query(
+      `UPDATE realm.outposts
+       SET level = $1,
+           hp = $2,
+           max_hp = $3,
+           def_power = $4,
+           food_stock = $5,
+           water_stock = $6,
+           inventory_json = $7::jsonb,
+           garrison_json = $8::jsonb,
+           status = $9,
+           ruined_at = $10::timestamptz,
+           meta = $11::jsonb,
+           updated_at = $12::timestamptz
+       WHERE outpost_id = $13;`,
+      [
+        newLevel,
+        nextHp,
+        nextMaxHp,
+        nextDefPower,
+        nextFood,
+        nextWater,
+        JSON.stringify(curInv),
+        JSON.stringify(nextGarrison),
+        nextStatus,
+        ruinedAtIso,
+        JSON.stringify(nextMeta),
+        nowIso,
+        targetOutpost.outpost_id,
+      ],
+    );
+  }
+
+  targetOutpost.level = newLevel;
+  targetOutpost.hp = nextHp;
+  targetOutpost.max_hp = nextMaxHp;
+  targetOutpost.def_power = nextDefPower;
+  targetOutpost.food_stock = nextFood;
+  targetOutpost.water_stock = nextWater;
+  targetOutpost.inventory_json = curInv;
+  targetOutpost.garrison_json = nextGarrison;
+  targetOutpost.status = nextStatus;
+  if (ruinedAtIso) targetOutpost.ruined_at = ruinedAtIso;
+  targetOutpost.meta = nextMeta;
+  targetOutpost.updated_at = nowIso;
+
+  return {
+    ok: true,
+    attackerWon: true,
+    vassalized: false,
+    stolenTriLinh: 0,
+    lootTag: 'pvp_spoils',
+    is_pvp_spoils: true,
+    carryCapacity,
+    loot: {
+      food: lootFood,
+      water: lootWater,
+      raw: lootRaw,
+      pvp_spoils: true,
+    },
+    razed,
+    previousLevel: prevLevel,
+    newLevel,
+    ruinCodexId: razed ? OUTPOST_CONSTANTS.RUIN_CODEX_ID : null,
+    ruinCleanupHours: razed ? OUTPOST_CONSTANTS.RUIN_CLEANUP_HOURS : 0,
+    cleanupAt: cleanupAtIso,
+    retreatingGarrison,
+    clash,
+  };
 }

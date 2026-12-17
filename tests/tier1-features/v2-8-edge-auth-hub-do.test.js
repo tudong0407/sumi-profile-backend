@@ -697,7 +697,7 @@ describe('Task 2 — Express realmGatewayMiddleware & server.js /api/realm/* + /
       assert.equal(okSnap.status, 200);
       const snapJson = await okSnap.json();
       assert.equal(snapJson.mode, 'snapshot');
-      assert.equal(Object.keys(snapJson.snapshot).length, 13);
+      assert.equal(Object.keys(snapJson.snapshot).length, 15);
       assert.ok(
         seenSql.some((q) => /SET\s+TRANSACTION\s+ISOLATION\s+LEVEL\s+REPEATABLE\s+READ\s+READ\s+ONLY/i.test(q)),
         'Snapshot transaction must run under REPEATABLE READ READ ONLY',

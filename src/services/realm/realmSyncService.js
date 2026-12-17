@@ -15,11 +15,15 @@ import {
   withRealmTransaction,
 } from './realmDbService.js';
 
+export const SUPA_EXCLUDED = true;
+
 export const REALM_SYNC_TABLE_NAMES = Object.freeze([
   'seasons',
   'players',
   'citadels',
   'citadel_tiles',
+  'outposts',
+  'outpost_tiles',
   'army_units',
   'marches',
   'pet_deployments',

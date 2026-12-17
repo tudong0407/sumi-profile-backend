@@ -607,10 +607,14 @@ test('v2.8 Fix Round 2: empty log after 6h prune preserves caught-up peer and re
   }
 });
 
-test('v2.8 Fix Round 2: snapshot allowlist matches 13 tables, unwraps envelope, and rejects unknown keys', async () => {
-  const expectedTables = REALM_SYNC_TABLES.map((t) => t.tableName);
-  assert.deepEqual(realmSyncModule.REALM_SYNC_TABLE_NAMES, expectedTables);
-  assert.equal(realmSyncModule.REALM_SYNC_TABLE_NAMES.length, 13);
+test('v2.8 Fix Round 2: snapshot allowlist matches all realm tables (13 v2.8 + 2 v3.0B outposts = 15), unwraps envelope, and rejects unknown keys', async () => {
+  const expectedBaseTables = REALM_SYNC_TABLES.map((t) => t.tableName);
+  for (const baseName of expectedBaseTables) {
+    assert.equal(realmSyncModule.REALM_SYNC_TABLE_NAMES.includes(baseName), true, `Missing base table ${baseName}`);
+  }
+  assert.equal(realmSyncModule.REALM_SYNC_TABLE_NAMES.includes('outposts'), true);
+  assert.equal(realmSyncModule.REALM_SYNC_TABLE_NAMES.includes('outpost_tiles'), true);
+  assert.equal(realmSyncModule.REALM_SYNC_TABLE_NAMES.length, 15);
 
   // Envelope unwrap + envelope latestSeq precedence
   {
