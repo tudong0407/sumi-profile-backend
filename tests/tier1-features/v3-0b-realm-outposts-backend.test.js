@@ -2802,7 +2802,250 @@ test('Fix Round 2: No troop dup on bogus toOutpostId, duplicate unitType array r
 });
 
 // ---------------------------------------------------------------------------
-// 11. Static guardrail: Zero raw Unicode pictographs in all new/modified Phase 3.0B backend files
+// 11B. Fix Round 3 Regressions (Object-Map Duplicate Whitespace Unit Keys & Friendly Siege-Abort Resupply Persistence)
+// ---------------------------------------------------------------------------
+test('Fix Round 3: Object-map units { "infantry": 50, " infantry ": 50 } rejected on 50-infantry Citadel, and friendly-outpost siege-abort preserves refilled rations on return', async () => {
+  const EDGE_SECRET = 'fix-r3-secret';
+  const nowMs = Date.UTC(2026, 11, 13, 12, 0, 0);
+  const startMs = nowMs - 8 * DAY_MS; // Stage 3
+  const UID_ME = '757091869183311872';
+  const UID_ALLY = '333333333333333333';
+
+  const db = {
+    players: [
+      { player_id: `season_1:${UID_ME}`, season_id: 'season_1', user_id: UID_ME, display_name: 'Fuyumi', tri_linh: 5000, pvp_spoils_tl: 0, alliance_id: 'ally_sumi', army_train_lv: 0, meta: {} },
+      { player_id: `season_1:${UID_ALLY}`, season_id: 'season_1', user_id: UID_ALLY, display_name: 'Đồng Minh', tri_linh: 5000, pvp_spoils_tl: 0, alliance_id: 'ally_sumi', army_train_lv: 0, meta: {} },
+    ],
+    citadels: [
+      { citadel_id: 'cit_me', season_id: 'season_1', player_id: `season_1:${UID_ME}`, user_id: UID_ME, name: 'Thành Fuyumi', center_q: 296, center_r: 558, level: 3, food_stock: 500, water_stock: 500, inventory_json: {}, buildings_json: { last_farm_accrual_at: new Date(nowMs).toISOString() }, placed_at: new Date(startMs).toISOString() },
+    ],
+    outposts: [
+      {
+        outpost_id: 'op_ally_abort',
+        season_id: 'season_1',
+        player_id: `season_1:${UID_ALLY}`,
+        user_id: UID_ALLY,
+        name: 'Đồn Đồng Minh R3',
+        specialty: 'supply_fort',
+        center_q: 286,
+        center_r: 558,
+        level: 1,
+        hp: 600,
+        max_hp: 600,
+        def_power: 144,
+        food_stock: 500,
+        water_stock: 300,
+        inventory_json: {},
+        garrison_json: { infantry: 20 },
+        auto_convoy_json: { enabled: false },
+        status: 'active',
+        last_upkeep_at: new Date(nowMs).toISOString(),
+        updated_at: new Date(nowMs).toISOString(),
+        meta: { last_accrual_at: new Date(nowMs).toISOString() },
+      },
+    ],
+    armyUnits: [
+      { citadel_id: 'cit_me', unit_type: 'infantry', count: 50, wounded: 0 },
+    ],
+    marches: [
+      // Siege march whose target became an active Ally outpost mid-transit, arriving with depleted rations
+      {
+        march_id: 'm_siege_ally_abort',
+        season_id: 'season_1',
+        player_id: `season_1:${UID_ME}`,
+        citadel_id: 'cit_me',
+        mission_type: 'siege',
+        status: 'marching',
+        from_q: 296,
+        from_r: 558,
+        to_q: 286,
+        to_r: 558,
+        cur_q: 296,
+        cur_r: 558,
+        from_outpost_id: null,
+        to_outpost_id: 'op_ally_abort',
+        relay_meta: {},
+        units_json: { totalUnits: 50, stacks: [{ unitType: 'infantry', count: 50 }] },
+        cargo_json: {
+          foodCapTons: 150,
+          waterCapTons: 100,
+          foodTonsStart: 12,
+          waterTonsStart: 8,
+          suppliesStartedAt: new Date(nowMs - 4 * HOUR_MS).toISOString(),
+          roundTripLegMs: 2 * HOUR_MS,
+        },
+        carts_count: 0,
+        pace_min_per_hex: 3,
+        started_at: new Date(nowMs - 4 * HOUR_MS).toISOString(),
+        eta_at: new Date(nowMs - 10 * 60_000).toISOString(),
+      },
+    ],
+  };
+
+  const makeClient = () => ({
+    release() {},
+    async query(sql, params = []) {
+      if (/^(BEGIN|COMMIT|ROLLBACK|SET LOCAL)/i.test(sql.trim())) return { rows: [] };
+      if (/FROM realm\.seasons/i.test(sql)) {
+        return { rows: [{ season_id: 'season_1', name: 'Mùa 1', status: 'active', grid_size: 900, map_seed: 2801, capital_q: 450, capital_r: 450, no_base_half: 125, starts_at: new Date(startMs).toISOString(), current_stage: 3 }] };
+      }
+      if (/FROM realm\.players WHERE season_id = \$1 AND user_id = \$2/i.test(sql)) {
+        return { rows: db.players.filter((p) => p.user_id === String(params[1])) };
+      }
+      if (/FROM realm\.players WHERE player_id = \$1/i.test(sql)) {
+        return { rows: db.players.filter((p) => p.player_id === params[0]) };
+      }
+      if (/FROM realm\.citadels WHERE season_id = \$1 AND user_id = \$2/i.test(sql)) {
+        return { rows: db.citadels.filter((c) => c.user_id === String(params[1])) };
+      }
+      if (/FROM realm\.citadels WHERE season_id = \$1 AND user_id <> \$2/i.test(sql)) {
+        return { rows: db.citadels.filter((c) => c.user_id !== String(params[1])) };
+      }
+      if (/FROM realm\.citadels/i.test(sql)) return { rows: db.citadels };
+      if (/FROM realm\.outposts o[\s\S]*LEFT JOIN realm\.players/i.test(sql)) {
+        return {
+          rows: db.outposts
+            .filter((o) => o.status !== 'ruined')
+            .map((o) => {
+              const owner = db.players.find((p) => p.player_id === o.player_id);
+              return {
+                ...o,
+                owner_alliance_id: owner?.alliance_id || null,
+                owner_meta: owner?.meta || {},
+                owner_newbie_shield_until: owner?.newbie_shield_until || null,
+                owner_display_name: owner?.display_name || null,
+              };
+            }),
+        };
+      }
+      if (/FROM realm\.outposts WHERE season_id = \$1 AND user_id = \$2/i.test(sql)) {
+        return { rows: db.outposts.filter((o) => o.user_id === String(params[1])) };
+      }
+      if (/FROM realm\.outposts WHERE season_id = \$1 AND status <> 'ruined'/i.test(sql)) {
+        return { rows: db.outposts.filter((o) => o.status !== 'ruined') };
+      }
+      if (/FROM realm\.outposts WHERE outpost_id = \$1/i.test(sql)) {
+        return { rows: db.outposts.filter((o) => o.outpost_id === params[0]) };
+      }
+      if (/FROM realm\.outposts/i.test(sql)) return { rows: db.outposts };
+      if (/FROM realm\.army_units/i.test(sql)) {
+        return { rows: db.armyUnits.filter((a) => a.citadel_id === params[0]) };
+      }
+      if (/FROM realm\.marches/i.test(sql)) {
+        if (/player_id <>/i.test(sql)) return { rows: [] };
+        if (/FOR UPDATE/i.test(sql)) {
+          return { rows: db.marches.filter((m) => m.player_id === params[1] && ['marching', 'returning', 'retreating'].includes(m.status) && Date.parse(m.eta_at) <= nowMs) };
+        }
+        if (/status IN \('marching', 'returning', 'retreating', 'camping'\)/i.test(sql)) {
+          return { rows: db.marches.filter((m) => m.player_id === params[1] && ['marching', 'returning', 'retreating', 'camping'].includes(m.status)) };
+        }
+        return { rows: db.marches.filter((m) => m.player_id === params[1]) };
+      }
+      if (/UPDATE realm\.outposts[\s\S]*SET food_stock = GREATEST/i.test(sql)) {
+        const op = db.outposts.find((o) => o.outpost_id === params[params.length - 1]);
+        if (op) {
+          op.food_stock = Math.max(0, Number(op.food_stock || 0) - Number(params[0] || 0));
+          op.water_stock = Math.max(0, Number(op.water_stock || 0) - Number(params[1] || 0));
+        }
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.marches\s+SET cargo_json = \$1::jsonb/i.test(sql)) {
+        const m = db.marches.find((x) => x.march_id === params[params.length - 1]);
+        if (m) m.cargo_json = JSON.parse(params[0]);
+        return { rows: [] };
+      }
+      if (/UPDATE realm\.marches[\s\S]*SET status = 'returning'/i.test(sql)) {
+        const mid = params[params.length - 1];
+        const m = db.marches.find((x) => x.march_id === mid);
+        if (m) {
+          m.status = 'returning';
+          m.from_q = params[0];
+          m.from_r = params[1];
+          m.to_q = params[2];
+          m.to_r = params[3];
+          m.cur_q = params[0];
+          m.cur_r = params[1];
+          const hasOpCols = /to_outpost_id/i.test(sql);
+          const hasUnitsCol = /units_json/i.test(sql);
+          if (hasOpCols && hasUnitsCol) {
+            m.to_outpost_id = params[4];
+            m.relay_meta = JSON.parse(params[5]);
+            m.started_at = params[6];
+            m.eta_at = params[7];
+            m.units_json = JSON.parse(params[8]);
+            m.cargo_json = JSON.parse(params[9]);
+          } else if (hasOpCols) {
+            m.to_outpost_id = params[4];
+            m.relay_meta = JSON.parse(params[5]);
+            m.started_at = params[6];
+            m.eta_at = params[7];
+            m.cargo_json = JSON.parse(params[8]);
+          }
+        }
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+  });
+  const pool = { query: (s, p) => makeClient().query(s, p), connect: async () => makeClient() };
+
+  const app = express();
+  app.use(express.json());
+  mountRealmRoutes(app, {
+    env: { NODE_ROLE: 'tuf', EDGE_AUTH_SECRET: EDGE_SECRET },
+    pool,
+    getNowMs: () => nowMs,
+  });
+  const server = http.createServer(app);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const headers = { 'Content-Type': 'application/json', ...signEdgeHeaders(EDGE_SECRET, UID_ME) };
+
+  try {
+    // 1. Object-map units { "infantry": 50, " infantry ": 50 } MUST sum to 100 and fail against 50-infantry Main Citadel!
+    // Clear active march temporarily so full 50 infantry are free at Main Citadel (testing pure object-key bypass, not busyUnits)
+    const savedMarches = db.marches;
+    db.marches = [];
+    const objDupRes = await fetch(`${baseUrl}/api/realm/marches/dispatch`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        path: [{ q: 296, r: 558 }, { q: 298, r: 558 }],
+        units: { infantry: 50, ' infantry ': 50 },
+        hasBridge: true,
+      }),
+    });
+    assert.equal(objDupRes.status, 400, 'Duplicate whitespace-trimmed object-map units must be summed and rejected');
+    assert.match((await objDupRes.json()).error, /INSUFFICIENT_(FREE_)?UNITS/);
+
+    // 2. Friendly-outpost siege-abort MUST preserve refilled foodTonsStart/waterTonsStart on the returning march!
+    db.marches = savedMarches;
+    const stRes = await fetch(`${baseUrl}/api/realm/state`, { headers });
+    assert.equal(stRes.status, 200);
+    const stJson = await stRes.json();
+    assert.equal(stJson.ok, true);
+
+    const abortedMarch = db.marches.find((m) => m.march_id === 'm_siege_ally_abort');
+    assert.equal(abortedMarch.status, 'returning');
+    assert.equal(abortedMarch.to_outpost_id, null, 'Citadel-bound abort return clears to_outpost_id');
+    assert.ok(
+      Number(abortedMarch.cargo_json.foodTonsStart || 0) >= 140,
+      `Refilled foodTonsStart must survive friendly siege-abort transition (got ${abortedMarch.cargo_json.foodTonsStart})`,
+    );
+    assert.ok(
+      Number(abortedMarch.cargo_json.waterTonsStart || 0) >= 90,
+      `Refilled waterTonsStart must survive friendly siege-abort transition (got ${abortedMarch.cargo_json.waterTonsStart})`,
+    );
+    assert.equal(abortedMarch.cargo_json.lastResuppliedOutpostId, 'op_ally_abort');
+    assert.ok(db.outposts[0].food_stock < 500, 'Ally outpost food stock must have been debited to refill the aborted march');
+    assert.ok(db.outposts[0].water_stock < 300, 'Ally outpost water stock must have been debited to refill the aborted march');
+  } finally {
+    server.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 12. Static guardrail: Zero raw Unicode pictographs in all new/modified Phase 3.0B backend files
 // ---------------------------------------------------------------------------
 test('Zero raw Windows Unicode pictographs in Phase 3.0B backend modules', () => {
   const files = [

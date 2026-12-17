@@ -868,9 +868,16 @@ function normalizeMarchDispatchPayload(body = {}) {
     }
     units = [...summed.entries()].map(([unitType, count]) => ({ unitType, count }));
   } else if (body.units && typeof body.units === 'object') {
-    units = Object.entries(body.units)
-      .map(([unitType, count]) => ({ unitType: String(unitType).trim(), count: Math.floor(Number(count) || 0) }))
-      .filter((u) => u.unitType && u.count > 0);
+    // Aggregate whitespace-trimmed unitType keys cleanly so { "infantry": 50, " infantry ": 50 } cannot bypass free-unit checks (Fix Round 3 #1)
+    const summed = new Map();
+    for (const [rawUnitType, rawCount] of Object.entries(body.units)) {
+      const ut = String(rawUnitType).trim();
+      const cnt = Math.floor(Number(rawCount) || 0);
+      if (ut && cnt > 0) {
+        summed.set(ut, (summed.get(ut) || 0) + cnt);
+      }
+    }
+    units = [...summed.entries()].map(([unitType, count]) => ({ unitType, count }));
   }
 
   const out = {
@@ -3315,8 +3322,13 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                   }
                 } else if (targetOutpostAny && isFriendlyOutpost) {
                   // Target became Ally/Clan mid-march: strictly ZERO friendly-fire raid!
+                  let abortTurnSnap = turnSnap;
                   if (targetOutpostAny.status === 'active') {
-                    await resupplyMarchAtFriendlyOutpost(tx, m, targetOutpostAny, txPlayer, targetOutpostAny._ownerPlayer, arriveMs);
+                    const resup = await resupplyMarchAtFriendlyOutpost(tx, m, targetOutpostAny, txPlayer, targetOutpostAny._ownerPlayer, arriveMs);
+                    if (resup?.resupplied) {
+                      Object.assign(cargo, m.cargo_json || {});
+                      abortTurnSnap = snapshotMarchSupplies(m, arriveMs, season?.starts_at || null);
+                    }
                   }
                   const abortRetDest = m.from_outpost_id
                     ? await resolveReturnDestination(tx, m, { mainCitadel: txCitadel, forRecall: true })
@@ -3326,7 +3338,7 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                     returnEtaIso: new Date(returnEtaMs).toISOString(),
                     nextCargo: {
                       ...cargo,
-                      ...turnSnap.cargoPatch,
+                      ...abortTurnSnap.cargoPatch,
                       resolvedPath: [{ q: Number(m.to_q), r: Number(m.to_r) }, { q: abortRetDest.to_q, r: abortRetDest.to_r }],
                     },
                   });
