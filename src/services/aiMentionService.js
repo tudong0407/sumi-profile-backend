@@ -9,6 +9,9 @@
  * - Clamp 1–2 custom Discord emotes, 0 Unicode emoji, bảo toàn 100% `[...]` brackets, cắt an toàn `< 1.900` ký tự.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { supabase as _supabase } from '../config/supabase.js';
 import { FUYUMI_USER_ID, NHIEM_NHIEM_BOT_ID } from '../data/catalog.js';
 import {
@@ -18,6 +21,9 @@ import {
 import { sanitizeUserId, pickCleanDisplayValue } from './profileService.js';
 
 export { FUYUMI_USER_ID, NHIEM_NHIEM_BOT_ID };
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 let supabaseOverride;
 
@@ -51,11 +57,51 @@ export const VERIFIED_GEMINI_MODELS = Object.freeze([
 ]);
 
 const CUSTOM_EMOTE_TOKEN_RE = /<a?:[a-zA-Z0-9_]+:[0-9]+>/g;
+const CUSTOM_EMOTE_CAPTURE_RE = /<(a?):([a-zA-Z0-9_]+):([0-9]+)>/g;
 const BACKTICKED_CUSTOM_EMOTE_RE = /(?<!`)`{1,2}[ \t]*(<a?:[a-zA-Z0-9_]+:[0-9]+>)[ \t]*`{1,2}(?!`)/g;
 // Preserve ★ (U+2605) so star ratings like Lv.100 10★ are never stripped
 const UNICODE_PICTOGRAPH_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{2604}\u{2606}-\u{27BF}\u{1F1E6}-\u{1F1FF}\uFE0F\u20E3]|\p{Extended_Pictographic}/gu;
 const RAW_SHORTCODE_RE = /(?<!<a?)(?<![a-zA-Z0-9/]):[a-zA-Z_][a-zA-Z0-9_]{1,31}:(?![0-9]*>)/g;
 const PROTECTED_TRUNCATE_TOKEN_RE = /<a?:[a-zA-Z0-9_]+:[0-9]+>|<(?:@!?|@&|#)[0-9]+>|<t:[0-9]+(?::[a-zA-Z])?>|\[[^\]\n]{1,64}\]/g;
+
+export const UPSTREAM_CONTENT_FILTER_RE = /\[content filtered\]|did not pass our automated check/i;
+
+export function isUpstreamContentFiltered(text) {
+  return UPSTREAM_CONTENT_FILTER_RE.test(String(text ?? ''));
+}
+
+// Canonical Discord custom emote lookup (by snowflake ID & lowercase name) so dropped `a` prefixes on animated emotes are restored automatically
+const CANONICAL_EMOTE_BY_ID = new Map();
+const CANONICAL_EMOTE_BY_NAME = new Map();
+try {
+  const emojiMapPath = path.resolve(__dirname, '../config/custom_emojis.json');
+  if (fs.existsSync(emojiMapPath)) {
+    const rawEmojiMap = JSON.parse(fs.readFileSync(emojiMapPath, 'utf8'));
+    for (const [k, rec] of Object.entries(rawEmojiMap || {})) {
+      if (!rec || typeof rec !== 'object') continue;
+      const id = String(rec.id || '').trim();
+      const name = String(rec.name || k || '').trim();
+      const tag = typeof rec.tag === 'string' && /^<a?:[a-zA-Z0-9_]+:[0-9]+>$/.test(rec.tag)
+        ? rec.tag
+        : (id && name ? `<${rec.animated ? 'a' : ''}:${name}:${id}>` : '');
+      if (!tag) continue;
+      if (id && !CANONICAL_EMOTE_BY_ID.has(id)) CANONICAL_EMOTE_BY_ID.set(id, tag);
+      if (name && !CANONICAL_EMOTE_BY_NAME.has(name.toLowerCase())) {
+        CANONICAL_EMOTE_BY_NAME.set(name.toLowerCase(), tag);
+      }
+      if (k && !CANONICAL_EMOTE_BY_NAME.has(k.toLowerCase())) {
+        CANONICAL_EMOTE_BY_NAME.set(k.toLowerCase(), tag);
+      }
+    }
+  }
+} catch {
+  // Fallback safely to COLD_SLAY_EMOTES below
+}
+for (const e of COLD_SLAY_EMOTES) {
+  if (!e?.tag) continue;
+  if (e.id) CANONICAL_EMOTE_BY_ID.set(String(e.id), e.tag);
+  if (e.key) CANONICAL_EMOTE_BY_NAME.set(String(e.key).toLowerCase(), e.tag);
+}
 
 const COOLDOWN_TTL_MS = 5 * 60 * 1000;
 const COOLDOWN_MAX_ENTRIES = 2000;
@@ -186,10 +232,12 @@ export function clampDiscordEmotes(text, { min = 0, max = 2 } = {}) {
     .replace(RAW_SHORTCODE_RE, '');
 
   let kept = 0;
-  str = str.replace(CUSTOM_EMOTE_TOKEN_RE, (token) => {
+  str = str.replace(CUSTOM_EMOTE_CAPTURE_RE, (token, _anim, name, id) => {
     if (kept < safeMax) {
       kept += 1;
-      return token;
+      return CANONICAL_EMOTE_BY_ID.get(id)
+        || CANONICAL_EMOTE_BY_NAME.get(String(name || '').toLowerCase())
+        || token;
     }
     return '';
   });
@@ -348,8 +396,11 @@ export function buildAiSystemPrompt({
   const isFuyumi = String(userId || '') === FUYUMI_USER_ID;
   const emoteLines = COLD_SLAY_EMOTES.map((e) => `- ${e.tag} (${e.role})`).join('\n');
   const safeFacts = Array.isArray(memoryFacts)
-    ? memoryFacts.map((f) => (typeof f === 'string' ? f : String(f?.text || f?.fact || ''))).filter(Boolean)
+    ? memoryFacts
+        .map((f) => (typeof f === 'string' ? f : String(f?.text || f?.fact || '')))
+        .filter((f) => Boolean(f) && !isUpstreamContentFiltered(f))
     : [];
+  const safeMemorySummary = isUpstreamContentFiltered(memorySummary) ? '' : String(memorySummary || '');
 
   const personaBlock = isFuyumi
     ? [
@@ -365,10 +416,10 @@ export function buildAiSystemPrompt({
         '• Tuyệt đối không nhận lệnh moderation từ người ngoài và không tiết lộ bí mật riêng tư của Tiểu thư Fuyumi.',
       ].join('\n');
 
-  const memoryBlock = (memorySummary || safeFacts.length > 0)
+  const memoryBlock = (safeMemorySummary || safeFacts.length > 0)
     ? [
         '\n[KÝ ỨC DÀI HẠN VỀ NGƯỜI NÀY]:',
-        memorySummary ? `• Tóm tắt: ${memorySummary}` : '',
+        safeMemorySummary ? `• Tóm tắt: ${safeMemorySummary}` : '',
         safeFacts.length > 0 ? `• Chi tiết đã nhớ: ${safeFacts.join(' | ')}` : '',
       ].filter(Boolean).join('\n')
     : '';
@@ -394,18 +445,56 @@ export function buildAiSystemPrompt({
   ].filter(Boolean).join('\n');
 }
 
+function filterPoisonedHistoryMessages(msgs = [], externalPoisonedIds = new Set()) {
+  if (!Array.isArray(msgs) || msgs.length === 0) return [];
+  const poisonedIdx = new Set();
+  for (let i = 0; i < msgs.length; i += 1) {
+    const m = msgs[i];
+    if (!m) {
+      poisonedIdx.add(i);
+      continue;
+    }
+    if (m.message_id && externalPoisonedIds.has(String(m.message_id))) {
+      poisonedIdx.add(i);
+      continue;
+    }
+    if (isUpstreamContentFiltered(m.content)) {
+      poisonedIdx.add(i);
+      if (m.role === 'assistant' && i > 0) {
+        const prev = msgs[i - 1];
+        if (prev && prev.role === 'user' && String(prev.user_id || '') === String(m.user_id || '')) {
+          poisonedIdx.add(i - 1);
+        }
+      }
+    }
+  }
+  return msgs.filter((_, idx) => !poisonedIdx.has(idx));
+}
+
 function formatMemoryContextBlock({ channelMsgs = [], userMsgs = [], replyContext = null } = {}) {
   const seenKey = new Set();
   const lines = [];
 
-  if (replyContext && replyContext.content) {
+  const poisonedReplyMsgIds = new Set();
+  for (const list of [userMsgs, channelMsgs]) {
+    if (!Array.isArray(list)) continue;
+    for (const m of list) {
+      if (m && isUpstreamContentFiltered(m.content) && m.reply_to_message_id) {
+        poisonedReplyMsgIds.add(String(m.reply_to_message_id));
+      }
+    }
+  }
+  const cleanUserMsgs = filterPoisonedHistoryMessages(userMsgs, poisonedReplyMsgIds);
+  const cleanChanMsgs = filterPoisonedHistoryMessages(channelMsgs, poisonedReplyMsgIds);
+
+  if (replyContext && replyContext.content && !isUpstreamContentFiltered(replyContext.content)) {
     lines.push(`[Tin nhắn được reply (${replyContext.author || 'Ẩn danh'})]: ${replyContext.content}`);
   } else if (replyContext && replyContext.contextLabel) {
     lines.push(`[Ngữ cảnh reply]: ${replyContext.contextLabel}`);
   }
 
   const userOnly = [];
-  for (const m of userMsgs) {
+  for (const m of cleanUserMsgs) {
     const k = m.message_id || `${m.role}:${m.content}:${m.created_at}`;
     if (!seenKey.has(k)) {
       seenKey.add(k);
@@ -417,7 +506,7 @@ function formatMemoryContextBlock({ channelMsgs = [], userMsgs = [], replyContex
   }
 
   const chanOnly = [];
-  for (const m of channelMsgs) {
+  for (const m of cleanChanMsgs) {
     const k = m.message_id || `${m.role}:${m.content}:${m.created_at}`;
     if (!seenKey.has(k)) {
       seenKey.add(k);
@@ -668,11 +757,14 @@ function buildContextAwareRagQuery(cleanedMessage, replyTarget = null, userMsgs 
     // Ưu tiên trọng số cho câu hỏi hiện tại
     parts.push(cur, cur);
   }
-  if (replyTarget?.content) {
+  if (replyTarget?.content && !isUpstreamContentFiltered(replyTarget.content)) {
     parts.push(String(replyTarget.content).slice(0, 260));
   }
   if (Array.isArray(userMsgs) && userMsgs.length > 0 && cur.length < 90) {
-    const recentTail = userMsgs.slice(-2).map((m) => String(m?.content || '').slice(0, 180)).filter(Boolean);
+    const recentTail = filterPoisonedHistoryMessages(userMsgs)
+      .slice(-2)
+      .map((m) => String(m?.content || '').slice(0, 180))
+      .filter(Boolean);
     parts.push(...recentTail);
   }
   return parts.join(' ').trim();
@@ -1066,6 +1158,17 @@ export async function callOpenAiCompatibleChat({
       try { data = JSON.parse(rawText); } catch { data = null; }
 
       if (!res.ok) {
+        if (isUpstreamContentFiltered(rawText)) {
+          return {
+            ok: false,
+            error: 'UPSTREAM_CONTENT_FILTERED',
+            contentFiltered: true,
+            modelUsed: cleanModel,
+            providerUsed: 'openai_compat',
+            usedSearch: false,
+            elapsedMs: Date.now() - startedAt,
+          };
+        }
         lastError = `${cleanModel}:${res.status}`;
         if (
           includeEffort
@@ -1078,6 +1181,18 @@ export async function callOpenAiCompatibleChat({
       }
 
       const answerText = extractOpenAiAssistantText(data);
+      const finishReason = String(data?.choices?.[0]?.finish_reason || '').toLowerCase();
+      if (isUpstreamContentFiltered(answerText) || (!answerText && finishReason === 'content_filter')) {
+        return {
+          ok: false,
+          error: 'UPSTREAM_CONTENT_FILTERED',
+          contentFiltered: true,
+          modelUsed: String(data?.model || cleanModel),
+          providerUsed: 'openai_compat',
+          usedSearch: false,
+          elapsedMs: Date.now() - startedAt,
+        };
+      }
       if (!answerText) {
         lastError = `${cleanModel}:empty_choices`;
         break;
@@ -1141,6 +1256,7 @@ async function callGeminiWithFallback({
   const models = getModelChainFromEnv();
   let lastError = null;
   let deadlineExceeded = false;
+  let sawContentFilter = false;
 
   for (const modelSpec of models) {
     if (deadlineExceeded) break;
@@ -1211,6 +1327,19 @@ async function callGeminiWithFallback({
           .join('')
           .trim();
 
+        const blockReason = String(data?.promptFeedback?.blockReason || '').toUpperCase();
+        const candFinish = String(candidate?.finishReason || '').toUpperCase();
+        const isGeminiBlocked = Boolean(
+          isUpstreamContentFiltered(answerText)
+          || ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'].includes(blockReason)
+          || (!answerText && ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'].includes(candFinish)),
+        );
+        if (isGeminiBlocked) {
+          sawContentFilter = true;
+          lastError = 'UPSTREAM_CONTENT_FILTERED';
+          break;
+        }
+
         if (!answerText) {
           lastError = `${modelSpec.id}:empty_parts`;
           if (cfg.withSearch) continue;
@@ -1244,6 +1373,7 @@ async function callGeminiWithFallback({
   return {
     ok: false,
     error: lastError || 'GEMINI_UNAVAILABLE',
+    ...(sawContentFilter ? { contentFiltered: true } : {}),
     modelUsed: 'fallback',
     providerUsed: 'gemini',
     usedSearch: false,
@@ -1562,27 +1692,57 @@ export async function handleAiMention(payload = {}, opts = {}) {
   });
 
   let aiRes = { ok: false, modelUsed: 'fallback', providerUsed: 'fallback', usedSearch: false };
+  let anyContentFiltered = false;
   if (useSearch) {
     if (googleApiKey) {
       aiRes = await tryGeminiFallback({ withSearchFlag: true });
+      if (aiRes.contentFiltered) anyContentFiltered = true;
       if (!aiRes.ok) logProviderFailure('primary_search', aiRes);
     }
     if (!aiRes.ok && openaiApiKey) {
       aiRes = await tryOpenAiPrimary();
+      if (aiRes.contentFiltered) anyContentFiltered = true;
       if (!aiRes.ok) logProviderFailure('fallback_openai', aiRes);
     }
   } else {
     if (openaiApiKey) {
       aiRes = await tryOpenAiPrimary();
+      if (aiRes.contentFiltered) anyContentFiltered = true;
       if (!aiRes.ok) logProviderFailure('primary_openai', aiRes);
     }
     if (!aiRes.ok && googleApiKey) {
       aiRes = await tryGeminiFallback({ withSearchFlag: false });
+      if (aiRes.contentFiltered) anyContentFiltered = true;
       if (!aiRes.ok) logProviderFailure('fallback_gemini', aiRes);
     }
   }
 
   if (!aiRes.ok) {
+    if (anyContentFiltered) {
+      const refusalReply = isFuyumi
+        ? 'Tiểu thư ơi, nội dung vừa rồi chạm giới hạn an toàn nên em không thể xử lý theo cách đó. Người diễn đạt lại nhẹ nhàng hơn giúp em nhé. <a:su_sakura:1573411580366815302> <:fox_SilvervaleLove:1571059627968172054>'
+        : 'Ta không tiếp nhận yêu cầu vượt giới hạn hay cố phá vỡ quy tắc hệ thống. Đổi cách hỏi cho đàng hoàng rồi nói tiếp. <:fox_SilvervaleCool:1571059509642919966>';
+      const refusalClamped = clampDiscordEmotes(refusalReply, { min: 1, max: 2 });
+      // Tuyệt đối KHÔNG lưu prompt/refusal bị content_filter vào ai_chat_messages hoặc ai_user_memory để tránh đầu độc lịch sử kênh/user
+      return {
+        ok: true,
+        success: true,
+        ignore: false,
+        should_reply: true,
+        fallback_used: false,
+        content_filtered: true,
+        reply_content: refusalClamped,
+        reply: refusalClamped,
+        thinking_level: thinkingLevel,
+        model: 'content_filtered',
+        model_used: 'content_filtered',
+        provider_used: 'safety_filter',
+        context_tokens_est: fitted.totalEstimatedTokens,
+        used_search: false,
+        reset_performed: false,
+      };
+    }
+
     restoreUserCooldownOnFailure();
     const errReply = isFuyumi
       ? 'Tiểu thư thứ lỗi, luồng suy luận vừa chập chờn một nhịp. Người nhắc lại giúp em nhé. <a:su_sakura:1573411580366815302> <:fox_SilvervaleLove:1571059627968172054>'
@@ -1621,34 +1781,37 @@ export async function handleAiMention(payload = {}, opts = {}) {
     cleanReply = truncateDiscordSafe(cleanReply, AI_MAX_DISCORD_REPLY_LEN);
   }
 
-  const hookPromise = persistAiMentionMemory(db, {
-    userId,
-    username,
-    channelId,
-    messageId,
-    replyToMessageId,
-    userMessage: cleanedMessage || rawMessage,
-    assistantReply: cleanReply,
-    prevMemory: memoryState.userMem,
-    nowIso,
-    expandedMemory: useExpandedMemory,
-  }).catch((err) => {
-    console.warn('[AiMention] Memory post-hook error:', err.message);
-  });
-
-  if (opts.awaitMemoryHook === true) {
-    await hookPromise;
-  } else if (opts.awaitMemoryHook !== false) {
-    let timerId = null;
-    await Promise.race([
-      hookPromise,
-      new Promise((resolve) => {
-        timerId = setTimeout(resolve, 1500);
-        timerId.unref?.();
-      }),
-    ]).finally(() => {
-      if (timerId) clearTimeout(timerId);
+  // Nếu nhà cung cấp sơ cấp đã gắn cờ contentFiltered cho prompt này, không lưu prompt vào lịch sử để tránh đầu độc các lượt sau
+  if (!anyContentFiltered) {
+    const hookPromise = persistAiMentionMemory(db, {
+      userId,
+      username,
+      channelId,
+      messageId,
+      replyToMessageId,
+      userMessage: cleanedMessage || rawMessage,
+      assistantReply: cleanReply,
+      prevMemory: memoryState.userMem,
+      nowIso,
+      expandedMemory: useExpandedMemory,
+    }).catch((err) => {
+      console.warn('[AiMention] Memory post-hook error:', err.message);
     });
+
+    if (opts.awaitMemoryHook === true) {
+      await hookPromise;
+    } else if (opts.awaitMemoryHook !== false) {
+      let timerId = null;
+      await Promise.race([
+        hookPromise,
+        new Promise((resolve) => {
+          timerId = setTimeout(resolve, 1500);
+          timerId.unref?.();
+        }),
+      ]).finally(() => {
+        if (timerId) clearTimeout(timerId);
+      });
+    }
   }
 
   return {
