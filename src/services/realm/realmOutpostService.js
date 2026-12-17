@@ -679,7 +679,7 @@ async function validateAndDeductCitadelUnits(tx, citadel, player, seasonId, unit
   return false;
 }
 
-async function validateAndDeductOutpostGarrison(tx, outpost, unitList, nowIso) {
+export async function validateAndDeductOutpostGarrison(tx, outpost, unitList, nowIso) {
   const needed = aggregateUnitList(unitList);
   const neededEntries = Object.entries(needed);
   if (neededEntries.length === 0) return false;
@@ -689,7 +689,7 @@ async function validateAndDeductOutpostGarrison(tx, outpost, unitList, nowIso) {
     const have = Math.max(0, Math.floor(Number(gar[ut] || 0)));
     if (reqCnt > have) {
       throw makeRealmError(
-        'INSUFFICIENT_FREE_UNITS',
+        'INSUFFICIENT_OUTPOST_GARRISON',
         `Tiền Đồn ${outpost.name || outpost.outpost_id} chỉ còn ${have} ${ut} đồn trú (yêu cầu ${reqCnt}).`,
       );
     }
