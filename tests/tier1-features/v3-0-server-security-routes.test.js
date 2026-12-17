@@ -121,12 +121,14 @@ test('1. POST /api/battle/simulate enforces x-api-key, rejects synthetic objects
 });
 
 test('2. Fail-closed requireBackendApiKey returns 503 when BACKEND_API_KEY is unset in production (both server.js & v30EconomyRoutes.js)', async () => {
-  const envSnap = snapshotEnv(['BACKEND_API_KEY', 'NODE_ENV', 'RENDER', 'REQUIRE_BACKEND_API_KEY', 'ALLOW_UNAUTH_LOCAL_TEST']);
+  const envSnap = snapshotEnv(['BACKEND_API_KEY', 'NODE_ENV', 'NODE_ROLE', 'RENDER', 'REQUIRE_BACKEND_API_KEY', 'ALLOW_UNAUTH_LOCAL_TEST']);
   const srv = await startEphemeralServer();
 
   try {
     delete process.env.BACKEND_API_KEY;
     delete process.env.ALLOW_UNAUTH_LOCAL_TEST;
+    delete process.env.NODE_ROLE;
+    delete process.env.REQUIRE_BACKEND_API_KEY;
     process.env.NODE_ENV = 'production';
 
     const rServer = await fetch(`${srv.baseUrl}/api/battle/simulate`, {
@@ -148,6 +150,17 @@ test('2. Fail-closed requireBackendApiKey returns 503 when BACKEND_API_KEY is un
     assert.equal(typeof jV30.description, 'string');
     assert.equal(jV30.needs_update_ack, 'false');
     assert.equal(RAW_UNICODE_PICTO_RE.test(`${jV30.title} ${jV30.description}`), false);
+
+    // Physical nodes (legacy/tuf) without REQUIRE_BACKEND_API_KEY=1 avoid failover outage until .env key is provisioned
+    process.env.NODE_ROLE = 'legacy';
+    const rLegacyNoFlag = await fetch(`${srv.baseUrl}/api/v30/truytinh/hub/${ACKED_UID}?bg=1`);
+    const jLegacyNoFlag = await rLegacyNoFlag.json();
+    assert.notEqual(jLegacyNoFlag.error, 'BACKEND_API_KEY_NOT_CONFIGURED');
+
+    // Setting REQUIRE_BACKEND_API_KEY=1 enforces strict 503 even on physical nodes
+    process.env.REQUIRE_BACKEND_API_KEY = '1';
+    const rLegacyStrict = await fetch(`${srv.baseUrl}/api/v30/truytinh/hub/${ACKED_UID}?bg=1`);
+    assert.equal(rLegacyStrict.status, 503);
   } finally {
     restoreEnv(envSnap);
     await srv.close();

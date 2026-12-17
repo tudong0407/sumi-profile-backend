@@ -1001,11 +1001,14 @@ function shouldFailClosedWhenApiKeyUnset() {
   if (nodeEnv === 'test' || String(process.env.ALLOW_UNAUTH_LOCAL_TEST || '').trim() === '1') {
     return false;
   }
-  return (
-    nodeEnv === 'production'
-    || Boolean(process.env.RENDER)
-    || String(process.env.REQUIRE_BACKEND_API_KEY || '').trim() === '1'
-  );
+  if (Boolean(process.env.RENDER) || String(process.env.REQUIRE_BACKEND_API_KEY || '').trim() === '1') {
+    return true;
+  }
+  const nodeRole = String(process.env.NODE_ROLE || '').trim().toLowerCase();
+  if (nodeRole === 'legacy' || nodeRole === 'tuf') {
+    return false;
+  }
+  return nodeEnv === 'production';
 }
 
 function isSyntheticBattleAllowed() {
