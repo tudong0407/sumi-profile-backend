@@ -14,7 +14,7 @@ import {
   RAW_ID_TO_CODEX_ID,
   hexDistance,
   isInsideNoBaseCore,
-} from '../mapEngine.js?v=300';
+} from '../mapEngine.js?v=301';
 import {
   MAX_WAGONS,
   UNITS_DATA,
@@ -22,7 +22,7 @@ import {
   computeMarchPreview,
   formatSurvivalDuration,
   resolveOriginStock,
-} from './marchPanel.js?v=300';
+} from './marchPanel.js?v=301';
 import {
   el,
   formatPaceVi,
@@ -32,7 +32,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=300';
+} from './panelDom.js?v=301';
 
 const MISSION_META = Object.freeze({
   march: {

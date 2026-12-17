@@ -24,9 +24,14 @@ import {
   fitPromptWithinTokenBudget,
   callOpenAiCompatibleChat,
   handleAiMention,
+  classifyThinkingLevel,
+  needsGoogleSearchGrounding,
+  extractHeuristicUserFacts,
+  buildUpdatedSummary,
   __resetAiMentionTestStore,
   __getAiMentionTestState,
 } from '../../src/services/aiMentionService.js';
+import { AI_KNOWLEDGE_SLICES, selectRelevantKnowledgeSlices } from '../../src/data/aiKnowledgeBase.js';
 
 describe('SuMi Ver 2.8 — Task 14 @Nhiễm Nhiễm AI Mention (gemini-4-hydrogen + 30k Max Context + Google Gemini Fallback)', () => {
   it('1. Preserves legacy memory constants while exporting 30k context & expanded memory constants', () => {
@@ -480,5 +485,97 @@ describe('SuMi Ver 2.8 — Task 14 @Nhiễm Nhiễm AI Mention (gemini-4-hydroge
       maxContextTokens: 1000,
     });
     assert.equal(dedupFit.userPrompt.split('UNIQUE_DUP_MARKER').length - 1, 1);
+  });
+
+  it('7. Ver 3.0 Knowledge Base, Context-Aware Follow-Up RAG, Rolling 3-Topic Memory & Accuracy Rules', async () => {
+    // 1) Ver 3.0 economy & meta slice retrieval + privacy gate (no win-rate/TLT leaks)
+    assert.ok(AI_KNOWLEDGE_SLICES.v30_economy_meta, 'Must expose dedicated v30_economy_meta slice');
+    const v30Rag = selectRelevantKnowledgeSlices('Hỏi về /truytinh /batdiep /thuongdoan /tulong và Top 5 Meta ECP Vampire 60 hiệp', {
+      maxChars: 6200,
+      maxSlices: 5,
+      alwaysIncludeCore: true,
+    });
+    assert.ok(v30Rag.keys.includes('v30_economy_meta'));
+    assert.ok(v30Rag.keys.includes('core'));
+    assert.match(v30Rag.text, /\/truytinh/);
+    assert.match(v30Rag.text, /\/batdiep/);
+    assert.match(v30Rag.text, /\/thuongdoan/);
+    assert.match(v30Rag.text, /Lv\.45/);
+    assert.match(v30Rag.text, /\/tulong/);
+    assert.match(v30Rag.text, /Lv\.75/);
+    assert.match(v30Rag.text, /60 hiệp/);
+    assert.match(v30Rag.text, /Sơ Nguyên - Hỗn Độn Sáng Thế Sứ/);
+    assert.match(v30Rag.text, /Tinh Huyết - Xích Hồng Đế Cơ/);
+
+    // 2) Updated Vạn Giới Chinh Đồ facts (3 ngày/chặng, Cổ Tháp Mê Cung, stack rules, demolish/rebuild)
+    const realmRag = selectRelevantKnowledgeSlices('Lò Tinh Luyện, Kho Hầm Băng, Y Quán có stack không và gỡ 4 ô ra sao?');
+    assert.ok(realmRag.keys.includes('v28_van_gioi_chinh_do'));
+    assert.match(realmRag.text, /3 ngày\/chặng/);
+    assert.match(realmRag.text, /Cổ Tháp Mê Cung/);
+    assert.match(realmRag.text, /Lò Tinh Luyện/);
+    assert.match(realmRag.text, /Kho Hầm Băng/);
+    assert.match(realmRag.text, /Y Quán/);
+    assert.equal(realmRag.text.includes('4d/chặng'), false);
+    assert.equal(realmRag.text.includes('Mê Cung Slime'), false);
+
+    // 3) Ver 3.0 queries route to high thinking and skip Google Search
+    assert.equal(classifyThinkingLevel('vampire đeo 6 cứu cực ra sao'), 'high');
+    assert.equal(classifyThinkingLevel('/tulong mở cấp mấy'), 'high');
+    assert.equal(needsGoogleSearchGrounding('hôm nay /truytinh có gì mới'), false);
+    assert.equal(needsGoogleSearchGrounding('lò tinh luyện trong vạn giới có stack không'), false);
+
+    // 4) Rolling 3-topic summary preserves prior topics and ignores trivial banter
+    let sum = '';
+    sum = buildUpdatedSummary(sum, 'Cho hỏi cơ chế /thuongdoan mở ở cấp mấy vậy?', { isFuyumi: false });
+    sum = buildUpdatedSummary(sum, 'hi', { isFuyumi: false });
+    assert.match(sum, /\/thuongdoan/, 'Trivial greeting must NOT wipe previous summary');
+    sum = buildUpdatedSummary(sum, 'Mình đang build Vampire Huyết Vực để leo Tháp Đơn', { isFuyumi: false });
+    sum = buildUpdatedSummary(sum, 'Kho Hầm Băng ở Thành Chính có stack không?', { isFuyumi: false });
+    assert.match(sum, /\/thuongdoan/);
+    assert.match(sum, /Vampire Huyết Vực/);
+    assert.match(sum, /Kho Hầm Băng/);
+
+    // 5) Expanded fact extractor replaces old name and keeps goals/builds
+    let f = ['tên mình là Nam'];
+    f = extractHeuristicUserFacts('tên mình là Minh, mình đang build đội hình Vampire và mục tiêu của mình là lên Hồn Nguyên', f, 20).facts;
+    assert.equal(f.some((x) => /tên mình là Nam/i.test(x)), false, 'Old name fact must be replaced');
+    assert.ok(f.some((x) => /tên mình là Minh/i.test(x)));
+    assert.ok(f.some((x) => /Vampire/i.test(x)));
+    assert.ok(f.some((x) => /lên Hồn Nguyên/i.test(x)));
+
+    // 6) Context-aware follow-up RAG in expanded 30k mode pulls topic from replyTarget
+    __resetAiMentionTestStore({ messages: [], memories: {} });
+    try {
+      const captured = [];
+      await handleAiMention(
+        {
+          userId: '888888888888888877',
+          username: 'Lan',
+          channelId: 'ch_v30_rag',
+          messageId: 'm_v30_1',
+          message: `<@${NHIEM_NHIEM_BOT_ID}> Vậy tối đa bao nhiêu cấp?`,
+          replyContent: 'Đang xem Lò Tinh Luyện và Y Quán trong Vạn Giới Chinh Đồ',
+          replyAuthor: 'Lan',
+        },
+        {
+          openaiApiKey: 'mock-sd',
+          apiKey: '',
+          fetchImpl: async (url, init) => {
+            captured.push(JSON.parse(init.body));
+            return new Response(
+              JSON.stringify({ model: 'gemini-4-hydrogen', choices: [{ message: { content: 'Trần 5 cấp.' } }] }),
+              { status: 200 },
+            );
+          },
+        },
+      );
+      assert.equal(captured.length, 1);
+      const sysPrompt = captured[0].messages[0].content;
+      assert.match(sysPrompt, /Lò Tinh Luyện/, 'Follow-up must pull Vạn Giới stack slice from replyTarget');
+      assert.match(sysPrompt, /NGUYÊN TẮC CHÍNH XÁC & TRÍ NHỚ VER 3\.0/);
+      assert.equal(captured[0].temperature, 0.35, 'High-thinking factual queries use sharper 0.35 temperature');
+    } finally {
+      __resetAiMentionTestStore(null);
+    }
   });
 });

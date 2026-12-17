@@ -62,7 +62,7 @@ test('1. sumi-wiki/meta/index.html & data/meta_v30.json build cleanly with exact
   assert.equal(meta.top20[1].pet_type, 'xich_hong_cong_chua_vampire');
   assert.equal(meta.top20[2].pet_type, 'co_moc_u_lam_elf');
 
-  // Verify every row across all 3 full Tier Lists carries matching splash art & full icon metadata
+  // Verify every row across all 3 full Tier Lists carries matching splash art & full clickable icon metadata
   const petsByIdAll = new Map(pets.map((p) => [p.pet_type, p]));
   for (const r of meta.tierlists.hon_nguyen) {
     const p = petsByIdAll.get(r.pet_type);
@@ -71,7 +71,15 @@ test('1. sumi-wiki/meta/index.html & data/meta_v30.json build cleanly with exact
     assert.ok(r.medallion_url, `Missing HN medallion icon on ${r.pet_type}`);
     assert.equal(r.tier_icon_key, 'hon_nguyen');
     assert.equal(Array.isArray(r.relic_icons) && r.relic_icons.length === 3, true, `HN pet ${r.pet_type} must expose 3 Signature Relic/Huyết Vực icons`);
+    for (const ic of r.relic_icons) {
+      assert.ok(ic.id && (ic.kind === 'equip' || ic.kind === 'domain') && ic.slot_label, `Clickable relic metadata missing on ${r.pet_type}`);
+    }
   }
+  // Verify Ver 3.0 Meta UI polish: clean H1/Section 01 heading, zero Fuyumi exclusive banner, inline #info-modal present
+  assert.match(metaHtml, /<h1>Tier List Toàn Bộ &amp; Sức Mạnh ECP v3\.0<\/h1>/);
+  assert.match(metaHtml, /<h2 id="meta-factions-heading">Meta Apex Ver 3\.0<\/h2>/);
+  assert.equal(metaHtml.includes('meta-sovereign-note'), false, 'Fuyumi exclusive banner must be removed from /meta/');
+  assert.equal(metaHtml.includes('id="info-modal"'), true, '/meta/ must embed inline #info-modal for zero-redirect inspection');
   for (const r of meta.tierlists.chan_than) {
     const p = petsByIdAll.get(r.pet_type);
     assert.equal(r.form_key, 'evo');

@@ -232,7 +232,7 @@ export function truncateDiscordSafe(text, maxLen = AI_MAX_DISCORD_REPLY_LEN) {
 
 const CASUAL_BANTER_RE = /^(?:hi|hello|hey|alo|chao(?:\s+(?:be|em|nhiem\s*nhiem|cau|ban|moi\s*nguoi))?|oi|nhiem\s*nhiem(?:\s+oi)?|ngu\s+ngon|good\s*(?:morning|night)|cam\s*on|thanks?|thank\s*you|ok(?:ie)?|hehe|hihi|haha|bye|tam\s*biet|khen\s*cai)[!.~\s]*$/i;
 
-const TOUGH_OR_SUMI_CUES_RE = /\b(?:giai\s*thich|vi\s*sao|tai\s*sao|nhu\s*the\s*nao|ntn|lam\s*sao|cach\s|huong\s*dan|tinh\s|cong\s*thuc|ti\s*le|ty\s*le|so\s*sanh|phan\s*tich|chung\s*minh|suy\s*luan|logic|thuat\s*toan|code|bug|loi|regex|api|sql|json|toan|phuong\s*trinh|dao\s*ham|xac\s*suat|reset|ho\s*ca|ao\s*ca|linh\s*ngu\s*tri|thap|tam\s*thu|tien\s*hoa|chan\s*than|hon\s*nguyen|dung\s*luyen|doc\s*nhat|tay\s*tran|tay\s*tuy|linh\s*mach|luyen\s*dan|tham\s*hiem|explorer|quanli|quan\s*li|cauca|cau\s*ca|tournament|dau\s*truong|bi\s*canh|dungeon|ca\s*cuoc|do\s*thach|dothach|pity|tay\s*hac\s*am|hax|buff|debuff|xuyen\s*giap|khien|thien\s*cam|luc\s*chien|chi\s*so|ultimate|exchange|linh\s*thach)\b/i;
+const TOUGH_OR_SUMI_CUES_RE = /\b(?:giai\s*thich|vi\s*sao|tai\s*sao|nhu\s*the\s*nao|ntn|lam\s*sao|cach\s|huong\s*dan|tinh\s|cong\s*thuc|ti\s*le|ty\s*le|so\s*sanh|phan\s*tich|chung\s*minh|suy\s*luan|logic|thuat\s*toan|code|bug|loi|regex|api|sql|json|toan|phuong\s*trinh|dao\s*ham|xac\s*suat|reset|ho\s*ca|ao\s*ca|linh\s*ngu\s*tri|thap|tam\s*thu|tien\s*hoa|chan\s*than|hon\s*nguyen|dung\s*luyen|doc\s*nhat|tay\s*tran|tay\s*tuy|linh\s*mach|luyen\s*dan|tham\s*hiem|explorer|quanli|quan\s*li|cauca|cau\s*ca|tournament|dau\s*truong|bi\s*canh|dungeon|ca\s*cuoc|do\s*thach|dothach|pity|tay\s*hac\s*am|hax|buff|debuff|xuyen\s*giap|khien|thien\s*cam|luc\s*chien|chi\s*so|ultimate|exchange|linh\s*thach|truytinh|truy\s*tinh|batdiep|bat\s*diep|thuongdoan|thuong\s*doan|tulong|tu\s*long|vampire|huyet\s*toc|huyet\s*vuc|ecp|meta|tier\s*list|chinhdo|van\s*gioi|tri\s*linh|tien\s*don|outpost|me\s*cung|lo\s*tinh\s*luyen|kho\s*ham\s*bang|y\s*quan|stack|cong\s*don|quaytran|phaptuong|dongphu|thutrieu|uocnguyen)\b/i;
 
 /**
  * Phân loại dynamic thinking:
@@ -256,7 +256,7 @@ export function classifyThinkingLevel(message, { hasReply = false, recentTurns =
 }
 
 const REAL_WORLD_SEARCH_RE = /(?:thoi\s*tiet|nhiet\s*do|du\s*bao\s*thoi\s*tiet|gia\s*vang|gia\s*xang|ty\s*gia|chung\s*khoan|bitcoin|tin\s*tuc|thoi\s*su|tong\s*thong|thu\s*tuong|ai\s*la\b|dan\s*so|thu\s*do\b|nam\s*nay\b|ngay\s*may\b|lich\s*am|bong\s*da|ti\s*so|world\s*cup|olympic|ceo\b|giai\s*nobel|phim\s*moi|tra\s*google|tim\s*kiem|lich\s*su\b|hom\s*nay\b)/i;
-const SUMI_GAME_CONTEXT_RE = /(?:\/[a-z_]{2,}|sumi|nhiem\s*nhiem|fuyumi|linh\s*thach|linh\s*ngu\s*tri|ho\s*ca|ao\s*ca|thap\s*3v3|tam\s*thu|hong\s*mong|chan\s*than|hon\s*nguyen|tay\s*tuy|thien\s*cam|bi\s*canh|dungeon|tournament|quanli|cauca|explorer|linhmach|luyendan|dothach|thuongtra|thaplinhhuong|gieoque|doiqua|tienhoa|testbuild|shop\s*dac\s*biet|roll\b)/i;
+const SUMI_GAME_CONTEXT_RE = /(?:\/[a-z_]{2,}|sumi|nhiem\s*nhiem|fuyumi|linh\s*thach|linh\s*ngu\s*tri|ho\s*ca|ao\s*ca|thap\s*3v3|tam\s*thu|hong\s*mong|chan\s*than|hon\s*nguyen|tay\s*tuy|thien\s*cam|bi\s*canh|dungeon|tournament|quanli|cauca|explorer|linhmach|luyendan|dothach|thuongtra|thaplinhhuong|gieoque|doiqua|tienhoa|testbuild|shop\s*dac\s*biet|roll\b|truytinh|truy\s*tinh|batdiep|bat\s*diep|thuongdoan|thuong\s*doan|tulong|tu\s*long|vampire|huyet\s*toc|huyet\s*vuc|ecp|chinhdo|van\s*gioi|tri\s*linh|tien\s*don|quaytran|phaptuong|dongphu|thutrieu|uocnguyen)/i;
 const EXPLICIT_FACTUAL_WORLD_RE = /(?:thoi\s*tiet|gia\s*vang|gia\s*xang|ty\s*gia|bitcoin|chung\s*khoan|tin\s*tuc|thoi\s*su|tong\s*thong|thu\s*tuong|ai\s*la\b|world\s*cup|olympic|giai\s*nobel|tra\s*google)/i;
 
 /**
@@ -330,12 +330,16 @@ export function buildAiSystemPrompt({
     personaBlock,
     memoryBlock,
     ragBlock,
+    '\n[NGUYÊN TẮC CHÍNH XÁC & TRÍ NHỚ VER 3.0]:',
+    '• Mọi con số, lệnh, cấp mở khóa, giá LT/Tri Linh, giới hạn stack công trình, bảng Meta ECP v3.0 và cơ chế SuMi PHẢI đối chiếu chính xác với [TÀI LIỆU SUMI CHỌN LỌC LIÊN QUAN] bên trên — TUYỆT ĐỐI không tự bịa lệnh, không đoán mò số cũ của bản v2.x, và không tiết lộ tỷ lệ thắng / TLT nội bộ (chỉ nói điểm ECP v3.0 công khai).',
+    '• Nếu người hỏi hỏi chi tiết rất hẹp không có trong tài liệu hoặc ngữ cảnh trò chuyện, hãy nói thẳng điều chưa chắc và gợi ý tra cứu `/wiki` hoặc `https://wiki.thodong.com/` thay vì bịa.',
+    '• Chủ động kết nối [KÝ ỨC DÀI HẠN], [Tin nhắn được reply] và [Ngữ cảnh riêng gần đây] để nhớ tên, pet/build đang chơi, mục tiêu và câu hỏi liền trước — không hỏi lại điều người đó vừa nói.',
     '\n[QUY TẮC TRẢ LỜI & EMOTE DISCORD]:',
     '1. Chỉ sử dụng tối đa **1–2** custom emote trong danh sách sau, chép NGUYÊN VĂN thẻ `<a?:tên:id>`:',
     emoteLines,
     '2. TUYỆT ĐỐI KHÔNG dùng emoji Unicode (✨, 😭, 🔥, ❤️, 💀, 👍...) và không tự bịa `:shortcode:` lạ.',
     '3. Giữ nguyên dấu ngoặc vuông `[...]` khi nói tên nút lệnh (ví dụ `[Sang Ải Tiếp]`, `[Chép Từ Bộ 1•2•3]`) hoặc biểu thức toán `[a, b]`.',
-    '4. Giao tiếp ngắn/chào hỏi: 1–2 câu súc tích; giải thích kỹ thuật/toán/code/game: rõ ý, chính xác, dưới 1.750 ký tự.',
+    '4. Giao tiếp ngắn/chào hỏi: 1–2 câu súc tích; giải thích kỹ thuật/toán/code/game: rõ ý, chính xác, trình bày gọn theo gạch đầu dòng khi có nhiều mục, dưới 1.750 ký tự.',
   ].filter(Boolean).join('\n');
 }
 
@@ -502,24 +506,51 @@ export function fitPromptWithinTokenBudget({
   };
 }
 
-function extractHeuristicUserFacts(message, existingFacts = [], maxFacts = MAX_USER_FACTS_DEFAULT) {
+export function extractHeuristicUserFacts(message, existingFacts = [], maxFacts = MAX_USER_FACTS_DEFAULT) {
   const clean = stripBotMention(message);
   if (!clean || clean.length < 4) return { facts: [...existingFacts], changed: false };
-  const nextFacts = [...existingFacts];
+  let nextFacts = [...existingFacts];
   let changed = false;
 
   const patterns = [
-    /(?:tên\s*(?:tôi|mình|em)\s*là|gọi\s*(?:tôi|mình|em)\s*là|mình\s*tên)\s+([^\n,.!?]{2,36})/i,
-    /(?:(?:tôi|mình|em|tiểu\s*thư)\s+(?:rất\s+)?thích|sở\s*thích\s*(?:của\s*\S+\s*)?là)\s+([^\n,.!?]{2,60})/i,
-    /(?:em\s*nhớ|ghi\s*nhớ|nhớ\s*giúp)\s+([^\n,.!?]{4,80})/i,
-    /(?:(?:tôi|mình|em)\s+(?:đang\s+)?(?:chơi|dùng|nuôi)\s+(?:pet|linh\s*thú|bộ)?)\s+([^\n,.!?]{2,50})/i,
+    {
+      key: 'name',
+      re: /(?:tên\s*(?:tôi|mình|em|anh|chị)\s*là|gọi\s*(?:tôi|mình|em|anh|chị)\s*là|mình\s*tên|em\s*tên)\s+([^\n,.!?]{2,36})/i,
+      replacesRe: /(?:tên\s*(?:tôi|mình|em|anh|chị)\s*là|gọi\s*(?:tôi|mình|em|anh|chị)\s*là|mình\s*tên|em\s*tên)/i,
+    },
+    {
+      key: 'like',
+      re: /(?:(?:tôi|mình|em|anh|chị|tiểu\s*thư)\s+(?:rất\s+|khá\s+|hay\s+)?(?:thích|mê|khoái|không\s*thích|ghét)|sở\s*thích\s*(?:của\s*\S+\s*)?là)\s+([^\n,.!?]{2,70})/i,
+    },
+    {
+      key: 'remember',
+      re: /(?:em\s*nhớ|ghi\s*nhớ|nhớ\s*(?:giúp|dùm|nha|nhé|là)|lưu\s*ý\s*(?:giúp|nhé|là)?)\s+([^\n,.!?]{4,95})/i,
+    },
+    {
+      key: 'build',
+      re: /(?:(?:tôi|mình|em|anh|chị|tiểu\s*thư)\s+(?:đang\s+)?(?:chơi|dùng|nuôi|build|main|cầm|gom|để\s*dành|leo|kẹt\s*ở)\s+(?:pet|linh\s*thú|tộc|hệ|bộ|đội\s*hình|tháp|vampire|angel|elf|thú\s*nhân)?)\s*([^\n,.!?]{2,65})/i,
+    },
+    {
+      key: 'goal',
+      re: /(?:mục\s*tiêu\s*(?:của\s*\S+\s*)?là|đang\s*muốn\s*(?:lên|mở|quay|đổi|xây))\s+([^\n,.!?]{3,75})/i,
+    },
   ];
 
-  for (const re of patterns) {
-    const m = clean.match(re);
+  for (const spec of patterns) {
+    const m = clean.match(spec.re);
     if (m && m[0]) {
-      const candidate = m[0].trim().slice(0, 120);
+      const candidate = m[0].trim().slice(0, 140);
       const foldedCand = foldVietnameseText(candidate);
+      if (spec.replacesRe) {
+        const filtered = nextFacts.filter((f) => {
+          const text = typeof f === 'string' ? f : String(f?.text || '');
+          return !spec.replacesRe.test(text);
+        });
+        if (filtered.length !== nextFacts.length) {
+          nextFacts = filtered;
+          changed = true;
+        }
+      }
       const dup = nextFacts.some((f) => foldVietnameseText(typeof f === 'string' ? f : f?.text) === foldedCand);
       if (!dup) {
         nextFacts.push(candidate);
@@ -534,11 +565,46 @@ function extractHeuristicUserFacts(message, existingFacts = [], maxFacts = MAX_U
   return { facts: nextFacts, changed };
 }
 
-function buildUpdatedSummary(prevSummary, userMsg, { isFuyumi = false } = {}) {
-  const clean = stripBotMention(userMsg).slice(0, 140);
-  if (!clean) return prevSummary || '';
-  const prefix = isFuyumi ? 'Tiểu thư gần đây nhắc' : 'Gần đây hay hỏi';
-  return `${prefix}: ${clean}`.slice(0, 280);
+export function buildUpdatedSummary(prevSummary, userMsg, { isFuyumi = false } = {}) {
+  const clean = stripBotMention(userMsg).replace(/\s+/g, ' ').trim();
+  const prev = String(prevSummary || '').trim();
+  if (!clean) return prev;
+  // Bỏ qua chào hỏi ngắn để không ghi đè mất chủ đề cũ đáng nhớ
+  if (clean.length < 8 || CASUAL_BANTER_RE.test(foldVietnameseText(clean))) {
+    return prev;
+  }
+
+  const prefix = isFuyumi ? 'Tiểu thư gần đây nhắc' : 'Gần đây hay trao đổi';
+  const strippedPrev = prev
+    .replace(/^(?:Tiểu thư gần đây nhắc|Gần đây hay hỏi|Gần đây hay trao đổi)\s*:\s*/i, '')
+    .trim();
+  const existingTopics = strippedPrev
+    ? strippedPrev.split(/\s*\|\s*/).map((s) => s.trim()).filter(Boolean)
+    : [];
+  const nextSnippet = clean.slice(0, 110);
+  const foldedNext = foldVietnameseText(nextSnippet);
+  const deduped = existingTopics.filter((t) => foldVietnameseText(t) !== foldedNext);
+  deduped.push(nextSnippet);
+  const recentTopics = deduped.slice(-3);
+  return `${prefix}: ${recentTopics.join(' | ')}`.slice(0, 380);
+}
+
+function buildContextAwareRagQuery(cleanedMessage, replyTarget = null, userMsgs = [], expanded = false) {
+  const cur = String(cleanedMessage || '').trim();
+  if (!expanded) return cur;
+  const parts = [];
+  if (cur) {
+    // Ưu tiên trọng số cho câu hỏi hiện tại
+    parts.push(cur, cur);
+  }
+  if (replyTarget?.content) {
+    parts.push(String(replyTarget.content).slice(0, 260));
+  }
+  if (Array.isArray(userMsgs) && userMsgs.length > 0 && cur.length < 90) {
+    const recentTail = userMsgs.slice(-2).map((m) => String(m?.content || '').slice(0, 180)).filter(Boolean);
+    parts.push(...recentTail);
+  }
+  return parts.join(' ').trim();
 }
 
 function normalizeReplyInputs({ replyToUserId, replyContent } = {}) {
@@ -890,7 +956,7 @@ export async function callOpenAiCompatibleChat({
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      temperature: thinkingLevel === 'high' ? 0.55 : 0.75,
+      temperature: thinkingLevel === 'high' ? 0.35 : 0.7,
       max_tokens: safeMaxTokens,
       ...(includeEffort && cleanEffort ? { reasoning_effort: cleanEffort } : {}),
     };
@@ -983,7 +1049,7 @@ async function callGeminiWithFallback({
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelSpec.id}:generateContent`;
       const generationConfig = {
         maxOutputTokens: 1536,
-        temperature: thinkingLevel === 'high' ? 0.55 : 0.75,
+        temperature: thinkingLevel === 'high' ? 0.35 : 0.7,
         ...(modelSpec.supportsThinking
           ? { thinkingConfig: { thinkingLevel } }
           : {}),
@@ -1239,7 +1305,18 @@ export async function handleAiMention(payload = {}, opts = {}) {
     recentTurns: Math.floor((memoryState.userMsgs?.length || 0) / 2),
   });
   const useSearch = needsGoogleSearchGrounding(rawMessage);
-  const rag = selectRelevantKnowledgeSlices(cleanedMessage || rawMessage);
+  const ragQuery = buildContextAwareRagQuery(
+    cleanedMessage || rawMessage,
+    memoryState.replyTarget,
+    memoryState.userMsgs,
+    useExpandedMemory,
+  );
+  const rag = selectRelevantKnowledgeSlices(
+    ragQuery,
+    useExpandedMemory
+      ? { maxChars: 6200, maxSlices: 5, alwaysIncludeCore: true }
+      : { maxChars: 1800, maxSlices: 3 },
+  );
 
   const systemPromptRaw = buildAiSystemPrompt({
     userId,

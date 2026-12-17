@@ -81,8 +81,17 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   core: [
     '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /rank, /exp, /doiqua, /top, /info, /frames, /wiki, /updates, /chinhdo):',
     '• 7 Đại Cảnh Giới từ Lv.1→Lv.100 mở dần 1→5 Slot Role; EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135 EXP/5p.',
-    '• /doiqua đổi 1.000 EXP lấy 100 LT. 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds.',
-    '• Wiki https://wiki.thodong.com/ & Web https://realm.thodong.com (v3.0 kế tiếp v2.8: 294 Pet gồm 5 Vampire & 15 Gen-2, 601 Pháp Bảo / 219 Cứu Cực, 131 Linh Vực, 34 Chiến Hồn Chân Thần, /truytinh, /batdiep, /thuongdoan Lv.45, /tulong Lv.75, Vạn Giới 3.0A/3.0B Tiền Đồn; Quà /updates v3.0 +50.000 LT + 5 Tháp Đơn + 5 Tháp 3 + 1 Tournament). Fuyumi giữ Cửu Vĩ Hồng Hồ.',
+    '• /doiqua đổi 1.000 EXP lấy 100 LT. 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker, Lò Đan #2 & /thuongdoan, Lv.60 Voice Msg, Lv.75 /tulong, Lv.80 Soundboard, Lv.100 External Sounds.',
+    '• Wiki https://wiki.thodong.com/ (Bảng Meta https://wiki.thodong.com/meta/) & Web Vạn Giới https://realm.thodong.com. Ver 3.0 hiện hành: 294 Pet (5 Vampire mắt đỏ + 15 Gen-2 Angel/Elf/Thú Nhân), 601 Pháp Bảo / 219 Cứu Cực, 289 Lãnh Địa (131 Linh Vực, 79 Thần Thức, 79 Thần Cảnh), 34 Chiến Hồn Chân Thần, 4 chế độ LT mới (/truytinh, /batdiep, /thuongdoan Lv.45, /tulong Lv.75), Vạn Giới 3.0A/3.0B Tiền Đồn; Quà /updates v3.0 +50.000 LT + 5 Thẻ Tháp Đơn + 5 Thẻ Tháp 3 + 1 Thẻ Tournament. Tiểu thư Fuyumi giữ Độc Bản Cửu Vĩ Hồng Hồ.',
+  ].join('\n'),
+
+  v30_economy_meta: [
+    '[VER 3.0: 4 CHẾ ĐỘ KIẾM LT MỚI, META APEX ECP, VAMPIRE & 60 HIỆP] (/truytinh, /batdiep, /thuongdoan, /tulong, /updates, https://wiki.thodong.com/meta/):',
+    '• 2 Daily LT nhẹ mới (mở từ Lv.1, 0% PvP, ít vốn, endgame tăng ~35% so với newgame; đã cân bằng -25% sản lượng thực chiến): /truytinh (Quan Tinh Truy Tinh, 3 lượt/ngày chọn chòm sao) và /batdiep (Bách Hoa Bắt Điệp, 3 lượt/ngày vợt linh điệp theo mùa/giờ hoa nở). Tổng 2 chế độ ~37.500 LT/tuần.',
+    '• 2 Heavy Mode đầu tư quản lý (bảo toàn 100% vốn gốc nếu lỡ sự kiện, chỉ giảm lãi mẻ đó; lệch early→endgame ~25%): /thuongdoan (Tiên Chu Thương Đoàn mở từ Lv.45, vốn thuê tàu buôn liên châu) và /tulong (Tụ Long Địa Mạch mở từ Lv.75, bố trí Đại Trận khai khoáng Long Mạch ngầm PvE). Cả 4 chế độ khóa trần hệ số nội bộ, không cộng dồn %LT Role ngoài.',
+    '• Meta Apex Ver 3.0 (chỉ số công khai ECP v3.0 — không công khai tỷ lệ thắng/TLT nội bộ): Angel dẫn đầu → Vampire ≈ Elf ≈ Thú Nhân; Top 5 đều là Pet mới Ver 3.0 đủ cả 4 tộc: #1 « Sơ Nguyên - Hỗn Độn Sáng Thế Sứ » (Angel Hỗn Độn), #2 « Tinh Huyết - Xích Hồng Đế Cơ » (Nữ Sơ Vampire Hỏa), #3 « U Lâm - Cổ Mộc Tinh Linh Hậu » (Elf Mộc), #4 « Ngân Hà - Hải Triều Thần Sứ » (Angel Thủy), #5 « Thánh Lộc - Quang Minh Linh Hậu » (Thú Nhân Quang).',
+    '• Chủng tộc mới Vampire (5 Pet mắt đỏ): HP & ATK vượt trội, Hút Máu / Đổi Máu / Giảm & Kháng Hồi Máu; Bộ 3 Cứu Cực nằm ở Linh Vực – Thần Thức – Thần Cảnh (Huyết Vực Cứu Cực 100% sức mạnh + có buff Set 3 món, đốt linh mạch khi Linh Vực còn và bùng Mode Shock khi vỡ Linh Vực). Luật 6-Cứu-Cực: vẫn đeo thêm được 3 Pháp Bảo Cứu Cực nhưng phần Pháp Bảo chỉ giữ ~70% sức mạnh và 0% buff Set Pháp Bảo.',
+    '• Chiến đấu v3.0: tối đa 60 hiệp (từ Hiệp 51 kích hoạt Suy Kiệt Linh Mạch chống câu giờ); 34 Chiến Hồn Độc Nhất cũ mở Chân Thần; +30 Vũ Khí Chân Thần mới + 30 Linh Vực + 15 Thần Thức + 15 Thần Cảnh mới (mạnh hơn cũ ~20%, 70% Độc Nhất / 30% Thường). Quà /updates v3.0: +50.000 LT, 5 Thẻ Reset Tháp Đơn, 5 Thẻ Tháp 3, 1 Thẻ Tournament.',
   ].join('\n'),
 
   combat: [
@@ -168,11 +177,11 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
 
   v28_van_gioi_chinh_do: [
     '[VẠN GIỚI CHINH ĐỒ — CHIẾN LƯỢC WEB] (/chinhdo & https://realm.thodong.com):',
-    '• Bản đồ lục giác 900×900 (20 Vùng), Thiên Đô 169 ô trung tâm, Lõi Cấm Base 250×250 & vành ngoài Lv.8; giãn cách >=12 ô. Độc lập LEGACY <-> TUF.',
-    '• 4 Chặng (4d/chặng): C1 Lv.1–3, C2 Lv.4–5 & Mê Cung Slime, C3 Lv.6–7 & 5 Pet Sinh Tử, C4 Lv.8. Tân thủ Khiên 5d, +10.000 Tri Linh & 20 Dân Công + 20 Bộ Binh (khóa nội bộ).',
-    '• 3 khoang (Lương/Nước/Hàng), Quan Đạo -35%, Linh Chu (×2 tốc, ×5 tải), Tinh Nhuệ Lv.1–10 (±10%), Radar 120–144 ô + DM 2p.',
-    '• 5 Pet Sinh Tử Thật (200–800 quân): tử trận xóa khỏi Discord nhưng giữ 100% Cứu Cực & Ví Bé LT. Slime dùng Vòng Tay Hồi Sinh (0% chết thật, Rương 7d).',
-    '• 22 thô → 44 đặc sản (1.4–1.7×). V3.0A/3.0B thêm Tiền Đồn 3 nhánh & Tiếp Tế (Auto-Convoy Chặng 2+ giữ sàn 25%). Nạp 10k LT=2k TL (2k/d, 10k/w); Cầu Đổi 60k–225k/w (Sàn 70%); PvP đốt 60%.',
+    '• Bản đồ lục giác 900×900 (20 Vùng), Vạn Giới Thiên Đô 169 ô trung tâm, Lõi Cấm Base 250×250 & vành ngoài Lv.8; giãn cách >=12 ô. Độc lập LEGACY <-> TUF.',
+    '• 4 Chặng thực chiến (3 ngày/chặng): C1 (N1–3) Thành Lv.1–3; C2 (N4–6) Thành Lv.4–5, Auto-Trade, Tiền Đồn & Cổ Tháp Mê Cung; C3 (N7–9) Thành Lv.6–7, Công Thành PvP & 5 Pet Sinh Tử; C4 (N10+) Thành Lv.8 & Tranh Bá Thiên Đô. Tân thủ Khiên 5d, +10.000 Tri Linh & 20 Dân Công + 20 Bộ Binh.',
+    '• 3 khoang (Lương/Nước/Hàng), Quan Đạo -35%, Linh Chu (×2 tốc, ×5 tải), Tinh Nhuệ Lv.1–10 (±10%), Radar 120–144 ô + DM 2p. Có chức năng Gỡ / Xây Lại 4 ô công trình ở cả Thành Chính & Tiền Đồn (trừ phí -TL, không hoàn TL cũ).',
+    '• Quy tắc cộng dồn (stack) công trình: Lò Tinh Luyện stack chung với Công Phường (-10% thời gian/cấp, trần -50% ở tổng 5 cấp); Kho Hầm Băng ở Thành Chính KHÔNG stack (chỉ cần 1 cái cố định -50% hư hỏng), ở Tiền Đồn stack -10%/cấp (trần -50% ở 5 cấp); Y Quán stack thủ thành PvP (+5% cứu thương/cấp, trần +25% ở 5 cấp → tối đa 75% cứu thương, chữa tại thành chỉ cần 1 cái 12 TL/lính); Nông trại/Giếng/Trường Thành (+12 DEF/cấp)/Nha Môn/Tửu Lâu/Thương Hội stack toàn phần; Bến Sông & Giáo Trường chỉ cần 1 cái.',
+    '• 5 Pet Sinh Tử Thật (500–800 quân): tử trận xóa khỏi Discord nhưng giữ 100% Cứu Cực & Ví Bé LT. Cổ Tháp Mê Cung dùng Linh Hoàn Hồi Sinh (0% chết thật, Rương 7d). 22 thô → 44 đặc sản (1.4–1.7×). Tiền Đồn 3 nhánh + Auto-Convoy (giữ sàn 25%). Nạp 10k LT=2k TL (2k/d, 10k/w); Cầu Đổi 60k–225k/w (Sàn 70%); PvP đốt 60%.',
   ].join('\n'),
 });
 
@@ -496,12 +505,52 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'ngu thuy dong dieu', w: 6 },
     { kw: 'thanh khi duong than', w: 6 },
   ],
+  v30_economy_meta: [
+    { kw: '3.0', w: 7 },
+    { kw: 'v3.0', w: 8 },
+    { kw: 'ver 3.0', w: 8 },
+    { kw: 'truytinh', w: 8 },
+    { kw: 'truy tinh', w: 8 },
+    { kw: 'quan tinh', w: 7 },
+    { kw: 'batdiep', w: 8 },
+    { kw: 'bat diep', w: 8 },
+    { kw: 'bach hoa', w: 7 },
+    { kw: 'thuongdoan', w: 8 },
+    { kw: 'thuong doan', w: 8 },
+    { kw: 'tien chu', w: 7 },
+    { kw: 'tulong', w: 8 },
+    { kw: 'tu long', w: 8 },
+    { kw: 'long mach', w: 7 },
+    { kw: 'dia mach', w: 7 },
+    { kw: 'ecp', w: 8 },
+    { kw: 'meta', w: 7 },
+    { kw: 'tier list', w: 7 },
+    { kw: 'top 1', w: 6 },
+    { kw: 'top 5', w: 6 },
+    { kw: 'so nguyen', w: 7 },
+    { kw: 'vampire', w: 8 },
+    { kw: 'huyet toc', w: 8 },
+    { kw: 'huyet vuc', w: 8 },
+    { kw: 'nu so', w: 7 },
+    { kw: 'mode shock', w: 7 },
+    { kw: '60 hiep', w: 8 },
+    { kw: 'hiep 51', w: 7 },
+    { kw: 'chong cau gio', w: 7 },
+    { kw: 'chien hon chan than', w: 7 },
+    { kw: 'qua 3.0', w: 7 },
+    { kw: 'gen-2', w: 6 },
+    { kw: 'gen 2', w: 6 },
+  ],
   v28_van_gioi_chinh_do: [
     { kw: 'van gioi chinh do', w: 8 },
+    { kw: 'van gioi', w: 6 },
     { kw: 'chinhdo', w: 8 },
     { kw: 'realm.thodong.com', w: 8 },
     { kw: 'tri linh', w: 7 },
+    { kw: 'co thap me cung', w: 8 },
+    { kw: 'me cung', w: 6 },
     { kw: 'me cung slime', w: 7 },
+    { kw: 'linh hoan hoi sinh', w: 7 },
     { kw: 'vong tay hoi sinh', w: 7 },
     { kw: 'auto-retreat', w: 6 },
     { kw: 'quan dao', w: 6 },
@@ -509,7 +558,7 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'cam base', w: 6 },
     { kw: 'no-base core', w: 6 },
     { kw: 'linh chu', w: 6 },
-    { kw: 'thanh chinh', w: 5 },
+    { kw: 'thanh chinh', w: 6 },
     { kw: 'sinh tu that', w: 6 },
     { kw: 'nap tri linh', w: 7 },
     { kw: 'von khai quoc', w: 7 },
@@ -517,14 +566,25 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'outpost', w: 7 },
     { kw: 'auto-convoy', w: 6 },
     { kw: 'supply convoy', w: 6 },
+    { kw: 'lo tinh luyen', w: 7 },
+    { kw: 'kho ham bang', w: 7 },
+    { kw: 'y quan', w: 7 },
+    { kw: 'cong don', w: 5 },
+    { kw: 'stack', w: 5 },
+    { kw: 'go cong trinh', w: 7 },
+    { kw: 'xay lai', w: 5 },
   ],
 });
 
 /**
- * Mini-RAG selector: chỉ trích xuất 1-3 mảnh kiến thức liên quan nhất (~400-1.800 ký tự)
- * thay vì nhồi toàn bộ tài liệu mâu thuẫn >10k ký tự.
+ * Mini-RAG selector: mặc định trích xuất 1-3 mảnh liên quan nhất (~400-1.800 ký tự),
+ * và ở chế độ ngữ cảnh rộng 30k (`maxChars = 6000, maxSlices = 5, alwaysIncludeCore = true`)
+ * nạp đủ tổng quan Ver 3.0 + chi tiết các hệ thống liên quan.
  */
-export function selectRelevantKnowledgeSlices(message, { maxChars = 1800, maxSlices = 3 } = {}) {
+export function selectRelevantKnowledgeSlices(
+  message,
+  { maxChars = 1800, maxSlices = 3, alwaysIncludeCore = false } = {},
+) {
   const folded = foldForMatch(message);
   if (!folded) {
     return { keys: [], slices: [], text: '', charCount: 0 };
@@ -538,7 +598,7 @@ export function selectRelevantKnowledgeSlices(message, { maxChars = 1800, maxSli
         score += rule.w;
       }
     }
-    if (score > 0) {
+    if (score > 0 && AI_KNOWLEDGE_SLICES[key]) {
       scored.push({ key, score, text: AI_KNOWLEDGE_SLICES[key] });
     }
   }
@@ -560,6 +620,20 @@ export function selectRelevantKnowledgeSlices(message, { maxChars = 1800, maxSli
       selectedKeys.push(item.key);
       selectedSlices.push(item.text);
       totalLen += sepLen + item.text.length;
+    }
+  }
+
+  if (
+    alwaysIncludeCore
+    && !selectedKeys.includes('core')
+    && selectedKeys.length < maxSlices
+    && AI_KNOWLEDGE_SLICES.core
+  ) {
+    const sepLen = selectedSlices.length > 0 ? 2 : 0;
+    if (totalLen + sepLen + AI_KNOWLEDGE_SLICES.core.length <= maxChars) {
+      selectedKeys.push('core');
+      selectedSlices.push(AI_KNOWLEDGE_SLICES.core);
+      totalLen += sepLen + AI_KNOWLEDGE_SLICES.core.length;
     }
   }
 

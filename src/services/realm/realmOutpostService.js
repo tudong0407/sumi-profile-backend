@@ -1741,44 +1741,76 @@ export async function buildOutpostTileFacility(tx, userId, outpostId, q, r, buil
     ) || null;
   }
 
-  if (existingTile && existingTile.building_id && existingTile.building_id !== normalizedId) {
+  const isDifferentExisting = Boolean(existingTile && existingTile.building_id && existingTile.building_id !== normalizedId);
+  if (isDifferentExisting && opts.replaceExisting !== true) {
     throw makeRealmError('FACILITY_SLOT_OCCUPIED', `Slot #${slot} tại (${iq}, ${ir}) đã có công trình khác.`);
   }
   const currentBuildingLv = existingTile ? Math.max(1, Math.floor(Number(existingTile.building_level || 1))) : 0;
-  if (existingTile && currentBuildingLv >= maxLv) {
+  if (!isDifferentExisting && existingTile && currentBuildingLv >= maxLv) {
     throw makeRealmError('BUILDING_MAX_LEVEL_REACHED', `Công trình ${bMeta.name} tại slot #${slot} đã đạt cấp tối đa Lv.${maxLv}.`);
   }
-  const nextLv = existingTile ? Math.min(maxLv, currentBuildingLv + 1) : 1;
+  const nextLv = isDifferentExisting ? 1 : (existingTile ? Math.min(maxLv, currentBuildingLv + 1) : 1);
 
   const baseCostTl = Math.max(0, Math.floor(Number(bMeta.baseCostTl || 350)));
-  const costTl = Math.max(0, Math.round(baseCostTl * nextLv));
+  const buildCostTl = Math.max(0, Math.round(baseCostTl * nextLv));
+  let demolishCostTl = 0;
+  let replacedBuildingId = null;
+  let replacedBuildingName = null;
+  let replacedBuildingLevel = 0;
+  if (isDifferentExisting && opts.replaceExisting === true) {
+    const oldMeta = BUILDING_BY_ID[existingTile.building_id] || AGRICULTURE_BUILDING_BY_ID[existingTile.building_id] || null;
+    demolishCostTl = Math.max(100, Math.round(Number(oldMeta?.baseCostTl || 350) * 0.25 * currentBuildingLv));
+    replacedBuildingId = existingTile.building_id;
+    replacedBuildingName = oldMeta?.name || existingTile.building_id;
+    replacedBuildingLevel = currentBuildingLv;
+  }
+  const costTl = buildCostTl + demolishCostTl;
+  const ledgerTxType = replacedBuildingId ? 'outpost_facility_rebuild' : 'outpost_build';
+  const reasonLabel = replacedBuildingId
+    ? `gỡ ${replacedBuildingName} & xây lại ${bMeta.name} tại Tiền Đồn`
+    : `xây ${bMeta.name} tại Tiền Đồn`;
   if (opts.requireTriLinh !== false && costTl > 0) {
     const { player } = await resolvePlayerAndCitadel(tx, uid, seasonId, { forUpdate: true });
     if (!player) throw makeRealmError('PLAYER_NOT_FOUND', 'Không tìm thấy hồ sơ lãnh chúa.');
     const debit = planInternalTriLinhDebit(player, costTl, {
       weekKey,
-      reasonLabel: `xây ${bMeta.name} tại Tiền Đồn`,
+      reasonLabel,
     });
     if (isPgTx(tx)) {
-      await tx.query(
+      const updP = await tx.query(
         `UPDATE realm.players
          SET pvp_spoils_tl = pvp_spoils_tl - $1,
              tri_linh = tri_linh - $2,
              meta = $3::jsonb,
              updated_at = $4::timestamptz
-         WHERE player_id = $5 AND pvp_spoils_tl >= $1 AND tri_linh >= $2;`,
+         WHERE player_id = $5 AND pvp_spoils_tl >= $1 AND tri_linh >= $2
+         RETURNING tri_linh, pvp_spoils_tl;`,
         [debit.pvpSpent, debit.pureSpent, JSON.stringify(debit.nextMeta), nowIso, player.player_id],
       );
+      if (updP && typeof updP.rowCount === 'number' && updP.rowCount === 0) {
+        throw makeRealmError('INSUFFICIENT_TRI_LINH', `Không đủ Tri Linh để ${reasonLabel}.`);
+      }
       await tx.query(
         `INSERT INTO realm.economy_ledger (ledger_id, season_id, player_id, tx_type, tl_delta, lt_delta, is_pvp_spoils, meta, created_at)
-         VALUES ($1, $2, $3, 'outpost_build', $4, 0, $5, $6::jsonb, $7::timestamptz);`,
+         VALUES ($1, $2, $3, $4, $5, 0, $6, $7::jsonb, $8::timestamptz);`,
         [
           `opb_${crypto.randomUUID()}`,
           seasonId,
           player.player_id,
+          ledgerTxType,
           -costTl,
           debit.pvpSpent > 0 && debit.pureSpent === 0,
-          JSON.stringify({ outpostId: outpost.outpost_id, buildingId: normalizedId, q: iq, r: ir, slotIndex: slot, nextLv }),
+          JSON.stringify({
+            outpostId: outpost.outpost_id,
+            buildingId: normalizedId,
+            q: iq,
+            r: ir,
+            slotIndex: slot,
+            nextLv,
+            buildCostTl,
+            demolishCostTl,
+            ...(replacedBuildingId ? { replacedBuildingId, replacedBuildingLevel } : {}),
+          }),
           nowIso,
         ],
       );
@@ -1801,15 +1833,16 @@ export async function buildOutpostTileFacility(tx, userId, outpostId, q, r, buil
     updated_at: nowIso,
   };
 
+  const needsDefRecalc = normalizedId === 'bld_09_tuong_thanh' || replacedBuildingId === 'bld_09_tuong_thanh';
   if (isPgTx(tx)) {
     await tx.query(
       `INSERT INTO realm.outpost_tiles (tile_key, season_id, outpost_id, q, r, slot_index, building_id, building_level, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz)
        ON CONFLICT (season_id, outpost_id, q, r, slot_index)
-       DO UPDATE SET building_level = EXCLUDED.building_level, updated_at = EXCLUDED.updated_at;`,
+       DO UPDATE SET building_id = EXCLUDED.building_id, building_level = EXCLUDED.building_level, updated_at = EXCLUDED.updated_at;`,
       [tileKey, seasonId, outpost.outpost_id, iq, ir, slot, normalizedId, nextLv, nowIso],
     );
-    if (normalizedId === 'bld_09_tuong_thanh') {
+    if (needsDefRecalc) {
       const fRes = await tx.query(`SELECT building_id, building_level FROM realm.outpost_tiles WHERE outpost_id = $1;`, [outpost.outpost_id]);
       const specs = getOutpostSpecs(outpost.specialty, outpost.level, fRes?.rows || [], { q: outpost.center_q, r: outpost.center_r });
       await tx.query(
@@ -1819,12 +1852,13 @@ export async function buildOutpostTileFacility(tx, userId, outpostId, q, r, buil
     }
   } else {
     if (existingTile) {
+      existingTile.building_id = normalizedId;
       existingTile.building_level = nextLv;
       existingTile.updated_at = nowIso;
     } else {
       tx.outpostTiles.push(tileRow);
     }
-    if (normalizedId === 'bld_09_tuong_thanh') {
+    if (needsDefRecalc) {
       const myTiles = tx.outpostTiles.filter((t) => String(t.outpost_id) === String(outpost.outpost_id));
       const specs = getOutpostSpecs(outpost.specialty, outpost.level, myTiles, { q: outpost.center_q, r: outpost.center_r });
       outpost.def_power = specs.defPower;
@@ -1838,7 +1872,147 @@ export async function buildOutpostTileFacility(tx, userId, outpostId, q, r, buil
     buildingName: bMeta.name,
     buildingLevel: tileRow.building_level,
     costTl,
-    message: `Đã xây ${bMeta.name} Lv.${tileRow.building_level} tại ${outpost.name} (${iq}, ${ir})!`,
+    buildCostTl,
+    demolishCostTl,
+    ...(replacedBuildingId ? { replacedBuildingId, replacedBuildingName, replacedBuildingLevel } : {}),
+    message: replacedBuildingId
+      ? `Đã gỡ ${replacedBuildingName} Lv.${replacedBuildingLevel} (-${demolishCostTl.toLocaleString('vi-VN')} TL) & xây lại ${bMeta.name} Lv.${nextLv} tại ${outpost.name} Ô ${slot + 1} (Tổng -${costTl.toLocaleString('vi-VN')} TL)!`
+      : `Đã xây ${bMeta.name} Lv.${tileRow.building_level} tại ${outpost.name} (${iq}, ${ir}) (-${costTl.toLocaleString('vi-VN')} TL)!`,
+  };
+}
+
+/**
+ * Demolishes an existing facility in one of an active Outpost's 4 slots/hex.
+ * Charges a non-refundable Tri Linh demolition fee (25% of baseCost * level, min 100 TL).
+ */
+export async function demolishOutpostTileFacility(tx, userId, outpostId, q, r, slotIndex = 0, opts = {}) {
+  const uid = String(userId ?? '').trim();
+  const now = toEpochMs(opts.nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+  const weekKey = getVnMondayWeekKey(now);
+
+  const outpost = await resolveOutpostForOwner(tx, uid, outpostId, { forUpdate: true });
+  if (outpost.status !== 'active') {
+    throw makeRealmError('OUTPOST_NOT_ACTIVE', 'Chỉ Tiền Đồn đang hoạt động mới có thể gỡ công trình.');
+  }
+
+  const iq = parseStrictInt(q);
+  const ir = parseStrictInt(r);
+  const slot = parseStrictInt(slotIndex);
+  if (iq === null || ir === null) {
+    throw makeRealmError('INVALID_COORDINATES', 'Tọa độ ô công trình Tiền Đồn không hợp lệ.');
+  }
+  if (slot === null || slot < 0 || slot >= OUTPOST_CONSTANTS.SLOTS_PER_HEX) {
+    throw makeRealmError('INVALID_SLOT_INDEX', `slotIndex phải nằm trong [0, ${OUTPOST_CONSTANTS.SLOTS_PER_HEX - 1}].`);
+  }
+
+  const footprint = computeOutpostHexes(Number(outpost.center_q), Number(outpost.center_r), Number(outpost.level || 1));
+  if (!footprint.some((h) => h.q === iq && h.r === ir)) {
+    throw makeRealmError('TILE_NOT_IN_OUTPOST_FOOTPRINT', `Ô (${iq}, ${ir}) không nằm trong lãnh thổ Tiền Đồn.`);
+  }
+
+  const seasonId = String(outpost.season_id || opts.seasonId || 'season_1');
+  let existingTile = null;
+  if (isPgTx(tx)) {
+    const exRes = await tx.query(
+      `SELECT * FROM realm.outpost_tiles WHERE outpost_id = $1 AND q = $2 AND r = $3 AND slot_index = $4 LIMIT 1 FOR UPDATE;`,
+      [outpost.outpost_id, iq, ir, slot],
+    );
+    existingTile = exRes?.rows?.[0] || null;
+  } else {
+    if (!Array.isArray(tx.outpostTiles)) tx.outpostTiles = [];
+    existingTile = tx.outpostTiles.find(
+      (t) => t && String(t.outpost_id) === String(outpost.outpost_id) && Number(t.q) === iq && Number(t.r) === ir && Number(t.slot_index) === slot,
+    ) || null;
+  }
+
+  if (!existingTile || !existingTile.building_id) {
+    throw makeRealmError('FACILITY_SLOT_EMPTY', `Ô ${slot + 1} tại (${iq}, ${ir}) đang trống, không có công trình để gỡ.`);
+  }
+
+  const oldBuildingId = String(existingTile.building_id);
+  const oldLevel = Math.max(1, Math.floor(Number(existingTile.building_level || 1)));
+  const oldMeta = BUILDING_BY_ID[oldBuildingId] || AGRICULTURE_BUILDING_BY_ID[oldBuildingId] || null;
+  const oldName = oldMeta?.name || oldBuildingId;
+  const costTl = Math.max(100, Math.round(Number(oldMeta?.baseCostTl || 350) * 0.25 * oldLevel));
+
+  if (opts.requireTriLinh !== false && costTl > 0) {
+    const { player } = await resolvePlayerAndCitadel(tx, uid, seasonId, { forUpdate: true });
+    if (!player) throw makeRealmError('PLAYER_NOT_FOUND', 'Không tìm thấy hồ sơ lãnh chúa.');
+    const debit = planInternalTriLinhDebit(player, costTl, {
+      weekKey,
+      reasonLabel: `gỡ ${oldName} tại Tiền Đồn`,
+    });
+    if (isPgTx(tx)) {
+      const updP = await tx.query(
+        `UPDATE realm.players
+         SET pvp_spoils_tl = pvp_spoils_tl - $1,
+             tri_linh = tri_linh - $2,
+             meta = $3::jsonb,
+             updated_at = $4::timestamptz
+         WHERE player_id = $5 AND pvp_spoils_tl >= $1 AND tri_linh >= $2
+         RETURNING tri_linh, pvp_spoils_tl;`,
+        [debit.pvpSpent, debit.pureSpent, JSON.stringify(debit.nextMeta), nowIso, player.player_id],
+      );
+      if (updP && typeof updP.rowCount === 'number' && updP.rowCount === 0) {
+        throw makeRealmError('INSUFFICIENT_TRI_LINH', `Không đủ Tri Linh để gỡ ${oldName} tại Tiền Đồn.`);
+      }
+      await tx.query(
+        `INSERT INTO realm.economy_ledger (ledger_id, season_id, player_id, tx_type, tl_delta, lt_delta, is_pvp_spoils, meta, created_at)
+         VALUES ($1, $2, $3, 'outpost_facility_demolish', $4, 0, $5, $6::jsonb, $7::timestamptz);`,
+        [
+          `opd_${crypto.randomUUID()}`,
+          seasonId,
+          player.player_id,
+          -costTl,
+          debit.pvpSpent > 0 && debit.pureSpent === 0,
+          JSON.stringify({ outpostId: outpost.outpost_id, removedBuildingId: oldBuildingId, removedBuildingLevel: oldLevel, q: iq, r: ir, slotIndex: slot }),
+          nowIso,
+        ],
+      );
+    } else {
+      player.pvp_spoils_tl = debit.nextPvpTl;
+      player.tri_linh = debit.nextPureTl;
+      player.meta = debit.nextMeta;
+    }
+  }
+
+  if (isPgTx(tx)) {
+    await tx.query(
+      `DELETE FROM realm.outpost_tiles WHERE outpost_id = $1 AND q = $2 AND r = $3 AND slot_index = $4;`,
+      [outpost.outpost_id, iq, ir, slot],
+    );
+    if (oldBuildingId === 'bld_09_tuong_thanh') {
+      const fRes = await tx.query(`SELECT building_id, building_level FROM realm.outpost_tiles WHERE outpost_id = $1;`, [outpost.outpost_id]);
+      const specs = getOutpostSpecs(outpost.specialty, outpost.level, fRes?.rows || [], { q: outpost.center_q, r: outpost.center_r });
+      await tx.query(
+        `UPDATE realm.outposts SET def_power = $1, updated_at = $2::timestamptz WHERE outpost_id = $3;`,
+        [specs.defPower, nowIso, outpost.outpost_id],
+      );
+    }
+  } else {
+    const idx = tx.outpostTiles.findIndex(
+      (t) => t && String(t.outpost_id) === String(outpost.outpost_id) && Number(t.q) === iq && Number(t.r) === ir && Number(t.slot_index) === slot,
+    );
+    if (idx >= 0) tx.outpostTiles.splice(idx, 1);
+    if (oldBuildingId === 'bld_09_tuong_thanh') {
+      const myTiles = tx.outpostTiles.filter((t) => String(t.outpost_id) === String(outpost.outpost_id));
+      const specs = getOutpostSpecs(outpost.specialty, outpost.level, myTiles, { q: outpost.center_q, r: outpost.center_r });
+      outpost.def_power = specs.defPower;
+    }
+  }
+
+  return {
+    ok: true,
+    outpostId: outpost.outpost_id,
+    q: iq,
+    r: ir,
+    slotIndex: slot,
+    removedBuildingId: oldBuildingId,
+    removedBuildingName: oldName,
+    removedBuildingLevel: oldLevel,
+    costTl,
+    message: `Đã gỡ ${oldName} Lv.${oldLevel} tại ${outpost.name} Ô ${slot + 1} (${iq}, ${ir}) (-${costTl.toLocaleString('vi-VN')} TL)!`,
   };
 }
 

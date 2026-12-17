@@ -39,7 +39,7 @@ const FACTION_META = Object.freeze({
     name_vi: 'Thiên Thần (Angel)',
     short_label: 'Angel',
     accent: 'gold',
-    identity_vi: 'Tốc độ khởi phát đỉnh cao (SPD 690-770), dẫn đầu mặt bằng toàn cục và giữ vị thế Đỉnh #1 Công Khai cùng bộ Chuyên Vũ Vạn Tương 1.14x.',
+    identity_vi: 'Tốc độ khởi phát đỉnh cao (SPD 690-770), dẫn đầu mặt bằng toàn cục và giữ vị thế Top #1 cùng bộ Chuyên Vũ Vạn Tương 1.14x.',
     signature_rule_vi: 'Chuyên Vũ Cứu Cực 3/3 (Dạng 3) • Đeo chéo vẫn giữ 1.14x & Set 2/3 (+8% SPD / +6% All).',
   },
   vampire: {
@@ -79,9 +79,9 @@ const FACTION_META = Object.freeze({
 const META_PILLARS = Object.freeze([
   {
     code: '01',
-    title: 'Thuật Toán SuMi-ECP v3.0 (Tất Định)',
+    title: 'Thuật Toán ECP v3.0 (Tất Định)',
     badge: 'Đo Lực Chiến Chuẩn',
-    summary: 'Chỉ số sức mạnh SuMi-ECP v3.0 được tính tất định 100% (không RNG) từ 2 tầng: Chỉ số biên dịch thực tế Lv.100 10 sao kèm bộ trang bị chuẩn × Hệ số tổng hợp 5 trục kỹ năng (Công, Thủ, Duy Trì, Khống Chế & Tốc, Cộng Hưởng Sáng Thế).',
+    summary: 'Chỉ số sức mạnh ECP v3.0 được tính tất định 100% (không RNG) từ 2 tầng: Chỉ số biên dịch thực tế Lv.100 10 sao kèm bộ trang bị chuẩn × Hệ số tổng hợp 5 trục kỹ năng (Công, Thủ, Duy Trì, Khống Chế & Tốc, Cộng Hưởng Sáng Thế).',
     points: [
       'Cùng một Linh Thú và cảnh giới luôn trả về duy nhất một điểm ECP nhất quán, đánh giá công bằng giữa DPS, Tank, Support và Hybrid.',
       'Tích hợp trọn vẹn sức mạnh bộ 3/3 Huyết Vực Cứu Cực của Vampire (Bào Mạch, Mode Shock, Huyết Thuế Phệ Dưỡng, Hút máu xuyên Khiên) và định lượng thực chiến Thần Kỹ Sáng Thế nên nhìn trực tiếp vào điểm ECP là thấy ngay tương quan sức mạnh thực chiến giữa các Tộc.',
@@ -129,12 +129,12 @@ function resolveFactionKey(pet) {
 }
 
 function resolveHnTierMeta(rank) {
-  if (rank === 1) return { tier_key: 'apex_sovereign', tier_label: 'Đỉnh #1 Công Khai' };
-  if (rank <= 5) return { tier_key: 'top5_quartet', tier_label: 'Ngũ Đại Tứ Tộc Mới' };
-  if (rank <= 12) return { tier_key: 'top12_apex', tier_label: 'Thập Nhị Đỉnh Phong' };
-  if (rank <= 20) return { tier_key: 'top20_elite', tier_label: 'Top 20 Tinh Anh' };
-  if (rank <= 42) return { tier_key: 'tier_s', tier_label: 'Hạng S (Hồn Nguyên)' };
-  return { tier_key: 'tier_a', tier_label: 'Hạng A (Hồn Nguyên)' };
+  if (rank === 1) return { tier_key: 'apex_sovereign', tier_label: 'Top 1' };
+  if (rank <= 5) return { tier_key: 'top5_quartet', tier_label: 'Top 2 - 5' };
+  if (rank <= 12) return { tier_key: 'top12_apex', tier_label: 'Top 6 - 12' };
+  if (rank <= 20) return { tier_key: 'top20_elite', tier_label: 'Top 13 - 20' };
+  if (rank <= 42) return { tier_key: 'tier_s', tier_label: 'Top 21 - 42' };
+  return { tier_key: 'tier_a', tier_label: 'Top 43+' };
 }
 
 function resolveEvoTierMeta(rank) {
@@ -162,6 +162,14 @@ function makeTacticalBrief(pet) {
 
 function buildRelicIconMap(equipment = [], domains = []) {
   const slotOrder = { weapon: 0, gem: 1, soul: 2, domain: 0, sense: 1, realm: 2 };
+  const slotLabels = {
+    weapon: 'Vũ Khí',
+    gem: 'Bảo Ngọc',
+    soul: 'Chiến Hồn',
+    domain: 'Linh Vực',
+    sense: 'Thần Thức',
+    realm: 'Thần Cảnh',
+  };
   const map = new Map();
   const pushEntry = (ownerId, rec) => {
     if (!ownerId || !rec?.icon_url) return;
@@ -171,16 +179,26 @@ function buildRelicIconMap(equipment = [], domains = []) {
 
   for (const eq of equipment) {
     if (!eq?.owner_pet_id) continue;
+    const slot = eq.slot || 'weapon';
     pushEntry(eq.owner_pet_id, {
-      slot: eq.slot || 'weapon',
+      id: eq.item_id,
+      kind: 'equip',
+      form: eq.is_signature ? 's3' : 'base',
+      slot,
+      slot_label: eq.slot_label || slotLabels[slot] || 'Pháp Bảo',
       name: eq.item_name || eq.item_id,
       icon_url: eq.image_url,
     });
   }
   for (const dm of domains) {
     if (!dm?.owner_pet_id) continue;
+    const slot = dm.kind || 'domain';
     pushEntry(dm.owner_pet_id, {
-      slot: dm.kind || 'domain',
+      id: dm.id,
+      kind: 'domain',
+      form: 'base',
+      slot,
+      slot_label: dm.kind_label || slotLabels[slot] || 'Lãnh Địa',
       name: dm.name || dm.id,
       icon_url: dm.image_url,
     });
@@ -476,8 +494,8 @@ export async function buildMetaV30Data(pets = [], { equipment = [], domains = []
   return {
     version: '3.0',
     ecp_version: ECP_VERSION,
-    title_vi: 'Hồ Sơ Meta & Tier List Toàn Bộ — SuMi Ver 3.0',
-    subtitle_vi: 'Xếp hạng đầy đủ toàn bộ Linh Thú theo từng cảnh giới (Hồn Nguyên • Chân Thần • Bản Gốc • Đỉnh Cao) với ảnh Splash tương ứng, đủ icon Tộc/Hệ/Cảnh Giới/Trấn Bảo và điểm SuMi-ECP v3.0.',
+    title_vi: 'Meta Apex & Tier List Toàn Bộ — Ver 3.0',
+    subtitle_vi: 'Xếp hạng đầy đủ toàn bộ Linh Thú theo từng cảnh giới (Hồn Nguyên • Chân Thần • Bản Gốc • Đỉnh Cao) với ảnh Splash tương ứng, đủ icon Tộc/Hệ/Cảnh Giới/Trấn Bảo và điểm ECP v3.0.',
     total_public_hon_nguyen: tierlistHonNguyen.length,
     total_public_chan_than: tierlistChanThan.length,
     total_public_pets: tierlistBase.length,
@@ -515,7 +533,7 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
   <title>Tier List Toàn Bộ &amp; Meta Ver 3.0 — SuMi Wiki Ver 3.0</title>
-  <meta name="description" content="Bảng Xếp Hạng Tier List đầy đủ toàn bộ Linh Thú SuMi Ver 3.0 theo từng cảnh giới (Hồn Nguyên ${totalHn}, Chân Thần ${totalEvo}, Bản Gốc ${totalPets}) kèm ảnh Splash tương ứng, biểu tượng Tộc/Hệ/Trấn Bảo và chỉ số Sức Mạnh tất định SuMi-ECP v3.0.">
+  <meta name="description" content="Bảng Xếp Hạng Tier List đầy đủ toàn bộ Linh Thú Ver 3.0 theo từng cảnh giới (Hồn Nguyên ${totalHn}, Chân Thần ${totalEvo}, Bản Gốc ${totalPets}) kèm ảnh Splash tương ứng, biểu tượng Tộc/Hệ/Trấn Bảo và chỉ số Sức Mạnh tất định ECP v3.0.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -531,8 +549,8 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
           <span class="meta-kicker-dot" aria-hidden="true"></span>
           <span>HỒ SƠ CHÍNH THỨC • VER 3.0 MEGA EXPANSION</span>
         </div>
-        <h1>Tier List Toàn Bộ &amp; Sức Mạnh SuMi-ECP v3.0</h1>
-        <p class="meta-hero-lead">Bảng xếp hạng đầy đủ toàn bộ Linh Thú công khai theo từng cảnh giới (Hồn Nguyên ${totalHn} • Chân Thần ${totalEvo} • Bản Gốc ${totalPets}), hiển thị đúng ảnh Splash tương ứng, đầy đủ biểu tượng Tộc, Hệ, Cảnh Giới, bộ 3 Trấn Bảo và điểm Sức Mạnh tất định SuMi-ECP v3.0.</p>
+        <h1>Tier List Toàn Bộ &amp; Sức Mạnh ECP v3.0</h1>
+        <p class="meta-hero-lead">Bảng xếp hạng đầy đủ toàn bộ Linh Thú theo từng cảnh giới (Hồn Nguyên ${totalHn} • Chân Thần ${totalEvo} • Bản Gốc ${totalPets}), hiển thị đúng ảnh Splash tương ứng, đầy đủ biểu tượng Tộc, Hệ, Cảnh Giới, bộ 3 Trấn Bảo và điểm Sức Mạnh tất định ECP v3.0.</p>
         <div class="meta-hero-actions no-print">
           <a class="btn-primary btn-sm" href="#meta-top20-section">Mở Tier List Đầy Đủ</a>
           <a class="btn-ghost btn-sm" href="#meta-all-ecp-section">Lưới Ảnh Nhanh (${totalHn} HN)</a>
@@ -544,7 +562,7 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
       </div>
       <div class="meta-kpi-grid" aria-label="Thông số tổng quan Meta Ver 3.0">
         <div class="meta-kpi-card">
-          <span class="meta-kpi-label">Đỉnh Công Khai</span>
+          <span class="meta-kpi-label">Top #1 Apex</span>
           <strong class="meta-kpi-val num-mono">${maxEcpLabel}</strong>
           <small>ECP • Hỗn Độn Sáng Thế Sứ</small>
         </div>
@@ -570,14 +588,12 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
       <div class="meta-sec-head">
         <div>
           <span class="meta-sec-index">01</span>
-          <h2 id="meta-factions-heading">Đỉnh #1 Công Khai &amp; Tứ Tộc Apex Ver 3.0</h2>
+          <h2 id="meta-factions-heading">Meta Apex Ver 3.0</h2>
         </div>
-        <p class="meta-sec-note">Mỗi tộc đều sở hữu đại diện mới ngay trong Top 5 và phân bổ đối xứng 5 / 5 / 5 / 5 trong Top 20.</p>
       </div>
       <div id="meta-apex-bento" class="meta-apex-bento">
-        <div class="portal-loading">Đang tải dữ liệu Tứ Tộc Ver 3.0...</div>
+        <div class="portal-loading">Đang tải dữ liệu Meta Apex Ver 3.0...</div>
       </div>
-      <div id="meta-sovereign-note" class="meta-sovereign-banner hidden"></div>
     </section>
 
     <section class="meta-section" id="meta-top20-section" aria-labelledby="meta-top20-heading">
@@ -586,7 +602,7 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
           <span class="meta-sec-index">02</span>
           <h2 id="meta-top20-heading">Bảng Tier List Đầy Đủ Toàn Bộ Ver 3.0</h2>
         </div>
-        <p id="meta-tierlist-note" class="meta-sec-note">Chọn cảnh giới để xem toàn bộ bảng xếp hạng kèm ảnh Splash, biểu tượng Tộc, Hệ, Cảnh Giới và điểm SuMi-ECP v3.0.</p>
+        <p id="meta-tierlist-note" class="meta-sec-note">Chọn cảnh giới để xem toàn bộ bảng xếp hạng kèm ảnh Splash, biểu tượng Tộc, Hệ, Cảnh Giới và điểm ECP v3.0.</p>
       </div>
 
       <div class="meta-form-switcher no-print" id="meta-form-pills" role="tablist" aria-label="Chọn cảnh giới bảng Tier List">
@@ -662,7 +678,7 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
           <span class="meta-sec-index">03</span>
           <h2 id="meta-pillars-heading">Bốn Trụ Cột Cơ Chế Meta Ver 3.0</h2>
         </div>
-        <p class="meta-sec-note">Tóm lược hệ thống tính điểm SuMi-ECP v3.0, Luật 6-Cứu-Cực Vampire, 90 trang bị mới và chuẩn giao tranh 60 hiệp.</p>
+        <p class="meta-sec-note">Tóm lược hệ thống tính điểm ECP v3.0, Luật 6-Cứu-Cực Vampire, 90 trang bị mới và chuẩn giao tranh 60 hiệp.</p>
       </div>
       <div id="meta-pillars-root" class="meta-pillars-grid"></div>
     </section>
@@ -673,7 +689,7 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
           <span class="meta-sec-index">04</span>
           <h2 id="meta-all-ecp-heading">Lưới Ảnh Hồn Nguyên &amp; Tra Cứu Nhanh (${totalHn} Pet)</h2>
         </div>
-        <p class="meta-sec-note">Chế độ thẻ trực quan toàn bộ ${totalHn} Linh Thú Hồn Nguyên công khai sắp theo điểm Sức Mạnh tất định SuMi-ECP v3.0.</p>
+        <p class="meta-sec-note">Chế độ thẻ trực quan toàn bộ ${totalHn} Linh Thú Hồn Nguyên sắp theo điểm Sức Mạnh tất định ECP v3.0.</p>
       </div>
       <div class="meta-toolbar no-print">
         <input id="meta-all-search" class="portal-input" type="search" placeholder="Tìm nhanh trong ${totalHn} Hồn Nguyên (tên, tộc, hệ)..." aria-label="Tìm trong toàn bộ Hồn Nguyên">
@@ -690,6 +706,32 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
       <div id="meta-all-ecp-root" class="meta-all-ecp-root hidden"></div>
     </section>
   </main>
+
+  <div id="info-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-entity-title">
+    <div class="modal-shell">
+      <div class="modal-topbar">
+        <div class="modal-nav-group">
+          <button type="button" id="modal-prev" class="icon-btn" title="Mục trước (Phím mũi tên trái)">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <button type="button" id="modal-next" class="icon-btn" title="Mục tiếp theo (Phím mũi tên phải)">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+          <span class="modal-crumb" id="modal-crumb">Tra cứu /info</span>
+        </div>
+        <div class="modal-top-actions">
+          <button type="button" id="modal-share" class="btn-ghost btn-sm" title="Sao chép liên kết trực tiếp">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>Chia sẻ</span>
+          </button>
+          <button type="button" id="modal-close" class="icon-btn" title="Đóng (Esc)">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="modal-columns" id="modal-body"></div>
+    </div>
+  </div>
 
   <div id="hd-zoom-modal" class="zoom-backdrop hidden" role="dialog" aria-modal="true" aria-label="Xem ảnh HD gốc">
     <div class="zoom-card">

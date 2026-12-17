@@ -1643,8 +1643,15 @@ export async function upgradeCitadel(tx, userId, targetLevelOrOpts = {}) {
   };
 }
 
+export function computeFacilityDemolishCostTl(baseCostTl, currentLevel = 1) {
+  const base = Math.max(0, Math.floor(Number(baseCostTl || 400)));
+  const lv = Math.max(1, Math.min(10, Math.floor(Number(currentLevel || 1))));
+  return Math.max(100, Math.round(base * 0.25 * lv));
+}
+
 /**
- * Builds or upgrades one of the 4 civic life facilities (slots 0..3) on an owned Citadel hex.
+ * Builds, upgrades, or (when `opts.replaceExisting === true`) demolishes & rebuilds
+ * one of the 4 facilities (slots 0..3) on an owned Citadel hex.
  */
 export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, slotIndex, opts = {}) {
   const buildingId = FACILITY_BUILDING_MAP[facilityType];
@@ -1719,16 +1726,82 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
   }
 
   const maxLv = buildingMeta.maxLevel || 10;
-  const requestedLv = Math.floor(Number(opts.buildingLevel ?? 1));
-  const buildingLevel = Math.max(1, Math.min(maxLv, Number.isFinite(requestedLv) ? requestedLv : 1));
   const isCore = iq === hydrated.center_q && ir === hydrated.center_r;
   const seasonId = String(hydrated.season_id || opts.seasonId || 'season_1');
   const tileKey = `${hydrated.citadel_id}:${iq}:${ir}:slot${slot}`;
+
+  // Inspect existing slot occupancy BEFORE debiting Tri Linh
+  let existingRow = null;
+  const mockTargetArr = !isPgTx(tx)
+    ? (Array.isArray(tx?.facilities) ? tx.facilities : (Array.isArray(tx?.citadel_tiles) ? tx.citadel_tiles : null))
+    : null;
+  if (isPgTx(tx)) {
+    const exRes = await tx.query(
+      `SELECT * FROM realm.citadel_tiles WHERE tile_key = $1 LIMIT 1 FOR UPDATE;`,
+      [tileKey],
+    );
+    existingRow = exRes?.rows?.[0] || null;
+  } else if (mockTargetArr) {
+    existingRow = mockTargetArr.find((item) => (
+      item && (
+        item.tile_key === tileKey
+        || (Number(item.q) === iq && Number(item.r) === ir && Number(item.slot_index ?? item.slotIndex) === slot)
+      )
+    )) || null;
+  }
+
+  const existingBuildingId = existingRow ? String(existingRow.building_id || existingRow.buildingId || '') : '';
+  const existingBuildingLv = existingRow ? Math.max(1, Math.floor(Number(existingRow.building_level ?? existingRow.buildingLevel ?? existingRow.level ?? 1) || 1)) : 0;
+  const isDifferentExisting = Boolean(existingBuildingId && existingBuildingId !== buildingId);
+  const isSameExisting = Boolean(existingBuildingId && existingBuildingId === buildingId);
+
+  if (isDifferentExisting && opts.replaceExisting !== true) {
+    const oldMeta = BUILDING_BY_ID[existingBuildingId] || AGRICULTURE_BUILDING_BY_ID[existingBuildingId] || null;
+    const err = new Error(
+      `FACILITY_SLOT_OCCUPIED: Ô ${slot + 1} (${iq}, ${ir}) đã có ${oldMeta?.name || existingBuildingId} Lv.${existingBuildingLv}. Chọn Gỡ hoặc Gỡ & Xây Lại để thay thế.`,
+    );
+    err.code = 'FACILITY_SLOT_OCCUPIED';
+    throw err;
+  }
+
+  let buildingLevel = 1;
+  if (isSameExisting && opts.buildingLevel === undefined) {
+    if (existingBuildingLv >= maxLv) {
+      const err = new Error(`BUILDING_MAX_LEVEL_REACHED: ${buildingMeta.name} tại Ô ${slot + 1} đã đạt cấp tối đa Lv.${maxLv}.`);
+      err.code = 'BUILDING_MAX_LEVEL_REACHED';
+      throw err;
+    }
+    buildingLevel = Math.min(maxLv, existingBuildingLv + 1);
+  } else if (opts.buildingLevel !== undefined) {
+    const requestedLv = Math.floor(Number(opts.buildingLevel));
+    buildingLevel = Math.max(1, Math.min(maxLv, Number.isFinite(requestedLv) ? requestedLv : 1));
+  }
+
   const baseCostTl = Math.max(0, Math.floor(Number(buildingMeta.baseCostTl ?? 400)));
-  const costTl = Math.max(0, Math.round(baseCostTl * buildingLevel));
+  const buildCostTl = Math.max(0, Math.round(baseCostTl * buildingLevel));
+  let demolishCostTl = 0;
+  let replacedBuildingId = null;
+  let replacedBuildingName = null;
+  let replacedBuildingLevel = 0;
+
+  if (isDifferentExisting && opts.replaceExisting === true) {
+    const oldMeta = BUILDING_BY_ID[existingBuildingId] || AGRICULTURE_BUILDING_BY_ID[existingBuildingId] || null;
+    demolishCostTl = computeFacilityDemolishCostTl(oldMeta?.baseCostTl ?? 400, existingBuildingLv);
+    replacedBuildingId = existingBuildingId;
+    replacedBuildingName = oldMeta?.name || existingBuildingId;
+    replacedBuildingLevel = existingBuildingLv;
+  }
+
+  const costTl = buildCostTl + demolishCostTl;
   const weekKey = getVnMondayWeekKey(now);
   let newTriLinh = null;
   let newPvpSpoilsTl = null;
+  const ledgerTxType = replacedBuildingId ? 'citadel_facility_rebuild' : 'citadel_facility_build';
+  const reasonLabel = replacedBuildingId
+    ? `gỡ ${replacedBuildingName} & xây lại ${buildingMeta.name}`
+    : isSameExisting
+      ? `nâng cấp ${buildingMeta.name} lên Lv.${buildingLevel}`
+      : `xây dựng ${buildingMeta.name}`;
 
   if (costTl > 0 && opts.chargeTriLinh !== false) {
     if (isPgTx(tx)) {
@@ -1744,7 +1817,7 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
       if (playerRow && (playerRow.tri_linh !== undefined || opts.requireTriLinh === true)) {
         const debit = planInternalTriLinhDebit(playerRow, costTl, {
           weekKey,
-          reasonLabel: `xây dựng ${buildingMeta.name}`,
+          reasonLabel,
         });
         const updP = await tx.query(
           `UPDATE realm.players
@@ -1757,7 +1830,7 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
           [debit.pvpSpent, debit.pureSpent, JSON.stringify(debit.nextMeta), nowIso, playerRow.player_id],
         );
         if (!updP?.rows?.length) {
-          const err = new Error(`INSUFFICIENT_TRI_LINH: Không đủ Tri Linh để xây dựng ${buildingMeta.name}.`);
+          const err = new Error(`INSUFFICIENT_TRI_LINH: Không đủ Tri Linh để ${reasonLabel}.`);
           err.code = 'INSUFFICIENT_TRI_LINH';
           throw err;
         }
@@ -1767,14 +1840,27 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
           `INSERT INTO realm.economy_ledger (
              ledger_id, season_id, player_id, tx_type, tl_delta, lt_delta, is_pvp_spoils, meta, created_at
            )
-           VALUES ($1, $2, $3, 'citadel_facility_build', $4, 0, $5, $6::jsonb, $7::timestamptz);`,
+           VALUES ($1, $2, $3, $4, $5, 0, $6, $7::jsonb, $8::timestamptz);`,
           [
             `fac_${hydrated.citadel_id}_${iq}_${ir}_s${slot}_${now}_${crypto.randomUUID().slice(0, 6)}`,
             seasonId,
             playerRow.player_id,
+            ledgerTxType,
             -costTl,
             debit.pvpSpent > 0 && debit.pureSpent === 0,
-            JSON.stringify({ buildingId, facilityType, q: iq, r: ir, slotIndex: slot, buildingLevel, pvpSpent: debit.pvpSpent, pureSpent: debit.pureSpent }),
+            JSON.stringify({
+              buildingId,
+              facilityType,
+              q: iq,
+              r: ir,
+              slotIndex: slot,
+              buildingLevel,
+              buildCostTl,
+              demolishCostTl,
+              ...(replacedBuildingId ? { replacedBuildingId, replacedBuildingLevel } : {}),
+              pvpSpent: debit.pvpSpent,
+              pureSpent: debit.pureSpent,
+            }),
             nowIso,
           ],
         );
@@ -1784,7 +1870,7 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
       if (playerRow && (playerRow.tri_linh !== undefined || opts.requireTriLinh === true)) {
         const debit = planInternalTriLinhDebit(playerRow, costTl, {
           weekKey,
-          reasonLabel: `xây dựng ${buildingMeta.name}`,
+          reasonLabel,
         });
         playerRow.tri_linh = debit.nextPureTl;
         if (playerRow.pvp_spoils_tl !== undefined || debit.pvpSpent > 0) {
@@ -1797,6 +1883,12 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
       }
     }
   }
+
+  const actionMsg = replacedBuildingId
+    ? `Đã gỡ ${replacedBuildingName} Lv.${replacedBuildingLevel} (-${demolishCostTl.toLocaleString('vi-VN')} TL) & xây lại ${buildingMeta.name} Lv.${buildingLevel} tại Ô ${slot + 1} (${iq}, ${ir}) (-${buildCostTl.toLocaleString('vi-VN')} TL • Tổng -${costTl.toLocaleString('vi-VN')} TL)!`
+    : isSameExisting
+      ? `Đã nâng cấp ${buildingMeta.name} lên Lv.${buildingLevel} tại Ô ${slot + 1} (${iq}, ${ir})${costTl > 0 ? ` (-${costTl.toLocaleString('vi-VN')} TL)` : ''}!`
+      : `Đã xây dựng ${buildingMeta.name} Lv.${buildingLevel} tại Ô ${slot + 1} (${iq}, ${ir})${costTl > 0 ? ` (-${costTl.toLocaleString('vi-VN')} TL)` : ''}!`;
 
   if (isPgTx(tx)) {
     const res = await tx.query(
@@ -1832,8 +1924,11 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
       buildingLevel,
       building_level: buildingLevel,
       costTl,
+      buildCostTl,
+      demolishCostTl,
+      ...(replacedBuildingId ? { replacedBuildingId, replacedBuildingName, replacedBuildingLevel } : {}),
       ...(newTriLinh !== null ? { newTriLinh, newPvpSpoilsTl } : {}),
-      message: `Đã xây dựng ${buildingMeta.name} Lv.${buildingLevel} tại Ô ${slot + 1} (${iq}, ${ir})${costTl > 0 ? ` (-${costTl.toLocaleString('vi-VN')} TL)` : ''}!`,
+      message: actionMsg,
     };
   }
 
@@ -1855,23 +1950,217 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
     building_level: buildingLevel,
     is_core: isCore,
     costTl,
+    buildCostTl,
+    demolishCostTl,
+    ...(replacedBuildingId ? { replacedBuildingId, replacedBuildingName, replacedBuildingLevel } : {}),
     ...(newTriLinh !== null ? { newTriLinh, newPvpSpoilsTl } : {}),
-    message: `Đã xây dựng ${buildingMeta.name} Lv.${buildingLevel} tại Ô ${slot + 1} (${iq}, ${ir})${costTl > 0 ? ` (-${costTl.toLocaleString('vi-VN')} TL)` : ''}!`,
+    message: actionMsg,
     updated_at: nowIso,
   };
 
-  const targetArr = Array.isArray(tx?.facilities)
-    ? tx.facilities
-    : Array.isArray(tx?.citadel_tiles)
-      ? tx.citadel_tiles
-      : null;
-  if (targetArr) {
-    const idx = targetArr.findIndex((item) => item?.tile_key === tileKey);
-    if (idx >= 0) targetArr[idx] = record;
-    else targetArr.push(record);
+  if (mockTargetArr) {
+    const idx = mockTargetArr.findIndex((item) => (
+      item && (
+        item.tile_key === tileKey
+        || (Number(item.q) === iq && Number(item.r) === ir && Number(item.slot_index ?? item.slotIndex) === slot)
+      )
+    ));
+    if (idx >= 0) mockTargetArr[idx] = record;
+    else mockTargetArr.push(record);
   }
 
   return record;
+}
+
+/**
+ * Demolishes an existing facility in one of a Citadel hex's 4 slots (0..3).
+ * Charges a non-refundable Tri Linh demolition fee (25% of baseCost * level, min 100 TL).
+ */
+export async function demolishCitadelTileFacility(tx, userId, q, r, slotIndex, opts = {}) {
+  const isValidSlotType = typeof slotIndex === 'number' || (typeof slotIndex === 'string' && slotIndex.trim() !== '');
+  const slot = isValidSlotType ? Number(slotIndex) : NaN;
+  if (!Number.isInteger(slot) || slot < 0 || slot > 3) {
+    const err = new Error(`INVALID_FACILITY_SLOT_INDEX: slotIndex '${slotIndex}' must be an integer 0..3`);
+    err.code = 'INVALID_FACILITY_SLOT_INDEX';
+    throw err;
+  }
+
+  const iq = parseStrictInt(q);
+  const ir = parseStrictInt(r);
+  if (iq === null || ir === null) {
+    const err = new Error('INVALID_COORDINATES: q and r must be finite integers');
+    err.code = 'INVALID_COORDINATES';
+    throw err;
+  }
+
+  const uid = String(userId);
+  const now = toMs(opts.nowMs, Date.now());
+  const nowIso = new Date(now).toISOString();
+
+  const citadel = await resolveCitadelForUser(tx, uid, opts, { forUpdate: true });
+  if (!citadel) {
+    const err = new Error(`CITADEL_NOT_FOUND: no citadel found for user '${uid}'`);
+    err.code = 'CITADEL_NOT_FOUND';
+    throw err;
+  }
+
+  const hydrated = hydrateCitadelRow(citadel);
+  const inFootprint = hydrated.hexes.some((h) => h.q === iq && h.r === ir);
+  if (!inFootprint) {
+    const err = new Error(
+      `TILE_NOT_IN_CITADEL_FOOTPRINT: hex (${iq}, ${ir}) is outside Lv.${hydrated.level} footprint`,
+    );
+    err.code = 'TILE_NOT_IN_CITADEL_FOOTPRINT';
+    throw err;
+  }
+
+  const seasonId = String(hydrated.season_id || opts.seasonId || 'season_1');
+  const tileKey = `${hydrated.citadel_id}:${iq}:${ir}:slot${slot}`;
+  const mockTargetArr = !isPgTx(tx)
+    ? (Array.isArray(tx?.facilities) ? tx.facilities : (Array.isArray(tx?.citadel_tiles) ? tx.citadel_tiles : null))
+    : null;
+
+  let existingRow = null;
+  if (isPgTx(tx)) {
+    const exRes = await tx.query(
+      `SELECT * FROM realm.citadel_tiles WHERE tile_key = $1 LIMIT 1 FOR UPDATE;`,
+      [tileKey],
+    );
+    existingRow = exRes?.rows?.[0] || null;
+  } else if (mockTargetArr) {
+    existingRow = mockTargetArr.find((item) => (
+      item && (
+        item.tile_key === tileKey
+        || (Number(item.q) === iq && Number(item.r) === ir && Number(item.slot_index ?? item.slotIndex) === slot)
+      )
+    )) || null;
+  }
+
+  if (!existingRow || !(existingRow.building_id || existingRow.buildingId)) {
+    const err = new Error(`FACILITY_SLOT_EMPTY: Ô ${slot + 1} tại (${iq}, ${ir}) đang trống, không có công trình để gỡ.`);
+    err.code = 'FACILITY_SLOT_EMPTY';
+    throw err;
+  }
+
+  const oldBuildingId = String(existingRow.building_id || existingRow.buildingId);
+  const oldLevel = Math.max(1, Math.floor(Number(existingRow.building_level ?? existingRow.buildingLevel ?? existingRow.level ?? 1) || 1));
+  const oldMeta = BUILDING_BY_ID[oldBuildingId] || AGRICULTURE_BUILDING_BY_ID[oldBuildingId] || null;
+  const oldName = oldMeta?.name || oldBuildingId;
+  const costTl = computeFacilityDemolishCostTl(oldMeta?.baseCostTl ?? 400, oldLevel);
+  const weekKey = getVnMondayWeekKey(now);
+  let newTriLinh = null;
+  let newPvpSpoilsTl = null;
+
+  if (costTl > 0 && opts.chargeTriLinh !== false) {
+    if (isPgTx(tx)) {
+      const pRes = hydrated.player_id
+        ? await tx.query(`SELECT * FROM realm.players WHERE player_id = $1 LIMIT 1 FOR UPDATE;`, [String(hydrated.player_id)])
+        : await tx.query(`SELECT * FROM realm.players WHERE season_id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE;`, [seasonId, uid]);
+      const playerRow = pRes?.rows?.[0] || null;
+      if (!playerRow && opts.requireTriLinh === true) {
+        const err = new Error('PLAYER_NOT_FOUND: Không tìm thấy hồ sơ người chơi để gỡ công trình.');
+        err.code = 'PLAYER_NOT_FOUND';
+        throw err;
+      }
+      if (playerRow && (playerRow.tri_linh !== undefined || opts.requireTriLinh === true)) {
+        const debit = planInternalTriLinhDebit(playerRow, costTl, {
+          weekKey,
+          reasonLabel: `gỡ công trình ${oldName}`,
+        });
+        const updP = await tx.query(
+          `UPDATE realm.players
+           SET pvp_spoils_tl = pvp_spoils_tl - $1,
+               tri_linh = tri_linh - $2,
+               meta = $3::jsonb,
+               updated_at = $4::timestamptz
+           WHERE player_id = $5 AND pvp_spoils_tl >= $1 AND tri_linh >= $2
+           RETURNING tri_linh, pvp_spoils_tl;`,
+          [debit.pvpSpent, debit.pureSpent, JSON.stringify(debit.nextMeta), nowIso, playerRow.player_id],
+        );
+        if (!updP?.rows?.length) {
+          const err = new Error(`INSUFFICIENT_TRI_LINH: Không đủ Tri Linh để gỡ ${oldName}.`);
+          err.code = 'INSUFFICIENT_TRI_LINH';
+          throw err;
+        }
+        newTriLinh = Number(updP.rows[0].tri_linh ?? debit.nextPureTl);
+        newPvpSpoilsTl = Number(updP.rows[0].pvp_spoils_tl ?? debit.nextPvpTl);
+        await tx.query(
+          `INSERT INTO realm.economy_ledger (
+             ledger_id, season_id, player_id, tx_type, tl_delta, lt_delta, is_pvp_spoils, meta, created_at
+           )
+           VALUES ($1, $2, $3, 'citadel_facility_demolish', $4, 0, $5, $6::jsonb, $7::timestamptz);`,
+          [
+            `fdem_${hydrated.citadel_id}_${iq}_${ir}_s${slot}_${now}_${crypto.randomUUID().slice(0, 6)}`,
+            seasonId,
+            playerRow.player_id,
+            -costTl,
+            debit.pvpSpent > 0 && debit.pureSpent === 0,
+            JSON.stringify({ removedBuildingId: oldBuildingId, removedBuildingLevel: oldLevel, q: iq, r: ir, slotIndex: slot, pvpSpent: debit.pvpSpent, pureSpent: debit.pureSpent }),
+            nowIso,
+          ],
+        );
+      }
+    } else {
+      const playerRow = findMockPlayer(tx, uid);
+      if (playerRow && (playerRow.tri_linh !== undefined || opts.requireTriLinh === true)) {
+        const debit = planInternalTriLinhDebit(playerRow, costTl, {
+          weekKey,
+          reasonLabel: `gỡ công trình ${oldName}`,
+        });
+        playerRow.tri_linh = debit.nextPureTl;
+        if (playerRow.pvp_spoils_tl !== undefined || debit.pvpSpent > 0) {
+          playerRow.pvp_spoils_tl = debit.nextPvpTl;
+        }
+        playerRow.meta = debit.nextMeta;
+        playerRow.updated_at = nowIso;
+        newTriLinh = debit.nextPureTl;
+        newPvpSpoilsTl = debit.nextPvpTl;
+      }
+    }
+  }
+
+  if (isPgTx(tx)) {
+    await tx.query(`DELETE FROM realm.citadel_tiles WHERE tile_key = $1;`, [tileKey]);
+    // Clean any legacy buildings_json.tiles entry if present
+    const bJson = citadel.buildings_json && typeof citadel.buildings_json === 'object'
+      ? { ...citadel.buildings_json }
+      : null;
+    const coordKey = `${iq},${ir}`;
+    if (bJson?.tiles && Array.isArray(bJson.tiles[coordKey])) {
+      const filtered = bJson.tiles[coordKey].filter((entry) => Number(entry?.slotIndex ?? entry?.slot_index ?? entry?.slot) !== slot);
+      const nextTiles = { ...bJson.tiles };
+      if (filtered.length > 0) nextTiles[coordKey] = filtered;
+      else delete nextTiles[coordKey];
+      bJson.tiles = nextTiles;
+      await tx.query(
+        `UPDATE realm.citadels SET buildings_json = $1::jsonb, updated_at = $2::timestamptz WHERE citadel_id = $3;`,
+        [JSON.stringify(bJson), nowIso, hydrated.citadel_id],
+      );
+    }
+  } else if (mockTargetArr) {
+    const idx = mockTargetArr.findIndex((item) => (
+      item && (
+        item.tile_key === tileKey
+        || (Number(item.q) === iq && Number(item.r) === ir && Number(item.slot_index ?? item.slotIndex) === slot)
+      )
+    ));
+    if (idx >= 0) mockTargetArr.splice(idx, 1);
+  }
+
+  return {
+    ok: true,
+    tile_key: tileKey,
+    q: iq,
+    r: ir,
+    slotIndex: slot,
+    slot_index: slot,
+    removedBuildingId: oldBuildingId,
+    removedBuildingName: oldName,
+    removedBuildingLevel: oldLevel,
+    costTl,
+    ...(newTriLinh !== null ? { newTriLinh, newPvpSpoilsTl } : {}),
+    message: `Đã gỡ ${oldName} Lv.${oldLevel} tại Ô ${slot + 1} (${iq}, ${ir}) (-${costTl.toLocaleString('vi-VN')} TL)!`,
+  };
 }
 
 /**

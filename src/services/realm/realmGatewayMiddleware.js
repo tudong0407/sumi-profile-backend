@@ -26,6 +26,7 @@ import {
   placeCitadel,
   upgradeCitadel,
   buildCitadelTileFacility,
+  demolishCitadelTileFacility,
   getSeasonStageState,
   buildSeasonStageTimeline,
   deriveCitadelNutritionFromState,
@@ -71,6 +72,7 @@ import {
   completeFoundOutpostOnArrival,
   upgradeOutpost,
   buildOutpostTileFacility,
+  demolishOutpostTileFacility,
   canAccessOutpostResupply,
   dispatchOutpostConvoy,
   configureOutpostAutoConvoy,
@@ -405,6 +407,7 @@ const REALM_STATUS_409_CODES = new Set([
   'PLAYER_ALREADY_HAS_CITADEL',
   'CITADEL_CONCURRENT_UPGRADE_CONFLICT',
   'FACILITY_SLOT_OCCUPIED',
+  'FACILITY_SLOT_EMPTY',
   'EXPLORER_PET_BUSY',
   'PET_BUSY_IN_EXPLORER',
   'PET_ALREADY_DEPLOYED',
@@ -656,6 +659,7 @@ function sanitizeRealmErrorMessageVi(code, rawMsg) {
     const FALLBACK_VI = {
       STAGE_LOCKED: stageNum ? `Tính năng này mở khóa tại Stage ${stageNum}.` : 'Tính năng này chưa mở khóa ở giai đoạn hiện tại.',
       FACILITY_STAGE_LOCKED: stageNum ? `Công trình này mở khóa tại Stage ${stageNum}.` : 'Công trình này chưa mở khóa ở giai đoạn hiện tại.',
+      FACILITY_SLOT_EMPTY: 'Ô công trình này đang trống, không có công trình để gỡ.',
       STAGE_LOCKED_FOR_DIPLOMACY: 'Ngoại giao & Đồng Minh Thành Thương mở khóa tại Stage 2 (Ngày 4+).',
       STAGE_LOCKED_FOR_LABYRINTH: 'Cổ Tháp Mê Cung mở khóa tại Stage 2 (Ngày 4+).',
       LABYRINTH_STAGE_LOCKED: 'Cổ Tháp Mê Cung mở khóa tại Stage 2 (Ngày 4+).',
@@ -4745,9 +4749,11 @@ export function mountRealmRoutes(app, deps = {}) {
     placeCitadel,
     upgradeCitadel,
     buildCitadelTileFacility,
+    demolishCitadelTileFacility,
     dispatchFoundOutpostMarch,
     upgradeOutpost,
     buildOutpostTileFacility,
+    demolishOutpostTileFacility,
     dispatchOutpostConvoy,
     configureOutpostAutoConvoy,
     abandonOutpost,
@@ -4879,6 +4885,32 @@ export function mountRealmRoutes(app, deps = {}) {
         {
           ...(seasonId ? { seasonId } : {}),
           ...(body.buildingLevel !== undefined ? { buildingLevel: body.buildingLevel } : {}),
+          ...(body.replaceExisting || body.replace ? { replaceExisting: true } : {}),
+          ...(hasVirtualClock ? { nowMs } : {}),
+          requireTriLinh: !useMock,
+        },
+      ),
+      useMock,
+    );
+  });
+
+  registerAuthenticatedPost('/api/realm/citadel/facility/demolish', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const seasonId = safeOptionalString(body.seasonId, 64);
+    const useMock = Boolean(deps.services?.demolishCitadelTileFacility);
+    const hasVirtualClock = typeof deps.getNowMs === 'function';
+    const nowMs = hasVirtualClock ? resolveNowMs(req) : undefined;
+    return runRealmTx(
+      gate.nodeRole,
+      activeEnv,
+      (tx) => services.demolishCitadelTileFacility(
+        tx,
+        gate.auth.userId,
+        body.q,
+        body.r,
+        body.slotIndex ?? body.slot_index,
+        {
+          ...(seasonId ? { seasonId } : {}),
           ...(hasVirtualClock ? { nowMs } : {}),
           requireTriLinh: !useMock,
         },
@@ -4947,6 +4979,33 @@ export function mountRealmRoutes(app, deps = {}) {
         body.q,
         body.r,
         buildingId,
+        body.slotIndex ?? body.slot_index ?? 0,
+        {
+          ...(seasonId ? { seasonId } : {}),
+          ...(body.replaceExisting || body.replace ? { replaceExisting: true } : {}),
+          nowMs,
+          requireTriLinh: !useMock,
+        },
+      ),
+      useMock,
+    );
+  });
+
+  registerAuthenticatedPost('/api/realm/outpost/facility/demolish', async (req, gate, activeEnv) => {
+    const body = req.body || {};
+    const outpostId = safeOptionalString(body.outpostId ?? body.outpost_id, 128);
+    const seasonId = safeOptionalString(body.seasonId, 64);
+    const useMock = Boolean(deps.services?.demolishOutpostTileFacility);
+    const nowMs = resolveNowMs(req);
+    return runRealmTx(
+      gate.nodeRole,
+      activeEnv,
+      (tx) => services.demolishOutpostTileFacility(
+        tx,
+        gate.auth.userId,
+        outpostId,
+        body.q,
+        body.r,
         body.slotIndex ?? body.slot_index ?? 0,
         {
           ...(seasonId ? { seasonId } : {}),

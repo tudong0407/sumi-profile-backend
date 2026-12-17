@@ -21,7 +21,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from '../mapEngine.js?v=300';
+} from '../mapEngine.js?v=301';
 import {
   el,
   formatDurationMs,
@@ -30,7 +30,7 @@ import {
   makeNoticeBanner,
   makePanelCard,
   makeSpriteThumb,
-} from './panelDom.js?v=300';
+} from './panelDom.js?v=301';
 
 export { OUTPOST_CONSTANTS, OUTPOST_LEVELS, OUTPOST_SPECIALTIES };
 
@@ -174,22 +174,28 @@ const WATER_LABELS_VI = Object.freeze({
   oasis: 'Ốc Đảo',
 });
 
+export function computeFacilityDemolishCostTl(baseCostTl, currentLevel = 1) {
+  const base = Math.max(0, Math.floor(Number(baseCostTl || 400)));
+  const lv = Math.max(1, Math.min(10, Math.floor(Number(currentLevel || 1))));
+  return Math.max(100, Math.round(base * 0.25 * lv));
+}
+
 export const CIVIC_FACILITIES = Object.freeze([
-  { id: 'an_ninh', buildingId: 'bld_05_an_ninh', codexId: 'vg_bld_an_ninh', role: 'security', category: 'civic', name: 'Nha Môn An Ninh', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 420, maxLevel: 10, effect: '-6 Bất An / cấp; giữ sĩ khí phòng thủ' },
-  { id: 'thuong_mai', buildingId: 'bld_06_thuong_mai', codexId: 'vg_bld_thuong_mai', role: 'trade', category: 'civic', name: 'Thương Hội Chợ Phiên', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 480, maxLevel: 10, effect: '+2,5% giá bán đặc sản / cấp' },
-  { id: 'giai_tri', buildingId: 'bld_07_giai_tri', codexId: 'vg_bld_giai_tri', role: 'entertainment', category: 'civic', name: 'Tửu Lâu & Nhạc Đường', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 450, maxLevel: 10, effect: '-5 Bất An / cấp; tăng dân tâm' },
-  { id: 'san_xuat', buildingId: 'bld_08_san_xuat', codexId: 'vg_bld_san_xuat', role: 'production', category: 'civic', name: 'Công Phường Chế Tác', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 520, maxLevel: 10, effect: '+12% tốc tinh luyện (+2 Bất An / cấp)' },
-  { id: 'tuong_thanh', buildingId: 'bld_09_tuong_thanh', codexId: 'vg_bld_tuong_thanh', role: 'defense', category: 'defense', name: 'Trường Thành & Pháo Đài', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 650, maxLevel: 10, effect: '+8% DEF thành & cửa cổng tự động' },
-  { id: 'thap_trinh_sat', buildingId: 'bld_10_thap_trinh_sat', codexId: 'vg_bld_thap_trinh_sat', role: 'defense', category: 'defense', name: 'Tháp Canh Trinh Sát', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 550, maxLevel: 10, effect: '+10 ô tầm nhìn mở sương mù' },
-  { id: 'benh_vien', buildingId: 'bld_11_benh_vien', codexId: 'vg_bld_benh_vien', role: 'logistics', category: 'logistics', name: 'Y Quán Hồi Thương Binh', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 600, maxLevel: 10, effect: 'Hồi phục thương binh sau thủ thành' },
-  { id: 'kho_ham_bang', buildingId: 'bld_12_kho_ham_bang', codexId: 'vg_bld_kho_bang', role: 'logistics', category: 'logistics', name: 'Kho Hầm Băng Bảo Quản', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 480, maxLevel: 10, effect: 'Giảm 50% hư hỏng lương thực & đặc sản' },
-  { id: 'gieng_nuoc', buildingId: 'bld_13_gieng_nuoc', codexId: 'vg_bld_gieng_nuoc', role: 'well', category: 'logistics', name: 'Giếng Mạch Ngầm', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 350, maxLevel: 10, effect: '+15 (+5/cấp) nước sạch/giờ ổn định' },
-  { id: 'ben_song', buildingId: 'bld_14_ben_song', codexId: 'vg_bld_ben_song', role: 'logistics', category: 'logistics', name: 'Bến Sông & Đóng Thuyền', sub: 'Hậu Cần', unlockStage: 2, baseCostTl: 750, maxLevel: 10, effect: 'Chế tạo Linh Chu (×2 tốc, ×5 tải)' },
-  { id: 'trai_luyen_binh', buildingId: 'bld_17_trai_luyen_binh', codexId: 'vg_bld_trai_tinh_nhue', role: 'military', category: 'military', name: 'Giáo Trường Tinh Nhuệ', sub: 'Quân Sự', unlockStage: 3, baseCostTl: 1400, maxLevel: 10, effect: 'Mở Huấn Luyện Tinh Nhuệ Lv.1–10 (±10%)' },
-  { id: 'lo_tinh_luyen', buildingId: 'bld_18_lo_tinh_luyen', codexId: 'vg_bld_lo_tinh_luyen', role: 'refining', category: 'production', name: 'Lò Tinh Luyện & Rèn Ngọc', sub: 'Sản Xuất', unlockStage: 1, baseCostTl: 700, maxLevel: 10, effect: 'Tinh chế 22 thô → 44 đặc sản thương mại' },
-  { id: 'ruong_lua', buildingId: 'agr_01_ruong_lua', codexId: 'vg_bld_ruong_lua', fallbackCodexId: 'vg_raw_01_lua_gao', role: 'farm_grain', category: 'agri', name: 'Linh Điền Ruộng Lúa', sub: 'Nông Nghiệp', unlockStage: 1, baseCostTl: 320, maxLevel: 10, effect: '+18 Lương & Lúa Gạo/giờ (Nhóm Tinh Bột • nhân theo Cấp Đất/Nước)' },
-  { id: 'vuon_linh_qua', buildingId: 'agr_02_vuon_linh_qua', codexId: 'vg_bld_vuon_linh_qua', fallbackCodexId: 'vg_raw_07_linh_nhan_qua', role: 'farm_fruit', category: 'agri', name: 'Vườn Rau & Linh Quả', sub: 'Nông Nghiệp', unlockStage: 1, baseCostTl: 380, maxLevel: 10, effect: '+14 Rau & Linh Nhân Quả/giờ (Nhóm Rau + Cộng hưởng Linh Quả -15 Bất An)' },
-  { id: 'trai_gia_suc', buildingId: 'agr_03_trai_gia_suc', codexId: 'vg_bld_trai_gia_suc', fallbackCodexId: 'vg_raw_03_gia_suc', role: 'ranch_livestock', category: 'agri', name: 'Trại Chăn Nuôi Gia Súc', sub: 'Chăn Nuôi', unlockStage: 1, baseCostTl: 420, maxLevel: 10, effect: '+16 Thịt Gia Súc & Đạm/giờ (Nhóm Đạm • tiêu Nước Sạch)' },
+  { id: 'an_ninh', buildingId: 'bld_05_an_ninh', codexId: 'vg_bld_an_ninh', role: 'security', category: 'civic', name: 'Nha Môn An Ninh', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 420, maxLevel: 10, stackRule: 'Cộng dồn theo tổng cấp', effect: '-6 Bất An / cấp; giữ sĩ khí phòng thủ' },
+  { id: 'thuong_mai', buildingId: 'bld_06_thuong_mai', codexId: 'vg_bld_thuong_mai', role: 'trade', category: 'civic', name: 'Thương Hội Chợ Phiên', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 480, maxLevel: 10, stackRule: 'Cộng dồn theo tổng cấp', effect: '+2,5% giá bán đặc sản / cấp' },
+  { id: 'giai_tri', buildingId: 'bld_07_giai_tri', codexId: 'vg_bld_giai_tri', role: 'entertainment', category: 'civic', name: 'Tửu Lâu & Nhạc Đường', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 450, maxLevel: 10, stackRule: 'Cộng dồn theo tổng cấp', effect: '-5 Bất An / cấp; tăng dân tâm' },
+  { id: 'san_xuat', buildingId: 'bld_08_san_xuat', codexId: 'vg_bld_san_xuat', role: 'production', category: 'civic', name: 'Công Phường Chế Tác', sub: 'Đời Sống', unlockStage: 2, baseCostTl: 520, maxLevel: 10, stackRule: 'Cộng dồn chung Lò (trần 5 cấp = -50%)', effect: '+10% tốc tinh luyện (+2 Bất An / cấp)' },
+  { id: 'tuong_thanh', buildingId: 'bld_09_tuong_thanh', codexId: 'vg_bld_tuong_thanh', role: 'defense', category: 'defense', name: 'Trường Thành & Pháo Đài', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 650, maxLevel: 10, stackRule: 'Cộng dồn theo tổng cấp', effect: '+8% DEF thành & cửa cổng tự động' },
+  { id: 'thap_trinh_sat', buildingId: 'bld_10_thap_trinh_sat', codexId: 'vg_bld_thap_trinh_sat', role: 'defense', category: 'defense', name: 'Tháp Canh Trinh Sát', sub: 'Phòng Thủ', unlockStage: 1, baseCostTl: 550, maxLevel: 10, stackRule: 'Mở tầm nhìn quanh vị trí đặt (không stack trùng ô)', effect: '+10 ô tầm nhìn mở sương mù' },
+  { id: 'benh_vien', buildingId: 'bld_11_benh_vien', codexId: 'vg_bld_benh_vien', role: 'logistics', category: 'logistics', name: 'Y Quán Hồi Thương Binh', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 600, maxLevel: 10, stackRule: 'Cộng dồn cứu thương (+5%/cấp, trần 5 cấp = +25%)', effect: 'Hồi phục thương binh sau thủ thành' },
+  { id: 'kho_ham_bang', buildingId: 'bld_12_kho_ham_bang', codexId: 'vg_bld_kho_bang', role: 'logistics', category: 'logistics', name: 'Kho Hầm Băng Bảo Quản', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 480, maxLevel: 10, stackRule: 'Thành: chỉ cần 1 (-50%) • Tiền Đồn: stack trần 5 cấp', effect: 'Giảm 50% hư hỏng lương thực & đặc sản' },
+  { id: 'gieng_nuoc', buildingId: 'bld_13_gieng_nuoc', codexId: 'vg_bld_gieng_nuoc', role: 'well', category: 'logistics', name: 'Giếng Mạch Ngầm', sub: 'Hậu Cần', unlockStage: 1, baseCostTl: 350, maxLevel: 10, stackRule: 'Cộng dồn theo tổng cấp', effect: '+15 (+5/cấp) nước sạch/giờ ổn định' },
+  { id: 'ben_song', buildingId: 'bld_14_ben_song', codexId: 'vg_bld_ben_song', role: 'logistics', category: 'logistics', name: 'Bến Sông & Đóng Thuyền', sub: 'Hậu Cần', unlockStage: 2, baseCostTl: 750, maxLevel: 10, stackRule: 'Mở khóa (chỉ cần 1 công trình)', effect: 'Chế tạo Linh Chu (×2 tốc, ×5 tải)' },
+  { id: 'trai_luyen_binh', buildingId: 'bld_17_trai_luyen_binh', codexId: 'vg_bld_trai_tinh_nhue', role: 'military', category: 'military', name: 'Giáo Trường Tinh Nhuệ', sub: 'Quân Sự', unlockStage: 3, baseCostTl: 1400, maxLevel: 10, stackRule: 'Mở khóa (chỉ cần 1 công trình)', effect: 'Mở Huấn Luyện Tinh Nhuệ Lv.1–10 (±10%)' },
+  { id: 'lo_tinh_luyen', buildingId: 'bld_18_lo_tinh_luyen', codexId: 'vg_bld_lo_tinh_luyen', role: 'refining', category: 'production', name: 'Lò Tinh Luyện & Rèn Ngọc', sub: 'Sản Xuất', unlockStage: 1, baseCostTl: 700, maxLevel: 10, stackRule: 'Cộng dồn tốc độ (-10%/cấp, trần 5 cấp = -50%)', effect: 'Tinh chế 22 thô → 44 đặc sản thương mại' },
+  { id: 'ruong_lua', buildingId: 'agr_01_ruong_lua', codexId: 'vg_bld_ruong_lua', fallbackCodexId: 'vg_raw_01_lua_gao', role: 'farm_grain', category: 'agri', name: 'Linh Điền Ruộng Lúa', sub: 'Nông Nghiệp', unlockStage: 1, baseCostTl: 320, maxLevel: 10, stackRule: 'Cộng dồn toàn phần', effect: '+18 Lương & Lúa Gạo/giờ (Nhóm Tinh Bột • nhân theo Cấp Đất/Nước)' },
+  { id: 'vuon_linh_qua', buildingId: 'agr_02_vuon_linh_qua', codexId: 'vg_bld_vuon_linh_qua', fallbackCodexId: 'vg_raw_07_linh_nhan_qua', role: 'farm_fruit', category: 'agri', name: 'Vườn Rau & Linh Quả', sub: 'Nông Nghiệp', unlockStage: 1, baseCostTl: 380, maxLevel: 10, stackRule: 'Cộng dồn toàn phần', effect: '+14 Rau & Linh Nhân Quả/giờ (Nhóm Rau + Cộng hưởng Linh Quả -15 Bất An)' },
+  { id: 'trai_gia_suc', buildingId: 'agr_03_trai_gia_suc', codexId: 'vg_bld_trai_gia_suc', fallbackCodexId: 'vg_raw_03_gia_suc', role: 'ranch_livestock', category: 'agri', name: 'Trại Chăn Nuôi Gia Súc', sub: 'Chăn Nuôi', unlockStage: 1, baseCostTl: 420, maxLevel: 10, stackRule: 'Cộng dồn toàn phần', effect: '+16 Thịt Gia Súc & Đạm/giờ (Nhóm Đạm • tiêu Nước Sạch)' },
 ].map((f) => Object.freeze(f)));
 
 export const FACILITY_STAGE_META = Object.freeze({
@@ -1085,6 +1091,8 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
   let selectedOutpostFacilityId = null;
   const autoConvoyDraftByOutpost = new Map();
   let abandonArmedOutpostId = null;
+  let armedDemolishKey = null;
+  let armedReplaceKey = null;
   let selectedSlotIndex = 0;
   let selectedFacilityId = 'tuong_thanh'; // Stage 1 unlocked default
   let highlightedFacilityId = null;
@@ -1493,15 +1501,100 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     );
     if (chosenOpFac) opFacSelect.value = chosenOpFac.buildingId;
 
+    const opOccEntry = activeTileSlots.find((s) => Number(s.slotIndex) === selectedOutpostSlotIndex) || null;
+    const opOccFac = opOccEntry ? resolveFacility(opOccEntry.buildingId || opOccEntry.facilityId) : null;
+    const opOccLv = opOccEntry ? Math.max(1, Math.floor(Number(opOccEntry.level || 1))) : 0;
+    const opDemolishFeeTl = opOccEntry ? computeFacilityDemolishCostTl(opOccFac?.baseCostTl ?? 350, opOccLv) : 0;
+    const opIsSameFac = Boolean(opOccFac && chosenOpFac && opOccFac.buildingId === chosenOpFac.buildingId);
+    const opIsDiffFac = Boolean(opOccEntry && chosenOpFac && !opIsSameFac);
+    const opStageOk = Boolean(chosenOpFac && stage >= chosenOpFac.unlockStage);
+    const opMaxLvReached = opIsSameFac && opOccLv >= (chosenOpFac?.maxLevel || 10);
+    const opNextLv = opIsSameFac ? Math.min(chosenOpFac?.maxLevel || 10, opOccLv + 1) : 1;
+    const opBuildCostTl = chosenOpFac ? Math.round(chosenOpFac.baseCostTl * opNextLv) : 0;
+    const opReplaceTotalTl = opDemolishFeeTl + (chosenOpFac ? chosenOpFac.baseCostTl : 0);
+    const opSlotActionKey = `op:${oid}:${activeHexQ},${activeHexR}:${selectedOutpostSlotIndex}`;
+    const opDemolishArmed = armedDemolishKey === opSlotActionKey;
+    const opReplaceArmed = armedReplaceKey === `${opSlotActionKey}:${chosenOpFac?.buildingId || ''}`;
+
+    const opOccupiedBar = opOccEntry && isActive
+      ? el(
+          'div',
+          { className: 'slot-occupied-bar' },
+          el(
+            'div',
+            { className: 'slot-occupied-info' },
+            opOccFac?.codexId ? makeSpriteThumb(opOccFac.codexId, opOccFac.name, { size: 24, fallbackCodexId: opOccFac.fallbackCodexId }) : null,
+            el(
+              'div',
+              { className: 'slot-occupied-copy' },
+              el('strong', { className: 'tnum', text: `Ô ${selectedOutpostSlotIndex + 1}: ${opOccFac?.name || opOccEntry.name} • Lv.${opOccLv}` }),
+              el('span', { className: 'ctrl-hint', text: `Phí gỡ: -${formatViNumber(opDemolishFeeTl)} TL (không hoàn TL cũ)` }),
+            ),
+          ),
+          el(
+            'div',
+            { className: 'slot-occupied-actions' },
+            el('button', {
+              type: 'button',
+              className: `panel-btn panel-btn--sm ${opDemolishArmed ? 'panel-btn--danger' : 'panel-btn--ghost'}`,
+              dataset: { action: 'outpost-facility-demolish', outpostId: oid },
+              text: opDemolishArmed ? `Xác Nhận Gỡ (-${formatViNumber(opDemolishFeeTl)} TL)` : `Gỡ (-${formatViNumber(opDemolishFeeTl)} TL)`,
+              onClick: async () => {
+                if (!opDemolishArmed) {
+                  armedDemolishKey = opSlotActionKey;
+                  armedReplaceKey = null;
+                  render();
+                  return;
+                }
+                armedDemolishKey = null;
+                const res = await ctx.onAction?.('outpost_facility_demolish', {
+                  outpostId: oid,
+                  q: activeHexQ,
+                  r: activeHexR,
+                  slotIndex: selectedOutpostSlotIndex,
+                });
+                if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                render();
+              },
+            }),
+            opDemolishArmed
+              ? el('button', {
+                  type: 'button',
+                  className: 'panel-btn panel-btn--ghost panel-btn--sm',
+                  text: 'Hủy',
+                  onClick: () => {
+                    armedDemolishKey = null;
+                    render();
+                  },
+                })
+              : null,
+          ),
+        )
+      : null;
+
+    const opCanSubmit = isActive && chosenOpFac && opStageOk && !opMaxLvReached && (opBuildCheck.valid || opIsDiffFac || opIsSameFac);
+    const opActionText = !isActive
+      ? 'Tiền Đồn Không Hoạt Động'
+      : opMaxLvReached
+        ? `Ô ${selectedOutpostSlotIndex + 1} Đã Đạt Tối Đa Lv.${opOccLv}`
+        : opIsSameFac
+          ? `Nâng Ô ${selectedOutpostSlotIndex + 1} → Lv.${opNextLv} (-${formatViNumber(opBuildCostTl)} TL)`
+          : opIsDiffFac
+            ? (opReplaceArmed
+                ? `Xác Nhận Gỡ & Xây Lại (-${formatViNumber(opReplaceTotalTl)} TL)`
+                : `Gỡ & Xây Lại Ô ${selectedOutpostSlotIndex + 1} (-${formatViNumber(opReplaceTotalTl)} TL)`)
+            : `Xây Tại Ô ${selectedOutpostSlotIndex + 1} (-${formatViNumber(opBuildCostTl)} TL)`;
+
     const opBuildCard = makePanelCard(
       {
-        eyebrow: `CÔNG TRÌNH TIỀN ĐỒN (${selectedOutpostHexKey}) • ĐÃ LỌC THEO ${spec.shortName.toUpperCase()}`,
-        title: 'Xây 4 Slot / Lục Giác',
+        eyebrow: `CÔNG TRÌNH TIỀN ĐỒN (${selectedOutpostHexKey}) • ${spec.shortName.toUpperCase()}`,
+        title: 'Xây / Gỡ 4 Slot / Lục Giác',
         badgeText: `${activeTileSlots.length}/4 Ô`,
         badgeTone: 'gold',
       },
       opHexStrip,
       el('div', { className: 'slot-grid-4' }, ...opSlotButtons),
+      opOccupiedBar,
       el(
         'div',
         { className: 'field-group' },
@@ -1517,33 +1610,59 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
                 { className: 'selected-good-copy' },
                 el('strong', { className: 'selected-good-title tnum', text: `${chosenOpFac.name} • ${formatViNumber(chosenOpFac.baseCostTl)} TL` }),
                 el('p', { className: 'ctrl-hint', text: chosenOpFac.effect }),
+                chosenOpFac.stackRule ? el('span', { className: 'stack-rule-chip', text: chosenOpFac.stackRule }) : null,
               ),
             )
           : null,
       ),
-      !opBuildCheck.valid ? makeNoticeBanner(opBuildCheck.reason, 'danger') : null,
+      !opStageOk && !opBuildCheck.valid ? makeNoticeBanner(opBuildCheck.reason, 'danger') : null,
+      opIsDiffFac && opStageOk
+        ? makeNoticeBanner(
+            `Thay ${opOccFac?.name || 'công trình cũ'} Lv.${opOccLv} bằng ${chosenOpFac.name} Lv.1: Phí gỡ -${formatViNumber(opDemolishFeeTl)} TL + Xây mới -${formatViNumber(chosenOpFac.baseCostTl)} TL = -${formatViNumber(opReplaceTotalTl)} TL.`,
+            'gold',
+          )
+        : null,
       el(
         'div',
         { className: 'panel-btn-row' },
         el('button', {
           type: 'button',
-          className: 'panel-btn panel-btn--gold',
-          disabled: !isActive || !opBuildCheck.valid,
+          className: `panel-btn ${opIsSameFac ? 'panel-btn--jade' : (opReplaceArmed ? 'panel-btn--danger' : 'panel-btn--gold')}`,
+          disabled: !opCanSubmit,
           dataset: { action: 'outpost-build', outpostId: oid },
-          text: isActive ? `Xây Tại Ô ${selectedOutpostSlotIndex + 1}` : 'Tiền Đồn Không Hoạt Động',
+          text: opActionText,
           onClick: async () => {
-            if (!isActive || !opBuildCheck.valid || !chosenOpFac) return;
+            if (!opCanSubmit || !chosenOpFac) return;
+            if (opIsDiffFac && !opReplaceArmed) {
+              armedReplaceKey = `${opSlotActionKey}:${chosenOpFac.buildingId}`;
+              armedDemolishKey = null;
+              render();
+              return;
+            }
+            armedReplaceKey = null;
             const res = await ctx.onAction?.('outpost_build', {
               outpostId: oid,
               q: activeHexQ,
               r: activeHexR,
               slotIndex: selectedOutpostSlotIndex,
               buildingId: chosenOpFac.buildingId,
+              ...(opIsDiffFac ? { replaceExisting: true } : {}),
             });
             if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
             render();
           },
         }),
+        opReplaceArmed
+          ? el('button', {
+              type: 'button',
+              className: 'panel-btn panel-btn--ghost panel-btn--sm',
+              text: 'Hủy',
+              onClick: () => {
+                armedReplaceKey = null;
+                render();
+              },
+            })
+          : null,
       ),
     );
     nodes.push(opBuildCard);
@@ -2121,6 +2240,8 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
           dataset: { slotIdx: String(idx) },
           onClick: () => {
             selectedSlotIndex = idx;
+            armedDemolishKey = null;
+            armedReplaceKey = null;
             render();
           },
         },
@@ -2230,7 +2351,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     const facSelect = el(
       'select',
       {
-        className: 'panel-select',
+        className: 'panel-select sr-only',
         id: 'citadelFacilitySelect',
         ariaLabel: 'Chọn công trình xây dựng theo từng Stage',
         onChange: (ev) => {
@@ -2358,7 +2479,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
               className: `hex-chip-btn${isSel ? ' is-active' : ''}${count > 0 ? ' is-built' : ''}`,
               dataset: { action: 'select-citadel-hex', hexQ: String(h.q), hexR: String(h.r) },
               title: idx === 0 ? `Ô Tâm (${h.q}, ${h.r}) — ${count}/4 công trình` : `Ô Vệ Tinh #${idx} (${h.q}, ${h.r}) — ${count}/4 công trình`,
-              text: idx === 0 ? `Tâm (${h.q},${h.r}) [${count}/4]` : `Vệ Tinh #${idx} [${count}/4]`,
+              text: idx === 0 ? `Tâm [${count}/4]` : `VT #${idx} [${count}/4]`,
               onClick: () => {
                 ctx.onAction?.('focus_hex', { q: h.q, r: h.r });
               },
@@ -2367,10 +2488,93 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
         )
       : null;
 
+    const occEntry = tileSlots.find((s) => Number(s.slotIndex ?? s.slot_index) === selectedSlotIndex) || null;
+    const occFac = occEntry ? resolveFacility(occEntry.facilityId || occEntry.buildingId || occEntry.building_id) : null;
+    const occLv = occEntry ? Math.max(1, Math.floor(Number(occEntry.level ?? occEntry.buildingLevel ?? 1))) : 0;
+    const demolishFeeTl = occEntry ? computeFacilityDemolishCostTl(occFac?.baseCostTl ?? 400, occLv) : 0;
+    const isSameFac = Boolean(occFac && selectedFac && occFac.buildingId === selectedFac.buildingId);
+    const isDiffFac = Boolean(occEntry && selectedFac && !isSameFac);
+    const facStageOk = Boolean(selectedFac && stage >= selectedFac.unlockStage);
+    const maxLvReached = isSameFac && occLv >= (selectedFac?.maxLevel || 10);
+    const slotNextLv = isSameFac ? Math.min(selectedFac?.maxLevel || 10, occLv + 1) : 1;
+    const buildCostTl = selectedFac ? Math.round(selectedFac.baseCostTl * slotNextLv) : 0;
+    const replaceTotalTl = demolishFeeTl + (selectedFac ? selectedFac.baseCostTl : 0);
+    const slotActionKey = `cit:${selectedHex.q},${selectedHex.r}:${selectedSlotIndex}`;
+    const isDemolishArmed = armedDemolishKey === slotActionKey;
+    const isReplaceArmed = armedReplaceKey === `${slotActionKey}:${selectedFac?.id || ''}`;
+
+    const occupiedSlotBar = occEntry && inOwnFootprint
+      ? el(
+          'div',
+          { className: 'slot-occupied-bar' },
+          el(
+            'div',
+            { className: 'slot-occupied-info' },
+            occFac?.codexId ? makeSpriteThumb(occFac.codexId, occFac.name, { size: 26, fallbackCodexId: occFac.fallbackCodexId }) : null,
+            el(
+              'div',
+              { className: 'slot-occupied-copy' },
+              el('strong', { className: 'tnum', text: `Ô ${selectedSlotIndex + 1}: ${occFac?.name || occEntry.name} • Lv.${occLv}` }),
+              el('span', { className: 'ctrl-hint', text: `Phí gỡ ô này: -${formatViNumber(demolishFeeTl)} TL (không hoàn TL cũ)` }),
+            ),
+          ),
+          el(
+            'div',
+            { className: 'slot-occupied-actions' },
+            el('button', {
+              type: 'button',
+              className: `panel-btn panel-btn--sm ${isDemolishArmed ? 'panel-btn--danger' : 'panel-btn--ghost'}`,
+              dataset: { action: 'citadel-facility-demolish' },
+              text: isDemolishArmed ? `Xác Nhận Gỡ (-${formatViNumber(demolishFeeTl)} TL)` : `Gỡ (-${formatViNumber(demolishFeeTl)} TL)`,
+              onClick: async () => {
+                if (!isDemolishArmed) {
+                  armedDemolishKey = slotActionKey;
+                  armedReplaceKey = null;
+                  render();
+                  return;
+                }
+                armedDemolishKey = null;
+                if (typeof ctx.onAction === 'function') {
+                  const res = await ctx.onAction('citadel_facility_demolish', {
+                    q: selectedHex.q,
+                    r: selectedHex.r,
+                    slotIndex: selectedSlotIndex,
+                  });
+                  if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
+                  render();
+                }
+              },
+            }),
+            isDemolishArmed
+              ? el('button', {
+                  type: 'button',
+                  className: 'panel-btn panel-btn--ghost panel-btn--sm',
+                  text: 'Hủy',
+                  onClick: () => {
+                    armedDemolishKey = null;
+                    render();
+                  },
+                })
+              : null,
+          ),
+        )
+      : null;
+
+    const canSubmitCitadelFacility = inOwnFootprint && Boolean(selectedFac) && facStageOk && !maxLvReached && (buildCheck.valid || isDiffFac || isSameFac);
+    const primaryBtnText = maxLvReached
+      ? `Ô ${selectedSlotIndex + 1} Đã Đạt Tối Đa Lv.${occLv}`
+      : isSameFac
+        ? `Nâng Ô ${selectedSlotIndex + 1} → Lv.${slotNextLv} (-${formatViNumber(buildCostTl)} TL)`
+        : isDiffFac
+          ? (isReplaceArmed
+              ? `Xác Nhận Gỡ & Xây Lại (-${formatViNumber(replaceTotalTl)} TL)`
+              : `Gỡ & Xây Lại Ô ${selectedSlotIndex + 1} (-${formatViNumber(replaceTotalTl)} TL)`)
+          : `Xây Tại Ô ${selectedSlotIndex + 1} (-${formatViNumber(buildCostTl)} TL)`;
+
     const facilityCard = makePanelCard(
       {
         eyebrow: `CÔNG TRÌNH Ô LÃNH THỔ (${tileKey})`,
-        title: 'Xây Dựng 4 Ô / Lục Giác',
+        title: 'Xây / Gỡ 4 Ô / Lục Giác',
         badgeText: `${tileSlots.length}/4 Ô`,
         badgeTone: inOwnFootprint ? 'gold' : 'neutral',
       },
@@ -2392,6 +2596,7 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
           )
         : null,
       el('div', { className: 'slot-grid-4' }, ...slotButtons),
+      occupiedSlotBar,
       el(
         'div',
         { className: 'field-group' },
@@ -2419,34 +2624,60 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
                   text: `${selectedFac.name} • Stage ${selectedFac.unlockStage} • ${formatViNumber(selectedFac.baseCostTl)} TL`,
                 }),
                 el('p', { className: 'ctrl-hint', text: selectedFac.effect }),
+                selectedFac.stackRule ? el('span', { className: 'stack-rule-chip', text: selectedFac.stackRule }) : null,
               ),
             )
           : null,
       ),
-      !buildCheck.valid ? makeNoticeBanner(buildCheck.reason, 'danger') : null,
+      !facStageOk && !buildCheck.valid ? makeNoticeBanner(buildCheck.reason, 'danger') : null,
+      isDiffFac && facStageOk
+        ? makeNoticeBanner(
+            `Thay ${occFac?.name || 'công trình cũ'} Lv.${occLv} bằng ${selectedFac.name} Lv.1: Phí gỡ -${formatViNumber(demolishFeeTl)} TL + Xây mới -${formatViNumber(selectedFac.baseCostTl)} TL = -${formatViNumber(replaceTotalTl)} TL.`,
+            'gold',
+          )
+        : null,
       el(
         'div',
         { className: 'panel-btn-row' },
         el('button', {
           type: 'button',
-          className: 'panel-btn panel-btn--gold',
-          disabled: !inOwnFootprint || !buildCheck.valid,
+          className: `panel-btn ${isSameFac ? 'panel-btn--jade' : (isReplaceArmed ? 'panel-btn--danger' : 'panel-btn--gold')}`,
+          disabled: !canSubmitCitadelFacility,
           dataset: { action: 'citadel-facility' },
-          text: `Xây Tại Ô ${selectedSlotIndex + 1}`,
+          text: primaryBtnText,
           onClick: async () => {
-            if (!inOwnFootprint || !buildCheck.valid) return;
+            if (!canSubmitCitadelFacility) return;
+            if (isDiffFac && !isReplaceArmed) {
+              armedReplaceKey = `${slotActionKey}:${selectedFac.id}`;
+              armedDemolishKey = null;
+              render();
+              return;
+            }
+            armedReplaceKey = null;
             if (typeof ctx.onAction === 'function') {
               const res = await ctx.onAction('citadel_facility', {
                 q: selectedHex.q,
                 r: selectedHex.r,
                 slotIndex: selectedSlotIndex,
                 facilityId: selectedFacilityId,
+                ...(isDiffFac ? { replaceExisting: true } : {}),
               });
               if (res?.message) notice = { message: res.message, tone: res.ok === false ? 'danger' : 'jade' };
               render();
             }
           },
         }),
+        isReplaceArmed
+          ? el('button', {
+              type: 'button',
+              className: 'panel-btn panel-btn--ghost panel-btn--sm',
+              text: 'Hủy',
+              onClick: () => {
+                armedReplaceKey = null;
+                render();
+              },
+            })
+          : null,
       ),
     );
 

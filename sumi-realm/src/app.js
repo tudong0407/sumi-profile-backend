@@ -26,7 +26,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from './mapEngine.js?v=300';
+} from './mapEngine.js?v=301';
 import {
   el,
   formatDurationMs,
@@ -36,39 +36,39 @@ import {
   makeNoticeBanner,
   makeSpriteThumb,
   setChildren,
-} from './panels/panelDom.js?v=300';
-import { createSfxEngine } from './sfxEngine.js?v=300';
+} from './panels/panelDom.js?v=301';
+import { createSfxEngine } from './sfxEngine.js?v=301';
 import {
   apiGet,
   apiPost,
   buildDiscordLoginUrl,
   fetchRealmSession,
   logoutRealmSession,
-} from './authClient.js?v=300';
-import { connectRealmHubWs } from './wsClient.js?v=300';
-import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=300';
-import { mountDispatchModal } from './panels/dispatchModal.js?v=300';
+} from './authClient.js?v=301';
+import { connectRealmHubWs } from './wsClient.js?v=301';
+import { mountPetPermadeathModal } from './panels/petPermadeathModal.js?v=301';
+import { mountDispatchModal } from './panels/dispatchModal.js?v=301';
 import {
   CLIENT_CITADEL_UPGRADE_REQUIREMENTS,
   evaluateClientCitadelUpgradeReadiness,
   formatBasePlacementVerdict,
   mountCitadelPanel,
-} from './panels/citadelPanel.js?v=300';
+} from './panels/citadelPanel.js?v=301';
 import {
   computeLiveMarchSupplyStatus,
   formatMarchSupplySummaryText,
   formatSurvivalDuration,
   mountMarchPanel,
-} from './panels/marchPanel.js?v=300';
-import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=300';
-import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=300';
-import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=300';
+} from './panels/marchPanel.js?v=301';
+import { mountTradeDiplomacyPanel } from './panels/tradeDiplomacyPanel.js?v=301';
+import { mountLabyrinthPanel } from './panels/labyrinthPanel.js?v=301';
+import { mountBridgeShopPanel } from './panels/bridgeShopPanel.js?v=301';
 import {
   createSandboxFetchWrapper,
   isSandboxModeEnabled,
   mountSandboxHarness,
   resolveSandboxAgentId,
-} from './panels/sandboxHarness.js?v=300';
+} from './panels/sandboxHarness.js?v=301';
 
 const STAGE_INTERVAL_DAYS_CLIENT = 3;
 const STAGE_ROADMAP_CLIENT_DEFS = Object.freeze([
@@ -2191,10 +2191,12 @@ export async function bootRealmApp(opts = {}) {
         citadel_place: '/api/realm/citadel/place',
         citadel_upgrade: '/api/realm/citadel/upgrade',
         citadel_facility: '/api/realm/citadel/facility',
+        citadel_facility_demolish: '/api/realm/citadel/facility/demolish',
         citadel_farm_harvest: '/api/realm/citadel/farm-harvest',
         outpost_found: '/api/realm/outpost/found',
         outpost_upgrade: '/api/realm/outpost/upgrade',
         outpost_build: '/api/realm/outpost/build',
+        outpost_facility_demolish: '/api/realm/outpost/facility/demolish',
         outpost_convoy: '/api/realm/outpost/convoy',
         outpost_auto_convoy: '/api/realm/outpost/auto-convoy',
         outpost_abandon: '/api/realm/outpost/abandon',
@@ -2254,9 +2256,11 @@ export async function bootRealmApp(opts = {}) {
             citadel_place: 'Đã đặt Thành Chính thành công (+10.000 Tri Linh Khai Quốc & 20 Dân Công + 20 Bộ Binh)!',
             citadel_upgrade: `Đã nâng cấp Thành Chính lên Lv.${appState.citadel?.level || payload.targetLevel || 2}!`,
             citadel_facility: 'Đã xây công trình trên ô lãnh thổ thành công!',
+            citadel_facility_demolish: 'Đã gỡ công trình trên ô lãnh thổ thành công!',
             outpost_found: 'Đã cử Đoàn Khai Hoang lập Tiền Đồn thành công!',
             outpost_upgrade: 'Đã nâng cấp Tiền Đồn thành công!',
             outpost_build: 'Đã xây công trình tại Tiền Đồn thành công!',
+            outpost_facility_demolish: 'Đã gỡ công trình tại Tiền Đồn thành công!',
             outpost_convoy: 'Đã cử Đoàn Tiếp Tế / Điều Quân Tiền Đồn thành công!',
             outpost_auto_convoy: 'Đã lưu cấu hình Vận Lương Tự Động thành công!',
             outpost_abandon: 'Đã phá dỡ Tiền Đồn & thu hồi 40% vật liệu về Thành Chính!',
@@ -2350,14 +2354,42 @@ export async function bootRealmApp(opts = {}) {
         break;
       }
       case 'citadel_facility': {
-        appState.facilities.push({
-          q: payload.q,
-          r: payload.r,
-          slotIndex: payload.slotIndex,
-          facilityId: payload.facilityId,
-          level: 1,
-        });
-        message = `Đã xây công trình tại Ô ${payload.slotIndex + 1} (${payload.q}, ${payload.r})${guestSuffix}`;
+        const idx = appState.facilities.findIndex((f) => (
+          Number(f.q) === Number(payload.q)
+          && Number(f.r) === Number(payload.r)
+          && Number(f.slotIndex ?? f.slot_index) === Number(payload.slotIndex)
+        ));
+        if (idx >= 0) {
+          const prev = appState.facilities[idx];
+          if (payload.replaceExisting && (prev.facilityId || prev.buildingId) !== payload.facilityId) {
+            appState.facilities[idx] = { q: payload.q, r: payload.r, slotIndex: payload.slotIndex, facilityId: payload.facilityId, level: 1 };
+            appState.economy.pureTl = Math.max(0, Number(appState.economy.pureTl || 0) - 500);
+            message = `Đã gỡ & xây lại công trình tại Ô ${payload.slotIndex + 1} (${payload.q}, ${payload.r})${guestSuffix}`;
+          } else {
+            prev.level = Math.min(10, Math.max(1, Number(prev.level || 1)) + 1);
+            message = `Đã nâng công trình Ô ${payload.slotIndex + 1} lên Lv.${prev.level}${guestSuffix}`;
+          }
+        } else {
+          appState.facilities.push({
+            q: payload.q,
+            r: payload.r,
+            slotIndex: payload.slotIndex,
+            facilityId: payload.facilityId,
+            level: 1,
+          });
+          message = `Đã xây công trình tại Ô ${payload.slotIndex + 1} (${payload.q}, ${payload.r})${guestSuffix}`;
+        }
+        break;
+      }
+      case 'citadel_facility_demolish': {
+        const idx = appState.facilities.findIndex((f) => (
+          Number(f.q) === Number(payload.q)
+          && Number(f.r) === Number(payload.r)
+          && Number(f.slotIndex ?? f.slot_index) === Number(payload.slotIndex)
+        ));
+        if (idx >= 0) appState.facilities.splice(idx, 1);
+        appState.economy.pureTl = Math.max(0, Number(appState.economy.pureTl || 0) - 100);
+        message = `Đã gỡ công trình tại Ô ${Number(payload.slotIndex) + 1} (${payload.q}, ${payload.r}) (-100 TL)${guestSuffix}`;
         break;
       }
       case 'citadel_farm_harvest': {
@@ -2428,8 +2460,16 @@ export async function bootRealmApp(opts = {}) {
             && Number(f.slotIndex ?? f.slot_index) === Number(payload.slotIndex)
           ));
           if (existing) {
-            existing.level = Math.min(3, Math.max(1, Number(existing.level || 1)) + 1);
-            message = `Đã nâng công trình tại ${op.name} Ô ${Number(payload.slotIndex) + 1} lên Lv.${existing.level}${guestSuffix}`;
+            if (payload.replaceExisting && (existing.buildingId || existing.facilityId) !== payload.buildingId) {
+              existing.buildingId = payload.buildingId;
+              existing.facilityId = payload.buildingId;
+              existing.level = 1;
+              appState.economy.pureTl = Math.max(0, Number(appState.economy.pureTl || 0) - 500);
+              message = `Đã gỡ & xây lại công trình tại ${op.name} Ô ${Number(payload.slotIndex) + 1}${guestSuffix}`;
+            } else {
+              existing.level = Math.min(10, Math.max(1, Number(existing.level || 1)) + 1);
+              message = `Đã nâng công trình tại ${op.name} Ô ${Number(payload.slotIndex) + 1} lên Lv.${existing.level}${guestSuffix}`;
+            }
           } else {
             op.facilities.push({
               q: payload.q,
@@ -2442,6 +2482,20 @@ export async function bootRealmApp(opts = {}) {
             message = `Đã xây công trình tại ${op.name} Ô ${Number(payload.slotIndex) + 1}${guestSuffix}`;
           }
         }
+        break;
+      }
+      case 'outpost_facility_demolish': {
+        const op = (appState.outposts || []).find((o) => String(o.outpost_id) === String(payload.outpostId));
+        if (op && Array.isArray(op.facilities)) {
+          const idx = op.facilities.findIndex((f) => (
+            Number(f.q) === Number(payload.q)
+            && Number(f.r) === Number(payload.r)
+            && Number(f.slotIndex ?? f.slot_index) === Number(payload.slotIndex)
+          ));
+          if (idx >= 0) op.facilities.splice(idx, 1);
+        }
+        appState.economy.pureTl = Math.max(0, Number(appState.economy.pureTl || 0) - 100);
+        message = `Đã gỡ công trình tại Tiền Đồn Ô ${Number(payload.slotIndex) + 1} (-100 TL)${guestSuffix}`;
         break;
       }
       case 'outpost_convoy': {

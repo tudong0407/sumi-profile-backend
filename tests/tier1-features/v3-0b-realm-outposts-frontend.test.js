@@ -299,8 +299,8 @@ test('Phase 3.0B Static Guardrails: zero backdrop-filter blur, zero raw Unicode 
   const appJs = fs.readFileSync('sumi-realm/src/app.js', 'utf8');
   assert.match(indexHtml, /<title>[^<]*SuMi Ver 3\.0[^<]*<\/title>/, 'index.html title must reflect SuMi Ver 3.0');
   assert.match(indexHtml, /<meta name="description" content="[^"]*SuMi Ver 3\.0[^"]*">/, 'index.html description must reflect SuMi Ver 3.0');
-  assert.match(indexHtml, /\?v=300/, 'index.html must bump cache-bust to ?v=300');
-  assert.match(appJs, /\?v=300/, 'app.js must bump module imports to ?v=300');
+  assert.match(indexHtml, /\?v=3\d\d/, 'index.html must bump cache-bust to ?v=3xx');
+  assert.match(appJs, /\?v=3\d\d/, 'app.js must bump module imports to ?v=3xx');
   assert.equal(/\?v=29[56]/.test(indexHtml), false, 'index.html must not contain stale ?v=295/?v=296');
   assert.equal(/\?v=29[56]/.test(appJs), false, 'app.js must not contain stale ?v=295/?v=296');
 

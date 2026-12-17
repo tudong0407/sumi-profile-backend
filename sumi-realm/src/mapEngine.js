@@ -2747,6 +2747,61 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     ctx.restore();
   }
 
+  function drawNightAtmospherePass(isStrategic = false) {
+    if (engineState.timeOfDay !== 'night') return;
+    // Deep midnight-indigo shroud so nighttime clearly dims bright terrain while landmarks stay vivid
+    ctx.fillStyle = isStrategic ? 'rgba(5, 8, 22, 0.50)' : 'rgba(5, 8, 22, 0.56)';
+    ctx.fillRect(0, 0, canvasW, canvasH);
+
+    if (typeof ctx.createRadialGradient === 'function' && canvasW > 0 && canvasH > 0) {
+      // Subtle moonlit edge vignette
+      const vRad = Math.hypot(canvasW, canvasH) * 0.62;
+      const vig = ctx.createRadialGradient(
+        canvasW * 0.5, canvasH * 0.5, vRad * 0.34,
+        canvasW * 0.5, canvasH * 0.5, vRad,
+      );
+      vig.addColorStop(0, 'rgba(4, 7, 20, 0)');
+      vig.addColorStop(1, 'rgba(3, 5, 16, 0.34)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, canvasW, canvasH);
+
+      // Warm golden lantern pools beneath visible Citadels & Outposts at close/mid zoom
+      if (!isStrategic) {
+        const sz = engineState.hexSize;
+        const glowPad = sz * 5.2;
+        const drawLanternGlow = (q, r, radiusMult, alpha) => {
+          const wp = hexToWorldPixel(q, r, 1);
+          const sp = worldToScreen(wp.x, wp.y);
+          if (sp.x < -glowPad || sp.x > canvasW + glowPad || sp.y < -glowPad || sp.y > canvasH + glowPad) return;
+          const rad = Math.max(28, sz * radiusMult);
+          const g = ctx.createRadialGradient(sp.x, sp.y, rad * 0.08, sp.x, sp.y, rad);
+          g.addColorStop(0, `rgba(255, 206, 112, ${alpha})`);
+          g.addColorStop(0.55, `rgba(240, 162, 66, ${(alpha * 0.42).toFixed(3)})`);
+          g.addColorStop(1, 'rgba(240, 162, 66, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, rad, 0, Math.PI * 2);
+          ctx.fill();
+        };
+        if (engineState.myCitadel) {
+          const cq = finiteIntOr(engineState.myCitadel.center_q ?? engineState.myCitadel.q, -1);
+          const cr = finiteIntOr(engineState.myCitadel.center_r ?? engineState.myCitadel.r, -1);
+          if (cq >= 0 && cr >= 0) drawLanternGlow(cq, cr, 3.6, 0.24);
+        }
+        for (const oc of engineState.citadels || []) {
+          if (!oc) continue;
+          const ocq = finiteIntOr(oc.center_q ?? oc.q, -1);
+          const ocr = finiteIntOr(oc.center_r ?? oc.r, -1);
+          if (ocq >= 0 && ocr >= 0) drawLanternGlow(ocq, ocr, 2.8, 0.18);
+        }
+        for (const op of cachedOutpostRenderList || []) {
+          if (!op || op.isRuined) continue;
+          drawLanternGlow(op.cq, op.cr, 2.4, 0.18);
+        }
+      }
+    }
+  }
+
   function renderStrategicLOD2() {
     const topLeft = worldToScreen(0, 0);
     const botRight = worldToScreen(SQRT3 * worldSize, 1.5 * worldSize);
@@ -2754,10 +2809,7 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
     const h = botRight.y - topLeft.y;
     drawWorldOverviewBackdrop();
 
-    if (engineState.timeOfDay === 'night') {
-      ctx.fillStyle = 'rgba(8, 13, 28, 0.22)';
-      ctx.fillRect(0, 0, canvasW, canvasH);
-    }
+    drawNightAtmospherePass(true);
 
     ctx.strokeStyle = 'rgba(217, 168, 78, 0.36)';
     ctx.lineWidth = 1.5;
@@ -4220,11 +4272,8 @@ export function createHexMapEngine(canvas, minimapCanvas = null, opts = {}) {
       }
     }
 
-    // Night wash applies solely over terrain/mines BEFORE roads, capitals, cities, citadels & marches remain crisp
-    if (engineState.timeOfDay === 'night') {
-      ctx.fillStyle = 'rgba(8, 13, 28, 0.22)';
-      ctx.fillRect(0, 0, canvasW, canvasH);
-    }
+    // Night atmosphere shroud dims terrain/mines while leaving roads, landmarks, citadels & marches crisp with warm lantern glow
+    drawNightAtmospherePass(false);
 
     // Continuous Quan Đạo Golden Roads
     drawCrispTradeRoads(Math.max(2, sz * 0.14));
