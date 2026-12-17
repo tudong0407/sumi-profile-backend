@@ -353,7 +353,7 @@ export async function uploadToR2WithWranglerPool(
       }
       const ext = path.extname(relPath).toLowerCase();
       const mime = MIME_BY_EXT[ext] || 'application/octet-stream';
-      await uploadFn([
+      const putArgs = [
         'r2',
         'object',
         'put',
@@ -365,7 +365,21 @@ export async function uploadToR2WithWranglerPool(
         '--cache-control',
         'public, max-age=31536000, immutable',
         '--remote',
-      ]);
+      ];
+      let lastErr = null;
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        try {
+          await uploadFn(putArgs);
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 3) {
+            await new Promise((r) => setTimeout(r, 1500 * attempt));
+          }
+        }
+      }
+      if (lastErr) throw lastErr;
       uploaded += 1;
       if (uploaded === total || uploaded % 25 === 0) {
         console.log(JSON.stringify({ step: 'wrangler_r2_upload_progress', uploaded, total, concurrency: workerCount }));
