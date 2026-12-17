@@ -6477,6 +6477,7 @@ app.post('/api/admin/self-update', async (req, res) => {
 });
 
 const ALLOWED_AI_SYNC_ENV_KEYS = new Set([
+  'GEMINI_API_KEY',
   'AI_OPENAI_BASE_URL',
   'AI_OPENAI_API_KEY',
   'AI_OPENAI_MODEL',
