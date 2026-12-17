@@ -41,6 +41,7 @@ import {
   DOMAIN_BY_ID,
   DIVINE_SENSE_BY_ID,
   DIVINE_REALM_BY_ID,
+  V30_VAMPIRE_SIG_DOMAIN_BY_ID,
   ENCHANT_GRADES,
   ENCHANT_UPGRADE_CONFIG,
   normalizeEnchantGrade,
@@ -4391,8 +4392,9 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
 
   if (['item', 'equip', 'equipment', 'phapbao', 'weapon', 'gem', 'soul'].includes(targetType)) targetType = 'item';
   else if (['pet', 'linhthu'].includes(targetType)) targetType = 'pet';
+  else if (['domain', 'linhvuc', 'lanhdia', 'sense', 'thanthuc', 'realm', 'thancanh', 'huyetvuc'].includes(targetType)) targetType = 'domain';
   else if (targetType !== '') {
-    return { success: false, status: 400, error: 'INVALID_ENCHANT_TYPE', message: 'Loại khắc ấn phải là `pet` (Linh Thú) hoặc `item` (Pháp Bảo).' };
+    return { success: false, status: 400, error: 'INVALID_ENCHANT_TYPE', message: 'Loại khắc ấn phải là `pet` (Linh Thú), `item` (Pháp Bảo) hoặc `domain` (Huyết Vực Cứu Cực).' };
   }
 
   const normalizedQuery = normalizeEmojiAwareQuery(rawTarget);
@@ -4400,15 +4402,16 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
   return withDismantleLock(cleanId, async () => {
-    const { user } = await ensureUserInitialized(cleanId, {
+    const { user } = await ensureUserInitializedWithClient(supabase, cleanId, {
       username: pickCleanDisplayValue(options.username, options.fallbackUsername),
       avatarUrl: pickCleanDisplayValue(options.avatarUrl),
     });
     if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
 
-    const [{ data: userPets }, { data: userItems }, { data: stoneRow }, { data: absStoneRow }, busyExp] = await Promise.all([
+    const [{ data: userPets }, { data: userItems }, userDomainsRes, { data: stoneRow }, { data: absStoneRow }, busyExp] = await Promise.all([
       supabase.from('user_pets').select('*').eq('user_id', cleanId),
       supabase.from('user_pet_items').select('*').eq('user_id', cleanId),
+      Promise.resolve(supabase.from('user_domains').select('*').eq('user_id', cleanId)).catch(() => ({ data: [] })),
       supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'enchant_stone').maybeSingle(),
       supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'enchant_stone_absolute').maybeSingle(),
       getUserBusyExplorationAssets(cleanId),
@@ -4416,6 +4419,7 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
 
     const pets = userPets || [];
     const items = userItems || [];
+    const domains = userDomainsRes?.data || [];
 
     let matchedKind = targetType;
     let targetRow = null;
@@ -4465,12 +4469,62 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
       }
     }
 
+    if (!targetRow && (matchedKind === 'domain' || matchedKind === '')) {
+      const sigDomains = domains.filter((d) =>
+        Boolean(d?.is_signature_domain || V30_VAMPIRE_SIG_DOMAIN_BY_ID[d?.entity_id]),
+      );
+      const hit = normLower
+        ? sigDomains.find((d) => {
+          const meta = V30_VAMPIRE_SIG_DOMAIN_BY_ID[d.entity_id]
+            || DOMAIN_BY_ID[d.entity_id]
+            || DIVINE_SENSE_BY_ID[d.entity_id]
+            || DIVINE_REALM_BY_ID[d.entity_id]
+            || {};
+          return String(d.id) === normalizedQuery
+            || String(d.entity_id || '').toLowerCase() === normLower
+            || normalizeTargetText(meta.name) === normLower;
+        })
+        : sigDomains[0];
+
+      if (hit) {
+        matchedKind = 'domain';
+        targetRow = hit;
+        const meta = V30_VAMPIRE_SIG_DOMAIN_BY_ID[hit.entity_id]
+          || DOMAIN_BY_ID[hit.entity_id]
+          || DIVINE_SENSE_BY_ID[hit.entity_id]
+          || DIVINE_REALM_BY_ID[hit.entity_id]
+          || {};
+        targetName = meta.name || hit.entity_id;
+        const domKind = String(hit.entity_kind || meta.kind || '').toLowerCase();
+        targetIcon = domKind === 'sense'
+          ? senseEmoji(hit.entity_id, em('su_realm_star'))
+          : (domKind === 'realm'
+            ? realmEmojiById(hit.entity_id, em('su_realm_star'))
+            : domainEmoji(hit.entity_id, em('su_realm_star')));
+      } else if (matchedKind === 'domain' && normLower) {
+        const nonSigHit = domains.find((d) => {
+          const meta = DOMAIN_BY_ID[d.entity_id] || DIVINE_SENSE_BY_ID[d.entity_id] || DIVINE_REALM_BY_ID[d.entity_id] || {};
+          return String(d.id) === normalizedQuery
+            || String(d.entity_id || '').toLowerCase() === normLower
+            || normalizeTargetText(meta.name) === normLower;
+        });
+        if (nonSigHit) {
+          return {
+            success: false,
+            status: 400,
+            error: 'DOMAIN_NOT_ENCHANTABLE',
+            message: 'Chỉ có **Huyết Vực Cứu Cực** của Tộc Vampire mới hỗ trợ Khắc Ấn phẩm chất **D → S**!',
+          };
+        }
+      }
+    }
+
     if (!targetRow) {
       return {
         success: false,
         status: 404,
         error: 'ENCHANT_TARGET_NOT_FOUND',
-        message: `Không tìm thấy Linh Thú hay Pháp Bảo nào khớp \`${rawTarget}\` trong kho của bạn để Khắc Ấn.`,
+        message: `Không tìm thấy Linh Thú, Pháp Bảo hay Huyết Vực Cứu Cực nào khớp \`${rawTarget}\` trong kho của bạn để Khắc Ấn.`,
       };
     }
 
@@ -4481,6 +4535,9 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
       }
       if (matchedKind === 'item' && busyExp.busyEquipIds.has(String(targetRow.item_id))) {
         return { success: false, status: 400, error: 'ITEM_BUSY_EXPLORING', message: `${uiEm('ui_compass_dir')} Pháp Bảo **${targetName}** đang được trang bị cho chuyến Khám Phá — vui lòng chờ hoàn thành rồi mới Khắc Ấn!` };
+      }
+      if (matchedKind === 'domain' && busyExp.busyDomainIds?.has(String(targetRow.entity_id))) {
+        return { success: false, status: 400, error: 'DOMAIN_BUSY_EXPLORING', message: `${uiEm('ui_compass_dir')} Huyết Vực **${targetName}** đang được trang bị cho chuyến Khám Phá — vui lòng chờ hoàn thành rồi mới Khắc Ấn!` };
       }
     }
 
@@ -4516,7 +4573,7 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
         };
       }
       const newGrade = quote.to;
-      const absRes = await adjustInventoryQtyAtomic(cleanId, 'enchant_stone_absolute', 'consumable', -1);
+      const absRes = await adjustInventoryQtyAtomic(cleanId, 'enchant_stone_absolute', 'consumable', -1, null, { client: supabase });
       if (!absRes.ok) {
         return {
           success: false,
@@ -4528,9 +4585,11 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
       const remainingAbs = Number(absRes.newQty ?? Math.max(0, ownedAbsStones - 1));
       const { error: enchErr } = matchedKind === 'pet'
         ? await supabase.from('user_pets').update({ enchant_grade: newGrade, enchant_pity: 0 }).eq('pet_id', targetRow.pet_id)
-        : await supabase.from('user_pet_items').update({ enchant_grade: newGrade, enchant_pity: 0 }).eq('id', targetRow.id);
+        : (matchedKind === 'domain'
+          ? await supabase.from('user_domains').update({ enchant_grade: newGrade, enchant_pity: 0 }).eq('id', targetRow.id)
+          : await supabase.from('user_pet_items').update({ enchant_grade: newGrade, enchant_pity: 0 }).eq('id', targetRow.id));
       if (enchErr) {
-        await adjustInventoryQtyAtomic(cleanId, 'enchant_stone_absolute', 'consumable', 1).catch(() => {});
+        await adjustInventoryQtyAtomic(cleanId, 'enchant_stone_absolute', 'consumable', 1, null, { client: supabase }).catch(() => {});
         return {
           success: false,
           status: 500,
@@ -4538,9 +4597,11 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
           message: 'Lỗi cập nhật Khắc Ấn, đã hoàn lại Thiên Đạo Tuyệt Ấn Thạch.',
         };
       }
-      await trackQuestActivity(cleanId, { craftDelta: 1 });
+      if (supabase === _supabase) {
+        await trackQuestActivity(cleanId, { craftDelta: 1 });
+      }
       await invalidateInventoryCache(cleanId);
-      if (matchedKind === 'pet') await onActivePetOrPowerChanged(cleanId);
+      if (matchedKind === 'pet' && supabase === _supabase) await onActivePetOrPowerChanged(cleanId);
 
       const oldBonus = getEnchantBonusPct(currentGrade);
       const newBonus = getEnchantBonusPct(newGrade);
@@ -4553,7 +4614,7 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
         upgraded: true,
         used_absolute_stone: true,
         target_type: matchedKind,
-        target_id: matchedKind === 'pet' ? targetRow.pet_type : targetRow.item_id,
+        target_id: matchedKind === 'pet' ? targetRow.pet_type : (matchedKind === 'domain' ? targetRow.entity_id : targetRow.item_id),
         target_name: targetName,
         old_grade: currentGrade,
         new_grade: newGrade,
@@ -4596,12 +4657,12 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
     const nextQuote = getEnchantUpgradeQuote(newGrade, newPity);
 
     const [stoneRes, ltRes] = await Promise.all([
-      adjustInventoryQtyAtomic(cleanId, 'enchant_stone', 'consumable', -quote.stones),
-      adjustUserLinhThachAtomic(cleanId, -quote.lt),
+      adjustInventoryQtyAtomic(cleanId, 'enchant_stone', 'consumable', -quote.stones, null, { client: supabase }),
+      adjustUserLinhThachAtomic(cleanId, -quote.lt, { client: supabase }),
     ]);
     if (!stoneRes.ok || !ltRes.ok) {
-      if (stoneRes.ok) await adjustInventoryQtyAtomic(cleanId, 'enchant_stone', 'consumable', quote.stones).catch(() => {});
-      if (ltRes.ok) await adjustUserLinhThachAtomic(cleanId, quote.lt).catch(() => {});
+      if (stoneRes.ok) await adjustInventoryQtyAtomic(cleanId, 'enchant_stone', 'consumable', quote.stones, null, { client: supabase }).catch(() => {});
+      if (ltRes.ok) await adjustUserLinhThachAtomic(cleanId, quote.lt, { client: supabase }).catch(() => {});
       return {
         success: false,
         status: 400,
@@ -4616,11 +4677,13 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
 
     const { error: enchErr } = matchedKind === 'pet'
       ? await supabase.from('user_pets').update({ enchant_grade: newGrade, enchant_pity: newPity }).eq('pet_id', targetRow.pet_id)
-      : await supabase.from('user_pet_items').update({ enchant_grade: newGrade, enchant_pity: newPity }).eq('id', targetRow.id);
+      : (matchedKind === 'domain'
+        ? await supabase.from('user_domains').update({ enchant_grade: newGrade, enchant_pity: newPity }).eq('id', targetRow.id)
+        : await supabase.from('user_pet_items').update({ enchant_grade: newGrade, enchant_pity: newPity }).eq('id', targetRow.id));
     if (enchErr) {
       await Promise.all([
-        adjustInventoryQtyAtomic(cleanId, 'enchant_stone', 'consumable', quote.stones).catch(() => {}),
-        adjustUserLinhThachAtomic(cleanId, quote.lt).catch(() => {}),
+        adjustInventoryQtyAtomic(cleanId, 'enchant_stone', 'consumable', quote.stones, null, { client: supabase }).catch(() => {}),
+        adjustUserLinhThachAtomic(cleanId, quote.lt, { client: supabase }).catch(() => {}),
       ]);
       return {
         success: false,
@@ -4632,9 +4695,11 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
 
     const remainingStones = Number(stoneRes.newQty ?? Math.max(0, ownedStones - quote.stones));
     const remainingLt = ltRes.newBalance !== null ? Number(ltRes.newBalance) : Math.max(0, currentBal - quote.lt);
-    await trackQuestActivity(cleanId, { craftDelta: 1 });
+    if (supabase === _supabase) {
+      await trackQuestActivity(cleanId, { craftDelta: 1 });
+    }
     await invalidateInventoryCache(cleanId);
-    if (matchedKind === 'pet') await onActivePetOrPowerChanged(cleanId);
+    if (matchedKind === 'pet' && supabase === _supabase) await onActivePetOrPowerChanged(cleanId);
 
     const oldBonus = getEnchantBonusPct(currentGrade);
     const newBonus = getEnchantBonusPct(newGrade);
@@ -4657,7 +4722,7 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
       success: true,
       upgraded,
       target_type: matchedKind,
-      target_id: matchedKind === 'pet' ? targetRow.pet_type : targetRow.item_id,
+      target_id: matchedKind === 'pet' ? targetRow.pet_type : (matchedKind === 'domain' ? targetRow.entity_id : targetRow.item_id),
       target_name: targetName,
       old_grade: currentGrade,
       new_grade: newGrade,

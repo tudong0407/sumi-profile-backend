@@ -2048,15 +2048,15 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
     const hasFarmAccrualDue = Boolean(citadel?.citadel_id && farmAccrualElapsedMs >= 300_000);
     const hasMaturedRecruit = curRecruitQ.some((j) => j?.readyAt && Date.parse(j.readyAt) <= nowMs);
     const hasMaturedRefine = curRefineQ.some((j) => j?.readyAt && Date.parse(j.readyAt) <= nowMs);
-    const hasOverdueMarch = rawActiveMarches.some((m) => m?.eta_at && Date.parse(m.eta_at) <= nowMs)
-      || rawHostileMarches.some((m) => {
-        if (!m?.eta_at || Date.parse(m.eta_at) > nowMs) return false;
-        const hitsCitadel = Boolean(citadel && hexDistance(Number(m.to_q), Number(m.to_r), Number(citadel.center_q), Number(citadel.center_r)) <= 3);
-        const hitsOutpost = (myOutpostRows || []).some(
-          (op) => op && op.status !== 'ruined' && hexDistance(Number(m.to_q), Number(m.to_r), Number(op.center_q), Number(op.center_r)) <= 2,
-        );
-        return hitsCitadel || hitsOutpost;
-      });
+    const AUTO_CONVOY_RETRY_COOLDOWN_MS = 10 * 60 * 1000;
+    // Align strictly with dueRes (which settles only player_id = txPlayer.player_id active marches)
+    // so foreign overdue hostile marches never trigger per-poll empty FOR UPDATE transactions.
+    const hasOverdueMarch = rawActiveMarches.some(
+      (m) => m?.eta_at
+        && Date.parse(m.eta_at) <= nowMs
+        && (!m.player_id || String(m.player_id) === String(player?.player_id || ''))
+        && (!m.status || ['marching', 'returning', 'retreating', 'camping'].includes(String(m.status))),
+    );
 
     const hasOutpostTickDue = (myOutpostRows || []).some((op) => {
       if (!op) return false;
@@ -2076,11 +2076,15 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
         ? Math.floor(Number(acCfg.intervalHours))
         : 6;
       const acLastRunMs = acCfg?.lastRunAt ? Date.parse(acCfg.lastRunAt) : 0;
+      const acLastCheckMs = acCfg?.lastCheckAt ? Date.parse(acCfg.lastCheckAt) : 0;
+      const acIntervalDue = !Number.isFinite(acLastRunMs) || acLastRunMs <= 0 || (nowMs - acLastRunMs) >= acIntervalH * 3_600_000;
+      const acRetryCooldownReady = !Number.isFinite(acLastCheckMs) || acLastCheckMs <= 0 || (nowMs - acLastCheckMs) >= AUTO_CONVOY_RETRY_COOLDOWN_MS;
       const dueAutoConvoy = Boolean(
         op.status === 'active'
         && acCfg?.enabled
         && currentStage >= OUTPOST_CONSTANTS.AUTO_CONVOY_MIN_STAGE
-        && (!Number.isFinite(acLastRunMs) || acLastRunMs <= 0 || (nowMs - acLastRunMs) >= acIntervalH * 3_600_000),
+        && acIntervalDue
+        && acRetryCooldownReady,
       );
       return dueAcc || dueUp || dueRuinClean || dueAutoConvoy;
     });
@@ -2191,7 +2195,15 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
               }
 
               // Stage 2+ Auto-Convoy evaluation respecting 25% source safety floor & configured direction (`to_citadel` vs `to_outpost`)
-              if (op.status === 'active' && op.auto_convoy_json?.enabled && currentStage >= OUTPOST_CONSTANTS.AUTO_CONVOY_MIN_STAGE) {
+              const txAcCfg = op.auto_convoy_json && typeof op.auto_convoy_json === 'object' ? op.auto_convoy_json : null;
+              const txAcIntervalH = OUTPOST_CONSTANTS.AUTO_CONVOY_INTERVALS_HOURS.includes(Math.floor(Number(txAcCfg?.intervalHours)))
+                ? Math.floor(Number(txAcCfg.intervalHours))
+                : 6;
+              const txAcLastRunMs = txAcCfg?.lastRunAt ? Date.parse(txAcCfg.lastRunAt) : 0;
+              const txAcLastCheckMs = txAcCfg?.lastCheckAt ? Date.parse(txAcCfg.lastCheckAt) : 0;
+              const txAcIntervalDue = !Number.isFinite(txAcLastRunMs) || txAcLastRunMs <= 0 || (nowMs - txAcLastRunMs) >= txAcIntervalH * 3_600_000;
+              const txAcCooldownReady = !Number.isFinite(txAcLastCheckMs) || txAcLastCheckMs <= 0 || (nowMs - txAcLastCheckMs) >= AUTO_CONVOY_RETRY_COOLDOWN_MS;
+              if (op.status === 'active' && txAcCfg?.enabled && currentStage >= OUTPOST_CONSTANTS.AUTO_CONVOY_MIN_STAGE && txAcIntervalDue && txAcCooldownReady) {
                 const specs = getOutpostSpecs(op.specialty, op.level, opTiles, { q: op.center_q, r: op.center_r });
                 const acDir = String(op.auto_convoy_json?.direction || 'to_citadel');
                 let acSourceStock;
@@ -2271,7 +2283,18 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                       inv[ik] = Math.max(0, Math.floor(Number(inv[ik] || 0)) - Math.max(0, Math.floor(Number(iq || 0))));
                     }
                   }
-                  const nextAc = { ...op.auto_convoy_json, lastRunAt: nowIso };
+                  const nextAc = { ...op.auto_convoy_json, lastRunAt: nowIso, lastCheckAt: nowIso };
+                  await tx.query(
+                    `UPDATE realm.outposts SET auto_convoy_json = $1::jsonb, updated_at = $2::timestamptz WHERE outpost_id = $3;`,
+                    [JSON.stringify(nextAc), nowIso, op.outpost_id],
+                  );
+                } else {
+                  // Stamp 10-minute retry cooldown so subsequent 5s polls do not spin empty FOR UPDATE transactions
+                  const nextAc = {
+                    ...op.auto_convoy_json,
+                    lastCheckAt: nowIso,
+                    lastSkipReason: acEval.reason || 'SKIPPED',
+                  };
                   await tx.query(
                     `UPDATE realm.outposts SET auto_convoy_json = $1::jsonb, updated_at = $2::timestamptz WHERE outpost_id = $3;`,
                     [JSON.stringify(nextAc), nowIso, op.outpost_id],

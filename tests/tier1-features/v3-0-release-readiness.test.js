@@ -37,6 +37,12 @@ import LZString from 'lz-string';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 import { createV30EconomyRouter } from '../../src/routes/v30EconomyRoutes.js';
+import { __setSupabaseMockForTruytinh, __resetTruytinhTestStore } from '../../src/services/truytinhService.js';
+import { __setSupabaseMockForBatdiep, __resetBatdiepTestStore } from '../../src/services/batdiepService.js';
+import { __setSupabaseMockForThuongdoan, __resetThuongdoanTestStore } from '../../src/services/thuongdoanService.js';
+import { __setSupabaseMockForTulong, __resetTulongTestStore } from '../../src/services/tulongService.js';
+import { checkUpdateGate, clearUpdateGateCache } from '../../src/services/updateGateService.js';
+import { V30_ECONOMY_USER_CHILD_TABLES, PARTIAL_UNIQUE_INDEXES_BY_TABLE } from '../../src/services/dbSyncService.js';
 
 import {
   PET_BY_TYPE,
@@ -44,6 +50,7 @@ import {
   ALL_V20_HON_NGUYEN_BY_PET,
   AVATAR_FRAME_BY_ID,
   ALL_UNIFIED_SIGNATURE_ITEMS,
+  EQUIPMENT_CATALOG,
   EQUIPMENT_BY_ID,
   ALL_WEAPON_EVOLUTIONS,
   V30_SOUL_EVOLUTIONS,
@@ -412,6 +419,32 @@ test('2. Master_Manifest_482 achieves 100% parity against every Pet (20), Relic/
     assert.equal(diskManifest.items.length, 482);
     assert.equal(diskManifest.totalEmojiKeys, 298);
   }
+
+  // IMPORTANT-3: Zero duplicate item_name across entire EQUIPMENT_CATALOG + 3-node sync registrations
+  const seenNames = new Map();
+  const duplicateNames = [];
+  for (const eq of EQUIPMENT_CATALOG) {
+    if (seenNames.has(eq.item_name)) {
+      duplicateNames.push(`${seenNames.get(eq.item_name)} === ${eq.item_id}: ${eq.item_name}`);
+    } else {
+      seenNames.set(eq.item_name, eq.item_id);
+    }
+  }
+  assert.deepEqual(duplicateNames, [], `Duplicate EQUIPMENT_CATALOG item_name found: ${duplicateNames.join('; ')}`);
+  assert.deepEqual([...V30_ECONOMY_USER_CHILD_TABLES], [
+    'user_truytinh_state',
+    'user_batdiep_state',
+    'user_thuongdoan_state',
+    'user_tulong_state',
+  ]);
+  assert.equal(
+    PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains.some(
+      (r) => JSON.stringify(r.cols) === JSON.stringify(['user_id', 'entity_id'])
+        && r.matches({ is_signature_domain: true, entity_id: 'sig_domain_nu_so' }),
+    ),
+    true,
+    'PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains must include uq_user_domains_signature_user_entity',
+  );
 });
 
 // =============================================================================
@@ -733,6 +766,20 @@ test('3. ingest_v3_0_mega_assets enforces fail-closed 482/482 gate, normalizes a
   assert.equal(fs.existsSync(path.join(fullRepoOut, `assets/pets/${hnItem.owner_pet_id}_hon_nguyen_icon.webp`)), true);
   assert.equal(fs.existsSync(miniFrameMetricsPath), true);
 
+  // Minor #8: In --emojis-only mode, missing ONE mirror target of an hn_medallion must fail closed!
+  fs.unlinkSync(path.join(fullRepoOut, `assets/pets/${hnItem.owner_pet_id}_hon_nguyen_icon.webp`));
+  await assert.rejects(
+    () => runV30MegaAssetIngest(['--apply', '--emojis-only', '--codex-root', fullCodexDir], {
+      repoRoot: fullRepoOut,
+      manifest: miniManifest,
+      frameMetricsPath: miniFrameMetricsPath,
+      expectedTotalAssets: 4,
+      silent: true,
+    }),
+    /V30_EMOJIS_ONLY_INCOMPLETE/,
+    '--emojis-only must verify ALL mirror targets of hn_medallion exist on disk',
+  );
+
   // If frame center is solid (non-hollow), --apply MUST fail closed with V30_FRAME_HOLE_VALIDATION_FAILED
   const solidPngBuf = await makeSyntheticPngBuffer(1000, 1000, (ctx) => {
     ctx.fillStyle = '#e11d48';
@@ -786,6 +833,13 @@ test('4. deploy_v3_0_release_botghost builds valid V8 DAGs (/truytinh,/batdiep,/
   assert.equal(LATEST_VERSION, '3.0');
   assert.equal(V30_CHANGELOG.ack_reward_lt, 50000);
   assert.equal(V30_UPDATE_GIFT_BUNDLE.linh_thach, 50000);
+  assert.equal(V30_CHANGELOG.pages.length, 3);
+  const v30LogAllText = JSON.stringify(V30_CHANGELOG);
+  assert.equal(v30LogAllText.includes('Bính Tinh'), false, 'Typo "Chân Thần Bính Tinh" must be fixed to "Chân Thần Binh Tinh"');
+  assert.equal(v30LogAllText.includes('Chân Thần Binh Tinh'), true);
+  for (const kw of ['Vampire', 'Huyết Vực', '6-Cứu-Cực', '/quaytran', '/truytinh', '/batdiep', '/thuongdoan', '/tulong', 'Tiền Đồn']) {
+    assert.equal(v30LogAllText.includes(kw), true, `V30_CHANGELOG must document ${kw}`);
+  }
 
   assert.match(DEFAULT_V30_BACKUP_OUT_PATH.replace(/\\/g, '/'), /tmp\/botghost_v3_0_pre_release_backup\.json$/);
   assert.deepEqual([...V30_BOTGHOST_COMMAND_NAMES], ['truytinh', 'batdiep', 'thuongdoan', 'tulong', 'updates']);
@@ -968,19 +1022,136 @@ test('4. deploy_v3_0_release_botghost builds valid V8 DAGs (/truytinh,/batdiep,/
 
 // =============================================================================
 // 4B. E2E Contract: Every `{*.response.<key>}` in Ver 3.0 BotGhost DAGs exists
-//     as a string property on live `v30EconomyRoutes.js` JSON responses (incl. footer!)
+//     as a string property on live `v30EconomyRoutes.js` JSON responses (incl. footer!),
+//     both on error AND DB-mocked happy-path responses, AND requireUpdateAck blocks un-acked users!
 // =============================================================================
-test('4B. E2E contract: every {resVar.response.<key>} bound in /truytinh, /batdiep, /thuongdoan & /tulong DAGs exists as a string on real v30EconomyRoutes JSON', async (t) => {
+test('4B. E2E contract: v30EconomyRoutes enforces requireUpdateAck gate & exposes every BotGhost {*.response.<key>} on both error and DB-mocked happy-path responses', async (t) => {
   const prevApiKey = process.env.BACKEND_API_KEY;
   process.env.BACKEND_API_KEY = 'test-v30-contract-key';
+
+  const UNACKED_UID = '880000000000000001';
+  const ACKED_UID = '880000000000000002';
+  const dbTables = {
+    users: [
+      { user_id: UNACKED_UID, username: 'UnackedUser', level: 50, linh_thach: 50000, last_seen_update_version: '2.8' },
+      { user_id: ACKED_UID, username: 'DaoHuuV30', level: 85, linh_thach: 250000, last_seen_update_version: '3.0' },
+    ],
+    user_pets: [
+      { pet_id: 501, user_id: ACKED_UID, pet_type: 'hoa_thach_nham_nham', pet_name: 'Hỏa Thạch', element: 'Hỏa', level: 80, star: 8, is_active: true },
+    ],
+    user_truytinh_state: [],
+    user_batdiep_state: [],
+    user_thuongdoan_state: [
+      { user_id: ACKED_UID, ship_tier: 1, active_voyage: null, total_voyages: 0, total_net_lt: 0 },
+    ],
+    user_tulong_state: [
+      { user_id: ACKED_UID, array_tier: 1, active_session: null, total_sessions: 0, total_net_lt: 0 },
+    ],
+  };
+
+  const makeMockSupabase = () => ({
+    from(table) {
+      const filters = [];
+      let op = 'select';
+      let payload = null;
+      const matchRows = () => {
+        let rows = [...(dbTables[table] || [])];
+        for (const [k, v] of filters) rows = rows.filter((r) => String(r[k]) === String(v));
+        return rows;
+      };
+      const exec = () => {
+        if (op === 'upsert') {
+          const arr = dbTables[table] || (dbTables[table] = []);
+          const items = Array.isArray(payload) ? payload : [payload];
+          for (const it of items) {
+            const idx = arr.findIndex((r) => String(r.user_id) === String(it.user_id));
+            if (idx >= 0) arr[idx] = { ...arr[idx], ...it };
+            else arr.push({ ...it });
+          }
+          return { data: items, error: null };
+        }
+        if (op === 'insert') {
+          const arr = dbTables[table] || (dbTables[table] = []);
+          const items = Array.isArray(payload) ? payload : [payload];
+          arr.push(...items.map((x) => ({ ...x })));
+          return { data: items, error: null };
+        }
+        if (op === 'update') {
+          const arr = dbTables[table] || [];
+          const updated = [];
+          for (const r of arr) {
+            if (filters.every(([k, v]) => String(r[k]) === String(v))) {
+              Object.assign(r, payload);
+              updated.push({ ...r });
+            }
+          }
+          return { data: updated, error: null };
+        }
+        return { data: matchRows(), error: null };
+      };
+      const chain = {
+        select: () => chain,
+        eq: (k, v) => { filters.push([k, v]); return chain; },
+        order: () => chain,
+        limit: () => chain,
+        insert: (p) => { op = 'insert'; payload = p; return chain; },
+        upsert: (p) => { op = 'upsert'; payload = p; return chain; },
+        update: (p) => { op = 'update'; payload = p; return chain; },
+        maybeSingle: () => {
+          const res = exec();
+          const row = Array.isArray(res.data) ? (res.data[0] || null) : res.data;
+          return Promise.resolve({ data: row, error: null });
+        },
+        single: () => {
+          const res = exec();
+          const row = Array.isArray(res.data) ? (res.data[0] || null) : res.data;
+          return Promise.resolve({ data: row, error: null });
+        },
+        then: (res, rej) => Promise.resolve(exec()).then(res, rej),
+      };
+      return chain;
+    },
+    async rpc(fn, params) {
+      if (fn === 'rpc_adjust_user_lt') {
+        const u = dbTables.users.find((x) => x.user_id === params.p_user_id);
+        const nextBal = Number(u?.linh_thach || 0) + Number(params.p_delta || 0);
+        if (nextBal < 0) return { data: [{ ok: false, error: 'INSUFFICIENT_LT' }], error: null };
+        if (u) u.linh_thach = nextBal;
+        return { data: [{ ok: true, new_balance: nextBal }], error: null };
+      }
+      return { data: null, error: { code: 'PGRST202', message: 'unknown mock rpc' } };
+    },
+  });
+
+  const mockSb = makeMockSupabase();
+  __setSupabaseMockForTruytinh(mockSb);
+  __setSupabaseMockForBatdiep(mockSb);
+  __setSupabaseMockForThuongdoan(mockSb);
+  __setSupabaseMockForTulong(mockSb);
+  clearUpdateGateCache();
+
   t.after(() => {
     if (prevApiKey === undefined) delete process.env.BACKEND_API_KEY;
     else process.env.BACKEND_API_KEY = prevApiKey;
+    __resetTruytinhTestStore();
+    __resetBatdiepTestStore();
+    __resetThuongdoanTestStore();
+    __resetTulongTestStore();
+    clearUpdateGateCache();
   });
+
+  const requireUpdateAckMw = async (req, res, next) => {
+    const rawUid = req.params?.userId || req.body?.userId || req.body?.user_id || req.query?.userId || req.query?.user_id || '';
+    const uid = /^[0-9]{17,20}$/.test(String(rawUid).trim()) ? String(rawUid).trim() : '';
+    if (!uid) return next();
+    const gate = await checkUpdateGate(uid, { supabase: mockSb });
+    if (gate.blocked) return res.status(200).json(gate.payload);
+    return next();
+  };
 
   const app = express();
   app.use(express.json());
-  app.use('/api/v30', createV30EconomyRouter());
+  app.use('/api/v30', createV30EconomyRouter({ requireUpdateAck: requireUpdateAckMw }));
   const server = http.createServer(app);
   await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', (err) => (err ? reject(err) : resolve())));
   t.after(async () => {
@@ -988,6 +1159,26 @@ test('4B. E2E contract: every {resVar.response.<key>} bound in /truytinh, /batdi
     await new Promise((resolve) => server.close(() => resolve()));
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const reqHeaders = {
+    'Content-Type': 'application/json',
+    'x-api-key': 'test-v30-contract-key',
+  };
+
+  // CRITICAL-2: Un-acked user MUST be blocked by requireUpdateAck with needs_update_ack: 'true' on leaf GET & POST routes
+  const gateGetRes = await fetch(`${baseUrl}/api/v30/truytinh/hub/${UNACKED_UID}?bg=1`, { headers: reqHeaders });
+  assert.equal(gateGetRes.status, 200);
+  const gateGetData = await gateGetRes.json();
+  assert.equal(gateGetData.needs_update_ack, 'true', 'Un-acked user must receive needs_update_ack === "true" on GET /api/v30/truytinh/hub/:userId?bg=1');
+  assert.equal(gateGetData.update_required, 'true');
+
+  const gatePostRes = await fetch(`${baseUrl}/api/v30/truytinh/observe?bg=1`, {
+    method: 'POST',
+    headers: reqHeaders,
+    body: JSON.stringify({ userId: UNACKED_UID, action: 'thu_tinh_vong' }),
+  });
+  assert.equal(gatePostRes.status, 200);
+  const gatePostData = await gatePostRes.json();
+  assert.equal(gatePostData.needs_update_ack, 'true', 'Un-acked user must receive needs_update_ack === "true" on POST /api/v30/truytinh/observe?bg=1');
 
   // Collect every `{<resVar>.response.<key>}` bound on economy API action variables across all 4 DAGs
   const economyCmds = [
@@ -1015,27 +1206,40 @@ test('4B. E2E contract: every {resVar.response.<key>} bound in /truytinh, /batdi
   assert.ok(boundKeys.has('needs_update_ack'), 'Expected BotGhost DAGs to bind .response.needs_update_ack');
 
   const endpointsToProbe = [
-    { method: 'GET', path: '/api/v30/truytinh/hub/not_a_snowflake?bg=1' },
-    { method: 'POST', path: '/api/v30/truytinh/observe?bg=1', body: { userId: 'not_a_snowflake', action: 'thu_tinh_vong' } },
-    { method: 'GET', path: '/api/v30/batdiep/hub/not_a_snowflake?bg=1' },
-    { method: 'POST', path: '/api/v30/batdiep/catch?bg=1', body: { userId: 'not_a_snowflake', action: 'vot_nhe' } },
-    { method: 'GET', path: '/api/v30/thuongdoan/hub/not_a_snowflake?bg=1' },
-    { method: 'POST', path: '/api/v30/thuongdoan/dispatch?bg=1', body: { userId: 'not_a_snowflake', routeId: 'thanh_long_hai_dao' } },
-    { method: 'GET', path: '/api/v30/tulong/hub/not_a_snowflake?bg=1' },
-    { method: 'POST', path: '/api/v30/tulong/activate?bg=1', body: { userId: 'not_a_snowflake', veinId: 'huyen_bang_mach' } },
+    // Error-path probes (?bg=1 -> HTTP 200 with safe BotGhost fields)
+    { method: 'GET', path: '/api/v30/truytinh/hub/not_a_snowflake?bg=1', expectSuccess: false },
+    { method: 'POST', path: '/api/v30/truytinh/observe?bg=1', body: { userId: 'not_a_snowflake', action: 'thu_tinh_vong' }, expectSuccess: false },
+    { method: 'GET', path: '/api/v30/batdiep/hub/not_a_snowflake?bg=1', expectSuccess: false },
+    { method: 'POST', path: '/api/v30/batdiep/catch?bg=1', body: { userId: 'not_a_snowflake', action: 'vot_nhe' }, expectSuccess: false },
+    { method: 'GET', path: '/api/v30/thuongdoan/hub/not_a_snowflake?bg=1', expectSuccess: false },
+    { method: 'POST', path: '/api/v30/thuongdoan/dispatch?bg=1', body: { userId: 'not_a_snowflake', routeId: 'thanh_long_hai_dao' }, expectSuccess: false },
+    { method: 'GET', path: '/api/v30/tulong/hub/not_a_snowflake?bg=1', expectSuccess: false },
+    { method: 'POST', path: '/api/v30/tulong/activate?bg=1', body: { userId: 'not_a_snowflake', veinId: 'huyen_bang_mach' }, expectSuccess: false },
+    // DB-mocked happy-path probes for acked user across ALL 4 economy modes!
+    { method: 'GET', path: `/api/v30/truytinh/hub/${ACKED_UID}?bg=1`, expectSuccess: true },
+    { method: 'POST', path: '/api/v30/truytinh/observe?bg=1', body: { userId: ACKED_UID, action: 'thu_tinh_vong' }, expectSuccess: true },
+    { method: 'GET', path: `/api/v30/batdiep/hub/${ACKED_UID}?bg=1`, expectSuccess: true },
+    { method: 'POST', path: '/api/v30/batdiep/catch?bg=1', body: { userId: ACKED_UID, action: 'vot_nhe' }, expectSuccess: true },
+    { method: 'GET', path: `/api/v30/thuongdoan/hub/${ACKED_UID}?bg=1`, expectSuccess: true },
+    { method: 'POST', path: '/api/v30/thuongdoan/dispatch?bg=1', body: { userId: ACKED_UID, routeId: 'thanh_long_hai_dao' }, expectSuccess: true },
+    { method: 'GET', path: `/api/v30/tulong/hub/${ACKED_UID}?bg=1`, expectSuccess: true },
+    { method: 'POST', path: '/api/v30/tulong/activate?bg=1', body: { userId: ACKED_UID, veinId: 'huyen_bang_mach' }, expectSuccess: true },
   ];
 
   for (const probe of endpointsToProbe) {
     const res = await fetch(`${baseUrl}${probe.path}`, {
       method: probe.method,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': 'test-v30-contract-key',
-      },
+      headers: reqHeaders,
       ...(probe.body ? { body: JSON.stringify(probe.body) } : {}),
     });
     assert.equal(res.status, 200, `${probe.method} ${probe.path} with ?bg=1 must return HTTP 200`);
     const data = await res.json();
+    assert.equal(
+      Boolean(data.success),
+      probe.expectSuccess,
+      `${probe.method} ${probe.path} expected success=${probe.expectSuccess}, got ${JSON.stringify(data)}`,
+    );
+    assert.equal(data.needs_update_ack, 'false');
     for (const key of boundKeys) {
       assert.equal(
         typeof data[key],

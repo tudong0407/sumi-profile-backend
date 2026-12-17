@@ -3065,3 +3065,150 @@ test('Zero raw Windows Unicode pictographs in Phase 3.0B backend modules', () =>
     assert.equal(pictographRe.test(src), false, `${relPath} must contain ZERO raw Unicode pictographs`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// 13. IMPORTANT-2 Regression: Zero per-poll FOR UPDATE write-transaction loops on GET /api/realm/state
+// ---------------------------------------------------------------------------
+test('IMPORTANT-2 Regression: consecutive GET /api/realm/state polls do NOT spin FOR UPDATE writes below 25% auto-convoy floor or with foreign overdue hostile march', async () => {
+  const EDGE_SECRET = 'important2-poll-guard';
+  const UID_ME = '757091869183311872';
+  const UID_FOE = '333333333333333333';
+  const nowBase = Date.UTC(2026, 11, 6, 12, 0, 0);
+  const startMs = nowBase - 5 * DAY_MS; // Stage 2
+  let currentNowMs = nowBase;
+  let txOpenCount = 0;
+
+  const pgState = {
+    player: { player_id: `season_1:${UID_ME}`, season_id: 'season_1', user_id: UID_ME, tri_linh: 10000, pvp_spoils_tl: 0, meta: {} },
+    citadel: {
+      citadel_id: 'cit_poll',
+      season_id: 'season_1',
+      player_id: `season_1:${UID_ME}`,
+      user_id: UID_ME,
+      name: 'Thành Poll',
+      center_q: 296,
+      center_r: 558,
+      biome_id: 1,
+      level: 3,
+      hp: 1400,
+      max_hp: 1400,
+      def_power: 465,
+      stability: 100,
+      food_stock: 1000,
+      water_stock: 1000,
+      buildings_json: { last_farm_accrual_at: new Date(nowBase).toISOString() },
+      inventory_json: {},
+      placed_at: new Date(startMs).toISOString(),
+    },
+    outpost: {
+      outpost_id: 'op_low_stock',
+      season_id: 'season_1',
+      player_id: `season_1:${UID_ME}`,
+      user_id: UID_ME,
+      name: 'Tiền Đồn Sàn 25%',
+      specialty: 'farm_estate',
+      center_q: 527,
+      center_r: 545,
+      biome_id: 9,
+      level: 1,
+      hp: 600,
+      max_hp: 600,
+      def_power: 120,
+      // Below 25% safety floor (Lv.1 farm_estate foodCap=400 -> 25% = 100; 50 < 100!)
+      food_stock: 50,
+      water_stock: 20,
+      inventory_json: {},
+      garrison_json: { worker: 5 },
+      auto_convoy_json: { enabled: true, intervalHours: 6, safetyFloorPct: 25, direction: 'to_citadel' },
+      status: 'active',
+      last_upkeep_at: new Date(nowBase).toISOString(),
+      updated_at: new Date(nowBase).toISOString(),
+      meta: { last_accrual_at: new Date(nowBase).toISOString() },
+    },
+    foreignHostileMarch: {
+      march_id: 'm_foe_overdue',
+      season_id: 'season_1',
+      player_id: `season_1:${UID_FOE}`,
+      mission_type: 'siege',
+      status: 'marching',
+      from_q: 310,
+      from_r: 558,
+      to_q: 296,
+      to_r: 558,
+      cur_q: 298,
+      cur_r: 558,
+      units_json: { totalUnits: 30, stacks: [{ unitType: 'infantry', count: 30 }] },
+      cargo_json: {},
+      started_at: new Date(nowBase - 2 * HOUR_MS).toISOString(),
+      eta_at: new Date(nowBase - 60_000).toISOString(), // overdue hostile march owned by foreign player!
+    },
+  };
+
+  const runSql = async (rawSql, params = []) => {
+    const sql = rawSql.replace(/\s+/g, ' ').trim();
+    if (/^BEGIN\b/i.test(sql)) {
+      txOpenCount += 1;
+      return { rows: [] };
+    }
+    if (/^(COMMIT|ROLLBACK|SAVEPOINT|RELEASE SAVEPOINT)/i.test(sql)) return { rows: [] };
+    if (/FROM realm\.seasons/i.test(sql)) {
+      return { rows: [{ season_id: 'season_1', name: 'Mùa 1', seed: 202628, current_stage: 2, status: 'active', starts_at: new Date(startMs).toISOString() }] };
+    }
+    if (/FROM realm\.players WHERE (?:player_id = \$1|season_id = \$1 AND user_id = \$2)/i.test(sql)) {
+      return { rows: [{ ...pgState.player }] };
+    }
+    if (/FROM realm\.citadels WHERE (?:citadel_id = \$1|season_id = \$1 AND user_id = \$2)/i.test(sql)) {
+      return { rows: [{ ...pgState.citadel }] };
+    }
+    if (/FROM realm\.outposts\b.*user_id = \$2/i.test(sql)) {
+      return { rows: [{ ...pgState.outpost, auto_convoy_json: { ...pgState.outpost.auto_convoy_json } }] };
+    }
+    if (/UPDATE realm\.outposts SET auto_convoy_json = \$1/i.test(sql)) {
+      pgState.outpost.auto_convoy_json = JSON.parse(params[0]);
+      return { rows: [] };
+    }
+    if (/FROM realm\.marches\b.*player_id <> \$2/i.test(sql)) {
+      return { rows: [{ ...pgState.foreignHostileMarch }] };
+    }
+    return { rows: [] };
+  };
+
+  const mockPool = {
+    query: (s, p) => runSql(s, p),
+    connect: async () => ({ query: (s, p) => runSql(s, p), release() {} }),
+  };
+
+  const app = express();
+  app.use(express.json());
+  mountRealmRoutes(app, {
+    env: { NODE_ROLE: 'tuf', EDGE_AUTH_SECRET: EDGE_SECRET },
+    pool: mockPool,
+    getNowMs: () => currentNowMs,
+  });
+
+  const server = http.createServer(app);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    // Poll 1: auto-convoy evaluates -> shouldDispatch: false (below 25% floor) -> stamps lastCheckAt inside 1 tx
+    const p1 = await fetch(`${baseUrl}/api/realm/state`, { headers: signEdgeHeaders(EDGE_SECRET, UID_ME) });
+    assert.equal(p1.status, 200);
+    assert.equal(txOpenCount, 1, 'First poll evaluates due auto-convoy once');
+    assert.ok(pgState.outpost.auto_convoy_json.lastCheckAt, 'Skipped auto-convoy must stamp lastCheckAt cooldown');
+
+    // Poll 2 (5 seconds later, STILL below 25% floor AND foreign hostile march STILL overdue) -> ZERO FOR UPDATE transactions!
+    currentNowMs = nowBase + 5_000;
+    const p2 = await fetch(`${baseUrl}/api/realm/state`, { headers: signEdgeHeaders(EDGE_SECRET, UID_ME) });
+    assert.equal(p2.status, 200);
+    assert.equal(txOpenCount, 1, 'Second poll 5s later must NOT spin FOR UPDATE write tx for skipped auto-convoy or foreign overdue hostile march');
+
+    // Poll 3 (another 5s later with auto-convoy disabled & foreign overdue hostile march still present) -> STILL ZERO extra tx!
+    pgState.outpost.auto_convoy_json.enabled = false;
+    currentNowMs = nowBase + 10_000;
+    const p3 = await fetch(`${baseUrl}/api/realm/state`, { headers: signEdgeHeaders(EDGE_SECRET, UID_ME) });
+    assert.equal(p3.status, 200);
+    assert.equal(txOpenCount, 1, 'Foreign overdue hostile march alone must NEVER trigger defender FOR UPDATE write tx');
+  } finally {
+    server.close();
+  }
+});

@@ -41,8 +41,10 @@ export function scaleVampireSignatureHax70(hax) {
       if (
         k.endsWith('Turns')
         || k.endsWith('Interval')
-        || k.endsWith('Max')
+        || (k.endsWith('Max') && k !== 'onDodgeAtkBuffMax')
         || k.endsWith('Stacks')
+        || k === 'maxStacks'
+        || k === 'maxTriggers'
         || k === 'turnCleanse'
         || k.endsWith('Threshold')
         || k === 'dodgeCapBonus'

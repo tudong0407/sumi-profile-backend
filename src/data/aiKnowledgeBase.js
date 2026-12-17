@@ -1,6 +1,6 @@
 /**
  * src/data/aiKnowledgeBase.js
- * Mini-RAG Knowledge Base (Ver 2.8) & Cold/Slay Curated Custom Emotes
+ * Mini-RAG Knowledge Base (Ver 3.0) & Cold/Slay Curated Custom Emotes
  * cho hệ thống Nhiễm Nhiễm — AI Mention.
  */
 
@@ -82,7 +82,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
     '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /rank, /exp, /doiqua, /top, /info, /frames, /wiki, /updates, /chinhdo):',
     '• 7 Đại Cảnh Giới từ Lv.1→Lv.100 mở dần 1→5 Slot Role; EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135 EXP/5p.',
     '• /doiqua đổi 1.000 EXP lấy 100 LT. 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds.',
-    '• Wiki https://wiki.thodong.com/ & Web Chiến Lược https://realm.thodong.com (v2.8: Vạn Giới Chinh Đồ /chinhdo, 274 Pet, 526 Pháp Bảo/162 Cứu Cực, 96 Linh Vực, /uocnguyen, /dongphu, /thutrieu; /updates v2.8 +25.000 LT + 10.000 Tri Linh Khai Quốc). Fuyumi sở hữu Cửu Vĩ Hồng Hồ.',
+    '• Wiki https://wiki.thodong.com/ & Web https://realm.thodong.com (v3.0 kế tiếp v2.8: 294 Pet gồm 5 Vampire & 15 Gen-2, 601 Pháp Bảo / 219 Cứu Cực, 131 Linh Vực, 34 Chiến Hồn Chân Thần, /truytinh, /batdiep, /thuongdoan Lv.45, /tulong Lv.75, Vạn Giới 3.0A/3.0B Tiền Đồn; Quà /updates v3.0 +50.000 LT + 5 Tháp Đơn + 5 Tháp 3 + 1 Tournament). Fuyumi giữ Cửu Vĩ Hồng Hồ.',
   ].join('\n'),
 
   combat: [
@@ -145,10 +145,10 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   ].join('\n'),
 
   signature_phap_tuong: [
-    '[ĐÀI QUAY TRẤN CỨU CỰC R1–R5 & PHÁP TƯỚNG THÁI SƠ] (/quaytran, /phaptuong, /autoroll):',
-    '• /quaytran Bể Mở 162 Trấn (3 TT=15 Vé hoặc 200 LT/Vé, 10x=9 Vé/1.800 LT, 15 Vé=3.000 LT): chọn Pet Tâm Nguyện, 0.0065% miễn Luck, Pity 8.500–9.580 bảo lưu Ấn Định Mệnh; trọng số 4:1:0 tự Tinh Luyện R1–R5. /autoroll loai:signature (phí 10%, 0% nếu dùng Vé).',
-    '• Cứu Cực Thiên Thần (Angel) đeo khác chủ giữ 1.14x chỉ số & kích Set 2/3 Thiên Sứ Vạn Tương (+8% SPD & +6% All Stats); Chính chủ Thức Tỉnh Dạng 2 (80 TT + 80.000 LT) & Dạng 3 (160 TT + 180.000 LT).',
-    '• /phaptuong: 30 nhánh 10 Hệ (100%→200%), Thái Sơ 3/3 (300%→400% MAX); 7 bậc Linh Nguyên tích từ Ví Pet (giữ >=10p, chốt UTC+7), ghép 5:1/25:1 (khóa Hồn Nguyên); Thăng Bậc bù chênh lệch.',
+    '[ĐÀI QUAY TRẤN CỨU CỰC R1–R5, HUYẾT VỰC VAMPIRE & PHÁP TƯỚNG THÁI SƠ] (/quaytran, /phaptuong, /autoroll):',
+    '• /quaytran v3.0 Bể Mở 219 Trấn (73 Pet HN gồm 5 Vampire + 15 Huyết Vực Cứu Cực; 3 TT=15 Vé, 200 LT/Vé, 10x=9 Vé/1.800 LT): 0.0065% miễn Luck, Hard Pity 9.580, 4:1:0 tự Tinh Luyện R1–R5. /autoroll loai:signature (phí 10%, 0% nếu dùng Vé).',
+    '• Luật 6-Cứu-Cực Vampire: 100% Huyết Vực Cứu Cực (Khắc Ấn D–S) + 70% Pháp Bảo Cứu Cực (0% Set PB). Thiên Thần đeo khác chủ giữ 1.14x & Set 2/3 (+8% SPD/+6% All). Dạng 2 (80 TT+80k LT) & Dạng 3 (160 TT+180k LT).',
+    '• /phaptuong: 30 nhánh (100%→200%), Thái Sơ 3/3 (300%→400% MAX); 7 bậc Linh Nguyên chốt UTC+7, ghép 5:1/25:1 (khóa Hồn Nguyên); bảo vệ phôi Pet sở hữu Trấn/Huyết Vực Cứu Cực.',
   ].join('\n'),
 
   dongphu_thutrieu: [
@@ -168,11 +168,11 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
 
   v28_van_gioi_chinh_do: [
     '[VẠN GIỚI CHINH ĐỒ — CHIẾN LƯỢC WEB] (/chinhdo & https://realm.thodong.com):',
-    '• Bản đồ lục giác 900×900 (20 Vùng Sinh Thái), Vạn Giới Thiên Đô 169 ô ở trung tâm, Lõi Cấm Base 250×250 (No-Base Core) cấm đặt Thành & vành ngoài Lv.8; giãn cách >= 12 ô. Chạy độc lập LEGACY <-> TUF.',
-    '• 4 Chặng (4 ngày/chặng): C1 Lv.1–3, C2 Lv.4–5 & Mê Cung Slime, C3 Lv.6–7 & 5 Pet Sinh Tử, C4 Lv.8 Đế Đô. Tân thủ có Khiên 5 ngày, +10.000 Tri Linh Khai Quốc & 20 Dân Công + 20 Bộ Binh (khóa nội bộ, không rút ngược LT).',
-    '• Hậu cần 3 khoang (Lương/Nước/Hàng), Quan Đạo -35%, Linh Chu (×2 tốc, ×5 tải), Tinh Nhuệ Lv.1–10 (±10%), Radar 120–144 ô + DM 2 phút.',
-    '• 5 Pet Sinh Tử Thật (200–800 quân): tử trận xóa khỏi Discord nhưng giữ 100% Cứu Cực & 100% Ví Bé LT. Mê Cung Slime dùng Vòng Tay Hồi Sinh (0% chết thật, Rương 7d).',
-    '• 22 thô → 44 đặc sản (1.4×–1.7×). Nạp 1 chiều 10.000 LT = 2.000 TL (trần 2k/ngày, 10k/tuần, khóa nội bộ). Cầu Đổi LT lũy tiến (1.25→2.50, 60k–225k/tuần, Sàn 70%); PvP loot đốt 60% & chỉ dùng Shop Web.',
+    '• Bản đồ lục giác 900×900 (20 Vùng), Thiên Đô 169 ô trung tâm, Lõi Cấm Base 250×250 & vành ngoài Lv.8; giãn cách >=12 ô. Độc lập LEGACY <-> TUF.',
+    '• 4 Chặng (4d/chặng): C1 Lv.1–3, C2 Lv.4–5 & Mê Cung Slime, C3 Lv.6–7 & 5 Pet Sinh Tử, C4 Lv.8. Tân thủ Khiên 5d, +10.000 Tri Linh & 20 Dân Công + 20 Bộ Binh (khóa nội bộ).',
+    '• 3 khoang (Lương/Nước/Hàng), Quan Đạo -35%, Linh Chu (×2 tốc, ×5 tải), Tinh Nhuệ Lv.1–10 (±10%), Radar 120–144 ô + DM 2p.',
+    '• 5 Pet Sinh Tử Thật (200–800 quân): tử trận xóa khỏi Discord nhưng giữ 100% Cứu Cực & Ví Bé LT. Slime dùng Vòng Tay Hồi Sinh (0% chết thật, Rương 7d).',
+    '• 22 thô → 44 đặc sản (1.4–1.7×). V3.0A/3.0B thêm Tiền Đồn 3 nhánh & Tiếp Tế (Auto-Convoy Chặng 2+ giữ sàn 25%). Nạp 10k LT=2k TL (2k/d, 10k/w); Cầu Đổi 60k–225k/w (Sàn 70%); PvP đốt 60%.',
   ].join('\n'),
 });
 
@@ -494,6 +494,10 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'sinh tu that', w: 6 },
     { kw: 'nap tri linh', w: 7 },
     { kw: 'von khai quoc', w: 7 },
+    { kw: 'tien don', w: 7 },
+    { kw: 'outpost', w: 7 },
+    { kw: 'auto-convoy', w: 6 },
+    { kw: 'supply convoy', w: 6 },
   ],
 });
 

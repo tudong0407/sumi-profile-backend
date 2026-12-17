@@ -431,11 +431,11 @@ test('5. Web Wiki Ver 2.5 completeness (RARITY_ORDER cuu_cuc, Cứu Cực filter
   const idxHtml = fs.readFileSync(wikiIdxPath, 'utf8');
   assert.ok(idxHtml.includes('value="cuu_cuc"'), 'Wiki #eq-rar must have cuu_cuc option');
   assert.ok(idxHtml.includes('data-tab="phaptuong"'), 'Wiki must have Pháp Tướng tab');
-  assert.ok(idxHtml.includes('>241<') && idxHtml.includes('>457<'), 'Wiki must display Ver 2.5 counts (241 Pets, 457 Equipment)');
+  assert.ok(idxHtml.includes('>294<') && idxHtml.includes('>601<'), 'Wiki must display Ver 3.0 counts (294 Pets, 601 Equipment)');
 
   const eqJson = JSON.parse(fs.readFileSync(eqJsonPath, 'utf8'));
   const sigs = eqJson.filter((e) => e.is_signature);
-  assert.equal(sigs.length, 123);
+  assert.equal(sigs.length, 207);
   for (const s of sigs) {
     assert.ok(s.stage_images?.[1] && s.stage_images?.[2] && s.stage_images?.[3], `Missing 3 stage_images on ${s.item_id}`);
   }
@@ -451,8 +451,8 @@ test('6. All 41 Hồn Nguyên Ultimates display upgraded +10% effect numbers & -
   const petsJson = JSON.parse(fs.readFileSync(petsJsonPath, 'utf8'));
   const evoPets = petsJson.filter((p) => p.evo?.ultimate);
   const hnPets = petsJson.filter((p) => p.hn?.ultimate);
-  assert.equal(evoPets.length, 101);
-  assert.equal(hnPets.length, 41);
+  assert.equal(evoPets.length, 154);
+  assert.equal(hnPets.length, 74);
 
   for (const p of evoPets) {
     const lbl = String(p.evo.ultimate.trigger_label || '');
@@ -486,7 +486,7 @@ test('6. All 41 Hồn Nguyên Ultimates display upgraded +10% effect numbers & -
 });
 
 test('7. All 123 Signature Relic Ultimates (Dạng 2 & Dạng 3) expose full Vietnamese desc & description + accurate Set Bonus text', () => {
-  assert.equal(V26_SIGNATURE_RELICS.length, 123);
+  assert.equal(V26_SIGNATURE_RELICS.length, 207);
   for (const r of V26_SIGNATURE_RELICS) {
     const s2 = getSignatureRelicUltimateForStage(r.item_id, 2, false);
     const s3 = getSignatureRelicUltimateForStage(r.item_id, 3, false);
@@ -527,8 +527,8 @@ test('7. All 123 Signature Relic Ultimates (Dạng 2 & Dạng 3) expose full Vie
 test('8. All 118 Divine Senses & Realms are 100% unique, Elves separated cleanly on Wiki, Hồn Nguyên apex sort & large 3-relic showcase present', () => {
   const senses = cat.DIVINE_SENSE_CATALOG || [];
   const realms = cat.DIVINE_REALM_CATALOG || [];
-  assert.equal(senses.length, 59);
-  assert.equal(realms.length, 59);
+  assert.equal(senses.length, 79);
+  assert.equal(realms.length, 79);
 
   const senseSigs = new Set();
   const senseDescs = new Set();
@@ -561,12 +561,24 @@ test('8. All 118 Divine Senses & Realms are 100% unique, Elves separated cleanly
     realmDescs.add(dk);
   }
 
-  // Verify Web Wiki pets.json separates the 5 Elves from the 36 Kemonomimi
+  // Verify Web Wiki pets.json cleanly separates Vampires (5), Angels (10), Elves (13), and Kemonomimi (46 = 45 public + 1 Fuyumi exclusive)
   const petsJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'sumi-wiki/data/pets.json'), 'utf8'));
+  const wikiVamps = petsJson.filter((p) => p.is_vampire);
+  const wikiAngels = petsJson.filter((p) => p.is_angel);
   const wikiElves = petsJson.filter((p) => p.is_elf);
   const wikiKemos = petsJson.filter((p) => p.is_kemonomimi);
-  assert.equal(wikiElves.length, 5, `Expected 5 Elves in pets.json, got ${wikiElves.length}`);
-  assert.equal(wikiKemos.length, 36, `Expected 36 Kemonomimi in pets.json, got ${wikiKemos.length}`);
+  assert.equal(wikiVamps.length, 5, `Expected 5 Vampires in pets.json, got ${wikiVamps.length}`);
+  assert.equal(wikiAngels.length, 10, `Expected 10 Angels in pets.json, got ${wikiAngels.length}`);
+  assert.equal(wikiElves.length, 13, `Expected 13 Elves in pets.json, got ${wikiElves.length}`);
+  assert.equal(wikiKemos.length, 46, `Expected 46 Kemonomimi in pets.json, got ${wikiKemos.length}`);
+  for (const vamp of wikiVamps) {
+    assert.equal(vamp.is_kemonomimi, false);
+    assert.equal(vamp.is_elf, false);
+    assert.equal(vamp.is_angel, false);
+    assert.equal(vamp.species_tag, 'vampire');
+    assert.equal(vamp.species_label, 'Huyết Tộc (Vampire)');
+    assert.equal(vamp.signature_domains?.length, 3, `${vamp.pet_type} must expose 3/3 Huyết Vực Cứu Cực on Wiki`);
+  }
   for (const elf of wikiElves) {
     assert.equal(elf.is_kemonomimi, false, `${elf.pet_type} must NOT be tagged is_kemonomimi`);
     assert.equal(elf.species_tag, 'elf', `${elf.pet_type} must have species_tag === 'elf'`);
@@ -930,7 +942,7 @@ test('11. [Ver 2.6 Full Sync] 100% Cap, Wording & Numeric Parity across all 457 
   const pctNums = (str) => [...String(str || '').matchAll(/(\d+(?:\.\d+)?)%/g)].map((m) => Number(m[1]));
   const BAD_TEXT_RE = /bỏ qua khiên|70% Khiên \/ 30% HP|Khiên kháng \d+% DoT|Khiên kháng \d+% sát thương DoT|khiên chống DoT \d+%|miễn nhiễm \d+% sát thương Độc|Miễn nhiễm \d+% Khống Chế/i;
   const SKIP_NUM_KEYS = new Set([
-    'label', 'turnCleanse', 'turnCleanseInterval', 'turnHealInterval', 'turnShieldInterval',
+    'label', 'turnCleanse', 'turnCleanseInterval', 'turnHealInterval', 'turnShieldInterval', 'turnDefBuffInterval',
     'atkStackMax', 'startAtkDebuffTurns', 'spdDebuffTurns', 'healReductionTurns',
     'hitEnemyDmgDebuffTurns', 'stunImmuneTurns', 'cheatDeathImmortalTurns',
     'cheatDeathMinHp1ImmortalTurns', 'dotShieldResistPct', 'shieldMitigateType',
@@ -1030,7 +1042,7 @@ test('11. [Ver 2.6 Full Sync] 100% Cap, Wording & Numeric Parity across all 457 
     if (h?.burnIgnoresShield && !/xuyên 70% Khiên/i.test(desc)) failures.push(`EVO_ELITEDOT_WORDING:${id}`);
   }
 
-  const directTrueHpPets = new Set(['hoang_thien_ky_lan', 'moc_hoang_than_tuoc', 'thach_hoang_cu_linh', 'hoang_thien_ban_co_lan']);
+  const directTrueHpPets = new Set(['hoang_thien_ky_lan', 'moc_hoang_than_tuoc', 'thach_hoang_cu_linh', 'hoang_thien_ban_co_lan', 'da_sat_minh_vuong_lang']);
   for (const p of cat.PET_CATALOG) {
     const id = p.pet_type;
     const desc = p.hax_description || '';

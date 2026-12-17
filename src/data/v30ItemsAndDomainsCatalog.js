@@ -357,14 +357,14 @@ const V30_WEAPON_SPECS = [
   // ---- ÁM (19..21) ----
   {
     item_id: 'weapon_v30_u_19',
-    item_name: '« Vĩnh Dạ Huyết Nguyệt Ma Liêm »',
+    item_name: '« Vĩnh Dạ Thệ Huyết Liêm Đao »',
     element: 'Ám',
     stats: [894, 156, 372, 0, 21],
     hax_skill: 'Vĩnh Dạ Huyết Nguyệt Trảm',
     hax_description: 'Hút máu 30% ST gây ra, địch dưới 22% HP có 40% Kết Liễu & xuyên 46% Khiên.',
     hax: { lifestealPct: 0.30, executeHpPct: 0.22, executeChance: 0.40, shieldPiercePct: 0.46, label: 'Vĩnh Dạ Huyết Nguyệt Trảm' },
     evo: {
-      evolved_name: '« Chân Thần • Vĩnh Dạ Huyết Nguyệt Ma Liêm »',
+      evolved_name: '« Chân Thần • Vĩnh Dạ Thệ Huyết Liêm Đao »',
       stat_mult: { atk: 1.31, def: 1.24, spd: 1.27, hp: 1 },
       hax_skill: 'Chân Thần • Vĩnh Dạ Huyết Nguyệt Tịch Liêm',
       hax_description: 'Hút máu 38% ST, địch dưới 25% HP có 48% Kết Liễu, xuyên 52% Khiên & giảm 56% Hồi Máu địch.',
@@ -393,7 +393,7 @@ const V30_WEAPON_SPECS = [
     element: 'Ám',
     stats: [890, 152, 384, 0, 21],
     hax_skill: 'Hoàng Tuyền Dạ Sát Liên Kích',
-    hax_description: 'Khi địch dưới 45% HP tăng +30% sát thương, xuyên 50% DEF & 36% chém phụ 72% ATK.',
+    hax_description: 'Khi địch dưới 45% HP tăng +30% sát thương, xuyên 50% DEF & 36% chém phụ 72% ATK xuyên 48% DEF.',
     hax: { lowEnemyHpThreshold: 0.45, lowEnemyHpBonusDmgPct: 0.30, defPiercePct: 0.50, extraStrike: { chance: 0.36, atkRatio: 0.72, defPierce: 0.48, label: 'Hoàng Tuyền Dạ Sát Liên Kích' } },
     evo: {
       evolved_name: '« Chân Thần • Hoàng Tuyền Dạ Sát Song Đoản Kiếm »',

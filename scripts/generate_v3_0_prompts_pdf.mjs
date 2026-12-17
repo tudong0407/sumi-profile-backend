@@ -821,7 +821,7 @@ const V30_NEW_WEAPONS_30 = [
   { id: 'weapon_v30_u_17', el: 'Quang', name: '« Hi Hòa Thần Quang Bạch Kim Kiếm »', desc: 'Pure sunlit white-gold and translucent dawn-diamond celestial greatsword flanked by twin sculpted feathered ivory-gold wing guards' },
   { id: 'weapon_v30_u_18', el: 'Quang', name: '« Nhật Nguyệt Minh Kính Thiên Tán »', desc: 'Regal white-gold and pearlescent ivory solar-mirror celestial canopy parasol edged with hanging faceted sun-diamond tassels' },
   // Ám (3)
-  { id: 'weapon_v30_u_19', el: 'Ám', name: '« Vĩnh Dạ Huyết Nguyệt Ma Liêm »', desc: 'Wicked obsidian-silver and blood-crimson curved crescent battle-scythe draped in fine dark-gold chains and glowing ruby tear-drop charms' },
+  { id: 'weapon_v30_u_19', el: 'Ám', name: '« Vĩnh Dạ Thệ Huyết Liêm Đao »', desc: 'Wicked obsidian-silver and blood-crimson curved crescent battle-scythe draped in fine dark-gold chains and glowing ruby tear-drop charms' },
   { id: 'weapon_v30_u_20', el: 'Ám', name: '« Cửu U U Minh Phệ Hồn Tiêu »', desc: 'Aristocratic blackened-silver and deep-amethyst Gothic-Xianxia soul-reaping war-flute/dagger wrapped in thorny rose-iron filigree' },
   { id: 'weapon_v30_u_21', el: 'Ám', name: '« Hoàng Tuyền Dạ Sát Song Đoản Kiếm »', desc: 'Matched crossed pair of razor-sleek obsidian and glowing blood-ruby assassin short-blades linked at the pommels by a dark metallic chain' },
   // Lôi (3)

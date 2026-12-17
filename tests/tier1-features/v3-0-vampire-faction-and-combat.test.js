@@ -31,7 +31,18 @@ import * as vampCat from '../../src/data/v30VampireCatalog.js';
 import * as bondCat from '../../src/data/v18PetBondCatalog.js';
 import * as shopCat from '../../src/data/v20ShopCatalog.js';
 import * as eh from '../../src/config/emojiHelper.js';
-import { computeScaledPetBaseStats } from '../../src/services/inventoryService.js';
+import {
+  computeScaledPetBaseStats,
+  enchantTarget,
+  __setSupabaseMockForInventory,
+} from '../../src/services/inventoryService.js';
+import { __setSupabaseMockForExplorer } from '../../src/services/explorerService.js';
+import {
+  evaluateFodderPetSafetyLock,
+  ascendThaiSoPhapTuong,
+  __setSupabaseMockForPhapTuong,
+} from '../../src/services/phapTuongService.js';
+import { scaleVampireSignatureHax70 } from '../../src/data/signatureRelicBuilder.js';
 import { compileCombatant } from '../../src/services/battleEngine/statsCompiler.js';
 import { evaluateSetBonus, evaluateSignatureSetBonus } from '../../src/services/battleEngine/setBonusEngine.js';
 import {
@@ -1135,4 +1146,296 @@ test('7. Review Fix Round 1 Regressions: #74 reactive counter, 0 Huyết Vực k
   assert.equal(profWithDom.signature_set_bonus.statBonusPct, 45);
   assert.equal(profWithDom.signature_set_bonus.bondResonancePct, 20);
   assert.ok(profWithDom.pet.power > profNoDom.pet.power * 1.5, '/profile pet.power must reflect Huyết Vực stats + 3/3 Set Bonus');
+});
+
+test('8. Final Fix Wave Regressions: Critical-1 emoji aliases & sig_*_s3 domain helpers, Critical-3 /enchant Huyết Vực & /phaptuong fodder guard, Minors #5/#6/#7', async () => {
+  // 8a. Critical-1: ngan_huyet_thanh_vuong_vampire _evo/_hn alias + sig_*_s3 domain/sense/realm emoji keys
+  assert.equal(eh.LEGACY_TO_UID_ALIAS.ngan_huyet_thanh_vuong_vampire_evo, 'ngan_huyet_thanh_vuong_vamp_evo');
+  assert.equal(eh.LEGACY_TO_UID_ALIAS.ngan_huyet_thanh_vuong_vampire_hn, 'ngan_huyet_thanh_vuong_vamp_hn');
+  assert.equal(vampCat.V30_VAMPIRE_EVOLUTIONS.ngan_huyet_thanh_vuong_vampire.evo_emoji_key, 'ngan_huyet_thanh_vuong_vamp_evo');
+  assert.equal(vampCat.V30_VAMPIRE_HON_NGUYEN.ngan_huyet_thanh_vuong_vampire.hn_emoji_key, 'ngan_huyet_thanh_vuong_vamp_hn');
+  assert.equal(eh.petEmojiKey('ngan_huyet_thanh_vuong_vampire', true, false), 'ngan_huyet_thanh_vuong_vamp_evo');
+  assert.equal(eh.petEmojiKey('ngan_huyet_thanh_vuong_vampire', true, true), 'ngan_huyet_thanh_vuong_vamp_hn');
+  assert.equal(eh.domainEmojiKey('sig_domain_nu_so'), 'sig_domain_nu_so_s3');
+  assert.equal(eh.senseEmojiKey('sig_sense_nu_so'), 'sig_sense_nu_so_s3');
+  assert.equal(eh.realmEmojiKeyById('sig_realm_nu_so'), 'sig_realm_nu_so_s3');
+
+  // 8b. Critical-3 DDL: migrate_v3_0_vampire_domains adds enchant_pity column onto public.user_domains
+  const migSql = buildV30VampireDomainsMigrationStatements('tuf').join('\n');
+  assert.match(migSql, /ADD COLUMN IF NOT EXISTS enchant_pity INTEGER NOT NULL DEFAULT 0/i);
+
+  // 8c. Critical-3: /enchant supports Vampire Huyết Vực Cứu Cực (D -> C -> B -> A -> S, pity, absolute stone, explorer lock, rejects non-sig domain)
+  const enchUid = '990123456789012345';
+  const enchState = {
+    users: [{ user_id: enchUid, username: 'VampEnchanter', level: 100, linh_thach: 500000 }],
+    user_pets: [
+      { pet_id: 7701, user_id: enchUid, pet_type: 'huyet_to_nu_so_vampire', pet_name: 'Huyết Tổ', element: 'Hỗn Độn', rarity_key: 'hon_nguyen', is_active: true, quantity: 1 },
+    ],
+    user_pet_items: [],
+    user_domains: [
+      {
+        id: 8801,
+        user_id: enchUid,
+        entity_kind: 'domain',
+        entity_id: 'sig_domain_nu_so',
+        quantity: 1,
+        is_equipped: true,
+        is_unique: false,
+        is_signature_domain: true,
+        signature_stage: 3,
+        signature_refine: 5,
+        enchant_grade: 'D',
+        enchant_pity: 0,
+      },
+      {
+        id: 8802,
+        user_id: enchUid,
+        entity_kind: 'domain',
+        entity_id: 'domain_mythic_1',
+        quantity: 1,
+        is_equipped: false,
+        is_unique: false,
+        is_signature_domain: false,
+        enchant_grade: 'D',
+        enchant_pity: 0,
+      },
+    ],
+    user_inventory: [
+      { user_id: enchUid, item_id: 'enchant_stone', quantity: 50 },
+      { user_id: enchUid, item_id: 'enchant_stone_absolute', quantity: 2 },
+    ],
+    explorer_expeditions: [],
+  };
+
+  const makeMockDb = () => ({
+    from(table) {
+      const filters = [];
+      let updatePayload = null;
+      let insertPayload = null;
+      const runSelect = () => {
+        let rows = [...(enchState[table] || [])];
+        for (const [k, v] of filters) rows = rows.filter((r) => String(r[k]) === String(v));
+        return rows;
+      };
+      const exec = () => {
+        if (insertPayload) {
+          const arr = enchState[table] || (enchState[table] = []);
+          const items = Array.isArray(insertPayload) ? insertPayload : [insertPayload];
+          arr.push(...items.map((x) => ({ ...x })));
+          return { data: items, error: null };
+        }
+        if (updatePayload) {
+          const rows = enchState[table] || [];
+          for (const r of rows) {
+            if (filters.every(([k, v]) => String(r[k]) === String(v))) {
+              Object.assign(r, updatePayload);
+            }
+          }
+          return { data: null, error: null };
+        }
+        return { data: runSelect(), error: null };
+      };
+      const chain = {
+        select: () => chain,
+        eq: (k, v) => { filters.push([k, v]); return chain; },
+        limit: () => chain,
+        insert: (p) => { insertPayload = p; return chain; },
+        update: (p) => { updatePayload = p; return chain; },
+        maybeSingle: () => Promise.resolve({ data: runSelect()[0] || null, error: null }),
+        single: () => Promise.resolve({ data: runSelect()[0] || null, error: null }),
+        then: (res, rej) => Promise.resolve(exec()).then(res, rej),
+      };
+      return chain;
+    },
+    async rpc(fn, params) {
+      if (fn === 'rpc_adjust_inventory_qty') {
+        const row = enchState.user_inventory.find((r) => r.user_id === params.p_user_id && r.item_id === params.p_item_id);
+        const nextQty = Number(row?.quantity || 0) + Number(params.p_delta || 0);
+        if (nextQty < 0) return { data: [{ ok: false, error: 'INSUFFICIENT_QTY' }], error: null };
+        if (row) row.quantity = nextQty;
+        return { data: [{ ok: true, new_qty: nextQty }], error: null };
+      }
+      if (fn === 'rpc_adjust_user_lt') {
+        const u = enchState.users.find((x) => x.user_id === params.p_user_id);
+        const nextBal = Number(u?.linh_thach || 0) + Number(params.p_delta || 0);
+        if (nextBal < 0) return { data: [{ ok: false, error: 'INSUFFICIENT_LT' }], error: null };
+        if (u) u.linh_thach = nextBal;
+        return { data: [{ ok: true, new_balance: nextBal }], error: null };
+      }
+      return { data: null, error: { code: 'PGRST202', message: 'unknown mock rpc' } };
+    },
+  });
+
+  const mockDb = makeMockDb();
+  __setSupabaseMockForInventory(mockDb);
+  __setSupabaseMockForExplorer(mockDb);
+  try {
+    // Non-signature domain explicitly rejected
+    const badDom = await enchantTarget(enchUid, 'domain', 'domain_mythic_1', { rng: () => 0.01 });
+    assert.equal(badDom.success, false);
+    assert.equal(badDom.error, 'DOMAIN_NOT_ENCHANTABLE');
+
+    // Explorer busy-domain lock blocks /enchant on locked Huyết Vực
+    enchState.explorer_expeditions.push({
+      user_id: enchUid,
+      status: 'active',
+      pet_id: 1,
+      locked_equip_ids: [],
+      locked_domain_ids: ['sig_domain_nu_so'],
+    });
+    const busyDom = await enchantTarget(enchUid, 'linhvuc', 'sig_domain_nu_so', { rng: () => 0.01 });
+    assert.equal(busyDom.success, false);
+    assert.equal(busyDom.error, 'DOMAIN_BUSY_EXPLORING');
+    enchState.explorer_expeditions.length = 0;
+
+    // Deterministic fail increments enchant_pity without dropping grade
+    const failRoll = await enchantTarget(enchUid, 'domain', 'sig_domain_nu_so', { rng: () => 0.99 });
+    assert.equal(failRoll.success, true);
+    assert.equal(failRoll.upgraded, false);
+    assert.equal(failRoll.target_type, 'domain');
+    assert.equal(failRoll.target_id, 'sig_domain_nu_so');
+    assert.equal(failRoll.new_grade, 'D');
+    assert.equal(failRoll.pity_count, 1);
+    assert.equal(enchState.user_domains[0].enchant_pity, 1);
+
+    // Deterministic successes D -> C -> B -> A via auto-resolve (empty type) & explicit 'domain'
+    for (const expectedGrade of ['C', 'B', 'A']) {
+      const okRoll = await enchantTarget(enchUid, '', 'sig_domain_nu_so', { rng: () => 0.001 });
+      assert.equal(okRoll.success, true, `Upgrade to ${expectedGrade} failed: ${okRoll.message}`);
+      assert.equal(okRoll.upgraded, true);
+      assert.equal(okRoll.new_grade, expectedGrade);
+      assert.equal(okRoll.pity_count, 0);
+      assert.equal(enchState.user_domains[0].enchant_grade, expectedGrade);
+    }
+
+    // Absolute stone guarantees A -> S
+    const absRoll = await enchantTarget(enchUid, 'domain', 'sig_domain_nu_so', { useAbsoluteStone: true });
+    assert.equal(absRoll.success, true);
+    assert.equal(absRoll.upgraded, true);
+    assert.equal(absRoll.new_grade, 'S');
+    assert.equal(absRoll.target_id, 'sig_domain_nu_so');
+    assert.equal(enchState.user_domains[0].enchant_grade, 'S');
+  } finally {
+    __setSupabaseMockForInventory(undefined);
+    __setSupabaseMockForExplorer(undefined);
+  }
+
+  // 8d. Critical-3: /phaptuong blocks sacrificing a Vampire pet owning ANY Huyết Vực Cứu Cực in user_domains
+  const fodderVamp = { pet_id: 901, pet_type: 'huyet_to_nu_so_vampire', pet_name: 'Huyết Tổ - Nữ Sơ Chân Tổ Hoàng', is_active: false };
+  const lockCheck = evaluateFodderPetSafetyLock(fodderVamp, {
+    targetPetId: 900,
+    userPetItems: [],
+    userDomains: [{ id: 1, entity_kind: 'domain', entity_id: 'sig_domain_nu_so', quantity: 1 }],
+  });
+  assert.equal(lockCheck.locked, true);
+  assert.equal(lockCheck.error, 'FODDER_PET_OWNS_SIGNATURE_RELIC');
+  assert.equal(lockCheck.signature_domain_id, 'sig_domain_nu_so');
+
+  // Live-DB path in ascendThaiSoPhapTuong loads user_domains and blocks Vampire fodder owning sig_domain_nu_so
+  const ptUid = '990123456789012346';
+  const ptTables = {
+    users: [{ user_id: ptUid, username: 'PtGuardTest', linh_thach: 999999, red_gold_crystals: 500 }],
+    user_inventory: [{ user_id: ptUid, item_id: 'linh_nguyen_pham', quantity: 50 }],
+    user_pets: [
+      { pet_id: 10, user_id: ptUid, pet_type: 'bach_ho', pet_name: 'Target', element: 'Kim', rarity_key: 'common', is_active: true, quantity: 1 },
+      { pet_id: 11, user_id: ptUid, pet_type: 'huyet_to_nu_so_vampire', pet_name: 'VampFodder', element: 'Hỗn Độn', rarity_key: 'common', is_active: false, quantity: 1 },
+      { pet_id: 12, user_id: ptUid, pet_type: 'bach_ho', pet_name: 'CleanFodder', element: 'Kim', rarity_key: 'common', is_active: false, quantity: 1 },
+    ],
+    user_pet_items: [],
+    user_domains: [{ id: 55, user_id: ptUid, entity_kind: 'domain', entity_id: 'sig_domain_nu_so', quantity: 1, is_equipped: false, is_signature_domain: true }],
+    user_pet_phap_tuong: [{ user_id: ptUid, pet_id: 10, pet_type: 'bach_ho', element: 'Kim', tier_key: 'common', branch_key: 'b1', branch_locked: true, power_pct: 200, upgrade_level: 10, is_thai_so: false, thai_so_level: 0 }],
+    user_loadouts: [{ user_id: ptUid, pet_id: 10 }],
+    user_team_tower: [],
+    explorer_expeditions: [],
+    user_shop_staff: [],
+  };
+  const ptMockDb = {
+    from(table) {
+      const rows = ptTables[table] || [];
+      const chain = {
+        select: () => chain,
+        eq: () => chain,
+        in: () => chain,
+        maybeSingle: () => Promise.resolve({ data: rows[0] || null, error: null }),
+        then: (res, rej) => Promise.resolve({ data: rows, error: null }).then(res, rej),
+      };
+      return chain;
+    },
+  };
+  __setSupabaseMockForPhapTuong(ptMockDb);
+  try {
+    const blockedAsc = await ascendThaiSoPhapTuong(ptUid, { petId: 10, fodderPetIds: [11, 12] });
+    assert.equal(blockedAsc.success, false);
+    assert.equal(blockedAsc.error, 'FODDER_PET_OWNS_SIGNATURE_RELIC');
+  } finally {
+    __setSupabaseMockForPhapTuong(undefined);
+  }
+
+  // 8e. Minor #5: domainEngine splits buffCapOpts (domain+sense) vs debuffCapOpts (domain+realm)
+  const mixedMod = resolveSideModifiers(
+    {
+      hasDomain: true,
+      activated: true,
+      energy: 6,
+      maxEnergy: 6,
+      domain: { domain_id: 'domain_mythic_1', name: 'Old', element: 'Kiếm Vực', buffs: { defPiercePct: 0.58 }, debuffs: { defDownPct: 0.40 } },
+      sense: null,
+      realm: { realm_id: 'sig_realm_nu_so', name: 'Huyết Cảnh', rarity_key: 'cuu_cuc', is_cuu_cuc_domain: true, debuff_boost_pct: 0.20, extra_debuffs: {} },
+      eqBonuses: { buffBonusPct: 0, debuffBonusPct: 0 },
+      daoApActiveTurns: 0,
+    },
+    null,
+  );
+  // Old domain + Cứu Cực realm -> buffs must stay at non-V30/non-CuuCuc cap (0.48), NOT inherit realm's 0.55!
+  assert.ok(mixedMod.buffs.defPiercePct <= 0.48 + 1e-9, `Non-V30 domain buffs must stay capped at 0.48, got ${mixedMod.buffs.defPiercePct}`);
+
+  // 8f. Minor #6: scaleVampireSignatureHax70 scales onDodgeAtkBuffMax (0.70x) while preserving integer stack limits
+  const scaled = scaleVampireSignatureHax70({
+    onDodgeAtkBuffMax: 0.40,
+    atkStackMax: 5,
+    maxStacks: 4,
+    maxTriggers: 2,
+    defPiercePct: 0.50,
+  });
+  assert.equal(scaled.onDodgeAtkBuffMax, 0.28);
+  assert.equal(scaled.atkStackMax, 5);
+  assert.equal(scaled.maxStacks, 4);
+  assert.equal(scaled.maxTriggers, 2);
+  assert.equal(scaled.defPiercePct, 0.35);
+
+  // 8g. Minor #7: Vampire wearing Fuyumi's exclusive signature relic displays Vampire 70% copy consistently
+  const fuyumiRelicId = 'sig_weapon_cuu_vi_hong_ho';
+  const fuyumiCat = cat.EQUIPMENT_BY_ID[fuyumiRelicId];
+  const vampFuyumiUid = '990123456789012347';
+  const vampFuyumiProf = await getProfileData(vampFuyumiUid, {
+    supabase: {
+      from(table) {
+        const dataMap = {
+          users: [{ user_id: vampFuyumiUid, username: 'VampFuyumiTest', level: 100, exp: 0, linh_thach: 1000, max_role_slots: 3 }],
+          user_pets: [{ pet_id: 7002, user_id: vampFuyumiUid, pet_type: 'huyet_to_nu_so_vampire', pet_name: 'Huyết Tổ', element: 'Hỗn Độn', level: 100, star: 10, atk: 20000, def: 15000, spd: 15000, enchant_grade: 'S', is_active: true, is_evolved: true, is_hon_nguyen: true }],
+          v_user_equipped_items: [{ user_id: vampFuyumiUid, item_id: fuyumiRelicId, item_name: fuyumiCat.item_name, item_type: 'weapon', slot: 'weapon', rarity: 'Cứu Cực', element: fuyumiCat.element, is_signature: true, signature_stage: 3, signature_refine: 5, enchant_grade: 'S', quantity: 1, bonus_atk: fuyumiCat.bonus_atk, bonus_def: fuyumiCat.bonus_def, bonus_spd: fuyumiCat.bonus_spd, bonus_hp: fuyumiCat.bonus_hp }],
+          user_pet_items: [{ user_id: vampFuyumiUid, item_id: fuyumiRelicId, is_evolved: false, signature_stage: 3, signature_refine: 5 }],
+          user_pet_phap_tuong: [],
+          user_roles: [],
+          user_domains: [],
+          explorer_expeditions: [],
+          user_quanli_profiles: [],
+          user_wish_buffs: [],
+        };
+        const rows = [...(dataMap[table] || [])];
+        const chain = {
+          select: () => chain,
+          eq: () => chain,
+          in: () => chain,
+          order: () => chain,
+          limit: () => chain,
+          single: () => Promise.resolve({ data: rows[0] || null, error: null }),
+          maybeSingle: () => Promise.resolve({ data: rows[0] || null, error: null }),
+          then: (res, rej) => Promise.resolve({ data: rows, error: null }).then(res, rej),
+        };
+        return chain;
+      },
+    },
+  });
+  assert.ok(vampFuyumiProf.pet.equipment.weapon.hax_description.includes('70%'), 'Vampire wearing Fuyumi relic must show 70% Vampire damp copy');
 });

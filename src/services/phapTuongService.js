@@ -17,6 +17,7 @@ import {
   ALL_PET_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   V26_SIGNATURE_BY_ID,
+  V30_VAMPIRE_SIG_DOMAIN_BY_ID,
   PHAP_TUONG_MAX_UPGRADE_LEVEL,
   THAI_SO_MAX_UPGRADE_LEVEL,
   PHAP_TUONG_BASE_POWER_PCT,
@@ -270,7 +271,7 @@ export function resolveUserPetInput(pets = [], rawInput = '', { allowDefaultActi
   return pickBestMatchingPet(matches, phapTuongMap);
 }
 
-function resolveFodderPetToken(pets, rawToken, { targetPetId, locks, userPetItems, allocatedCounts }) {
+function resolveFodderPetToken(pets, rawToken, { targetPetId, locks, userPetItems, userDomains, allocatedCounts }) {
   const { exactById, matches } = matchPetsByQuery(pets, rawToken);
   if (exactById) return exactById;
   if (matches.length === 0) return null;
@@ -279,7 +280,7 @@ function resolveFodderPetToken(pets, rawToken, { targetPetId, locks, userPetItem
     const avail = Math.max(0, Math.floor(Number(p.quantity ?? 1)));
     const used = allocatedCounts.get(String(p.pet_id)) || 0;
     if (avail - used <= 0) return false;
-    const safety = evaluateFodderPetSafetyLock(p, { targetPetId, ...locks, userPetItems });
+    const safety = evaluateFodderPetSafetyLock(p, { targetPetId, ...locks, userPetItems, userDomains });
     return !safety.locked;
   });
   return unlockedWithStock || matches[0];
@@ -540,7 +541,7 @@ export function evaluateFodderPetSafetyLock(fodderPet, context = {}) {
     };
   }
 
-  // (e) Owns ANY Cứu Cực Signature Relic (`user_pet_items` with `signature_pet_type === pet.pet_type`)
+  // (e) Owns ANY Cứu Cực Signature Relic (`user_pet_items`) OR Huyết Vực Cứu Cực (`user_domains`)
   const userPetItems = Array.isArray(context.userPetItems) ? context.userPetItems : [];
   const ownedSigRelic = userPetItems.find((it) => {
     const sigMeta = V26_SIGNATURE_BY_ID[it.item_id];
@@ -553,6 +554,23 @@ export function evaluateFodderPetSafetyLock(fodderPet, context = {}) {
       pet_id: fodderPet.pet_id,
       signature_item_id: ownedSigRelic.item_id,
       message: `Không thể hiến tế **${fodderPet.pet_name || fodderPet.pet_type}** vì đang sở hữu Cứu Cực Trấn Bảo (\`${ownedSigRelic.item_id}\`)!`,
+    };
+  }
+
+  const userDomains = Array.isArray(context.userDomains) ? context.userDomains : [];
+  const ownedSigDomain = userDomains.find((dm) => {
+    const domId = dm?.entity_id || dm?.domain_id;
+    const sigDom = domId ? V30_VAMPIRE_SIG_DOMAIN_BY_ID[domId] : null;
+    return sigDom && sigDom.signature_pet_type === fodderPet.pet_type && Number(dm.quantity ?? 1) > 0;
+  });
+  if (ownedSigDomain) {
+    const domId = ownedSigDomain.entity_id || ownedSigDomain.domain_id;
+    return {
+      locked: true,
+      error: 'FODDER_PET_OWNS_SIGNATURE_RELIC',
+      pet_id: fodderPet.pet_id,
+      signature_domain_id: domId,
+      message: `Không thể hiến tế **${fodderPet.pet_name || fodderPet.pet_type}** vì đang sở hữu Huyết Vực Cứu Cực (\`${domId}\`)!`,
     };
   }
 
@@ -623,11 +641,12 @@ async function loadUserPhapTuongBundle(cleanId) {
   }
   if (!supabase) return { dbUnavailable: true };
 
-  const [userRes, invRes, petsRes, itemsRes, ptRes, loadoutsRes, teamTowerRes, expRes, lockedThuTrieuPetId] = await Promise.all([
+  const [userRes, invRes, petsRes, itemsRes, domainsRes, ptRes, loadoutsRes, teamTowerRes, expRes, lockedThuTrieuPetId] = await Promise.all([
     supabase.from('users').select('user_id, username, linh_thach, red_gold_crystals').eq('user_id', cleanId).maybeSingle(),
     supabase.from('user_inventory').select('item_id, quantity').eq('user_id', cleanId),
     supabase.from('user_pets').select('*').eq('user_id', cleanId),
     supabase.from('user_pet_items').select('id, item_id, quantity, equipped_to_pet, slot').eq('user_id', cleanId),
+    supabase.from('user_domains').select('id, entity_kind, entity_id, quantity, is_equipped, is_signature_domain').eq('user_id', cleanId),
     supabase.from('user_pet_phap_tuong').select('*').eq('user_id', cleanId),
     supabase.from('user_loadouts').select('pet_id').eq('user_id', cleanId),
     supabase.from('user_team_tower').select('slot1_pet_id, slot2_pet_id, slot3_pet_id').eq('user_id', cleanId).maybeSingle(),
@@ -641,6 +660,7 @@ async function loadUserPhapTuongBundle(cleanId) {
     ['user_inventory', invRes],
     ['user_pets', petsRes],
     ['user_pet_items', itemsRes],
+    ['user_domains', domainsRes],
     ['user_pet_phap_tuong', ptRes],
     ['user_loadouts', loadoutsRes],
     ['user_team_tower', teamTowerRes],
@@ -703,7 +723,7 @@ async function loadUserPhapTuongBundle(cleanId) {
     inventory,
     pets,
     petItems: itemsRes?.data || [],
-    domains: [],
+    domains: domainsRes?.data || [],
     phapTuongMap,
     dailyLedgerMap: null,
     locks: {
@@ -852,7 +872,12 @@ export async function getPhapTuongHub(userId) {
             const catF = PET_BY_TYPE[fp.pet_type];
             const isProt = Boolean(fp.is_unique || catF?.is_unique || fp.is_exclusive_fuyumi || fp.is_evolved || fp.is_hon_nguyen);
             if (isProt || fTier !== tsCost.fodder_required_tier_key) return false;
-            return !evaluateFodderPetSafetyLock(fp, { targetPetId: focusPet.pet_id, ...bundle.locks, userPetItems: bundle.petItems }).locked;
+            return !evaluateFodderPetSafetyLock(fp, {
+              targetPetId: focusPet.pet_id,
+              ...bundle.locks,
+              userPetItems: bundle.petItems,
+              userDomains: bundle.domains,
+            }).locked;
           })
           .slice(0, 3);
         const fodderHint = eligibleFodders.length > 0
@@ -1646,6 +1671,7 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
         targetPetId: targetPet.pet_id,
         locks: bundle.locks,
         userPetItems: bundle.petItems,
+        userDomains: bundle.domains,
         allocatedCounts: consumeCountByPetId,
       });
       if (!resolvedFp) {
@@ -1687,6 +1713,7 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
         targetPetId: targetPet.pet_id,
         ...bundle.locks,
         userPetItems: bundle.petItems,
+        userDomains: bundle.domains,
       });
       if (safety.locked) {
         return { success: false, status: 400, error: safety.error, pet_id: fp.pet_id, message: safety.message };

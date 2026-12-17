@@ -531,25 +531,48 @@ export function resolveSideModifiers(mySide, enemySide) {
 
   const enemyStanding = Boolean(enemySide?.hasDomain && enemySide.activated && enemySide.energy > 0);
   const isFuyumi = Boolean(mySide.domain.is_exclusive_fuyumi);
-  const isCuuCucDomain = Boolean(
+  const isDomainCuuCuc = Boolean(
     mySide.domain?.is_cuu_cuc_domain
     || mySide.domain?.is_cuu_cuc
-    || mySide.domain?.rarity_key === 'cuu_cuc'
-    || mySide.sense?.is_cuu_cuc_domain
-    || mySide.sense?.rarity_key === 'cuu_cuc'
-    || mySide.realm?.is_cuu_cuc_domain
+    || mySide.domain?.rarity_key === 'cuu_cuc',
+  );
+  const isSenseCuuCuc = Boolean(
+    mySide.sense?.is_cuu_cuc_domain
+    || mySide.sense?.is_cuu_cuc
+    || mySide.sense?.rarity_key === 'cuu_cuc',
+  );
+  const isRealmCuuCuc = Boolean(
+    mySide.realm?.is_cuu_cuc_domain
+    || mySide.realm?.is_cuu_cuc
     || mySide.realm?.rarity_key === 'cuu_cuc',
   );
-  const isV30PlusDomain = Boolean(
-    isCuuCucDomain
+  const isCuuCucDomain = isDomainCuuCuc || isSenseCuuCuc || isRealmCuuCuc;
+  const isDomainV30 = Boolean(
+    isDomainCuuCuc
     || mySide.domain?.is_v30_domain
-    || /^domain_v30_/i.test(String(mySide.domain?.domain_id || ''))
+    || /^domain_v30_/i.test(String(mySide.domain?.domain_id || '')),
+  );
+  const isSenseV30 = Boolean(
+    isSenseCuuCuc
     || mySide.sense?.is_v30_domain
-    || /^sense_v30_/i.test(String(mySide.sense?.sense_id || ''))
+    || /^sense_v30_/i.test(String(mySide.sense?.sense_id || '')),
+  );
+  const isRealmV30 = Boolean(
+    isRealmCuuCuc
     || mySide.realm?.is_v30_domain
     || /^realm_v30_/i.test(String(mySide.realm?.realm_id || '')),
   );
-  const capOpts = { isExclusiveFuyumi: isFuyumi, isV30PlusDomain, isCuuCucDomain };
+  const isV30PlusDomain = isDomainV30 || isSenseV30 || isRealmV30;
+  const buffCapOpts = {
+    isExclusiveFuyumi: isFuyumi,
+    isV30PlusDomain: isDomainV30 || isSenseV30,
+    isCuuCucDomain: isDomainCuuCuc || isSenseCuuCuc,
+  };
+  const debuffCapOpts = {
+    isExclusiveFuyumi: isFuyumi,
+    isV30PlusDomain: isDomainV30 || isRealmV30,
+    isCuuCucDomain: isDomainCuuCuc || isRealmCuuCuc,
+  };
 
   let buffScale = 1 + Number(mySide.sense?.buff_boost_pct || 0) + Number(mySide.eqBonuses?.buffBonusPct || 0);
   if (enemyStanding && !isFuyumi) {
@@ -589,9 +612,9 @@ export function resolveSideModifiers(mySide, enemySide) {
     isExclusiveFuyumi: isFuyumi,
     isCuuCucDomain,
     isV30PlusDomain,
-    buffs: combineModifierMaps(mySide.domain.buffs, mySide.sense?.extra_buffs, buffScale, 1.0, capOpts),
+    buffs: combineModifierMaps(mySide.domain.buffs, mySide.sense?.extra_buffs, buffScale, 1.0, buffCapOpts),
     debuffsOnEnemy: debuffScale > 0
-      ? combineModifierMaps(mySide.domain.debuffs, mySide.realm?.extra_debuffs, debuffScale, daoApBaseScale, capOpts)
+      ? combineModifierMaps(mySide.domain.debuffs, mySide.realm?.extra_debuffs, debuffScale, daoApBaseScale, debuffCapOpts)
       : {},
   };
 }

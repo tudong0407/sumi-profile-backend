@@ -1738,6 +1738,11 @@ input:focus, select:focus {
   background: rgba(30, 21, 56, 0.72);
   color: var(--text-secondary);
 }
+.species-pill.is-vampire {
+  background: linear-gradient(135deg, rgba(159, 18, 57, 0.56), rgba(88, 28, 135, 0.44));
+  color: #ffe4e6;
+  border-color: rgba(251, 113, 133, 0.72);
+}
 .species-pill.is-angel {
   background: linear-gradient(135deg, rgba(14, 116, 144, 0.44), rgba(180, 83, 9, 0.42));
   color: #fef3c7;

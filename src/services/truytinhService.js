@@ -91,6 +91,19 @@ function v30Em(key, asciiFallback = '*') {
   return em(key, fallbackTag);
 }
 
+const SAFE_LEDGER_ERROR_CODES = new Set([
+  'INSUFFICIENT_LT',
+  'USER_NOT_FOUND',
+  'CONCURRENT_BALANCE_MODIFICATION',
+  'DB_UNAVAILABLE',
+]);
+
+function normalizeLedgerSettlementError(res, uid, actionLabel) {
+  const rawErr = String(res?.error || '').trim();
+  console.error(`[TruyTinh] LT settlement failed (${actionLabel}):`, uid, rawErr || 'UNKNOWN');
+  return SAFE_LEDGER_ERROR_CODES.has(rawErr) ? rawErr : 'LT_SETTLEMENT_FAILED';
+}
+
 function formatDurationShortVi(ms) {
   const safeMs = Math.max(0, Math.floor(Number(ms) || 0));
   const totalSec = Math.floor(safeMs / 1000);
@@ -723,10 +736,11 @@ export async function observeTruytinh(userId, actionInput, opts = {}) {
       reason: 'truytinh_reward',
     });
     if (!ltRes?.ok) {
+      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'observe');
       return buildDiscordResult({
         success: false,
         status: 500,
-        error: ltRes?.error || 'LT_SETTLEMENT_FAILED',
+        error: safeCode,
         title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
         description: '• Không thể cộng Linh Thạch lúc này. Lượt quan tinh của bạn vẫn được giữ nguyên.',
         color: '#ef4444',
@@ -894,10 +908,11 @@ export async function claimTruytinhJar(userId, opts = {}) {
       reason: 'truytinh_reward',
     });
     if (!ltRes?.ok) {
+      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'claimJar');
       return buildDiscordResult({
         success: false,
         status: 500,
-        error: ltRes?.error || 'LT_SETTLEMENT_FAILED',
+        error: safeCode,
         title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
         description: '• Không thể cộng Linh Thạch từ Bình Lưu Ly lúc này. Tinh lộ của bạn vẫn còn nguyên.',
         color: '#ef4444',

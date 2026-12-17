@@ -6,6 +6,7 @@
  *      - `signature_stage SMALLINT NOT NULL DEFAULT 0` (0 = non-signature, 1..3 = Stage 1/2/3 Cứu Cực)
  *      - `signature_refine SMALLINT NOT NULL DEFAULT 0` (0 = non-signature, 1..5 = R1..R5)
  *      - `enchant_grade TEXT NOT NULL DEFAULT 'D'` ('D' | 'C' | 'B' | 'A' | 'S')
+ *      - `enchant_pity INTEGER NOT NULL DEFAULT 0`
  *      - `is_signature_domain BOOLEAN NOT NULL DEFAULT false`
  *  - Clamps any dirty `sig_*` rows in `public.user_domains` before applying unique index & CHECK constraints
  *  - Creates partial unique index `uq_user_domains_signature_user_entity` on `(user_id, entity_id)` for signature domains
@@ -42,6 +43,7 @@ export function buildV30VampireDomainsMigrationStatements(nodeName = 'tuf') {
   ADD COLUMN IF NOT EXISTS signature_stage SMALLINT NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS signature_refine SMALLINT NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS enchant_grade TEXT NOT NULL DEFAULT 'D',
+  ADD COLUMN IF NOT EXISTS enchant_pity INTEGER NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS is_signature_domain BOOLEAN NOT NULL DEFAULT false;`,
 
     // 2. Clamp any dirty rows before adding unique index & CHECK constraints
@@ -54,7 +56,8 @@ SET is_signature_domain = true,
       WHEN UPPER(COALESCE(NULLIF(btrim(enchant_grade), ''), 'D')) IN ('D', 'C', 'B', 'A', 'S')
       THEN UPPER(COALESCE(NULLIF(btrim(enchant_grade), ''), 'D'))
       ELSE 'D'
-    END
+    END,
+    enchant_pity = GREATEST(0, COALESCE(enchant_pity, 0))
 WHERE is_signature_domain = true
    OR entity_id::text LIKE 'sig_%';`,
 

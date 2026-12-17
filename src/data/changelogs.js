@@ -15,7 +15,7 @@ export const BIG_UPDATE_ACK_REWARD_LT = 3000;
  */
 export const V30_CHANGELOG = {
   version: '3.0',
-  title: 'SIÊU ĐẠI CẬP NHẬT v3.0 — « 90 VŨ KHÍ & LINH VỰC +20%, 34 CHIẾN HỒN CHÂN THẦN & KINH TẾ TIÊN GIỚI »',
+  title: 'SIÊU ĐẠI CẬP NHẬT v3.0 — « HUYẾT TỘC VAMPIRE, 15 GEN-2, 90 BẢO VẬT +20%, 34 CHIẾN HỒN & TIỀN ĐỒN 3.0B »',
   released_at: '2026-12-17',
   color: '#f59e0b',
   is_big_update: true,
@@ -49,48 +49,56 @@ export const V30_CHANGELOG = {
   },
   ack_reward_summary: '+50.000 LT + 5× Thẻ Reset Tháp Đơn + 5× Thẻ Reset Tháp 3 + 1× Thẻ Reset Tournament',
   summary:
-    'Ra mắt 30 Vũ Khí Độc Nhất thuần Chân Thần (3 × 10 Hệ), 60 Linh Vực/Thần Thức/Thần Cảnh +20% sức mạnh (70% Độc Nhất / 30% Thường), mở khóa ô thứ 3 Tiến Hóa 34/34 Chiến Hồn Chân Thần, chế độ kiếm LT hằng ngày & đầu tư an toàn 100% gốc (/batdiep, /thuongdoan, /tulong) cùng gói quà xác nhận +50.000 LT + 11 Thẻ Reset!',
+    'Siêu mở rộng Ver 3.0: ra mắt 5 Huyết Tộc Vampire Mắt Đỏ + 15 Huyết Vực Cứu Cực (Luật 6-Cứu-Cực) & 15 Linh Thú Gen-2 (+5% ECP), mở rộng /quaytran lên 73 Pet / 219 Trấn Cứu Cực, mở khóa 34/34 Chiến Hồn Chân Thần, thêm 90 Vũ Khí & Lãnh Địa +20% (70/30), 4 chế độ kinh tế (/truytinh, /batdiep, /thuongdoan Lv.45+, /tulong Lv.75+), Vạn Giới 3.0A/3.0B Tiền Đồn & gói quà +50.000 LT + 11 Thẻ Reset!',
   pages: [
     {
       page: 1,
-      subtitle: 'Trang 1/3 — 30 Vũ Khí Thuần Chân Thần (3 × 10 Hệ) & 34/34 Chiến Hồn Chân Thần',
+      subtitle: 'Trang 1/3 — 5 Vampire Mắt Đỏ + 15 Huyết Vực, 15 Pet Gen-2 (+5% ECP) & /quaytran 73 Pet / 219 Trấn',
       sections: [
         {
-          heading: `${em('su_crossed_swords', em('su_sparkle'))} 1. 30 Vũ Khí Độc Nhất Thuần Chân Thần & 34/34 Chiến Hồn Tiến Hóa`,
+          heading: `${em('su_realm_star', em('su_sparkle'))} 1. Tộc Vampire Mắt Đỏ (5 Bé), 15 Huyết Vực Cứu Cực & Luật 6-Cứu-Cực`,
           bullets: [
-            '**`30` Vũ Khí Độc Nhất Mới (`3 × 10` Hệ Nguyên Tố):** Phân bổ đều `3` Vũ Khí cho mỗi hệ (`Kim, Mộc, Thủy, Hỏa, Thổ, Quang, Ám, Lôi, Hư Không, Hỗn Độn`), toàn bộ sở hữu dạng tiến hóa **Chân Thần** riêng biệt *(nâng tổng số Pháp Bảo Tiến Hóa Chân Thần lên **`144`** món)*.\n\u00A0\u00A0↳ **Giữ Nguyên Đỉnh Cao Cứu Cực:** Chuyên Vũ **Cứu Cực Dạng 3** vẫn duy trì vị thế vượt trội **`>= +35%`** so với trần Vũ Khí Chân Thần mạnh nhất.',
-            '**Mở Khóa Ô Thứ 3 — `34/34` Chiến Hồn Chân Thần (`/tienhoa` & `/tournament`):** Toàn bộ `34` Chiến Hồn Độc Nhất đều có thể đột phá **Chân Thần** với Khắc Ấn `B+`, `2` Chân Thần Bính Tinh, `1` Chiến Hồn Thần Thoại thường & `20.000 LT` (`100%` thành công).',
+            '**`5` Linh Thú Huyết Tộc (Vampire Mắt Đỏ) & `15` Huyết Vực Cứu Cực:** Sở hữu bộ `3/3` **Huyết Vực Cứu Cực** riêng (`Linh Vực / Thần Thức / Thần Cảnh` Dạng `1–3`, Tinh Luyện `R1–R5`, Khắc Ấn `D–S`), cơ chế **Bào Mạch → Mode Shock Vĩnh Viễn** & **Huyết Thuế Phệ Dưỡng** khắc chế đội hình Sustain.\n\u00A0\u00A0↳ **Luật `6-Cứu-Cực` Độc Bản Huyết Tộc:** Giữ **`100%`** sức mạnh bộ `3/3` Huyết Vực Cứu Cực và hưởng **`70%`** chỉ số/HAX Bậc 1 khi đeo kèm `3` Pháp Bảo Cứu Cực *(`0%` Set Pháp Bảo)*.',
+            '**`15` Linh Thú Gen-2 Hồn Nguyên (`+5% ECP`) & `45` Chuyên Vũ Cứu Cực:** Gồm **`5` Thiên Thần (Angel)**, **`5` Tinh Linh (Elf)** và **`5` Thú Nhân (Kemonomimi)** thế hệ 2, nâng tổng kho server lên **`294` Linh Thú**.\n\u00A0\u00A0↳ **Mở Rộng Đài Quay Trấn (`/quaytran`):** Nâng bể công khai lên **`73` Pet Hồn Nguyên / `219` Trấn Cứu Cực** *(tỉ lệ `0.0065%` cố định, Hard Pity `9.580`, trọng số `4:1:0`)*.',
           ],
         },
       ],
     },
     {
       page: 2,
-      subtitle: 'Trang 2/3 — 60 Linh Vực • Thần Thức • Thần Cảnh +20% & Mở Rộng Trần Xuyên Vực',
+      subtitle: 'Trang 2/3 — 34/34 Chiến Hồn Chân Thần & 90 Vũ Khí • Linh Vực +20% (70% Độc Nhất / 30% Thường)',
       sections: [
         {
-          heading: `${em('su_realm_star', em('su_sparkle'))} 2. 60 Linh Vực • Thần Thức • Thần Cảnh +20% (Tỉ Lệ 70% Độc Nhất / 30% Thường)`,
+          heading: `${em('su_crossed_swords', em('su_sparkle'))} 2. 34/34 Chiến Hồn Chân Thần & 30 Vũ Khí Độc Nhất (3 × 10 Hệ)`,
           bullets: [
-            '**`30` Linh Vực (`21` Độc Nhất + `9` Thường • `6 × 5` Hệ Công Khai):** Chia đều cho `Kiếm Vực, Trận Vực, Minh Vực, Huyễn Vực, Thánh Vực` *(không phát hành Hỗn Độn Vực công khai)* với `8` Linh Mạch, **`72%` Xuyên Kháng Vực**, Đạo Áp `1.34×` (Độc Nhất) và `7` Linh Mạch, **`65%` Xuyên Kháng Vực**, Đạo Áp `1.29×` (Thường).\n\u00A0\u00A0↳ **`15` Thần Thức (`11U + 4N`) & `15` Thần Cảnh (`10U + 5N`):** Tổ hợp hiệu ứng độc nhất không trùng lặp, tăng trưởng sức mạnh trung bình **`+20%`** so với chuẩn Ver 2.0/2.6.',
-            '**Mở Rộng Trần Xuyên Giáp / Xuyên Khiên Linh Vực Ver 3.0:** Nâng trần xuyên thực chiến cho nhóm Lãnh Địa Ver 3.0 lên **`52% DEF / 48% Khiên`** *(và **`55% / 52%`** cho Lãnh Địa Cứu Cực)*, giữ nguyên đỉnh **`60% / 60%`** độc quyền Fuyumi.',
+            '**Mở Khóa Ô Thứ 3 — `34/34` Chiến Hồn Chân Thần (`/tienhoa` & `/tournament`):** Toàn bộ `34` Chiến Hồn Độc Nhất đột phá **Chân Thần** với Khắc Ấn `B+`, `2` **Chân Thần Binh Tinh**, `1` Chiến Hồn Thần Thoại thường & `20.000 LT` (`100%` thành công).',
+            '**`30` Vũ Khí Độc Nhất Thuần Chân Thần (`3 × 10` Hệ):** Phân bổ đều `3` Vũ Khí mỗi hệ, nâng tổng Pháp Bảo Tiến Hóa Chân Thần lên **`144`** món *(Chuyên Vũ **Cứu Cực Dạng 3** giữ lợi thế `>= +35%` so với trần Vũ Khí Chân Thần)*.',
+          ],
+        },
+        {
+          heading: `${em('su_el_hondon', em('su_realm_star'))} 3. 60 Linh Vực • Thần Thức • Thần Cảnh +20% (70/30) & Trần Xuyên Vực`,
+          bullets: [
+            '**`30` Linh Vực (`21U + 9N` • `6 × 5` Hệ Công Khai) + `15` Thần Thức (`11U + 4N`) + `15` Thần Cảnh (`10U + 5N`):** Tổ hợp hiệu ứng độc nhất tăng **`+20%`** sức mạnh so với chuẩn cũ *(không phát hành Hỗn Độn Vực công khai)*.\n\u00A0\u00A0↳ **Trần Xuyên Giáp / Xuyên Khiên Lãnh Địa:** Nâng lên **`52% DEF / 48% Khiên`** cho Lãnh Địa V3.0 và **`55% / 52%`** cho **Huyết Vực Cứu Cực** *(giữ nguyên đỉnh `60% / 60%` độc quyền Fuyumi)*.',
           ],
         },
       ],
     },
     {
       page: 3,
-      subtitle: 'Trang 3/3 — Chế Độ Kiếm LT Mới & Gói Quà Xác Nhận Ver 3.0 (+50.000 LT + 11 Thẻ Reset)',
+      subtitle: 'Trang 3/3 — 4 Chế Độ Kinh Tế Mới, Vạn Giới 3.0A/3.0B Tiền Đồn & Gói Quà Ver 3.0',
       sections: [
         {
-          heading: `${em('su_linhthach', em('su_sparkle'))} 3. Hệ Thống Kiếm LT Mới & An Toàn 100% Gốc`,
+          heading: `${em('su_linhthach', em('su_sparkle'))} 4. Bốn Chế Độ Kinh Tế Mới & Vạn Giới Chinh Đồ 3.0A / 3.0B Tiền Đồn`,
           bullets: [
-            '**Hoạt Động Hằng Ngày & Đầu Tư Chuyên Sâu:** Mở thêm các chế độ kiếm LT hằng ngày và đầu tư bảo toàn `100%` tiền gốc (`/batdiep`, `/thuongdoan` Lv.45+, `/tulong` Lv.75+) cùng cân bằng Chặng Vạn Giới Chinh Đồ.',
+            '**Kinh Tế Hằng Ngày (`0 LT` Vốn • Trần `1.350x`) — `/truytinh` & `/batdiep` (`Lv.1+`):** Đọc Thiên Tượng mở `28` Tinh Tú / bắt nhịp cánh `40` Linh Điệp (`8` lượt/ngày), thu Bình Lưu Ly (`12h`) & `2` Chuông Gió (`6h`), nâng Kính/Vợt Bậc `1–5` (`0%` buff Role `%LT`).',
+            '**Kinh Tế Đầu Tư An Toàn `100%` Gốc (Trần `1.250x`) — `/thuongdoan` (`Lv.45+`) & `/tulong` (`Lv.75+`):** Đóng Tiên Chu đi hải trình & khai mở Long Mạch Tụ Linh Private PvE; không bao giờ mất gốc hay bị cướp phá (`0%` Role `%LT`).',
+            '**Vạn Giới Chinh Đồ Ver `3.0A / 3.0B` (`realm.thodong.com`):** Bổ sung lộ trình đếm ngược Stage `1–4`, xây dựng **Tiền Đồn (Outposts)** `3` chuyên nhánh & tuyến **Tiếp Tế Hậu Cần** *(Supply Convoy & Auto-Convoy Chặng 2+ giữ sàn an toàn `25%`)*.',
           ],
         },
         {
-          heading: `${em('su_gift', em('su_sparkle'))} 4. Quà Xác Nhận Siêu Đại Cập Nhật v3.0`,
+          heading: `${em('su_gift', em('su_sparkle'))} 5. Quà Xác Nhận Siêu Đại Cập Nhật v3.0`,
           bullets: [
-            '**Xác Nhận Đọc Bản Cập Nhật v3.0 Nhận Ngay Trọn Gói *(bỏ qua giới hạn trần túi)*:**\n\u00A0\u00A0↳ **`+50.000 Linh Thạch`** • **`+5× Thẻ Tẩy Tủy Tháp Thí Luyện`** *(Tháp Đơn Solo)* • **`+5× Thẻ Tẩy Tủy Tam Thú`** *(Tháp 3)* • **`+1× Thẻ Chiêu Chiến Vạn Giới`** *(Tournament)* *(áp dụng điều kiện chống clone `Lv >= 15 + Discord >= 30d + hoạt động <= 14d`)*.',
+            '**Xác Nhận Đọc Bản Cập Nhật v3.0 Nhận Ngay Trọn Gói *(bỏ qua giới hạn trần túi)*:**\n\u00A0\u00A0↳ **`+50.000 Linh Thạch`** • **`+5× Thẻ Tẩy Tủy Tháp Thí Luyện`** *(Tháp Đơn)* • **`+5× Thẻ Tẩy Tủy Tam Thú`** *(Tháp 3)* • **`+1× Thẻ Chiêu Chiến Vạn Giới`** *(Tournament)* *(chống clone `Lv >= 15 + Discord >= 30d + hoạt động <= 14d`)*.',
           ],
         },
       ],

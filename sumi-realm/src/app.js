@@ -3324,6 +3324,7 @@ export async function bootRealmApp(opts = {}) {
   let liveTickTimer = null;
   let lastAutoSettlePullMs = 0;
   let autoSettleInFlight = false;
+  let lastStageBoundaryRefreshKey = null;
 
   function tickLiveCountdowns() {
     const nowMs = getEffectiveWorldNowMs();
@@ -3369,10 +3370,29 @@ export async function bootRealmApp(opts = {}) {
     syncStageBadge(nowMs, { rebuildPopoverIfChanged: false });
 
     if (!appState.authenticated || autoSettleInFlight || nowMs - lastAutoSettlePullMs < 3500) return;
-    const anyDue = (appState.marches || []).some((m) => m?.etaAt && Date.parse(m.etaAt) <= nowMs)
+    const stageTimeline = getResolvedStageTimeline(nowMs);
+    const nextStageUnlockMs = (
+      appState.currentStage < 4
+      && stageTimeline?.nextStageUnlockAt
+    )
+      ? Date.parse(stageTimeline.nextStageUnlockAt)
+      : NaN;
+    const stageBoundaryKey = Number.isFinite(nextStageUnlockMs)
+      ? `${appState.currentStage}:${stageTimeline.nextStageUnlockAt}`
+      : null;
+    const stageBoundaryCrossed = Boolean(
+      stageBoundaryKey
+      && nowMs >= nextStageUnlockMs
+      && lastStageBoundaryRefreshKey !== stageBoundaryKey,
+    );
+    const anyDue = stageBoundaryCrossed
+      || (appState.marches || []).some((m) => m?.etaAt && Date.parse(m.etaAt) <= nowMs)
       || (appState.recruitQueue || []).some((j) => j?.readyAt && Date.parse(j.readyAt) <= nowMs)
       || (appState.refineQueue || []).some((j) => j?.readyAt && Date.parse(j.readyAt) <= nowMs);
     if (anyDue) {
+      if (stageBoundaryCrossed) {
+        lastStageBoundaryRefreshKey = stageBoundaryKey;
+      }
       autoSettleInFlight = true;
       lastAutoSettlePullMs = nowMs;
       apiGet('/api/realm/state', { fetchImpl: activeFetchImpl })

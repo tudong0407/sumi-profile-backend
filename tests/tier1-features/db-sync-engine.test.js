@@ -1515,11 +1515,15 @@ test('Task 2: SECONDARY_UNIQUE_COLS_BY_TABLE & PARTIAL_UNIQUE_INDEXES_BY_TABLE s
   assert.deepEqual(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains.map((r) => r.cols), [
     ['user_id', 'entity_kind'],
     ['entity_kind', 'entity_id'],
+    ['user_id', 'entity_id'],
   ]);
   assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains[0].matches({ is_equipped: true }), true);
   assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains[0].matches({ is_equipped: false }), false);
   assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains[1].matches({ is_unique: true }), true);
   assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains[1].matches({ is_unique: false }), false);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains[2].matches({ is_signature_domain: true, entity_id: 'dom_x' }), true);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains[2].matches({ is_signature_domain: false, entity_id: 'sig_domain_nu_so' }), true);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains[2].matches({ is_signature_domain: false, entity_id: 'domain_mythic_1' }), false);
 
   assert.deepEqual(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pets.map((r) => r.cols), [['pet_type']]);
   assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pets[0].matches({ is_unique: true }), true);

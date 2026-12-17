@@ -345,75 +345,88 @@ export function isUltimateReadyToFire(actor, target) {
   const tr = u.ultDef.trigger || {};
   const maxHp = Math.max(1, Number(actor.maxHp || 1000));
   const targetMaxHp = Math.max(1, Number(target.maxHp || 1000));
+  const dmgPct = (fallback) => Number(tr.pctMaxHp ?? tr.dmgPctMaxHp ?? fallback);
 
   switch (tr.kind) {
     case 'dmgDealtAndTaken':
-      return (u.dmgDealt + u.dmgTaken) >= maxHp * Number(tr.pctMaxHp || 2.0);
+      return (u.dmgDealt + u.dmgTaken) >= maxHp * dmgPct(2.0);
     case 'burnStacksOrRevive':
       return u.burnTicksApplied >= Number(tr.stacks || 3) || u.reviveTriggered;
     case 'critsOrDmgDealt':
-      return u.crits >= Number(tr.crits || 3) || u.dmgDealt >= maxHp * Number(tr.pctMaxHp || 2.0);
+      return u.crits >= Number(tr.crits || 3) || u.dmgDealt >= maxHp * dmgPct(2.0);
     case 'dmgTaken':
-      return u.dmgTaken >= maxHp * Number(tr.pctMaxHp || 1.2);
+      return u.dmgTaken >= maxHp * dmgPct(1.2);
     case 'turnsOrDodges':
       return u.turnsLived >= Number(tr.turns || 3) || u.dodges >= Number(tr.dodges || 2);
     case 'dodgesOrHitsTaken':
-      return u.dodges >= Number(tr.dodges || 3) || (u.hitsTaken || 0) >= Number(tr.hitsTaken || 3);
+      return u.dodges >= Number(tr.dodges || 3) || (u.hitsTaken || 0) >= Number(tr.hitsTaken || tr.hits || 3);
     case 'healsOrCleanses':
+      if (tr.heals != null || tr.cleanses != null) {
+        return (u.healEvents || 0) >= Number(tr.heals || 3)
+          || (u.cleanses || 0) >= Number(tr.cleanses || 2);
+      }
       return (u.healEvents + u.cleanses) >= Number(tr.count || tr.cleanses || 3)
-        || u.healsPctAccum >= Number(tr.pctMaxHp || 0.5);
+        || u.healsPctAccum >= dmgPct(0.5);
     case 'dmgOrLowEnemyHp':
-      return u.dmgDealt >= maxHp * Number(tr.pctMaxHp || 1.6)
+      return u.dmgDealt >= maxHp * dmgPct(1.6)
         || (target.currentHp / targetMaxHp) <= Number(tr.enemyHpLt ?? tr.enemyHpBelow ?? 0.45);
     case 'shieldTurnsOrHeal':
-      return u.shieldTurns >= Number(tr.turns || 3)
+      return u.shieldTurns >= Number(tr.turns ?? tr.shieldTurns ?? 3)
         || u.healsPctAccum >= Number(tr.healPctMaxHp || 0.8);
     case 'firstStrikesOrStuns':
       return (u.stunsApplied + u.firstStrikes) >= Number(tr.count || 2);
     case 'poisonStacksOrShieldAbsorb':
-      return (u.poisonTicksApplied || 0) >= Number(tr.stacks || 4)
+      return (u.poisonTicksApplied || 0) >= Number(tr.stacks ?? tr.ticks ?? 4)
         || (u.shieldAbsorbed || 0) >= maxHp * Number(tr.shieldAbsorbPct || 1.2);
     case 'hitsOrCounters':
       return (u.hitsLanded || 0) >= Number(tr.hits || 5)
         || (u.countersTriggered || 0) >= Number(tr.counters || 3);
     case 'burnStacksOrDmg':
       return (u.burnTicksApplied || 0) >= Number(tr.stacks || 5)
-        || (u.dmgDealt || 0) >= maxHp * Number(tr.pctMaxHp || 2.1);
+        || (u.dmgDealt || 0) >= maxHp * dmgPct(2.1);
     case 'hitsOnBuffedOrShielded':
-      return (u.hitsOnBuffed || 0) >= Number(tr.count || 4);
+      return (u.hitsOnBuffed || 0) >= Number(tr.count || tr.hits || 4);
     case 'critsOrDefShred':
       return (u.crits || 0) >= Number(tr.crits || 4)
         || Number(target.state?.defDebuffTotalPct || target.state?.defDebuffPct || 0) >= Number(tr.defShredPct || 0.24);
     case 'countersOrDmg':
       return (u.countersTriggered || 0) >= Number(tr.counters || 3)
-        || ((u.dmgDealt || 0) + (u.dmgTaken || 0)) >= maxHp * Number(tr.pctMaxHp || 1.9);
+        || ((u.dmgDealt || 0) + (u.dmgTaken || 0)) >= maxHp * dmgPct(1.9);
     case 'debuffsOrDmgTaken':
-      return (u.debuffsApplied || 0) >= Number(tr.count || 4)
-        || (u.dmgTaken || 0) >= maxHp * Number(tr.pctMaxHp || 1.6);
+      return (u.debuffsApplied || 0) >= Number(tr.count ?? tr.debuffs ?? 4)
+        || (u.dmgTaken || 0) >= maxHp * dmgPct(1.6);
     case 'shieldsOrCleanses':
       return (u.shieldEvents || 0) >= Number(tr.shields || 4)
         || (u.cleanses || 0) >= Number(tr.cleanses || 2);
     case 'healsOrShields':
+      if (tr.heals != null || tr.shields != null) {
+        return (u.healEvents || 0) >= Number(tr.heals || 3)
+          || (u.shieldEvents || 0) >= Number(tr.shields || 3);
+      }
       return ((u.healEvents || 0) + (u.shieldEvents || 0)) >= Number(tr.count || 4);
     case 'debuffsOrHealPct':
-      return (u.debuffsApplied || 0) >= Number(tr.count || 4)
-        || (u.healsPctAccum || 0) >= Number(tr.pctMaxHp || 0.6);
+      return (u.debuffsApplied || 0) >= Number(tr.count ?? tr.debuffs ?? 4)
+        || (u.healsPctAccum || 0) >= dmgPct(0.6);
     case 'debuffsOrLowEnemyHp':
-      return (u.debuffsApplied || 0) >= Number(tr.count || 4)
-        || (target.currentHp / targetMaxHp) <= Number(tr.enemyHpLt ?? 0.45);
+      return (u.debuffsApplied || 0) >= Number(tr.count ?? tr.debuffs ?? 4)
+        || (target.currentHp / targetMaxHp) <= Number(tr.enemyHpLt ?? tr.enemyHpBelow ?? 0.45);
     case 'shieldBreakOrDmg':
       return Boolean(u.enemyShieldBroken)
-        || (u.dmgDealt || 0) >= maxHp * Number(tr.pctMaxHp || 1.9);
+        || (u.dmgDealt || 0) >= maxHp * dmgPct(1.9);
     case 'shieldTurnsOrDmg':
-      return (u.shieldTurns || 0) >= Number(tr.turns || 4)
-        || (u.dmgDealt || 0) >= maxHp * Number(tr.pctMaxHp || 1.75);
+      return (u.shieldTurns || 0) >= Number(tr.turns ?? tr.shieldTurns ?? 4)
+        || (u.dmgDealt || 0) >= maxHp * dmgPct(1.75);
     case 'shieldsOrDmgTaken':
       return (u.shieldEvents || 0) >= Number(tr.shields || 4)
-        || (u.dmgTaken || 0) >= maxHp * Number(tr.pctMaxHp || 1.65);
+        || (u.dmgTaken || 0) >= maxHp * dmgPct(1.65);
     case 'healsOrDodges':
+      if (tr.heals != null || tr.dodges != null) {
+        return (u.healEvents || 0) >= Number(tr.heals || 3)
+          || (u.dodges || 0) >= Number(tr.dodges || 2);
+      }
       return ((u.healEvents || 0) + (u.dodges || 0)) >= Number(tr.count || 4);
     case 'dmgTakenOrOwnShieldBreak':
-      return (u.dmgTaken || 0) >= maxHp * Number(tr.pctMaxHp || 1.6)
+      return (u.dmgTaken || 0) >= maxHp * dmgPct(1.6)
         || Boolean(u.ownShieldBroken);
     default:
       return u.dmgDealt >= maxHp * 1.5;

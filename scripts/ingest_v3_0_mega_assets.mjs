@@ -1251,11 +1251,13 @@ export async function runV30MegaAssetIngest(
     const missingNormalizedEmojiTargets = [];
     for (const item of plan.matched) {
       if (!item.emoji_key) continue;
-      const diskPath = item.absTargets.find((p) => hasValidImageMagicHeader(p).valid);
-      if (!diskPath) {
-        missingNormalizedEmojiTargets.push(item.absTargets[0] || item.uid);
+      const allValid = item.absTargets.length > 0 && item.absTargets.every((p) => hasValidImageMagicHeader(p).valid);
+      if (!allValid) {
+        const badTargets = item.absTargets.filter((p) => !hasValidImageMagicHeader(p).valid);
+        missingNormalizedEmojiTargets.push(...(badTargets.length > 0 ? badTargets : [item.uid]));
         continue;
       }
+      const diskPath = item.absTargets[0];
       const normBuf = fs.readFileSync(diskPath);
       const payload = await buildDiscordEmojiUploadPayload({
         normalizedBuffer: normBuf,

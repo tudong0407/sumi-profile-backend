@@ -94,6 +94,19 @@ function v30Em(key, asciiFallback = '*') {
   return em(key, fallbackTag);
 }
 
+const SAFE_LEDGER_ERROR_CODES = new Set([
+  'INSUFFICIENT_LT',
+  'USER_NOT_FOUND',
+  'CONCURRENT_BALANCE_MODIFICATION',
+  'DB_UNAVAILABLE',
+]);
+
+function normalizeLedgerSettlementError(res, uid, actionLabel) {
+  const rawErr = String(res?.error || '').trim();
+  console.error(`[BatDiep] LT settlement failed (${actionLabel}):`, uid, rawErr || 'UNKNOWN');
+  return SAFE_LEDGER_ERROR_CODES.has(rawErr) ? rawErr : 'LT_SETTLEMENT_FAILED';
+}
+
 function formatDurationShortVi(ms) {
   const safeMs = Math.max(0, Math.floor(Number(ms) || 0));
   const totalSec = Math.floor(safeMs / 1000);
@@ -775,10 +788,11 @@ export async function catchBatdiep(userId, actionInput, opts = {}) {
       reason: 'batdiep_reward',
     });
     if (!ltRes?.ok) {
+      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'catch');
       return buildDiscordResult({
         success: false,
         status: 500,
-        error: ltRes?.error || 'LT_SETTLEMENT_FAILED',
+        error: safeCode,
         title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
         description: '• Không thể cộng Linh Thạch lúc này. Lượt bắt điệp của bạn vẫn được giữ nguyên.',
         color: '#ef4444',
@@ -951,10 +965,11 @@ export async function claimBatdiepChime(userId, opts = {}) {
       reason: 'batdiep_reward',
     });
     if (!ltRes?.ok) {
+      const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'claimChime');
       return buildDiscordResult({
         success: false,
         status: 500,
-        error: ltRes?.error || 'LT_SETTLEMENT_FAILED',
+        error: safeCode,
         title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
         description: '• Không thể cộng Linh Thạch từ Chuông Gió lúc này. Linh mật vẫn còn nguyên trong chuông.',
         color: '#ef4444',

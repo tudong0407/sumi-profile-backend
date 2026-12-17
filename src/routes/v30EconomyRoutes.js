@@ -107,7 +107,9 @@ function sendV30BotGhostJson(req, res, result, defaults = {}) {
   const rawStatus = Number(safeRes.status || 200);
   if (rawStatus >= 500 && safeRes.error !== undefined && safeRes.error !== null) {
     const rawCode = String(safeRes.error).trim();
-    safeRes.error = SAFE_HTTP_5XX_ERROR_CODE_RE.test(rawCode) ? rawCode : 'INTERNAL_ERROR';
+    safeRes.error = (SAFE_HTTP_5XX_ERROR_CODE_RE.test(rawCode) && !INTERNAL_DB_ERR_RE.test(rawCode))
+      ? rawCode
+      : 'INTERNAL_ERROR';
   }
   const isOk = Boolean(safeRes.success);
   const safeTitle = sanitizeMsg(
@@ -150,8 +152,11 @@ function sendV30CatchError(req, res, errorCode, _err, errTitle) {
   }, { err: errTitle || `${uiEm('ui_warn')} LỖI HỆ THỐNG` });
 }
 
-export function createV30EconomyRouter() {
+export function createV30EconomyRouter({ requireUpdateAck } = {}) {
   const router = express.Router();
+  const updateAckMw = typeof requireUpdateAck === 'function'
+    ? requireUpdateAck
+    : (_req, _res, next) => next();
 
   // =========================================================================
   // 1. /truytinh — « QUAN TINH TRÍCH NGUYỆT » (Lv.1+, 0 LT capital)
@@ -171,10 +176,10 @@ export function createV30EconomyRouter() {
       return sendV30CatchError(req, res, 'TRUYTINH_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐÀI QUAN TINH`);
     }
   };
-  router.get('/truytinh/hub', handleTruytinhHub);
-  router.get('/truytinh/hub/:userId', handleTruytinhHub);
+  router.get('/truytinh/hub', updateAckMw, handleTruytinhHub);
+  router.get('/truytinh/hub/:userId', updateAckMw, handleTruytinhHub);
 
-  router.post('/truytinh/observe', requireBackendApiKey, async (req, res) => {
+  router.post('/truytinh/observe', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -192,7 +197,7 @@ export function createV30EconomyRouter() {
     }
   });
 
-  router.post('/truytinh/claim-jar', requireBackendApiKey, async (req, res) => {
+  router.post('/truytinh/claim-jar', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -209,7 +214,7 @@ export function createV30EconomyRouter() {
     }
   });
 
-  router.post('/truytinh/upgrade-tool', requireBackendApiKey, async (req, res) => {
+  router.post('/truytinh/upgrade-tool', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -244,10 +249,10 @@ export function createV30EconomyRouter() {
       return sendV30CatchError(req, res, 'BATDIEP_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ VƯỜN BÁCH HOA`);
     }
   };
-  router.get('/batdiep/hub', handleBatdiepHub);
-  router.get('/batdiep/hub/:userId', handleBatdiepHub);
+  router.get('/batdiep/hub', updateAckMw, handleBatdiepHub);
+  router.get('/batdiep/hub/:userId', updateAckMw, handleBatdiepHub);
 
-  router.post('/batdiep/catch', requireBackendApiKey, async (req, res) => {
+  router.post('/batdiep/catch', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -265,7 +270,7 @@ export function createV30EconomyRouter() {
     }
   });
 
-  router.post('/batdiep/claim-chime', requireBackendApiKey, async (req, res) => {
+  router.post('/batdiep/claim-chime', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -283,7 +288,7 @@ export function createV30EconomyRouter() {
     }
   });
 
-  router.post('/batdiep/upgrade-net', requireBackendApiKey, async (req, res) => {
+  router.post('/batdiep/upgrade-net', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -318,10 +323,10 @@ export function createV30EconomyRouter() {
       return sendV30CatchError(req, res, 'THUONGDOAN_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ BẾN THƯƠNG ĐOÀN`);
     }
   };
-  router.get('/thuongdoan/hub', handleThuongdoanHub);
-  router.get('/thuongdoan/hub/:userId', handleThuongdoanHub);
+  router.get('/thuongdoan/hub', updateAckMw, handleThuongdoanHub);
+  router.get('/thuongdoan/hub/:userId', updateAckMw, handleThuongdoanHub);
 
-  router.post('/thuongdoan/upgrade', requireBackendApiKey, async (req, res) => {
+  router.post('/thuongdoan/upgrade', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -338,7 +343,7 @@ export function createV30EconomyRouter() {
     }
   });
 
-  router.post('/thuongdoan/dispatch', requireBackendApiKey, async (req, res) => {
+  router.post('/thuongdoan/dispatch', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -357,7 +362,7 @@ export function createV30EconomyRouter() {
     }
   });
 
-  router.post('/thuongdoan/resolve-event', requireBackendApiKey, async (req, res) => {
+  router.post('/thuongdoan/resolve-event', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -375,7 +380,7 @@ export function createV30EconomyRouter() {
     }
   });
 
-  router.post('/thuongdoan/claim', requireBackendApiKey, async (req, res) => {
+  router.post('/thuongdoan/claim', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -410,10 +415,10 @@ export function createV30EconomyRouter() {
       return sendV30CatchError(req, res, 'TULONG_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ TỤ LONG ĐẠI TRẬN`);
     }
   };
-  router.get('/tulong/hub', handleTulongHub);
-  router.get('/tulong/hub/:userId', handleTulongHub);
+  router.get('/tulong/hub', updateAckMw, handleTulongHub);
+  router.get('/tulong/hub/:userId', updateAckMw, handleTulongHub);
 
-  router.post('/tulong/upgrade', requireBackendApiKey, async (req, res) => {
+  router.post('/tulong/upgrade', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -430,7 +435,7 @@ export function createV30EconomyRouter() {
     }
   });
 
-  router.post('/tulong/activate', requireBackendApiKey, async (req, res) => {
+  router.post('/tulong/activate', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -448,7 +453,7 @@ export function createV30EconomyRouter() {
     }
   });
 
-  router.post('/tulong/stabilize', requireBackendApiKey, async (req, res) => {
+  router.post('/tulong/stabilize', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
@@ -466,7 +471,7 @@ export function createV30EconomyRouter() {
     }
   });
 
-  router.post('/tulong/harvest', requireBackendApiKey, async (req, res) => {
+  router.post('/tulong/harvest', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);

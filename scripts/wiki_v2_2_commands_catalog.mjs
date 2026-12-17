@@ -1,6 +1,6 @@
 /**
  * scripts/wiki_v2_2_commands_catalog.mjs
- * Danh bạ đầy đủ 71 lệnh & trợ lý thực tế của SuMi Family (Ver 2.3B)
+ * Danh bạ đầy đủ 75 lệnh & trợ lý thực tế của SuMi Family (Ver 3.0)
  * Phục vụ trang /commands/ kèm Cách Chơi Nhanh (quick_steps) & Modal/Bottom-Sheet 6 khối chi tiết (#cmd=<id>).
  * TUYỆT ĐỐI KHÔNG chứa Unicode Emoji ([\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]), KHÔNG tiết lộ 45%/55%.
  */
@@ -210,7 +210,7 @@ export function buildCommandsCatalog() {
       name: '/updates',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/updates',
-      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.8 — Cổng Chiến Lược Web Vạn Giới Chinh Đồ realm.thodong.com, lệnh /chinhdo, bản đồ 900×900 20 vùng, 5 Pet Sinh Tử, Mê Cung Slime & Kinh Tế Tri Linh), lật 4 trang chi tiết, chọn lại lịch sử từ v1.1 đến v2.8 và nhận quà +25.000 LT + 10.000 Tri Linh Khai Quốc.',
+      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v3.0 — 5 Huyết Tộc Vampire + 15 Huyết Vực Cứu Cực, 15 Pet Gen-2 +5% ECP, 34 Chiến Hồn Chân Thần, 90 Vũ Khí & Lãnh Địa +20%, 4 chế độ kinh tế /truytinh /batdiep /thuongdoan /tulong, Vạn Giới 3.0A/3.0B Tiền Đồn), lật 3 trang chi tiết, chọn lại lịch sử từ v1.1 đến v3.0 và nhận quà +50.000 LT + 5 Thẻ Reset Tháp Đơn + 5 Thẻ Reset Tháp 3 + 1 Thẻ Reset Tournament.',
       guide: '/guides/#changelogs',
       kpi: {
         cooldown: 'Không khóa',
@@ -220,10 +220,10 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Xác Nhận & Nhận +25.000 LT + 10k Tri Linh', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.8 (+25.000 LT nếu đủ điều kiện chống clone + 10.000 Tri Linh Khai Quốc tự cấp vào Web realm.thodong.com) và mở khóa Update Ack Gate cho toàn bộ lệnh gameplay.' },
-        { label: 'Trang 1/4 .. Trang 4/4', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.8 chia 4 phần.' },
+        { label: 'Xác Nhận & Nhận +50.000 LT + 5 Tháp Đơn + 5 Tháp 3 + 1 Tournament', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận gói quà cập nhật v3.0 (+50.000 LT + 5 Thẻ Reset Tháp Đơn + 5 Thẻ Reset Tháp 3 + 1 Thẻ Reset Tournament nếu đủ điều kiện chống clone) và mở khóa Update Ack Gate cho toàn bộ lệnh gameplay.' },
+        { label: 'Trang 1/3 .. Trang 3/3', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v3.0 chia 3 phần.' },
         { label: 'Mở Web Wiki SuMi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhanh https://wiki.thodong.com/ trên trình duyệt.' },
-        { label: 'Xem lại lịch sử các phiên bản (v2.8 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.8.' },
+        { label: 'Xem lại lịch sử các phiên bản (v3.0 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v3.0 (23 phiên bản).' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -231,14 +231,14 @@ export function buildCommandsCatalog() {
         ram_cache: 'CAS trên users.last_seen_update_version chống nhận quà đúp',
       },
       pitfalls: [
-        'Khi ra bản mới (v2.8), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.8 trước 1 lần.',
-        'Nếu tài khoản chưa đủ Lv.15, Discord < 30 ngày hoặc nghỉ > 14 ngày trước mốc phát hành, hệ thống chỉ bỏ qua phần +25.000 LT Discord nhưng vẫn tự cấp +10.000 Tri Linh Khai Quốc và mở khóa chơi bình thường.',
+        'Khi ra bản mới (v3.0), các lệnh gameplay (bao gồm /truytinh, /batdiep, /thuongdoan, /tulong) sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v3.0 trước 1 lần.',
+        'Nếu tài khoản chưa đủ Lv.15, Discord < 30 ngày hoặc nghỉ > 14 ngày trước mốc phát hành, hệ thống chỉ bỏ qua phần quà v3.0 nhưng vẫn mở khóa chơi bình thường.',
       ],
-      related: ['chinhdo', 'wiki', 'uocnguyen', 'profile', 'daily', 'tournament'],
+      related: ['truytinh', 'batdiep', 'thuongdoan', 'tulong', 'chinhdo', 'wiki'],
       quick_steps: [
-        'Gõ /updates để đọc 4 trang tóm tắt tính năng mới nhất của Ver 2.8.',
-        'Bấm nút Xác Nhận & Nhận +25.000 LT + 10k Tri Linh để mở khóa lệnh và lĩnh quà.',
-        'Dùng menu chọn phiên bản nếu muốn xem lại lịch sử cập nhật cũ (v1.1–v2.8).',
+        'Gõ /updates để đọc 3 trang tóm tắt tính năng mới nhất của Ver 3.0.',
+        'Bấm nút Xác Nhận & Nhận Quà v3.0 để mở khóa lệnh và lĩnh +50.000 LT + 11 Thẻ Reset.',
+        'Dùng menu chọn phiên bản nếu muốn xem lại lịch sử cập nhật cũ (v1.1–v3.0).',
       ],
     },
     {
@@ -2357,13 +2357,13 @@ export function buildCommandsCatalog() {
       name: '/quaytran',
       group: 'Linh Thú & Trang Bị',
       usage: '/quaytran',
-      description: 'Đài Quay Trấn Bể Mở (159 Trấn Bảo Cứu Cực công khai cho 53 Pet Hồn Nguyên: 40 Kemonomimi, 8 Tinh Linh Elf & 5 Thiên Thần Angel): chọn Pet Tâm Nguyện, đổi Vé Cầu Trấn (3 TT = 15 Vé, 200 LT/Vé, 1.800 LT/10x, 3.000 LT/15 Vé), quay 0.0065% (Hard Pity 9.580), tự Tinh Luyện R1–R5 (4:1:0) và Thức Tỉnh Trấn Dạng 2 (80 TT + 80.000 LT) / Dạng 3 (160 TT + 180.000 LT).',
+      description: 'Đài Quay Trấn Bể Mở Ver 3.0 (219 Trấn Cứu Cực công khai cho 73 Pet Hồn Nguyên: 45 Kemonomimi, 13 Tinh Linh Elf, 10 Thiên Thần Angel & 5 Huyết Tộc Vampire kèm 15 Huyết Vực Cứu Cực): chọn Pet Tâm Nguyện, đổi Vé Cầu Trấn (3 TT = 15 Vé, 200 LT/Vé, 1.800 LT/10x, 3.000 LT/15 Vé), quay 0.0065% (Hard Pity 9.580), tự Tinh Luyện R1–R5 (4:1:0) và Thức Tỉnh Trấn Dạng 2 (80 TT + 80.000 LT) / Dạng 3 (160 TT + 180.000 LT).',
       guide: '/guides/#tienhoa',
       kpi: {
         cooldown: 'Không khóa (khóa toàn cục theo User Mutex chống gửi trùng)',
         daily_limit: 'Không giới hạn lượt quay (tự dừng & hoàn trả khi Pet Tâm Nguyện đạt 3/3 R5 MAX)',
         cost_tax: '1x: 1 Vé (200 LT) • 10x: 9 Vé (1.800 LT) • 15 Vé: 3.000 LT hoặc 3 TT • Thức Tỉnh Dạng 2: 80 TT + 80.000 LT • Dạng 3: 160 TT + 180.000 LT',
-        requirement: 'Đã xác nhận /updates v2.7 và chọn 1 trong 53 Pet Tâm Nguyện công khai',
+        requirement: 'Đã xác nhận /updates v3.0 và chọn 1 trong 73 Pet Tâm Nguyện công khai',
       },
       params: [],
       components: [
@@ -2563,7 +2563,7 @@ export function buildCommandsCatalog() {
       name: '/chinhdo',
       group: 'Chiến Đấu & Thí Luyện',
       usage: '/chinhdo',
-      description: 'Mở Cổng Chiến Lược Web Vạn Giới Chinh Đồ (https://realm.thodong.com) & xem tóm tắt Thành Chính Lv.1-8, Mùa giải 4 Chặng (4 ngày/chặng), ngân khố Tri Linh (tri_linh & pvp_spoils_tl), cầu đổi tuần Linh Thạch và cảnh báo Radar Trinh Sát (vận hành riêng trên cụm LEGACY <-> TUF).',
+      description: 'Mở Cổng Chiến Lược Web Vạn Giới Chinh Đồ Ver 3.0A/3.0B (https://realm.thodong.com) & xem tóm tắt Thành Chính Lv.1-8, Tiền Đồn (Outposts) 3 chuyên nhánh & tuyến Tiếp Tế Hậu Cần (Supply Convoy / Auto-Convoy Chặng 2+), Mùa giải 4 Chặng (4 ngày/chặng), ngân khố Tri Linh và cảnh báo Radar Trinh Sát (vận hành riêng trên cụm LEGACY <-> TUF).',
       guide: '/guides/#van-gioi-chinh-do',
       kpi: {
         cooldown: 'Không khóa (DM Radar đẩy tự động mỗi 2 phút)',
@@ -2594,6 +2594,149 @@ export function buildCommandsCatalog() {
       ],
     },
 
+    {
+      id: 'truytinh',
+      name: '/truytinh',
+      group: 'Sinh Hoạt & Tu Luyện',
+      usage: '/truytinh',
+      description: 'Quan Tinh Trích Nguyệt (Ver 3.0 — Lv.1+, 0 LT vốn khởi điểm, 0% buff Role %LT, trần nội bộ 1.350x): đọc Thiên Tượng chọn đúng nhịp 3 động tác (Thu Tinh Vọng / Tụ Quang / Định Bàn) thu hoạch Linh Thạch & Tinh Huy (8 lượt/ngày), mở khóa Đồ Giám 28 Tinh Tú, tích Bình Lưu Ly thụ động (tối đa 12 giờ) và nâng cấp Kính Tinh Bàn Bậc 1-5.',
+      guide: '/guides/#economy',
+      kpi: {
+        cooldown: 'Reset 00:00 UTC+7 mỗi ngày • Bình Lưu Ly thu từ mốc >= 1 giờ (tối đa 12 giờ)',
+        daily_limit: '8 lượt quan tinh / ngày',
+        cost_tax: '0 LT vốn (miễn phí chơi) • Nâng Kính Tinh Bàn dùng Tinh Huy tích lũy',
+        requirement: 'Lv.1+ & đã xác nhận /updates v3.0',
+      },
+      params: [],
+      components: [
+        { label: 'Thu Tinh Vọng / Tụ Quang / Định Bàn', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chọn 1 trong 3 động tác khớp Thiên Tượng hiện tại để tối ưu hệ số cộng hưởng.' },
+        { label: 'Thu Bình Lưu Ly', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Thu hoạch tinh lộ tích trữ thụ động (1-12 giờ) lấy LT & Tinh Huy.' },
+        { label: 'Nâng Kính Tinh Bàn', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Dùng Tinh Huy nâng bậc Kính Tinh Bàn (1-5) tăng hệ số nội bộ.' },
+      ],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['public.users', 'public.user_truytinh_state'],
+        ram_cache: 'withGlobalUserLock(userId) + atomic LT ledger',
+      },
+      pitfalls: [
+        'Hệ số nội bộ khóa cứng tối đa 1.350x và tuyệt đối không cộng buff Role %LT bên ngoài để chống lạm phát.',
+        'Đọc kỹ Thiên Tượng trên bảng trước khi bấm nút động tác để đạt Cộng Hưởng Hoàn Mỹ.',
+      ],
+      related: ['batdiep', 'thuongdoan', 'tulong', 'daily'],
+      quick_steps: [
+        'Gõ /truytinh để mở Đài Quan Tinh và xem Thiên Tượng hiện tại.',
+        'Bấm nút động tác khớp Thiên Tượng để nhận Linh Thạch, Tinh Huy và mở Đồ Giám 28 Tinh Tú.',
+        'Thu Bình Lưu Ly định kỳ (1-12h) và nâng Kính Tinh Bàn khi đủ Tinh Huy.',
+      ],
+    },
+    {
+      id: 'batdiep',
+      name: '/batdiep',
+      group: 'Sinh Hoạt & Tu Luyện',
+      usage: '/batdiep',
+      description: 'Bách Hoa Bộ Điệp (Ver 3.0 — Lv.1+, 0 LT vốn khởi điểm, 0% buff Role %LT, trần nội bộ 1.350x): dạo Vườn Bách Hoa 4 Mùa, bắt nhịp cánh 40 loài Linh Điệp chiết Linh Mật đổi Linh Thạch & Phấn Tiên (8 lượt/ngày), treo 2 ô Chuông Gió thụ động (tối đa 6 giờ/ô) và nâng cấp Vợt Tơ Tiên Bậc 1-5.',
+      guide: '/guides/#economy',
+      kpi: {
+        cooldown: 'Reset 00:00 UTC+7 mỗi ngày • 2 ô Chuông Gió thu từ mốc >= 1 giờ (tối đa 6 giờ/ô)',
+        daily_limit: '8 lượt bắt điệp / ngày',
+        cost_tax: '0 LT vốn (miễn phí chơi) • Nâng Vợt Tơ Tiên dùng Phấn Tiên tích lũy',
+        requirement: 'Lv.1+ & đã xác nhận /updates v3.0',
+      },
+      params: [],
+      components: [
+        { label: 'Vợt Nhẹ / Đón Gió / Rải Hương', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chọn động tác khớp Nhịp Cánh hiện tại để chiết Linh Mật tối đa và thả điệp về vườn.' },
+        { label: 'Thu Chuông Gió', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Thu hoạch linh mật thụ động từ 2 ô Chuông Gió Dẫn Điệp.' },
+        { label: 'Nâng Vợt Tơ Tiên', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Dùng Phấn Tiên nâng bậc Vợt Tơ Tiên (1-5) tăng hệ số nội bộ.' },
+      ],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['public.users', 'public.user_batdiep_state'],
+        ram_cache: 'withGlobalUserLock(userId) + atomic LT ledger',
+      },
+      pitfalls: [
+        'Giống /truytinh, /batdiep giữ trần nội bộ 1.350x và không nhận buff Role %LT ngoài chế độ.',
+        'Linh Điệp thay đổi theo 4 Mùa (Xuân/Hạ/Thu/Đông) — sưu tầm đủ 40 loài trong Điệp Phổ để tối ưu hệ số.',
+      ],
+      related: ['truytinh', 'thuongdoan', 'tulong', 'farm'],
+      quick_steps: [
+        'Gõ /batdiep để mở Vườn Bách Hoa và xem Nhịp Cánh hiện tại.',
+        'Chọn động tác phù hợp để chiết Linh Mật (8 lượt/ngày) và mở Điệp Phổ 40 loài.',
+        'Thu 2 ô Chuông Gió mỗi 1-6 giờ và nâng Vợt Tơ Tiên bằng Phấn Tiên.',
+      ],
+    },
+    {
+      id: 'thuongdoan',
+      name: '/thuongdoan',
+      group: 'Sinh Hoạt & Tu Luyện',
+      usage: '/thuongdoan',
+      description: 'Vân Hải Tiên Chu Thương Đoàn (Ver 3.0 — Lv.45+, đầu tư CapEx trung-cao cấp, bảo toàn 100% vốn gốc, 0% buff Role %LT, trần nội bộ 1.250x): đóng & nâng cấp Tiên Chu (Bậc 1-5), chọn tuyến hải trình & Thuyền Trưởng Pet xuất bến, xử lý sự kiện giữa hải trình và quyết toán lợi nhuận an toàn.',
+      guide: '/guides/#economy',
+      kpi: {
+        cooldown: 'Theo thời lượng tuyến hải trình đã chọn',
+        daily_limit: '1 chuyến hải trình hoạt động tại mỗi thời điểm',
+        cost_tax: 'Bảo toàn 100% tiền vốn chuyến đi (không bao giờ mất gốc) • Nâng cấp Tiên Chu trả phí CapEx 1 lần',
+        requirement: 'Lv.45+ & đã xác nhận /updates v3.0',
+      },
+      params: [],
+      components: [
+        { label: 'Xuất Bến Thương Đoàn', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chọn tuyến hải trình & Thuyền Trưởng Pet để khởi hành kiếm lãi LT.' },
+        { label: 'Xử Lý Sự Kiện', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chọn phương án ứng phó khi Tiên Chu gặp kỳ ngộ hoặc phong ba giữa đường.' },
+        { label: 'Quyết Toán Chuyến Đi', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Thu hồi 100% tiền gốc + toàn bộ lợi nhuận khi Tiên Chu cập bến.' },
+        { label: 'Nâng Cấp Tiên Chu', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Nâng bậc Tiên Chu mở khóa tuyến dài và tăng hệ số sinh lời.' },
+      ],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['public.users', 'public.user_thuongdoan_state', 'public.user_pets'],
+        ram_cache: 'withGlobalUserLock(userId) + 100% principal-safe settlement',
+      },
+      pitfalls: [
+        'Vốn đầu tư chuyến đi luôn được bảo toàn 100% kể cả khi gặp sự kiện bất lợi; xử lý sự kiện chuẩn giúp tăng tối đa phần lãi.',
+        'Hệ số nội bộ khóa trần 1.250x và không chịu tác động của Role %LT để giữ cân bằng kinh tế dài hạn.',
+      ],
+      related: ['tulong', 'truytinh', 'batdiep', 'quanli'],
+      quick_steps: [
+        'Đạt Lv.45+ và gõ /thuongdoan để mở Bến Thương Đoàn.',
+        'Chọn tuyến phù hợp ngân sách rồi bấm Xuất Bến Thương Đoàn.',
+        'Xử lý sự kiện (nếu có) và bấm Quyết Toán khi tàu cập bến để nhận 100% gốc + lãi.',
+      ],
+    },
+    {
+      id: 'tulong',
+      name: '/tulong',
+      group: 'Sinh Hoạt & Tu Luyện',
+      usage: '/tulong',
+      description: 'Long Mạch Tụ Linh Đại Trận (Ver 3.0 — Lv.75+, 100% Private PvE không cướp phá, bảo toàn 100% vốn gốc, 0% buff Role %LT, trần nội bộ 1.250x): xây & nâng cấp Đại Trận (Bậc 1-5), khai mạch Long Mạch theo phẩm cấp, ổn định trận nhãn khi dao động linh khí và thu hoạch trọn vẹn gốc + lợi tức.',
+      guide: '/guides/#economy',
+      kpi: {
+        cooldown: 'Theo chu kỳ tụ linh của Long Mạch đang khai mở',
+        daily_limit: '1 Long Mạch hoạt động tại mỗi thời điểm (100% Private PvE)',
+        cost_tax: 'Bảo toàn 100% vốn gốc khai mạch • Nâng cấp Đại Trận trả phí CapEx 1 lần',
+        requirement: 'Lv.75+ & đã xác nhận /updates v3.0',
+      },
+      params: [],
+      components: [
+        { label: 'Khai Mạch Tụ Linh', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chọn Long Mạch phù hợp bậc Đại Trận để bắt đầu chu kỳ tụ linh.' },
+        { label: 'Ổn Định Long Mạch', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Điều hòa dao động linh khí giữa chu kỳ để tối ưu biên độ lợi nhuận.' },
+        { label: 'Thu Hoạch Long Mạch', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận lại 100% vốn gốc cùng toàn bộ Linh Thạch tụ thành.' },
+        { label: 'Nâng Cấp Đại Trận', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Nâng bậc Đại Trận (1-5) mở khóa Long Mạch bậc cao.' },
+      ],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['public.users', 'public.user_tulong_state'],
+        ram_cache: 'withGlobalUserLock(userId) + 100% private PvE settlement',
+      },
+      pitfalls: [
+        'Khác với /linhmach có tranh đoạt PvP, /tulong là chế độ Private PvE 100% an toàn, không bao giờ bị người khác đánh cướp hay mất gốc.',
+        'Hệ số nội bộ khóa trần cứng 1.250x và bỏ qua buff Role %LT bên ngoài.',
+      ],
+      related: ['thuongdoan', 'truytinh', 'batdiep', 'linhmach'],
+      quick_steps: [
+        'Đạt Lv.75+ và gõ /tulong để mở Long Mạch Tụ Linh Đại Trận.',
+        'Chọn Long Mạch muốn đầu tư và bấm Khai Mạch Tụ Linh.',
+        'Ổn Định Long Mạch khi có biến động và bấm Thu Hoạch khi hoàn tất chu kỳ.',
+      ],
+    },
+
     // =========================================================================
     // 9. TRỢ LÝ AI & TIỆN ÍCH (1)
     // =========================================================================
@@ -2602,7 +2745,7 @@ export function buildCommandsCatalog() {
       name: '@Nhiễm Nhiễm',
       group: 'Trợ Lý AI & Tiện Ích',
       usage: '@Nhiễm Nhiễm <câu hỏi hoặc trò chuyện>',
-      description: 'Trợ lý AI Mention phản hồi trực tiếp khi tag @Nhiễm Nhiễm hoặc reply tin nhắn của bot: vận hành bằng 3 tầng ký ức dài hạn (10 tin gần nhất của kênh, 8 lượt đối thoại riêng gần nhất và hồ sơ ký ức cá nhân), tự chọn độ sâu suy luận Dynamic Thinking (medium cho tán gẫu, high cho cơ chế SuMi / toán / code), Mini-RAG tri thức Ver 2.8 (gồm /chinhdo & realm.thodong.com) và Google Search Grounding chọn lọc cho tra cứu thực tế.',
+      description: 'Trợ lý AI Mention phản hồi trực tiếp khi tag @Nhiễm Nhiễm hoặc reply tin nhắn của bot: vận hành bằng 3 tầng ký ức dài hạn (10 tin gần nhất của kênh, 8 lượt đối thoại riêng gần nhất và hồ sơ ký ức cá nhân), tự chọn độ sâu suy luận Dynamic Thinking (medium cho tán gẫu, high cho cơ chế SuMi / toán / code), Mini-RAG tri thức Ver 3.0 (kế thừa Ver 2.8 Vạn Giới Chinh Đồ, bổ sung 5 Vampire, 15 Gen-2, /truytinh, /batdiep, /thuongdoan, /tulong & Vạn Giới 3.0A/3.0B Tiền Đồn) và Google Search Grounding chọn lọc cho tra cứu thực tế.',
       guide: '/guides/#ai_mention',
       kpi: {
         cooldown: '3 giây / lượt (miễn trừ cho Tiểu thư Fuyumi)',
@@ -2635,7 +2778,7 @@ export function buildCommandsCatalog() {
   ];
 
   return {
-    version: '2.8',
+    version: '3.0',
     total: commands.length,
     commands,
   };

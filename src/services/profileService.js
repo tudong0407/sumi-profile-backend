@@ -931,10 +931,10 @@ export async function getProfileData(userId, overrides = {}) {
               const effSpd = isSigItem ? Math.round(sigStats.bonus_spd * itemMult) : Math.round((Number(item.bonus_spd) || 0) * wSpdMult * itemMult);
               const effHp = isSigItem ? Math.round(sigStats.bonus_hp * itemMult) : Math.round((Number(item.bonus_hp) || 0) * wHpMult * itemMult);
               const baseItemName = wEvo ? wEvo.evolved_name : (catEquip?.item_name || item.item_name);
-              const sigOffOwnerDesc = isFuyumiOffOwner
-                ? `${SIGNATURE_OFF_OWNER_LABEL} Trấn Bảo độc quyền Cửu Vĩ Hồng Hồ — giữ 100% chỉ số Dạng 1 × Tinh Luyện, khóa HAX/Ultimate/Genesis/Set khi đeo khác chủ.`
-                : (isVampireWearer
-                  ? `${VAMPIRE_PHAP_BAO_DAMP_LABEL} Huyết Tộc đeo Pháp Bảo Cứu Cực hưởng đúng 70% chỉ số & HAX Bậc 1 (0% Set Pháp Bảo; Huyết Vực Cứu Cực giữ 100%).`
+              const sigOffOwnerDesc = isVampireWearer
+                ? `${VAMPIRE_PHAP_BAO_DAMP_LABEL} Huyết Tộc đeo Pháp Bảo Cứu Cực hưởng đúng 70% chỉ số & HAX Bậc 1 (0% Set Pháp Bảo; Huyết Vực Cứu Cực giữ 100%).`
+                : (isFuyumiOffOwner
+                  ? `${SIGNATURE_OFF_OWNER_LABEL} Trấn Bảo độc quyền Cửu Vĩ Hồng Hồ — giữ 100% chỉ số Dạng 1 × Tinh Luyện, khóa HAX/Ultimate/Genesis/Set khi đeo khác chủ.`
                   : (isAngelUniversalSig
                     ? `${SIGNATURE_OFF_OWNER_LABEL} [Thiên Thần Vạn Tương] Đeo khác chủ nhân: hưởng 1.14× chỉ số Dạng 1 × Tinh Luyện và giữ 100% HAX Bậc 1 (2–3 món kích hoạt Set +8% SPD & +6% Toàn Chỉ Số; Dạng 2/3 & Ultimate/Genesis mở cho chủ nhân).`
                     : `${SIGNATURE_OFF_OWNER_LABEL} Đeo khác chủ nhân: giữ 100% chỉ số Dạng 1 × Tinh Luyện và nội tại HAX Bậc 1 (tắt Ultimate/Genesis/Set Chuyên Vũ).`));

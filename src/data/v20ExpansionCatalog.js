@@ -2524,21 +2524,22 @@ export function formatUltimateTriggerVi(trigger) {
   const t = trigger;
   const k = String(t.kind || '').trim();
   const pct = (v) => fmtUltPct(v);
+  const dmgPct = t.pctMaxHp ?? t.dmgPctMaxHp;
   switch (k) {
     case 'dmgDealtAndTaken':
-      return `Tích đủ ${pct(t.pctMaxHp)} MaxHP tổng ST gây & nhận`;
+      return `Tích đủ ${pct(dmgPct)} MaxHP tổng ST gây & nhận`;
     case 'dmgDealt':
-      return `Gây đủ ${pct(t.pctMaxHp)} MaxHP sát thương`;
+      return `Gây đủ ${pct(dmgPct)} MaxHP sát thương`;
     case 'dmgTaken':
-      return `Chịu đủ ${pct(t.pctMaxHp)} MaxHP sát thương`;
+      return `Chịu đủ ${pct(dmgPct)} MaxHP sát thương`;
     case 'burnStacksOrRevive':
       return `Gây ${t.stacks || 3} tầng Thiêu Đốt hoặc ngay sau khi Hồi Sinh`;
     case 'burnStacksOrDmg':
-      return `Đủ ${t.stacks || 3} tầng Thiêu Đốt hoặc gây ${pct(t.pctMaxHp)} MaxHP ST`;
+      return `Đủ ${t.stacks || 3} tầng Thiêu Đốt hoặc gây ${pct(dmgPct)} MaxHP ST`;
     case 'poisonStacksOrShieldAbsorb':
-      return `Gây ${t.stacks || 3} tầng Độc hoặc Khiên chặn ${pct(t.shieldAbsorbPct)} MaxHP`;
+      return `Gây ${t.stacks || t.ticks || 3} tầng Độc hoặc Khiên chặn ${pct(t.shieldAbsorbPct)} MaxHP`;
     case 'critsOrDmgDealt':
-      return `Đủ ${t.crits || 2} Bạo Kích hoặc gây ${pct(t.pctMaxHp)} MaxHP ST`;
+      return `Đủ ${t.crits || 2} Bạo Kích hoặc gây ${pct(dmgPct)} MaxHP ST`;
     case 'critsOrDefShred':
       return `Đủ ${t.crits || 2} Bạo Kích hoặc bào mòn ${pct(t.defShredPct)} DEF địch`;
     case 'turnsOrDodges':
@@ -2546,45 +2547,54 @@ export function formatUltimateTriggerVi(trigger) {
     case 'dodgesOrHitsTaken':
       return `Né ${t.dodges || 2} đòn hoặc chịu ${t.hitsTaken || t.hits || 2} đòn`;
     case 'healsOrCleanses':
-      return t.pctMaxHp
-        ? `Đủ ${t.count || 3} lần Hồi/Thanh tẩy hoặc hồi ${pct(t.pctMaxHp)} MaxHP`
+      if (t.heals != null || t.cleanses != null) {
+        return `Hồi máu ${t.heals || 3} lần hoặc Thanh tẩy ${t.cleanses || 2} lần`;
+      }
+      return dmgPct
+        ? `Đủ ${t.count || 3} lần Hồi/Thanh tẩy hoặc hồi ${pct(dmgPct)} MaxHP`
         : `Tích ${t.count || 3} lần Hồi HP hoặc Thanh tẩy`;
     case 'healsOrShields':
+      if (t.heals != null || t.shields != null) {
+        return `Hồi máu ${t.heals || 3} lần hoặc Tạo Khiên ${t.shields || 3} lần`;
+      }
       return `Tích ${t.count || 3} lần Hồi HP hoặc tạo Khiên`;
     case 'healsOrDodges':
+      if (t.heals != null || t.dodges != null) {
+        return `Hồi máu ${t.heals || 3} lần hoặc Né ${t.dodges || 2} đòn`;
+      }
       return `Tích ${t.count || 3} lần Hồi HP hoặc Né tránh`;
     case 'shieldsOrCleanses':
       return `Tạo Khiên ${t.shields || 3} lần hoặc Thanh tẩy ${t.cleanses || 2} lần`;
     case 'shieldsOrDmgTaken':
-      return `Tạo Khiên ${t.shields || 3} lần hoặc chịu ${pct(t.pctMaxHp)} MaxHP ST`;
+      return `Tạo Khiên ${t.shields || 3} lần hoặc chịu ${pct(dmgPct)} MaxHP ST`;
     case 'shieldTurnsOrHeal':
-      return `Duy trì Khiên ${t.turns || 3} hiệp hoặc hồi ${pct(t.healPctMaxHp)} MaxHP`;
+      return `Duy trì Khiên ${t.turns || t.shieldTurns || 3} hiệp hoặc hồi ${pct(t.healPctMaxHp)} MaxHP`;
     case 'shieldTurnsOrDmg':
-      return `Duy trì Khiên ${t.turns || 3} hiệp hoặc gây ${pct(t.pctMaxHp)} MaxHP ST`;
+      return `Duy trì Khiên ${t.turns || t.shieldTurns || 3} hiệp hoặc gây ${pct(dmgPct)} MaxHP ST`;
     case 'shieldBreakOrDmg':
-      return `Phá vỡ Khiên địch hoặc gây ${pct(t.pctMaxHp)} MaxHP ST`;
+      return `Phá vỡ Khiên địch hoặc gây ${pct(dmgPct)} MaxHP ST`;
     case 'dmgTakenOrOwnShieldBreak':
-      return `Chịu ${pct(t.pctMaxHp)} MaxHP ST hoặc Khiên bản thân bị vỡ`;
+      return `Chịu ${pct(dmgPct)} MaxHP ST hoặc Khiên bản thân bị vỡ`;
     case 'dmgOrLowEnemyHp':
-      return `Gây ${pct(t.pctMaxHp)} MaxHP ST hoặc HP địch dưới ${pct(t.enemyHpLt ?? t.enemyHpBelow ?? 0.45)}`;
+      return `Gây ${pct(dmgPct)} MaxHP ST hoặc HP địch dưới ${pct(t.enemyHpLt ?? t.enemyHpBelow ?? 0.45)}`;
     case 'debuffsOrLowEnemyHp':
-      return `Gây ${t.count || 3} Debuff hoặc HP địch dưới ${pct(t.enemyHpLt ?? t.enemyHpBelow ?? 0.45)}`;
+      return `Gây ${t.count || t.debuffs || 3} Debuff hoặc HP địch dưới ${pct(t.enemyHpLt ?? t.enemyHpBelow ?? 0.45)}`;
     case 'debuffsOrDmgTaken':
-      return `Đủ ${t.count || 3} Debuff hoặc chịu ${pct(t.pctMaxHp)} MaxHP ST`;
+      return `Đủ ${t.count || t.debuffs || 3} Debuff hoặc chịu ${pct(dmgPct)} MaxHP ST`;
     case 'debuffsOrHealPct':
-      return `Đủ ${t.count || 3} Debuff hoặc hồi ${pct(t.pctMaxHp)} MaxHP`;
+      return `Đủ ${t.count || t.debuffs || 3} Debuff hoặc hồi ${pct(dmgPct)} MaxHP`;
     case 'firstStrikesOrStuns':
       return `Đạt ${t.count || 3} lượt Đánh Trước hoặc gây Choáng`;
     case 'hitsOrCounters':
       return `Đánh trúng ${t.hits || 3} đòn hoặc Phản kích ${t.counters || 2} lần`;
     case 'countersOrDmg':
-      return `Phản/Né ${t.counters || 2} lần hoặc tổng ST ${pct(t.pctMaxHp)} MaxHP`;
+      return `Phản/Né ${t.counters || 2} lần hoặc tổng ST ${pct(dmgPct)} MaxHP`;
     case 'hitsOnBuffedOrShielded':
-      return `Đánh trúng mục tiêu có Buff/Khiên ${t.count || 3} lần`;
+      return `Đánh trúng mục tiêu có Buff/Khiên ${t.count || t.hits || 3} lần`;
     case 'turns':
       return `Mỗi ${t.turns || 3} hiệp`;
     case 'lowHp':
-      return `HP bản thân dưới ${pct(t.pctMaxHp || 0.4)}`;
+      return `HP bản thân dưới ${pct(dmgPct || 0.4)}`;
     case 'onDeathOrLowHp':
       return 'Khi sinh tử hoặc HP xuống thấp';
     default:
@@ -2624,12 +2634,12 @@ export function upgradeHonNguyenUltimateDef(ultDef) {
 
   const origTr = ultDef.trigger && typeof ultDef.trigger === 'object' ? ultDef.trigger : {};
   const srcTr = { ...origTr };
-  for (const k of ['pctMaxHp', 'healPctMaxHp', 'shieldAbsorbPct', 'defShredPct']) {
+  for (const k of ['pctMaxHp', 'dmgPctMaxHp', 'healPctMaxHp', 'shieldAbsorbPct', 'defShredPct']) {
     if (typeof srcTr[k] === 'number' && srcTr[k] > 0) {
       srcTr[k] = Math.max(0.15, round2(srcTr[k] * 0.72));
     }
   }
-  for (const k of ['crits', 'stacks', 'count', 'turns', 'dodges', 'shields', 'cleanses', 'hits', 'counters']) {
+  for (const k of ['crits', 'stacks', 'ticks', 'count', 'debuffs', 'heals', 'turns', 'shieldTurns', 'dodges', 'shields', 'cleanses', 'hits', 'hitsTaken', 'counters']) {
     if (typeof srcTr[k] === 'number' && srcTr[k] > 0) {
       const scaled = Math.round(srcTr[k] * 0.72);
       srcTr[k] = srcTr[k] >= 2 ? Math.max(1, Math.min(srcTr[k] - 1, scaled)) : 1;

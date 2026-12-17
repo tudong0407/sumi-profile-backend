@@ -20,6 +20,9 @@ import {
   DIVINE_REALM_BY_ID,
   ALL_PET_EVOLUTIONS,
   V20_WEAPON_EVOLUTIONS,
+  ALL_WEAPON_EVOLUTIONS,
+  ALL_GEM_EVOLUTIONS,
+  ALL_SOUL_EVOLUTIONS,
   ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   normalizeEnchantGrade,
@@ -1629,7 +1632,7 @@ export function applyTournamentCardChoice(participantState, choice) {
       if (EQUIPMENT_BY_ID[next.equipment.soul?.item_id]?.is_signature) break;
       const sId = eff.soul_id || next.equipment.soul?.item_id;
       const catS = sId ? EQUIPMENT_BY_ID[sId] : null;
-      const sEvo = sId ? ALL_EQUIP_EVOLUTIONS[sId] : null;
+      const sEvo = sId ? ALL_SOUL_EVOLUTIONS[sId] : null;
       if (catS && sEvo && !isFuyumiExclusiveEntity(catS)) {
         next.equipment.soul = {
           item_id: catS.item_id,
@@ -1703,7 +1706,7 @@ export function applyTournamentCardChoice(participantState, choice) {
     case 'ascend_full_chan_than_set': {
       if (!EQUIPMENT_BY_ID[next.equipment.weapon?.item_id]?.is_signature) {
         const wCat = eff.weapon_id ? EQUIPMENT_BY_ID[eff.weapon_id] : null;
-        const wEvo = eff.weapon_id ? V20_WEAPON_EVOLUTIONS[eff.weapon_id] : null;
+        const wEvo = eff.weapon_id ? (ALL_WEAPON_EVOLUTIONS[eff.weapon_id] || V20_WEAPON_EVOLUTIONS[eff.weapon_id]) : null;
         if (wCat && !isFuyumiExclusiveEntity(wCat)) {
           next.equipment.weapon = {
             item_id: wCat.item_id,
@@ -1719,18 +1722,34 @@ export function applyTournamentCardChoice(participantState, choice) {
       }
       for (const [slot, rawId] of [['gem', eff.gem_id], ['soul', eff.soul_id]]) {
         if (EQUIPMENT_BY_ID[next.equipment[slot]?.item_id]?.is_signature) continue;
+        const prevSlot = next.equipment[slot] || null;
         const cat = rawId ? EQUIPMENT_BY_ID[rawId] : null;
         if (cat && !isFuyumiExclusiveEntity(cat)) {
+          const evoMap = slot === 'gem' ? ALL_GEM_EVOLUTIONS : ALL_SOUL_EVOLUTIONS;
+          const slotEvo = evoMap[cat.item_id] || ALL_EQUIP_EVOLUTIONS[cat.item_id] || null;
+          const alreadyEvolvedSame = Boolean(prevSlot?.is_evolved && prevSlot?.item_id === cat.item_id);
+          const evolved = Boolean(slotEvo) || alreadyEvolvedSame;
           next.equipment[slot] = {
             item_id: cat.item_id,
-            item_name: cat.item_name,
+            item_name: slotEvo ? slotEvo.evolved_name : (alreadyEvolvedSame ? (prevSlot.item_name || cat.item_name) : cat.item_name),
             slot,
             rarity_key: cat.rarity_key,
             element: cat.element,
             is_unique: Boolean(cat.is_unique),
-            is_evolved: false,
+            is_evolved: evolved,
             enchant_grade: 'S',
           };
+        } else if (prevSlot && !cat) {
+          const evoMap = slot === 'gem' ? ALL_GEM_EVOLUTIONS : ALL_SOUL_EVOLUTIONS;
+          const prevEvo = prevSlot.item_id ? (evoMap[prevSlot.item_id] || ALL_EQUIP_EVOLUTIONS[prevSlot.item_id] || null) : null;
+          if (prevEvo) {
+            next.equipment[slot] = {
+              ...prevSlot,
+              item_name: prevEvo.evolved_name,
+              is_evolved: true,
+              enchant_grade: 'S',
+            };
+          }
         }
       }
       const addAll = Number(eff.bonusAllPct || 20);

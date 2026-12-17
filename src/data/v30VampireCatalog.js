@@ -62,12 +62,22 @@ const VAMPIRE_EMOJI_MAP_SPECS = [
   ['u_huyet_co_nuong_vampire', 'co_nuong', 'hoang_tuyen_bi_ngan_elf', 'domain_mythic_1', 'sense_mythic_1', 'realm_mythic_1'],
 ];
 
+const VAMPIRE_SHORT_EMOJI_KEYS = Object.freeze({
+  ngan_huyet_thanh_vuong_vampire: Object.freeze({
+    evo: 'ngan_huyet_thanh_vuong_vamp_evo',
+    hn: 'ngan_huyet_thanh_vuong_vamp_hn',
+  }),
+});
+
 const _vampirePlaceholders = {};
 for (const [petId, slug, fbPet, fbDom, fbSense, fbRealm] of VAMPIRE_EMOJI_MAP_SPECS) {
   _vampirePlaceholders[petId] = fbPet;
   _vampirePlaceholders[`${petId}_evo`] = `${fbPet}_evo`;
   _vampirePlaceholders[`${petId}_hon_nguyen`] = `${fbPet}_hn`;
   _vampirePlaceholders[`${petId}_hn`] = `${fbPet}_hn`;
+  const shortKeys = VAMPIRE_SHORT_EMOJI_KEYS[petId];
+  if (shortKeys?.evo) _vampirePlaceholders[shortKeys.evo] = `${fbPet}_evo`;
+  if (shortKeys?.hn) _vampirePlaceholders[shortKeys.hn] = `${fbPet}_hn`;
 
   for (const [prefix, fb] of [
     [`sig_domain_${slug}`, fbDom],
@@ -699,7 +709,7 @@ export const V30_VAMPIRE_EVOLUTIONS = Object.fromEntries(
       evolved_name: `${s.pet_name} (Chân Thần)`,
       element: s.element,
       evo_image_file: `pets/${s.pet_type}_evo.webp`,
-      evo_emoji_key: `${s.pet_type}_evo`,
+      evo_emoji_key: VAMPIRE_SHORT_EMOJI_KEYS[s.pet_type]?.evo || `${s.pet_type}_evo`,
       stat_mult: s.stat_mult,
       ultimate: s.ult,
     },
@@ -724,7 +734,7 @@ export const V30_VAMPIRE_HON_NGUYEN = Object.fromEntries(
       hn_image_file: `pets/${s.pet_type}_hon_nguyen_icon.webp`,
       hn_image_fallback: `hon_nguyen_icons/${s.pet_type}_hn.webp`,
       hn_splash_file: `pets/${s.pet_type}_hon_nguyen.webp`,
-      hn_emoji_key: `${s.pet_type}_hn`,
+      hn_emoji_key: VAMPIRE_SHORT_EMOJI_KEYS[s.pet_type]?.hn || `${s.pet_type}_hn`,
       stat_mult: s.hn_mult,
       hp_mult: s.hp_mult,
       min_level: 100,

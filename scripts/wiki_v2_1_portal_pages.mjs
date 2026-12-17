@@ -18,7 +18,7 @@ export function buildSharedHeader({ active = 'codex', base = '.' } = {}) {
         <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
         <span class="brand-text">
           <strong>SuMi Codex</strong>
-          <small>Ver 2.8 Portal</small>
+          <small>Ver 3.0 Portal</small>
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
@@ -43,7 +43,7 @@ export function buildSharedHeader({ active = 'codex', base = '.' } = {}) {
 export function buildGuidesHtml(cssHash, jsHash, dataHash, opts = {}) {
   const faqCount = Number(opts.faqCount || 92);
   const itemCount = Number(opts.itemGuideCount || 77);
-  const cmdCount = Number(opts.commandCount || 70);
+  const cmdCount = Number(opts.commandCount || 75);
   const guideCount = Number(opts.guideCount || 16);
   return `<!DOCTYPE html>
 <html lang="vi">
@@ -51,8 +51,8 @@ export function buildGuidesHtml(cssHash, jsHash, dataHash, opts = {}) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Cẩm Nang, ${faqCount} FAQ &amp; ${itemCount} HDSD Đồ — SuMi Wiki Ver 2.8</title>
-  <meta name="description" content="Cẩm nang tu tiên SuMi Ver 2.8 với Tìm Kiếm Thông Minh 1–2 chữ: ${faqCount} Hỏi Đáp FAQ, ${itemCount} HDSD Đồ &amp; Tiền Tệ, ${cmdCount} Lệnh Discord, Vạn Giới Chinh Đồ /chinhdo, Lộ Trình 4 Giai Đoạn và Nhật Ký /updates.">
+  <title>Cẩm Nang, ${faqCount} FAQ &amp; ${itemCount} HDSD Đồ — SuMi Wiki Ver 3.0</title>
+  <meta name="description" content="Cẩm nang tu tiên SuMi Ver 3.0 với Tìm Kiếm Thông Minh 1–2 chữ: ${faqCount} Hỏi Đáp FAQ, ${itemCount} HDSD Đồ &amp; Tiền Tệ, ${cmdCount} Lệnh Discord (/truytinh, /batdiep, /thuongdoan, /tulong, /chinhdo), Lộ Trình 4 Giai Đoạn và Nhật Ký /updates.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -65,7 +65,7 @@ export function buildGuidesHtml(cssHash, jsHash, dataHash, opts = {}) {
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Cẩm Nang Tu Tiên, Hỏi Đáp FAQ &amp; HDSD Đồ</h1>
-        <p>Tìm Kiếm Thông Minh 1–2 chữ tức thì trên ${faqCount} Hỏi Đáp FAQ, ${itemCount} Hướng Dẫn Sử Dụng Đồ &amp; Tiền Tệ, ${cmdCount} Lệnh Discord, ${guideCount} Cẩm Nang Lộ Trình và Nhật Ký /updates (Ver 2.8).</p>
+        <p>Tìm Kiếm Thông Minh 1–2 chữ tức thì trên ${faqCount} Hỏi Đáp FAQ, ${itemCount} Hướng Dẫn Sử Dụng Đồ &amp; Tiền Tệ, ${cmdCount} Lệnh Discord, ${guideCount} Cẩm Nang Lộ Trình và Nhật Ký /updates (Ver 3.0).</p>
       </div>
     </section>
     <section class="guides-search-hub" aria-label="Tìm kiếm thông minh cẩm nang">
@@ -124,8 +124,8 @@ export function buildGlossaryHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Thuật Ngữ &amp; Cơ Chế Chiến Đấu — SuMi Wiki Ver 2.8</title>
-  <meta name="description" content="Từ điển thuật ngữ và cơ chế chiến đấu SuMi Ver 2.8: Vạn Giới Chinh Đồ /chinhdo, Giáp Hyperbolic, Xuyên Giáp 72% nhân giảm dần, Xuyên Khiên 65%, 4 loại Sát Thương, Thiên Thần Vạn Tương 1.14x, Linh Thụ /uocnguyen, Ngũ Hành &amp; Đạo Áp.">
+  <title>Thuật Ngữ &amp; Cơ Chế Chiến Đấu — SuMi Wiki Ver 3.0</title>
+  <meta name="description" content="Từ điển thuật ngữ và cơ chế chiến đấu SuMi Ver 3.0: Huyết Tộc Vampire &amp; Luật 6-Cứu-Cực, Vạn Giới Chinh Đồ 3.0A/3.0B Tiền Đồn, Giáp Hyperbolic, Xuyên Giáp 72% nhân giảm dần, Xuyên Khiên 65%, 4 loại Sát Thương, Thiên Thần Vạn Tương 1.14x, Ngũ Hành &amp; Đạo Áp.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -194,15 +194,15 @@ export function buildGlossaryHtml(cssHash, jsHash, dataHash) {
 }
 
 export function buildCommandsHtml(cssHash, jsHash, dataHash, opts = {}) {
-  const cmdCount = Number(opts.commandCount || 70);
+  const cmdCount = Number(opts.commandCount || 75);
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Danh Bạ ${cmdCount} Lệnh Discord — SuMi Wiki Ver 2.8</title>
-  <meta name="description" content="Danh bạ ${cmdCount} lệnh Discord chính thức của SuMi Ver 2.8 (gồm /chinhdo, /uocnguyen, /dongphu, /thutrieu và trợ lý @Nhiễm Nhiễm AI) kèm Cách Chơi Nhanh 2–3 bước, thông số KPI, tham số, nút tương tác và lưu ý chi tiết.">
+  <title>Danh Bạ ${cmdCount} Lệnh Discord — SuMi Wiki Ver 3.0</title>
+  <meta name="description" content="Danh bạ ${cmdCount} lệnh Discord chính thức của SuMi Ver 3.0 (gồm /truytinh, /batdiep, /thuongdoan, /tulong, /chinhdo, /uocnguyen, /dongphu, /thutrieu và trợ lý @Nhiễm Nhiễm AI) kèm Cách Chơi Nhanh 2–3 bước, thông số KPI, tham số, nút tương tác và lưu ý chi tiết.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -268,7 +268,7 @@ export function buildMeHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Tiên Phủ Cá Nhân (/me) — SuMi Wiki Ver 2.8</title>
+  <title>Tiên Phủ Cá Nhân (/me) — SuMi Wiki Ver 3.0</title>
   <meta name="description" content="Tiên Phủ Cá Nhân (/me) — Bảng điều khiển chỉ đọc đồng bộ qua Discord OAuth2: Nông Trại, Thám Hiểm, Luyện Đan, Phố /quanli, Bộ Trang Bị, % Codex và Cố Vấn Tháp.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

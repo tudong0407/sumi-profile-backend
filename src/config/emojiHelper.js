@@ -82,6 +82,8 @@ export const LEGACY_TO_UID_ALIAS = {
   su_portal: 'dungeon_portal',
   su_warn: 'ui_warn',
   su_warning: 'ui_warn',
+  ngan_huyet_thanh_vuong_vampire_evo: 'ngan_huyet_thanh_vuong_vamp_evo',
+  ngan_huyet_thanh_vuong_vampire_hn: 'ngan_huyet_thanh_vuong_vamp_hn',
 };
 
 const UID_TO_LEGACY_ALIAS = Object.fromEntries(
@@ -339,15 +341,21 @@ export function petEmojiKey(petType, evolvedOrOpts = false, isHonNguyen = false)
     : (evolvedOrOpts === 'hon_nguyen' || Boolean(isHonNguyen));
 
   if (hn) {
+    const hnAlias = LEGACY_TO_UID_ALIAS[`${clean}_hn`];
+    if (hnAlias && getEmojiEntry(hnAlias)) return hnAlias;
     if (getEmojiEntry(`${clean}_hn`)) return `${clean}_hn`;
+    const evoAlias = LEGACY_TO_UID_ALIAS[`${clean}_evo`];
+    if (evoAlias && getEmojiEntry(evoAlias)) return evoAlias;
     if (getEmojiEntry(`${clean}_evo`)) return `${clean}_evo`;
   }
   // Cửu Vĩ Hồng Hồ dùng Thú Nhân icon (cuu_vi_hong_ho_evo) khi đã có emoji
   if (clean === 'cuu_vi_hong_ho') {
     return getEmojiEntry('cuu_vi_hong_ho_evo') ? 'cuu_vi_hong_ho_evo' : 'cuu_vi_hong_ho';
   }
-  if (ev && clean && getEmojiEntry(`${clean}_evo`)) {
-    return `${clean}_evo`;
+  if (ev && clean) {
+    const evoAlias = LEGACY_TO_UID_ALIAS[`${clean}_evo`];
+    if (evoAlias && getEmojiEntry(evoAlias)) return evoAlias;
+    if (getEmojiEntry(`${clean}_evo`)) return `${clean}_evo`;
   }
   return clean;
 }
@@ -374,7 +382,13 @@ export function ringEmojiKey(ringIdOrRarity) {
 }
 
 export function domainEmojiKey(domainId) {
-  return domainId ? String(domainId).trim() : '';
+  if (!domainId) return '';
+  const clean = String(domainId).trim();
+  if (clean.startsWith('sig_')) {
+    const baseSig = clean.replace(/_s[123]$/, '');
+    if (getEmojiEntry(`${baseSig}_s3`)) return `${baseSig}_s3`;
+  }
+  return clean;
 }
 
 export function domainEmoji(domainId, fallback = '') {
@@ -397,7 +411,13 @@ export function domainElementEmoji(element, fallback = '') {
 }
 
 export function senseEmojiKey(senseId) {
-  return senseId ? String(senseId).trim() : '';
+  if (!senseId) return '';
+  const clean = String(senseId).trim();
+  if (clean.startsWith('sig_')) {
+    const baseSig = clean.replace(/_s[123]$/, '');
+    if (getEmojiEntry(`${baseSig}_s3`)) return `${baseSig}_s3`;
+  }
+  return clean;
 }
 
 export function senseEmoji(senseId, fallback = '') {
@@ -405,7 +425,13 @@ export function senseEmoji(senseId, fallback = '') {
 }
 
 export function realmEmojiKeyById(realmId) {
-  return realmId ? String(realmId).trim() : '';
+  if (!realmId) return '';
+  const clean = String(realmId).trim();
+  if (clean.startsWith('sig_')) {
+    const baseSig = clean.replace(/_s[123]$/, '');
+    if (getEmojiEntry(`${baseSig}_s3`)) return `${baseSig}_s3`;
+  }
+  return clean;
 }
 
 export function realmEmojiById(realmId, fallback = '') {

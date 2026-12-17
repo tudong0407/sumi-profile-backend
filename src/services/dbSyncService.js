@@ -35,6 +35,13 @@ export const V27_WISH_USER_CHILD_TABLES = Object.freeze([
   'user_wish_profiles',
 ]);
 
+export const V30_ECONOMY_USER_CHILD_TABLES = Object.freeze([
+  'user_truytinh_state',
+  'user_batdiep_state',
+  'user_thuongdoan_state',
+  'user_tulong_state',
+]);
+
 // Tables with unconditional secondary UNIQUE constraints outside PK
 export const SECONDARY_UNIQUE_COLS_BY_TABLE = {
   user_shop_staff: [['pet_id']],
@@ -73,6 +80,10 @@ export const PARTIAL_UNIQUE_INDEXES_BY_TABLE = {
   user_domains: [
     { cols: ['user_id', 'entity_kind'], matches: (r) => r?.is_equipped === true },
     { cols: ['entity_kind', 'entity_id'], matches: (r) => r?.is_unique === true },
+    {
+      cols: ['user_id', 'entity_id'],
+      matches: (r) => r?.is_signature_domain === true || /^sig_/i.test(String(r?.entity_id || '')),
+    },
   ],
   user_pets: [{ cols: ['pet_type'], matches: (r) => r?.is_unique === true }],
   user_pet_items: [
