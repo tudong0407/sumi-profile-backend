@@ -3328,7 +3328,7 @@ export async function autoRollGacha(userId, options = {}) {
     const roleIdsList = [...roleIdSet];
     const hitNames = hitItems.slice(0, 5).map((h) => h.name || h.item_name || h.pet_name || h.domain_name || h.role_name || target).join(', ');
     const surchargePctLabel = Math.round(AUTO_ROLL_SURCHARGE_RATE * 100);
-    const poolLabel = isSignaturePool ? 'ĐÀI QUAY TRẤN CỨU CỰC' : pool.toUpperCase();
+    const poolLabel = isSignaturePool ? 'ĐÀI QUAY TRẤN — BỂ TỔNG ROLL' : pool.toUpperCase();
     const title = `${em('su_sparkle')} KẾT QUẢ AUTO-ROLL (${poolLabel})`;
     const partialCompletion = stoppedCode === 'time_budget' || stoppedCode === 'batch_error' || (stoppedCode === 'aborted' && rollsExecuted > 0);
     const descLines = [

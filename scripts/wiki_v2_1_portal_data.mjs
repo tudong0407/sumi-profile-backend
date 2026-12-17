@@ -361,14 +361,14 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       },
       {
         id: 'equipment',
-        title: 'Pháp Bảo, Đài Quay Trấn Cứu Cực & Cường Hóa D -> S (/quaytran, /equip, /enchant)',
+        title: 'Pháp Bảo, Đài Quay Trấn Bể Tổng Roll & Cường Hóa D -> S (/quaytran, /equip, /enchant)',
         badge: 'Pháp Bảo',
-        summary: '526 Pháp Bảo (364 Pháp Bảo chuẩn + 162 Chuyên Vũ Cứu Cực 3 Dạng R1–R5), 80 Pháp Bảo Chân Thần, Trấn Angel 1.14x & Set 2/3, cường hóa D -> S.',
+        summary: '601 Pháp Bảo (394 Pháp Bảo chuẩn + 207 Chuyên Vũ Cứu Cực 3 Dạng R1–R5) & 15 Huyết Vực Cứu Cực, 144 Pháp Bảo Chân Thần (gồm 34 Chiến Hồn Chân Thần), Trấn Angel 1.14x & Set 2/3, cường hóa D -> S.',
         steps: [
-          { label: 'Đài Quay Trấn Cứu Cực (/quaytran — 162 Chuyên Vũ)', detail: 'Vé Cầu Trấn giá 200 LT/Vé • 1.800 LT/10x • 3.000 LT/15 Vé hoặc 3 TT = 15 Vé (0.0065% cố định, Pity 9.580; /autoroll loai:signature phí 10%, 0% nếu dùng Vé). Thức Tỉnh Dạng 2 tốn 80 TT + 80.000 LT (Chân Thần+), Dạng 3 tốn 160 TT + 180.000 LT (Hồn Nguyên); bảo toàn 100% khi /explorer.' },
-          { label: 'Đặc Quyền 15 Trấn Thiên Thần (Angel) Khác Chủ', detail: 'Trang bị Cứu Cực của 5 Thiên Thần khi lắp cho BẤT KỲ Pet khác chủ vẫn nhận 1.14x Chỉ Số Dạng 1 (nhân Tinh Luyện R1–R5) + 100% HAX Dạng 1; mặc 2 hoặc 3 món Angel kích hoạt Set Thiên Sứ Vạn Tương (+8% SPD & +6% Toàn Chỉ Số).' },
+          { label: 'Đài Quay Trấn — Bể Tổng Roll Toàn Bộ (/quaytran — 881 Món Công Khai)', detail: 'Bể tổng hợp nhất 219 Trấn & Huyết Vực Cứu Cực (73 Pet Hồn Nguyên • 0.0065% cố định, Pity 9.580) cùng trọn bộ 391 Pháp Bảo (50%) + 271 Lãnh Địa gồm đủ 60 Lãnh Địa Ver 3.0 (50%). Vé Cầu Trấn giá 200 LT/Vé • 1.800 LT/10x • 3.000 LT/15 Vé hoặc 3 TT = 15 Vé (/autoroll loai:signature phí 10%, 0% nếu dùng Vé). Thức Tỉnh Dạng 2 tốn 80 TT + 80.000 LT (Chân Thần+), Dạng 3 tốn 160 TT + 180.000 LT (Hồn Nguyên); bảo toàn 100% khi /explorer.' },
+          { label: 'Đặc Quyền Trấn Thiên Thần (Angel) & Luật 6-Cứu-Cực Vampire', detail: 'Trang bị Cứu Cực của 10 Thiên Thần khi lắp cho BẤT KỲ Pet khác chủ vẫn nhận 1.14x Chỉ Số Dạng 1 (nhân Tinh Luyện R1–R5) + 100% HAX Dạng 1; mặc 2 hoặc 3 món Angel kích hoạt Set Thiên Sứ Vạn Tương (+8% SPD & +6% Toàn Chỉ Số). 5 Huyết Tộc Vampire sở hữu 15 Huyết Vực Cứu Cực (100% Set Huyết Vực) và hưởng 70% sức mạnh khi đeo kèm 3 Pháp Bảo Cứu Cực khác chủ.' },
           { label: '3 Ô Trang Bị & Nhãn Bộ 1/2/3', detail: 'Mỗi Linh Thú mang tối đa 1 Vũ Khí, 1 Bảo Ngọc và 1 Chiến Hồn; lắp nhanh qua /equip hoặc /inv với nhãn (Đang trang bị: Bộ X) đồng bộ xuyên suốt /inv, /phapbao, /linhthu, /linhvuc & /equip.' },
-          { label: 'Cường Hóa Bậc D -> S (/enchant) & /dismantle', detail: 'Áp dụng bậc cường hóa D -> C -> B -> A -> S cho Linh Thú và Pháp Bảo; dùng /dismantle hoặc /autosell để thu hồi LT từ đồ dư.' },
+          { label: 'Cường Hóa Bậc D -> S (/enchant) & /dismantle', detail: 'Áp dụng bậc cường hóa D -> C -> B -> A -> S cho Linh Thú, Pháp Bảo và Huyết Vực Cứu Cực; dùng /dismantle hoặc /autosell để thu hồi LT từ đồ dư.' },
         ],
       },
       {

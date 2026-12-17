@@ -26,8 +26,14 @@
 import { supabase as _supabase } from '../config/supabase.js';
 import {
   EQUIPMENT_CATALOG,
+  DOMAIN_CATALOG,
+  DIVINE_SENSE_CATALOG,
+  DIVINE_REALM_CATALOG,
   PET_BY_TYPE,
   MYTHIC_UNIQUE_ITEM_IDS,
+  MYTHIC_UNIQUE_DOMAIN_IDS,
+  MYTHIC_UNIQUE_SENSE_IDS,
+  MYTHIC_UNIQUE_REALM_IDS,
   ALL_UNIFIED_SIGNATURE_ITEMS,
   PUBLIC_UNIFIED_SIGNATURE_ITEMS,
   UNIFIED_SIGNATURE_BY_ID,
@@ -43,7 +49,16 @@ import {
   getSignatureRelicUltimateForStage,
   getSignatureRelicGenesisForStage,
 } from '../data/catalog.js';
-import { em, uiEm, tierEmoji, itemEmoji, gradeEmoji } from '../config/emojiHelper.js';
+import {
+  em,
+  uiEm,
+  tierEmoji,
+  itemEmoji,
+  gradeEmoji,
+  domainEmoji,
+  senseEmoji,
+  realmEmojiById,
+} from '../config/emojiHelper.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import {
   adjustUserLinhThachAtomic,
@@ -51,6 +66,7 @@ import {
   adjustUserSignatureTicketsAtomic,
 } from '../utils/atomicLedger.js';
 import { invalidateInventoryCache } from './inventoryService.js';
+import { invalidateUniqueOwnersMapCache } from './wikiService.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
 
 let supabase = _supabase;
@@ -81,6 +97,97 @@ export const SIGNATURE_RATES = Object.freeze({
   rare: 0.25,
   common: 0.599935,
 });
+
+// Unified Total Roll Pool ("Bể Tổng Roll"): non-Cứu-Cực rolls split 50% Pháp Bảo / 50% Lãnh Địa (34% Linh Vực • 33% Thần Thức • 33% Thần Cảnh)
+export const SIGNATURE_STANDARD_DOMAIN_SHARE = 0.50;
+export const SIGNATURE_DOMAIN_KIND_SPLIT = Object.freeze({
+  domain: 0.34,
+  sense: 0.33,
+  realm: 0.33,
+});
+export const SIGNATURE_DOMAIN_KIND_LABELS = Object.freeze({
+  domain: 'Linh Vực',
+  sense: 'Thần Thức',
+  realm: 'Thần Cảnh',
+});
+
+export function pickSignatureDomainKind(rng = Math.random) {
+  const r = clampRngUnit(rng());
+  if (r < SIGNATURE_DOMAIN_KIND_SPLIT.domain) return 'domain';
+  if (r < SIGNATURE_DOMAIN_KIND_SPLIT.domain + SIGNATURE_DOMAIN_KIND_SPLIT.sense) return 'sense';
+  return 'realm';
+}
+
+function isRollableStandardEquipment(it) {
+  return Boolean(
+    it
+    && !it.is_signature
+    && !it.is_exclusive_fuyumi
+    && !it.is_retired_fuyumi_legacy
+    && !it.is_hon_nguyen_only
+    && Number(it.drop_rate ?? 0) > 0,
+  );
+}
+
+function isRollableStandardDomainEntity(x) {
+  return Boolean(
+    x
+    && !x.is_signature
+    && !x.is_signature_domain
+    && !x.is_exclusive_fuyumi
+    && !x.is_retired_fuyumi_legacy
+    && !x.is_hon_nguyen_only
+    && Number(x.drop_rate ?? 0) > 0,
+  );
+}
+
+function bucketByRarity(list) {
+  return {
+    common: list.filter((it) => it.rarity_key === 'common'),
+    rare: list.filter((it) => it.rarity_key === 'rare'),
+    epic: list.filter((it) => it.rarity_key === 'epic'),
+    mythic: list.filter((it) => it.rarity_key === 'mythic' && !it.is_unique),
+    unique_mythic: list.filter((it) => it.rarity_key === 'mythic' && Boolean(it.is_unique)),
+  };
+}
+
+/**
+ * Builds the non-Cứu-Cực standard roll pools for `/quaytran` (Bể Tổng Roll):
+ *  - All public rollable Equipment (Weapon / Gem / Soul)
+ *  - All public rollable Domains (Linh Vực / Thần Thức / Thần Cảnh), including Ver 3.0 Lãnh Địa
+ */
+export function buildSignatureStandardPools() {
+  const rollableEquipment = EQUIPMENT_CATALOG.filter(isRollableStandardEquipment);
+  const rollableDomains = DOMAIN_CATALOG.filter(isRollableStandardDomainEntity);
+  const rollableSenses = DIVINE_SENSE_CATALOG.filter(isRollableStandardDomainEntity);
+  const rollableRealms = DIVINE_REALM_CATALOG.filter(isRollableStandardDomainEntity);
+
+  const equipmentByRarity = bucketByRarity(rollableEquipment);
+  const domainsByKindAndRarity = {
+    domain: bucketByRarity(rollableDomains),
+    sense: bucketByRarity(rollableSenses),
+    realm: bucketByRarity(rollableRealms),
+  };
+
+  const allDomainsTotal = rollableDomains.length + rollableSenses.length + rollableRealms.length;
+  const standardTotal = rollableEquipment.length + allDomainsTotal;
+  const cuuCucPublic = PUBLIC_UNIFIED_SIGNATURE_ITEMS.length;
+
+  return {
+    equipmentByRarity,
+    domainsByKindAndRarity,
+    counts: {
+      cuu_cuc_public: cuuCucPublic,
+      equipment_total: rollableEquipment.length,
+      domain_total: rollableDomains.length,
+      sense_total: rollableSenses.length,
+      realm_total: rollableRealms.length,
+      all_domains_total: allDomainsTotal,
+      standard_total: standardTotal,
+      public_total_all: cuuCucPublic + standardTotal,
+    },
+  };
+}
 
 export const SIGNATURE_AWAKEN_FEES = Object.freeze({
   2: 80,
@@ -578,18 +685,21 @@ export async function getSignatureGachaHub(userId) {
     .map((o) => `**${o.label}**`)
     .join(', ');
 
+  const stdPools = buildSignatureStandardPools();
+
   const lines = [
-    `${tierEmoji('cuu_cuc')} **ĐÀI QUAY TRẤN BỂ MỞ — CỨU CỰC CHUYÊN VŨ & HUYẾT VỰC (VER 3.0)**`,
+    `${tierEmoji('cuu_cuc')} **ĐÀI QUAY TRẤN — BỂ TỔNG ROLL TOÀN BỘ (VER 3.0)**`,
     `• **Tài sản hiện có:** **${tickets.toLocaleString('vi-VN')} Vé Cầu Trấn** • **${crystals.toLocaleString('vi-VN')} TT** ${em('red_gold_crystal')} • **${linhThach.toLocaleString('vi-VN')} LT** ${em('su_linhthach')}`,
-    `• **Pet Tâm Nguyện (Bể Mở ${PUBLIC_UNIFIED_SIGNATURE_ITEMS.length} món công khai):** ${wishHeader}`,
+    `• **Bể Tổng Roll (${stdPools.counts.public_total_all.toLocaleString('vi-VN')} món công khai):** **${stdPools.counts.cuu_cuc_public}** Cứu Cực + **${stdPools.counts.equipment_total}** Pháp Bảo + **${stdPools.counts.all_domains_total}** Lãnh Địa *(${stdPools.counts.domain_total} Linh Vực • ${stdPools.counts.sense_total} Thần Thức • ${stdPools.counts.realm_total} Thần Cảnh)*`,
+    `• **Pet Tâm Nguyện (Bể Mở ${PUBLIC_UNIFIED_SIGNATURE_ITEMS.length} món Cứu Cực):** ${wishHeader}`,
     `• **Ấn Định Mệnh:** \`${fatePoints}/1\` • **Bảo hiểm cứng:** \`${pity.toLocaleString('vi-VN')} / ${SIGNATURE_HARD_PITY.toLocaleString('vi-VN')}\` *(còn ${remainingPity.toLocaleString('vi-VN')} lượt)*`,
     `• **Cơ chế Định Hướng Tâm Nguyện & Trọng số 4 : 1 : 0:**`,
     `\u00A0\u00A0↳ Cận trần **${SIGNATURE_SOFT_GUARANTEE_PITY.toLocaleString('vi-VN')}–${SIGNATURE_HARD_PITY.toLocaleString('vi-VN')} lượt:** 100% đúng Pet Tâm Nguyện & **giữ nguyên Ấn Định Mệnh 1/1**`,
     `\u00A0\u00A0↳ Nổ sớm **(< ${SIGNATURE_SOFT_GUARANTEE_PITY.toLocaleString('vi-VN')} lượt):** **40%** đúng Tâm Nguyện / **60%** lệch ${Math.max(0, PUBLIC_UNIFIED_SIGNATURE_ITEMS.length - 3)} món công khai *(tích **1/1 Ấn Định Mệnh** bảo đảm lần nổ sớm kế tiếp)*`,
     `\u00A0\u00A0↳ Ưu tiên món thiếu **4 : 1 : 0:** Chưa có (**4**) • Đã có R1–R4 (**1**, tự động Tinh Luyện +1) • R5 MAX (**0**) • Tiến độ toàn bể: \`${wishlistPool.totalPublicMaxedCount}/${wishlistPool.totalPublicCount} R5\``,
-    `• **Tỉ lệ rớt Đài Quay Trấn:**`,
-    `\u00A0\u00A0↳ Cứu Cực Chuyên Vũ: **0.0065%** *(miễn nhiễm hoàn toàn buff Luck)*`,
-    `\u00A0\u00A0↳ Thần Thoại nâng cấp: **1.00%** *(0.015% Độc Nhất + 0.985% Thần Thoại thường)*`,
+    `• **Tỉ lệ rớt Bể Tổng Roll (\`/quaytran\`):**`,
+    `\u00A0\u00A0↳ Cứu Cực Chuyên Vũ & Huyết Vực: **0.0065%** *(miễn nhiễm hoàn toàn buff Luck)*`,
+    `\u00A0\u00A0↳ Bể Tổng Pháp Bảo & Lãnh Địa (**50%** Pháp Bảo / **50%** Lãnh Địa): **1.00%** Thần Thoại *(0.015% Độc Nhất + 0.985% thường)* • **14%** Tiên • **25%** Linh • **59.9935%** Phàm`,
     `• **Quy đổi Vé & Thanh toán (không bị trần 200 TT Chủ Nhật cản trở):**`,
     `\u00A0\u00A0↳ Từ TT tích trữ (1 chiều): **${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé Cầu Trấn**`,
     `\u00A0\u00A0↳ Trả thẳng LT (1.50× giá /roll): **1 Vé = ${SIGNATURE_LT_PER_TICKET} LT** • **10× (9 Vé) = ${SIGNATURE_LT_10X_COST.toLocaleString('vi-VN')} LT** • **Gói 15 Vé = ${SIGNATURE_LT_15_BUNDLE_COST.toLocaleString('vi-VN')} LT**`,
@@ -617,6 +727,7 @@ export async function getSignatureGachaHub(userId) {
     total_public_maxed_count: wishlistPool.totalPublicMaxedCount,
     total_public_count: wishlistPool.totalPublicCount,
     is_all_public_maxed: wishlistPool.isAllPublicMaxed,
+    unified_pool_summary: stdPools.counts,
     wishlist_options: wishlistOptions,
     can_roll: canRoll,
     owned_eligible_pet_count: legacyPoolInfo.ownedEligiblePets.length,
@@ -981,6 +1092,61 @@ async function grantOrUpgradeSignatureDomainRow(cleanId, domainMeta, rolledGrade
   };
 }
 
+async function lookupOwnedStandardDomainRow(cleanId, entityKind, entityId) {
+  const res = await supabase
+    .from('user_domains')
+    .select('id, quantity')
+    .eq('user_id', cleanId)
+    .eq('entity_kind', entityKind)
+    .eq('entity_id', entityId)
+    .maybeSingle();
+  if (res?.error) throw new Error(`Domain lookup failed: ${res.error.message}`);
+  return res?.data || null;
+}
+
+/**
+ * Grants or stacks a standard (non-signature) Linh Vực / Thần Thức / Thần Cảnh in `user_domains`.
+ * Intentionally omits signature columns so Postgres defaults (`is_signature_domain = false`,
+ * `signature_stage = 0`, `signature_refine = 0`) satisfy `chk_ud_signature_*` and pre-migration schemas.
+ */
+async function grantOrUpgradeStandardDomainRow(cleanId, entityKind, domainMeta) {
+  const entityId = domainMeta.id;
+  const existing = await lookupOwnedStandardDomainRow(cleanId, entityKind, entityId);
+  const nowIso = new Date().toISOString();
+
+  if (existing) {
+    const prevQty = Math.max(1, Number(existing.quantity || 1));
+    const nextQty = prevQty + 1;
+    const { error: updErr } = await supabase
+      .from('user_domains')
+      .update({ quantity: nextQty, updated_at: nowIso })
+      .eq('id', existing.id);
+    if (updErr) {
+      const err = new Error(`Domain update failed: ${updErr.message}`);
+      if (updErr.code) err.code = updErr.code;
+      throw err;
+    }
+    return { existed: true, quantity: nextQty };
+  }
+
+  const row = {
+    user_id: cleanId,
+    entity_kind: entityKind,
+    entity_id: entityId,
+    quantity: 1,
+    is_equipped: false,
+    is_unique: Boolean(domainMeta.is_unique),
+    source: 'signature_gacha',
+  };
+  const { error: insErr } = await supabase.from('user_domains').insert(row);
+  if (insErr) {
+    const err = new Error(`Domain insert failed: ${insErr.message}`);
+    if (insErr.code) err.code = insErr.code;
+    throw err;
+  }
+  return { existed: false, quantity: 1 };
+}
+
 async function claimSignatureDropAtomic({
   cleanId,
   itemMeta,
@@ -1293,20 +1459,8 @@ export async function rollSignatureGacha(userId, payload = {}) {
       balanceLt = Number(ltRes.newBalance ?? (curLt - ltNeed));
     }
 
-    // 3. Prepare non-signature pools (strictly excluding is_signature, is_exclusive_fuyumi, is_retired_fuyumi_legacy, drop_rate === 0)
-    const rollableStandard = EQUIPMENT_CATALOG.filter((it) =>
-      !it.is_signature
-      && !it.is_exclusive_fuyumi
-      && !it.is_retired_fuyumi_legacy
-      && !it.is_hon_nguyen_only
-      && Number(it.drop_rate ?? 0) > 0);
-    const poolByRarity = {
-      common: rollableStandard.filter((it) => it.rarity_key === 'common'),
-      rare: rollableStandard.filter((it) => it.rarity_key === 'rare'),
-      epic: rollableStandard.filter((it) => it.rarity_key === 'epic'),
-      mythic: rollableStandard.filter((it) => it.rarity_key === 'mythic' && !it.is_unique),
-      unique_mythic: rollableStandard.filter((it) => it.rarity_key === 'mythic' && it.is_unique),
-    };
+    // 3. Prepare unified non-signature pools (50% Pháp Bảo / 50% Lãnh Địa: Linh Vực • Thần Thức • Thần Cảnh)
+    const { equipmentByRarity: poolByRarity, domainsByKindAndRarity } = buildSignatureStandardPools();
 
     // [RT2-09] Checked ensureTakenUniques: throws on DB error without caching empty set!
     const takenUniques = new Set();
@@ -1325,6 +1479,41 @@ export async function rollSignatureGacha(userId, payload = {}) {
       uniqueCacheLoaded = true;
     };
 
+    // [RT2-09] Checked ensureTakenUniqueDomains: throws on DB error without caching empty set!
+    const takenUniqueDomains = {
+      domain: new Set(),
+      sense: new Set(),
+      realm: new Set(),
+    };
+    let uniqueDomainCacheLoaded = false;
+    const allUniqueDomainIds = [
+      ...MYTHIC_UNIQUE_DOMAIN_IDS,
+      ...MYTHIC_UNIQUE_SENSE_IDS,
+      ...MYTHIC_UNIQUE_REALM_IDS,
+    ];
+    const ensureTakenUniqueDomains = async () => {
+      if (uniqueDomainCacheLoaded) return;
+      const { data: ownedUniqueDoms, error: domUniqErr } = await supabase
+        .from('user_domains')
+        .select('entity_kind, entity_id')
+        .eq('is_unique', true)
+        .in('entity_id', allUniqueDomainIds);
+      if (domUniqErr) {
+        throw new Error(`Unique domain ownership lookup failed: ${domUniqErr.message}`);
+      }
+      for (const r of ownedUniqueDoms || []) {
+        const k = r?.entity_kind;
+        if (k && takenUniqueDomains[k]) {
+          takenUniqueDomains[k].add(r.entity_id);
+        } else if (r?.entity_id) {
+          if (MYTHIC_UNIQUE_DOMAIN_IDS.has(r.entity_id)) takenUniqueDomains.domain.add(r.entity_id);
+          if (MYTHIC_UNIQUE_SENSE_IDS.has(r.entity_id)) takenUniqueDomains.sense.add(r.entity_id);
+          if (MYTHIC_UNIQUE_REALM_IDS.has(r.entity_id)) takenUniqueDomains.realm.add(r.entity_id);
+        }
+      }
+      uniqueDomainCacheLoaded = true;
+    };
+
     // 4. Execute rolls with live R1-R5 + Fate Point + PA A tracking & ACID commits!
     let currentPity = Number(user.signature_pity || 0);
     let currentFatePoints = Math.max(0, Math.min(1, Number(user.signature_fate_points || 0)));
@@ -1337,6 +1526,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
     let rollsExecuted = 0;
     let stoppedEarly = false;
     let cuuCucDrops = 0;
+    let touchedUniqueDrop = false;
 
     try {
       for (let i = 1; i <= count; i += 1) {
@@ -1451,6 +1641,86 @@ export async function rollSignatureGacha(userId, payload = {}) {
           continue;
         }
 
+        // 50/50 unified total-pool branch: [0, 0.50) = Pháp Bảo, [0.50, 1.00) = Lãnh Địa (Linh Vực / Thần Thức / Thần Cảnh)
+        const wantDomain = clampRngUnit(rng()) >= (1 - SIGNATURE_STANDARD_DOMAIN_SHARE);
+
+        if (wantDomain) {
+          let entityKind = pickSignatureDomainKind(rng);
+          let kindBuckets = domainsByKindAndRarity[entityKind] || domainsByKindAndRarity.domain;
+          let tierPool = kindBuckets[rolled.tier] || kindBuckets.common;
+
+          if (rolled.tier === 'unique_mythic') {
+            await ensureTakenUniqueDomains();
+            const availUniq = kindBuckets.unique_mythic.filter((d) => !takenUniqueDomains[entityKind].has(d.id));
+            if (availUniq.length > 0) {
+              tierPool = availUniq;
+            } else {
+              // Cross-kind fallback across domain / sense / realm before falling back to standard mythic
+              const altKinds = [];
+              for (const altKind of ['domain', 'sense', 'realm']) {
+                if (altKind === entityKind) continue;
+                const altAvail = (domainsByKindAndRarity[altKind]?.unique_mythic || [])
+                  .filter((d) => !takenUniqueDomains[altKind].has(d.id));
+                if (altAvail.length > 0) altKinds.push({ kind: altKind, avail: altAvail });
+              }
+              if (altKinds.length > 0) {
+                const chosenAlt = altKinds[Math.floor(clampRngUnit(rng()) * altKinds.length)];
+                entityKind = chosenAlt.kind;
+                kindBuckets = domainsByKindAndRarity[entityKind];
+                tierPool = chosenAlt.avail;
+              } else {
+                tierPool = kindBuckets.mythic;
+              }
+            }
+          }
+
+          if (!tierPool || tierPool.length === 0) tierPool = kindBuckets.common;
+          let pickedDom = tierPool[Math.floor(clampRngUnit(rng()) * tierPool.length)];
+          if (pickedDom.is_unique) takenUniqueDomains[entityKind].add(pickedDom.id);
+
+          let domGrantRes;
+          try {
+            domGrantRes = await grantOrUpgradeStandardDomainRow(cleanId, entityKind, pickedDom);
+          } catch (insErr) {
+            const fallbackMythic = kindBuckets.mythic || [];
+            if (pickedDom.is_unique && isUniqueConflictError(insErr) && fallbackMythic.length > 0) {
+              takenUniqueDomains[entityKind].add(pickedDom.id);
+              pickedDom = fallbackMythic[Math.floor(clampRngUnit(rng()) * fallbackMythic.length)];
+              domGrantRes = await grantOrUpgradeStandardDomainRow(cleanId, entityKind, pickedDom);
+            } else {
+              throw insErr;
+            }
+          }
+
+          if (pickedDom.is_unique) touchedUniqueDrop = true;
+          currentPity = nextPity;
+          const domIcon = entityKind === 'domain'
+            ? domainEmoji(pickedDom.id, tierEmoji(pickedDom.rarity_key))
+            : entityKind === 'sense'
+              ? senseEmoji(pickedDom.id, tierEmoji(pickedDom.rarity_key))
+              : realmEmojiById(pickedDom.id, tierEmoji(pickedDom.rarity_key));
+
+          results.push({
+            roll_index: i,
+            kind: 'domain',
+            storage_table: 'user_domains',
+            entity_kind: entityKind,
+            entity_id: pickedDom.id,
+            item_id: pickedDom.id,
+            name: pickedDom.name,
+            slot: entityKind,
+            slot_label: SIGNATURE_DOMAIN_KIND_LABELS[entityKind] || 'Lãnh Địa',
+            rarity: pickedDom.rarity,
+            rarity_key: pickedDom.rarity_key,
+            is_unique: Boolean(pickedDom.is_unique),
+            quantity: domGrantRes?.quantity || 1,
+            pity_triggered: false,
+            emoji: domIcon,
+            grade_emoji: '',
+          });
+          continue;
+        }
+
         let tierPool = poolByRarity[rolled.tier] || poolByRarity.common;
         if (rolled.tier === 'unique_mythic') {
           await ensureTakenUniques();
@@ -1472,6 +1742,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
             throw insErr;
           }
         }
+        if (picked.is_unique) touchedUniqueDrop = true;
         currentPity = nextPity;
         results.push({
           roll_index: i,
@@ -1540,6 +1811,13 @@ export async function rollSignatureGacha(userId, payload = {}) {
           await invalidateInventoryCache(cleanId);
         } catch {
           // ignore
+        }
+        if (touchedUniqueDrop) {
+          try {
+            invalidateUniqueOwnersMapCache();
+          } catch {
+            // ignore
+          }
         }
       }
       return {
@@ -1611,6 +1889,13 @@ export async function rollSignatureGacha(userId, payload = {}) {
     } catch {
       // best-effort cache invalidation
     }
+    if (touchedUniqueDrop) {
+      try {
+        invalidateUniqueOwnersMapCache();
+      } catch {
+        // best-effort cache invalidation
+      }
+    }
 
     const finalPool = computeSignatureWishlistPool(wishlistPet, refineByItemId, ownedPetTypes);
     const netSpentTickets = spentTickets - refundedTickets;
@@ -1625,7 +1910,12 @@ export async function rollSignatureGacha(userId, payload = {}) {
           : (r.near_pity_triggered ? ' • BẢO HIỂM CẬN TRẦN 8.500+' : '');
         return `• ${r.emoji} ${r.grade_emoji} **${r.name}** *(${r.rarity} • ${refTag} • ${wishTag}${pityTag})*`;
       }
-      return `• ${r.emoji} ${r.grade_emoji} **${r.name}** *(${r.rarity})*`;
+      if (r.kind === 'domain') {
+        const uniqTag = r.is_unique ? ' • ĐỘC NHẤT' : '';
+        return `• ${r.emoji} **${r.name}** *(${r.slot_label || 'Lãnh Địa'} • ${r.rarity}${uniqTag})*`;
+      }
+      const uniqTag = r.is_unique ? ' • ĐỘC NHẤT' : '';
+      return `• ${r.emoji} ${r.grade_emoji} **${r.name}** *(${r.rarity}${uniqTag})*`;
     };
 
     const summaryLines = [
@@ -1898,12 +2188,15 @@ export function getSignatureRelicCatalogSummary(filters = {}) {
     items = items.filter((r) => r.item_type === slot || r.entity_kind === slot);
   }
 
+  const stdPools = buildSignatureStandardPools();
+
   return {
     success: true,
     total: items.length,
     public_total: PUBLIC_UNIFIED_SIGNATURE_ITEMS.length,
     fuyumi_exclusive_total: ALL_UNIFIED_SIGNATURE_ITEMS.length - PUBLIC_UNIFIED_SIGNATURE_ITEMS.length,
     public_wish_pet_count: PUBLIC_UNIFIED_SIGNATURE_OWNER_PET_IDS.size,
+    unified_pool_summary: stdPools.counts,
     stages: SIGNATURE_STAGE_CONFIG,
     refinement: SIGNATURE_REFINEMENT_CONFIG,
     off_owner_label: SIGNATURE_OFF_OWNER_LABEL,

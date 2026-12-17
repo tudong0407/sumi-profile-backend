@@ -634,8 +634,8 @@ export function buildEquipmentEntry(e, resolveR2, missingAssets = null) {
       ? 'ĐỘC QUYỀN FUYUMI — Không thể quay tại /roll hay Đài Quay Trấn'
       : 'Độc quyền Đài Quay Trấn — Bể Mở Toàn Server (0.0065% cố định, Chọn Pet Tâm Nguyện, Pity cứng 9.580 & cận Pity 8.500+, Tinh Luyện R1-R5 ưu tiên món mới 4:1:0)')
     : isShopSold
-      ? `Cửa Hàng /shop (${Number(shopPrice).toLocaleString('vi-VN')} LT) & Gacha /roll loai:equipment (${e.drop_rate}% bậc ${rarLabel})`
-      : `Độc quyền Gacha /roll loai:equipment (${e.drop_rate}% bậc ${rarLabel})${e.is_unique ? ' • ĐỘC NHẤT TOÀN SERVER' : ''}`;
+      ? `Cửa Hàng /shop (${Number(shopPrice).toLocaleString('vi-VN')} LT), Gacha /roll loai:equipment (${e.drop_rate}% bậc ${rarLabel}) & Bể Tổng /quaytran`
+      : `Gacha /roll loai:equipment (${e.drop_rate}% bậc ${rarLabel}) & Bể Tổng /quaytran${e.is_unique ? ' • ĐỘC NHẤT TOÀN SERVER' : ''}`;
 
   const isAngelUniversal = Boolean(e.is_angel_universal_relic);
   const angelOffOwnerMult = Number(SIGNATURE_ANGEL_OFF_OWNER_STAT_MULT || 1.14);
@@ -866,13 +866,13 @@ function buildDomainsData(resolveR2) {
 
     const sourceLabel = isSigDomain
       ? '/quaytran'
-      : (d.is_exclusive_fuyumi ? 'Độc Bản Fuyumi' : '/roll loai:domain');
+      : (d.is_exclusive_fuyumi ? 'Độc Bản Fuyumi' : '/roll loai:domain • /quaytran');
 
     const sourceText = isSigDomain
-      ? 'Độc quyền Đài Quay Trấn (/quaytran) — Bể Mở 219 Trấn Cứu Cực (0.0065% cố định, Chọn Pet Tâm Nguyện Vampire, Hard Pity 9.580, Tinh Luyện R1–R5 & Thức Tỉnh Dạng 1–3)'
+      ? 'Độc quyền Đài Quay Trấn (/quaytran) — Bể Tổng Roll 881 Món (219 Trấn Cứu Cực 0.0065% cố định, Chọn Pet Tâm Nguyện Vampire, Hard Pity 9.580, Tinh Luyện R1–R5 & Thức Tỉnh Dạng 1–3)'
       : d.is_exclusive_fuyumi
         ? 'Độc Bản Toàn Server — Tối Thượng Thần Thoại (Fuyumi)'
-        : `Độc quyền Gacha /roll loai:domain (${d.drop_rate}% bậc ${rarLabel})${d.is_unique ? ' • ĐỘC NHẤT TOÀN SERVER' : ''}`;
+        : `Gacha /roll loai:domain (${d.drop_rate}% bậc ${rarLabel}) & Bể Tổng /quaytran${d.is_unique ? ' • ĐỘC NHẤT TOÀN SERVER' : ''}`;
 
     const ownerPetId = isSigDomain ? (d.signature_pet_type || d.owner_pet_id || null) : null;
     const ownerPetName = isSigDomain

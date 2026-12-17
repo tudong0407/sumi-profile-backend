@@ -2357,7 +2357,7 @@ export function buildCommandsCatalog() {
       name: '/quaytran',
       group: 'Linh Thú & Trang Bị',
       usage: '/quaytran',
-      description: 'Đài Quay Trấn Bể Mở Ver 3.0 (219 Trấn Cứu Cực công khai cho 73 Pet Hồn Nguyên: 45 Kemonomimi, 13 Tinh Linh Elf, 10 Thiên Thần Angel & 5 Huyết Tộc Vampire kèm 15 Huyết Vực Cứu Cực): chọn Pet Tâm Nguyện, đổi Vé Cầu Trấn (3 TT = 15 Vé, 200 LT/Vé, 1.800 LT/10x, 3.000 LT/15 Vé), quay 0.0065% (Hard Pity 9.580), tự Tinh Luyện R1–R5 (4:1:0) và Thức Tỉnh Trấn Dạng 2 (80 TT + 80.000 LT) / Dạng 3 (160 TT + 180.000 LT).',
+      description: 'Đài Quay Trấn — Bể Tổng Roll Toàn Bộ Ver 3.0 (881 món công khai): gồm 219 Trấn & Huyết Vực Cứu Cực cho 73 Pet Hồn Nguyên (45 Kemonomimi, 13 Tinh Linh Elf, 10 Thiên Thần Angel & 5 Huyết Tộc Vampire) cùng trọn bộ 391 Pháp Bảo (50%) + 271 Lãnh Địa gồm đủ 60 Lãnh Địa Ver 3.0 (50%) ở các bậc Phàm -> Thần Thoại Độc Nhất. Hỗ trợ chọn Pet Tâm Nguyện, đổi Vé Cầu Trấn (3 TT = 15 Vé, 200 LT/Vé, 1.800 LT/10x, 3.000 LT/15 Vé), quay 0.0065% (Hard Pity 9.580), tự Tinh Luyện R1–R5 (4:1:0) và Thức Tỉnh Trấn Dạng 2 (80 TT + 80.000 LT) / Dạng 3 (160 TT + 180.000 LT).',
       guide: '/guides/#tienhoa',
       kpi: {
         cooldown: 'Không khóa (khóa toàn cục theo User Mutex chống gửi trùng)',
@@ -2377,22 +2377,23 @@ export function buildCommandsCatalog() {
       ],
       modals_storage: {
         modal_inputs: [
-          { field: 'Mã Pet Tâm Nguyện (pet_type)', format: '1 trong 53 Pet công khai (vd: thanh_linh_angel)', desc: 'Khóa hướng rơi Cứu Cực vào bộ 3 món của Pet mục tiêu.' },
-          { field: 'Mã Trấn Bảo cần Thức Tỉnh (item_id)', format: 'sig_weapon_* / sig_gem_* / sig_soul_*', desc: 'Nâng Trấn từ Dạng 1 -> Dạng 2 (80 TT + 80.000 LT, Pet Chân Thần+) hoặc Dạng 3 (160 TT + 180.000 LT, Pet Hồn Nguyên).' },
+          { field: 'Mã Pet Tâm Nguyện (pet_type)', format: '1 trong 73 Pet Hồn Nguyên công khai (vd: hon_don_so_nguyen_angel)', desc: 'Khóa hướng rơi Cứu Cực vào bộ 3 món của Pet mục tiêu.' },
+          { field: 'Mã Trấn / Huyết Vực cần Thức Tỉnh (item_id)', format: 'sig_weapon_* / sig_gem_* / sig_soul_* / sig_domain_* / sig_sense_* / sig_realm_*', desc: 'Nâng Trấn / Huyết Vực từ Dạng 1 -> Dạng 2 (80 TT + 80.000 LT, Pet Chân Thần+) hoặc Dạng 3 (160 TT + 180.000 LT, Pet Hồn Nguyên).' },
         ],
-        db_tables: ['public.users', 'public.user_pet_items', 'public.pet_items'],
-        ram_cache: 'Chặn trước khi quay khi 3/3 R5 MAX (0 mất Vé/LT/TT) • ACID RPC rpc_claim_signature_drop',
+        db_tables: ['public.users', 'public.user_pet_items', 'public.user_domains', 'public.pet_items'],
+        ram_cache: 'Bể Tổng Roll 881 món (50% Pháp Bảo / 50% Lãnh Địa) • Chặn trước khi quay khi 3/3 R5 MAX (0 mất Vé/LT/TT) • ACID RPC rpc_claim_signature_drop & rpc_claim_signature_domain_drop',
       },
       pitfalls: [
         'Tỉ lệ Cứu Cực 0.0065% tuyệt đối miễn nhiễm mọi buff Luck; Hard Pity 9.580 lượt; có thể dùng /autoroll loai:signature muc_tieu:cuu_cuc (+10% phí LT, 0% nếu dùng Vé).',
-        '15 Trấn Thiên Thần (Angel) khi đeo khác chủ giữ 1.14x chỉ số Dạng 1 (nhân R1–R5) + 100% HAX và mặc 2 hoặc 3 món Angel kích hoạt Set Thiên Sứ Vạn Tương (+8% SPD & +6% Toàn Chỉ Số); các Trấn thường giữ 100% Dạng 1.',
-        'Tử trận tại /explorer sẽ tự trả Trấn Bảo về túi giống Pháp Bảo Độc Nhất (0% rơi ra bản đồ).',
+        'Các bậc không nổ Cứu Cực chia đều 50% Pháp Bảo (391 món) và 50% Lãnh Địa (271 món gồm 125 Linh Vực, 73 Thần Thức, 73 Thần Cảnh); các bể lẻ tại /roll vẫn giữ nguyên độc lập.',
+        '30 Trấn Thiên Thần (Angel) khi đeo khác chủ giữ 1.14x chỉ số Dạng 1 (nhân R1–R5) + 100% HAX và mặc 2 hoặc 3 món Angel kích hoạt Set Thiên Sứ Vạn Tương (+8% SPD & +6% Toàn Chỉ Số); 5 Huyết Tộc Vampire hưởng Luật 6-Cứu-Cực (100% Set Huyết Vực + 70% Pháp Bảo Cứu Cực).',
+        'Tử trận tại /explorer sẽ tự trả Trấn Bảo & Huyết Vực Cứu Cực về túi giống Pháp Bảo Độc Nhất (0% rơi ra bản đồ).',
       ],
       related: ['autoroll', 'tienhoa', 'inv', 'info', 'phaptuong'],
       quick_steps: [
-        'Gõ /quaytran rồi bấm Chọn Pet Tâm Nguyện (1 trong 53 Pet công khai).',
-        'Đổi 3 TT lấy 15 Vé, mua Vé (200/1.800/3.000 LT) hoặc dùng /autoroll loai:signature.',
-        'Mở Thức Tỉnh Trấn Dạng 2 (80 TT + 80.000 LT), Dạng 3 (160 TT + 180.000 LT).',
+        'Gõ /quaytran rồi bấm Chọn Pet Tâm Nguyện (1 trong 73 Pet Hồn Nguyên công khai).',
+        'Đổi 3 TT lấy 15 Vé, mua Vé (200/1.800/3.000 LT) hoặc dùng /autoroll loai:signature để quay Bể Tổng Roll (Cứu Cực + Pháp Bảo + Lãnh Địa).',
+        'Mở Thức Tỉnh Trấn / Huyết Vực Dạng 2 (80 TT + 80.000 LT), Dạng 3 (160 TT + 180.000 LT).',
       ],
     },
     {

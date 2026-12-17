@@ -1290,22 +1290,29 @@ test('10. Fix Round 1 [HARDENING]: signatureRelicService 23505 unique conflict f
     user_pets: [{ pet_id: 1, user_id: uid, pet_type: 'bach_de_kiem_ho_quan', pet_name: 'Bạch Đế' }],
     user_pet_items: [],
   });
-  let insertCount = 0;
+  let writeCount = 0;
   const midFailMock = {
     from(tableName) {
       const q = midDb.from(tableName);
-      if (tableName === 'user_pet_items') {
+      if (tableName === 'user_pet_items' || tableName === 'user_domains') {
         const origInsert = q.insert.bind(q);
+        const origUpdate = q.update.bind(q);
+        const failAfter3 = () => ({
+          eq() { return this; },
+          select() { return this; },
+          then(resolve) {
+            return Promise.resolve({ data: null, error: { message: 'simulated mid-10x transient write error' } }).then(resolve);
+          },
+        });
         q.insert = (rows) => {
-          insertCount += 1;
-          if (insertCount === 4) {
-            return {
-              then(resolve) {
-                return Promise.resolve({ data: null, error: { message: 'simulated mid-10x transient write error' } }).then(resolve);
-              },
-            };
-          }
+          writeCount += 1;
+          if (writeCount === 4) return failAfter3();
           return origInsert(rows);
+        };
+        q.update = (patch) => {
+          writeCount += 1;
+          if (writeCount === 4) return failAfter3();
+          return origUpdate(patch);
         };
       }
       return q;

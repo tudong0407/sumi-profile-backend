@@ -104,7 +104,7 @@ const META_PILLARS = Object.freeze([
     summary: 'Hoàn thiện bộ 3/3 Pháp Bảo Tiến Hóa Chân Thần với 34/34 Chiến Hồn Độc Nhất, 30 Vũ Khí Chân Thần mới chia đều 10 hệ, và 60 Lãnh Địa Ver 3.0 mạnh hơn chuẩn cũ +20%.',
     points: [
       '60 Lãnh Địa mới chia tỷ lệ 70% Độc Nhất / 30% Thường (30 Linh Vực + 15 Thần Thức + 15 Thần Cảnh), nâng trần Xuyên DEF/Khiên Lãnh Địa lên 52% / 48% (Huyết Vực Cứu Cực 55% / 52%).',
-      'Đài Quay Trấn (/quaytran) hợp nhất toàn bộ 73 Pet Hồn Nguyên / 219 Trấn Cứu Cực công khai (gồm cả 15 Huyết Vực Cứu Cực) với tỉ lệ 0.0065% miễn Luck & Pity cứng 9.580.',
+      'Đài Quay Trấn (/quaytran) trở thành Bể Tổng Roll Toàn Bộ 881 món công khai: 219 Trấn & Huyết Vực Cứu Cực (73 Pet Hồn Nguyên, 0.0065% miễn Luck, Pity cứng 9.580) cùng trọn bộ 391 Pháp Bảo (50%) và 271 Lãnh Địa gồm đủ 60 Lãnh Địa Ver 3.0 (50%).',
     ],
   },
   {

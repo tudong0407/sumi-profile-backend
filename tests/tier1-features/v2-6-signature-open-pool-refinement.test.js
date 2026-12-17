@@ -1608,7 +1608,7 @@ test('19. [RT2-03, RT2-05] Multi-drop 10x live state, 117-all-R5 fallback, mid-1
     enableRpc: true,
     hooks: {
       beforeQuery: async ({ tableName, action }) => {
-        if (tableName === 'user_pet_items' && action === 'insert') {
+        if ((tableName === 'user_pet_items' || tableName === 'user_domains') && action === 'insert') {
           stdInserts += 1;
           if (stdInserts === 1) return { code: '57014', message: 'Transient Roll 2 DB timeout' };
         }
@@ -1825,9 +1825,9 @@ test('22. Fix Round 1 [CAS Hardening]: k>=2 10x drop skips blind pre-drop pity s
       },
     },
   });
-  // Roll 1: tier=0.9 (common), grade=0.9 (D), pick=0.1 -> commits Roll 1, concurrent node sets DB pity=500
+  // Roll 1: tier=0.9 (common), grade=0.9 (D), branch=0.1 (equipment), pick=0.1 -> commits Roll 1, concurrent node sets DB pity=500
   // Roll 2: tier=0.00001 (cuu_cuc), grade=0.01 (S), branch=0.1 (wishlist), pick=0.0 -> calls RPC with expectedPity=100 -> PITY_STATE_CONFLICT!
-  const seqRace = [0.9, 0.9, 0.1, 0.00001, 0.01, 0.1, 0.0];
+  const seqRace = [0.9, 0.9, 0.1, 0.1, 0.00001, 0.01, 0.1, 0.0];
   let idxRace = 0;
   sigSvc.__setSupabaseMockForSignatureRelics(dbRace);
   try {
@@ -1863,8 +1863,8 @@ test('22. Fix Round 1 [CAS Hardening]: k>=2 10x drop skips blind pre-drop pity s
       },
     },
   });
-  // Roll 1: common; Roll 2: cuu_cuc wishlist; Rolls 3..10: common (final pity=8 persisted once at end of loop)
-  const seqOk = [0.9, 0.9, 0.1, 0.00001, 0.01, 0.1, 0.0];
+  // Roll 1: common (equipment); Roll 2: cuu_cuc wishlist; Rolls 3..10: common (final pity=8 persisted once at end of loop)
+  const seqOk = [0.9, 0.9, 0.1, 0.1, 0.00001, 0.01, 0.1, 0.0];
   let idxOk = 0;
   sigSvc.__setSupabaseMockForSignatureRelics(dbCleanK2);
   try {

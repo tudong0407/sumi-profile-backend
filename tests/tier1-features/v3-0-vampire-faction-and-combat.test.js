@@ -90,6 +90,10 @@ import {
 } from '../../src/services/battleEngine/teamBattleService.js';
 import {
   __setSupabaseMockForSignatureRelics,
+  SIGNATURE_STANDARD_DOMAIN_SHARE,
+  SIGNATURE_DOMAIN_KIND_SPLIT,
+  pickSignatureDomainKind,
+  buildSignatureStandardPools,
   assertValidPublicWishlistPet,
   getSignatureGachaHub,
   setSignatureWishlistPet,
@@ -1525,4 +1529,276 @@ test('8. Final Fix Wave Regressions: Critical-1 emoji aliases & sig_*_s3 domain 
     },
   });
   assert.ok(vampFuyumiProf.pet.equipment.weapon.hax_description.includes('70%'), 'Vampire wearing Fuyumi relic must show 70% Vampire damp copy');
+});
+
+test('9. /quaytran Bể Tổng Roll Toàn Bộ (881 món: 219 Cứu Cực + 391 Pháp Bảo + 271 Lãnh Địa gồm đủ 60 Lãnh Địa Ver 3.0)', async () => {
+  assert.equal(SIGNATURE_STANDARD_DOMAIN_SHARE, 0.50);
+  assert.deepEqual(SIGNATURE_DOMAIN_KIND_SPLIT, { domain: 0.34, sense: 0.33, realm: 0.33 });
+  assert.equal(pickSignatureDomainKind(() => 0.10), 'domain');
+  assert.equal(pickSignatureDomainKind(() => 0.50), 'sense');
+  assert.equal(pickSignatureDomainKind(() => 0.85), 'realm');
+
+  const pools = buildSignatureStandardPools();
+  assert.equal(pools.counts.cuu_cuc_public, 219);
+  assert.equal(pools.counts.equipment_total, 391);
+  assert.equal(pools.counts.domain_total, 125);
+  assert.equal(pools.counts.sense_total, 73);
+  assert.equal(pools.counts.realm_total, 73);
+  assert.equal(pools.counts.all_domains_total, 271);
+  assert.equal(pools.counts.standard_total, 662);
+  assert.equal(pools.counts.public_total_all, 881);
+
+  // Verify all 60 Ver 3.0 Lãnh Địa (30 Linh Vực + 15 Thần Thức + 15 Thần Cảnh) enter the total pool
+  const allDomPool = [
+    ...Object.values(pools.domainsByKindAndRarity.domain).flat(),
+    ...Object.values(pools.domainsByKindAndRarity.sense).flat(),
+    ...Object.values(pools.domainsByKindAndRarity.realm).flat(),
+  ];
+  const v30DomCount = allDomPool.filter((x) => x.is_v30_domain).length;
+  assert.equal(v30DomCount, 60, `Expected all 60 Ver 3.0 Lãnh Địa in /quaytran total pool, got ${v30DomCount}`);
+  assert.equal(allDomPool.some((x) => x.is_exclusive_fuyumi || x.is_signature || x.is_signature_domain || x.is_hon_nguyen_only), false);
+
+  const summary = getSignatureRelicCatalogSummary();
+  assert.equal(summary.public_total, 219);
+  assert.deepEqual(summary.unified_pool_summary, pools.counts);
+
+  const uid = '880000000000000091';
+  const db = createVampireUnifiedGachaMock({
+    users: [{
+      user_id: uid,
+      linh_thach: 500_000,
+      red_gold_crystals: 100,
+      signature_tickets: 30,
+      signature_pity: 0,
+      signature_fate_points: 0,
+      signature_wishlist_pet: 'hon_don_so_nguyen_angel',
+    }],
+    user_pets: [],
+    user_pet_items: [],
+    user_domains: [],
+  });
+
+  __setSupabaseMockForSignatureRelics(db);
+  try {
+    const hub = await getSignatureGachaHub(uid);
+    assert.equal(hub.success, true);
+    assert.deepEqual(hub.unified_pool_summary, pools.counts);
+    assert.match(hub.message, /BỂ TỔNG ROLL TOÀN BỘ/);
+    assert.match(hub.message, /881 món công khai/);
+    assert.match(hub.message, /50%\*\* Pháp Bảo \/ \*\*50%\*\* Lãnh Địa/);
+    assert.equal(EMOJI_PICTOGRAPH_RE.test(hub.message), false, 'Hub must have 0 Unicode pictographs');
+
+    // 9a. Standard Linh Vực, Thần Thức, Thần Cảnh drops + duplicate stacking in user_domains (no signature cols set)
+    const seqDrops = [
+      // Roll 1: mythic (0.005) -> grade (0.5) -> domain branch (0.80) -> kind 'domain' (0.10) -> idx 0 (0.0)
+      0.005, 0.5, 0.80, 0.10, 0.0,
+      // Roll 2: SAME mythic domain -> stacks quantity 1 -> 2
+      0.005, 0.5, 0.80, 0.10, 0.0,
+      // Roll 3: epic (0.05) -> grade (0.5) -> domain branch (0.70) -> kind 'sense' (0.50) -> idx 0 (0.0)
+      0.05, 0.5, 0.70, 0.50, 0.0,
+      // Roll 4: rare (0.20) -> grade (0.5) -> domain branch (0.90) -> kind 'realm' (0.90) -> idx 0 (0.0)
+      0.20, 0.5, 0.90, 0.90, 0.0,
+      // Roll 5: common (0.70) -> grade (0.5) -> equipment branch (0.20) -> idx 0 (0.0)
+      0.70, 0.5, 0.20, 0.0,
+    ];
+    let idxDrop = 0;
+    const nextRng = () => seqDrops[idxDrop++] ?? 0.5;
+
+    const r1 = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: nextRng });
+    assert.equal(r1.success, true);
+    assert.equal(r1.results[0].kind, 'domain');
+    assert.equal(r1.results[0].entity_kind, 'domain');
+    assert.equal(r1.results[0].rarity_key, 'mythic');
+    assert.equal(r1.results[0].is_unique, false);
+    assert.equal(r1.results[0].grade_emoji, '');
+    assert.equal(r1.results[0].quantity, 1);
+    assert.match(r1.message, /Linh Vực/);
+    assert.equal(EMOJI_PICTOGRAPH_RE.test(r1.message), false);
+
+    const domRow1 = db.tables.user_domains.find((d) => d.entity_id === r1.results[0].entity_id);
+    assert.ok(domRow1);
+    assert.equal(domRow1.source, 'signature_gacha');
+    assert.equal(domRow1.quantity, 1);
+    assert.equal('signature_stage' in domRow1, false, 'Standard domain insert must omit signature_stage so PG default 0 applies');
+    assert.equal('signature_refine' in domRow1, false, 'Standard domain insert must omit signature_refine so PG default 0 applies');
+    assert.equal('is_signature_domain' in domRow1, false, 'Standard domain insert must omit is_signature_domain so PG default false applies');
+
+    const r2 = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: nextRng });
+    assert.equal(r2.success, true);
+    assert.equal(r2.results[0].entity_id, r1.results[0].entity_id);
+    assert.equal(r2.results[0].quantity, 2);
+    assert.equal(db.tables.user_domains.find((d) => d.entity_id === r1.results[0].entity_id).quantity, 2);
+
+    const r3 = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: nextRng });
+    assert.equal(r3.success, true);
+    assert.equal(r3.results[0].kind, 'domain');
+    assert.equal(r3.results[0].entity_kind, 'sense');
+    assert.equal(r3.results[0].slot_label, 'Thần Thức');
+    assert.equal(r3.results[0].rarity_key, 'epic');
+
+    const r4 = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: nextRng });
+    assert.equal(r4.success, true);
+    assert.equal(r4.results[0].kind, 'domain');
+    assert.equal(r4.results[0].entity_kind, 'realm');
+    assert.equal(r4.results[0].slot_label, 'Thần Cảnh');
+    assert.equal(r4.results[0].rarity_key, 'rare');
+
+    const r5 = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: nextRng });
+    assert.equal(r5.success, true);
+    assert.equal(r5.results[0].kind, 'equipment');
+    assert.equal(r5.results[0].rarity_key, 'common');
+    assert.equal(db.tables.user_pet_items.length, 1);
+
+    // 9b. Unique Domain cross-kind fallback: mark all unique `domain` rows owned by another user -> falls over to unowned `sense` or `realm` unique!
+    for (const domId of cat.MYTHIC_UNIQUE_DOMAIN_IDS) {
+      db.tables.user_domains.push({
+        id: db.tables.user_domains.length + 50000,
+        user_id: 'other_whale',
+        entity_kind: 'domain',
+        entity_id: domId,
+        quantity: 1,
+        is_equipped: false,
+        is_unique: true,
+        source: 'gacha',
+      });
+    }
+    const seqUniqCross = [0.0001, 0.5, 0.75, 0.10, 0.0, 0.0]; // unique_mythic -> domain branch -> kind 'domain' (exhausted!) -> altKind 'sense' -> idx 0
+    let idxUC = 0;
+    const rUniqCross = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: () => seqUniqCross[idxUC++] ?? 0.0 });
+    assert.equal(rUniqCross.success, true);
+    assert.equal(rUniqCross.results[0].kind, 'domain');
+    assert.equal(rUniqCross.results[0].is_unique, true);
+    assert.ok(['sense', 'realm'].includes(rUniqCross.results[0].entity_kind), `Expected cross-kind fallback to sense/realm, got ${rUniqCross.results[0].entity_kind}`);
+    assert.match(rUniqCross.message, /ĐỘC NHẤT/);
+
+    // 9c. All unique domains across all 3 kinds owned globally -> falls back cleanly to standard mythic domain
+    for (const sId of cat.MYTHIC_UNIQUE_SENSE_IDS) {
+      db.tables.user_domains.push({ id: db.tables.user_domains.length + 60000, user_id: 'other_whale', entity_kind: 'sense', entity_id: sId, quantity: 1, is_unique: true, source: 'gacha' });
+    }
+    for (const rmId of cat.MYTHIC_UNIQUE_REALM_IDS) {
+      db.tables.user_domains.push({ id: db.tables.user_domains.length + 70000, user_id: 'other_whale', entity_kind: 'realm', entity_id: rmId, quantity: 1, is_unique: true, source: 'gacha' });
+    }
+    const seqUniqExh = [0.0001, 0.5, 0.75, 0.10, 0.0];
+    let idxUE = 0;
+    const rUniqExh = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: () => seqUniqExh[idxUE++] ?? 0.0 });
+    assert.equal(rUniqExh.success, true);
+    assert.equal(rUniqExh.results[0].kind, 'domain');
+    assert.equal(rUniqExh.results[0].rarity_key, 'mythic');
+    assert.equal(rUniqExh.results[0].is_unique, false);
+
+    // 9d. /autoroll pool:'signature' matches standard mythic Lãnh Địa when target:'mythic'
+    const seqArDom = [0.005, 0.5, 0.85, 0.50, 0.0];
+    let idxAr = 0;
+    const arDomRes = await autoRollGacha(uid, {
+      pool: 'signature',
+      target: 'mythic',
+      maxRolls: 10,
+      useTicket: true,
+      skipCooldown: true,
+      testCtx: {
+        getBalance: async () => 500_000,
+        runBatch: (batchCount) => rollSignatureGacha(uid, {
+          count: batchCount,
+          payWith: 'tickets',
+          rng: () => seqArDom[idxAr++] ?? 0.5,
+        }),
+      },
+    });
+    assert.equal(arDomRes.success, true);
+    assert.equal(arDomRes.target_hit, true, '/autoroll pool:signature target:mythic must hit standard mythic Lãnh Địa');
+    assert.match(arDomRes.title, /BỂ TỔNG ROLL/);
+  } finally {
+    __setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  // 9e. ensureTakenUniqueDomains DB error fails closed with full ticket refund
+  const errDb = createVampireUnifiedGachaMock({
+    users: [{
+      user_id: uid,
+      linh_thach: 500_000,
+      red_gold_crystals: 10,
+      signature_tickets: 10,
+      signature_pity: 0,
+      signature_fate_points: 0,
+      signature_wishlist_pet: 'hon_don_so_nguyen_angel',
+    }],
+  });
+  const domErrMock = {
+    from(tableName) {
+      const q = errDb.from(tableName);
+      if (tableName === 'user_domains') {
+        const origIn = q.in.bind(q);
+        q.in = (col, vals) => {
+          if (col === 'entity_id') {
+            return {
+              then(resolve) {
+                return Promise.resolve({ data: null, error: { code: '08006', message: 'Domain unique DB timeout' } }).then(resolve);
+              },
+            };
+          }
+          return origIn(col, vals);
+        };
+      }
+      return q;
+    },
+  };
+  __setSupabaseMockForSignatureRelics(domErrMock);
+  try {
+    const seqErr = [0.0001, 0.5, 0.75, 0.10];
+    let idxE = 0;
+    const resErr = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: () => seqErr[idxE++] ?? 0.5 });
+    assert.equal(resErr.success, false);
+    assert.match(resErr.message, /Unique domain ownership lookup failed/i);
+    assert.equal(errDb.tables.users[0].signature_tickets, 10, 'Must refund full ticket on unique domain DB failure');
+  } finally {
+    __setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  // 9f. Postgres 23505 unique conflict on user_domains falls back cleanly to standard mythic domain
+  const cflDb = createVampireUnifiedGachaMock({
+    users: [{
+      user_id: uid,
+      linh_thach: 500_000,
+      red_gold_crystals: 10,
+      signature_tickets: 10,
+      signature_pity: 0,
+      signature_fate_points: 0,
+      signature_wishlist_pet: 'hon_don_so_nguyen_angel',
+    }],
+  });
+  let dom23505Fired = false;
+  const dom23505Mock = {
+    from(tableName) {
+      const q = cflDb.from(tableName);
+      if (tableName === 'user_domains') {
+        const origInsert = q.insert.bind(q);
+        q.insert = (rows) => {
+          const row = Array.isArray(rows) ? rows[0] : rows;
+          if (row?.is_unique && !dom23505Fired) {
+            dom23505Fired = true;
+            return {
+              then(resolve) {
+                return Promise.resolve({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } }).then(resolve);
+              },
+            };
+          }
+          return origInsert(rows);
+        };
+      }
+      return q;
+    },
+  };
+  __setSupabaseMockForSignatureRelics(dom23505Mock);
+  try {
+    const seq23505 = [0.0001, 0.5, 0.75, 0.10, 0.0, 0.0];
+    let idxC = 0;
+    const res23505 = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: () => seq23505[idxC++] ?? 0.0 });
+    assert.equal(res23505.success, true, `23505 domain conflict must fall back cleanly, got: ${res23505.message}`);
+    assert.equal(dom23505Fired, true);
+    assert.equal(res23505.results[0].kind, 'domain');
+    assert.equal(res23505.results[0].rarity_key, 'mythic');
+    assert.equal(res23505.results[0].is_unique, false);
+  } finally {
+    __setSupabaseMockForSignatureRelics(undefined);
+  }
 });

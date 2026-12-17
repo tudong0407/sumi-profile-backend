@@ -145,10 +145,10 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   ].join('\n'),
 
   signature_phap_tuong: [
-    '[ĐÀI QUAY TRẤN CỨU CỰC R1–R5, HUYẾT VỰC VAMPIRE & PHÁP TƯỚNG THÁI SƠ] (/quaytran, /phaptuong, /autoroll):',
-    '• /quaytran v3.0 Bể Mở 219 Trấn (73 Pet HN gồm 5 Vampire + 15 Huyết Vực Cứu Cực; 3 TT=15 Vé, 200 LT/Vé, 10x=9 Vé/1.800 LT): 0.0065% miễn Luck, Hard Pity 9.580, 4:1:0 tự Tinh Luyện R1–R5. /autoroll loai:signature (phí 10%, 0% nếu dùng Vé).',
-    '• Luật 6-Cứu-Cực Vampire: 100% Huyết Vực Cứu Cực (Khắc Ấn D–S) + 70% Pháp Bảo Cứu Cực (0% Set PB). Thiên Thần đeo khác chủ giữ 1.14x & Set 2/3 (+8% SPD/+6% All). Dạng 2 (80 TT+80k LT) & Dạng 3 (160 TT+180k LT).',
-    '• /phaptuong: 30 nhánh (100%→200%), Thái Sơ 3/3 (300%→400% MAX); 7 bậc Linh Nguyên chốt UTC+7, ghép 5:1/25:1 (khóa Hồn Nguyên); bảo vệ phôi Pet sở hữu Trấn/Huyết Vực Cứu Cực.',
+    '[ĐÀI QUAY TRẤN BỂ TỔNG ROLL R1–R5, HUYẾT VỰC VAMPIRE & PHÁP TƯỚNG THÁI SƠ] (/quaytran, /phaptuong, /autoroll):',
+    '• /quaytran v3.0 là Bể Tổng Roll (881 món công khai): 219 Cứu Cực (73 Pet HN gồm 5 Vampire + 15 Huyết Vực; 0.0065% miễn Luck, Hard Pity 9.580, 4:1:0 R1–R5) + 50% Pháp Bảo (391) + 50% Lãnh Địa (271: Linh Vực/Thần Thức/Thần Cảnh gồm 60 món v3.0). 3 TT=15 Vé, 200 LT/Vé, 10x=9 Vé/1.800 LT; /autoroll loai:signature (+10% LT, 0% nếu dùng Vé).',
+    '• Luật 6-Cứu-Cực Vampire: 100% Huyết Vực Cứu Cực (Khắc Ấn D–S) + 70% Pháp Bảo Cứu Cực (0% Set PB). Thiên Thần khác chủ 1.14x & Set 2/3. Dạng 2 (80 TT+80k LT) & Dạng 3 (160 TT+180k LT).',
+    '• /phaptuong: 30 nhánh (100%→200%), Thái Sơ 3/3 (300%→400% MAX); 7 bậc Linh Nguyên chốt UTC+7, ghép 5:1/25:1 (khóa HN); bảo vệ phôi Pet sở hữu Trấn/Huyết Vực Cứu Cực.',
   ].join('\n'),
 
   dongphu_thutrieu: [
