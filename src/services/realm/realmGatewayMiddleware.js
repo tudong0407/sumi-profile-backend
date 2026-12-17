@@ -47,6 +47,7 @@ import {
   settleArrivedOrBlockedMarches,
   computeMarchSupplyStatus,
   resolveReturnDestination,
+  resupplyMarchAtFriendlyOutpost,
 } from './realmMarchService.js';
 import {
   resolveArmyClash,
@@ -74,6 +75,10 @@ import {
   dispatchOutpostConvoy,
   configureOutpostAutoConvoy,
   abandonOutpost,
+  allocateUnitsIntoOutpostWithCap,
+  allocateRawItemsIntoOutpostWithCap,
+  creditCitadelUnits,
+  resolveMiningCampHarvestBonus,
 } from './realmOutpostService.js';
 import { REALM_SYNC_TABLE_NAMES } from './realmSyncService.js';
 import {
@@ -391,6 +396,8 @@ const REALM_STATUS_403_CODES = new Set([
   'OUTPOST_SPECIALTY_BUILDING_FORBIDDEN',
   'OUTPOST_RESUPPLY_FORBIDDEN',
   'OUTPOST_OUTBOUND_BLOCKED',
+  'OUTPOST_NOT_OWNED',
+  'OUTPOST_FRIENDLY_FIRE_FORBIDDEN',
 ]);
 
 const REALM_STATUS_409_CODES = new Set([
@@ -409,6 +416,7 @@ const REALM_STATUS_409_CODES = new Set([
   'OUTPOST_TOO_CLOSE_TO_TRADE_CITY',
   'OUTPOST_TOO_CLOSE_TO_CAPITAL',
   'OUTPOST_CAP_REACHED',
+  'OUTPOST_ALREADY_RUINED',
 ]);
 
 const REALM_STATUS_400_PREFIXES = [
@@ -453,6 +461,7 @@ const REALM_STATUS_400_PREFIXES = [
   'INVALID_PERMADEATH_PHRASE',
   'NO_WOUNDED_UNITS',
   'NOT_A_VASSAL',
+  'BUILDING_MAX_LEVEL_REACHED',
 ];
 
 const MAX_PRODUCTION_QUEUE = 5;
@@ -543,9 +552,12 @@ function computeBusyResourcesFromMarches(activeMarchRows = []) {
   let busyBoats = 0;
   for (const m of activeMarchRows) {
     if (!m) continue;
-    const uMap = extractUnitsMapFromMarch(m);
-    for (const [ut, cnt] of Object.entries(uMap)) {
-      busyUnits[ut] = (busyUnits[ut] || 0) + cnt;
+    // Skip marches whose units were already physically deducted from origin (outpost garrison / found_outpost / convoy / evacuation)
+    if (!m.cargo_json?.unitsDeductedFromSource && !m.from_outpost_id) {
+      const uMap = extractUnitsMapFromMarch(m);
+      for (const [ut, cnt] of Object.entries(uMap)) {
+        busyUnits[ut] = (busyUnits[ut] || 0) + cnt;
+      }
     }
     const carts = Math.max(0, Math.floor(Number(m.carts_count || 0)));
     busyWagons += carts;
@@ -615,7 +627,7 @@ function sanitizeRealmErrorMessageVi(code, rawMsg) {
   // Never leak raw PostgreSQL / SQL / schema errors to end users
   if (
     /violates (foreign key|unique|check|not-null) constraint/i.test(text)
-    || /duplicate key value|syntax error at or near|relation ".*" does not exist|column ".*" does not exist|invalid input syntax|null value in column/i.test(text)
+    || /duplicate key value|syntax error at or near|relation ".*" does not exist|column ".*" does not exist|invalid input syntax|null value in column|permission denied|deadlock detected|could not serialize/i.test(text)
   ) {
     return 'Dữ liệu thao tác không hợp lệ hoặc xung đột hệ thống, vui lòng thử lại sau.';
   }
@@ -699,6 +711,13 @@ function sanitizeRealmErrorMessageVi(code, rawMsg) {
 
 function mapRealmErrorToHttp(err) {
   if (Number.isInteger(err?.status) && err.status >= 400 && err.status < 600) {
+    if (err.status >= 500) {
+      return {
+        status: err.status,
+        error: 'REALM_INTERNAL_ERROR',
+        message: 'Lỗi hệ thống Vạn Giới, vui lòng thử lại sau.',
+      };
+    }
     const code = String(err.code || 'REALM_ACTION_FAILED').trim();
     return {
       status: err.status,
@@ -708,6 +727,21 @@ function mapRealmErrorToHttp(err) {
   }
   const code = String(err?.code || '').trim();
   const rawMsg = String(err?.message || 'Thao tác Vạn Giới thất bại.');
+  // Real PostgreSQL 5-character SQLSTATE codes (e.g. 42P01, 42501, 22P02, 23505) must NEVER leak raw messages as HTTP 400 (Finding #7)
+  if (code && /^[0-9A-Z]{5}$/.test(code)) {
+    if (code === '40001') {
+      return {
+        status: 409,
+        error: 'SERIALIZATION_FAILURE',
+        message: 'Xung đột đồng bộ dữ liệu, vui lòng thử lại thao tác.',
+      };
+    }
+    return {
+      status: 500,
+      error: 'REALM_INTERNAL_ERROR',
+      message: 'Lỗi hệ thống Vạn Giới, vui lòng thử lại sau.',
+    };
+  }
   const msg = sanitizeRealmErrorMessageVi(code, rawMsg);
   if (code) {
     if (REALM_STATUS_403_CODES.has(code)) {
@@ -1125,6 +1159,79 @@ async function resolveAndDeductDepartureSupplies(tx, citadel, totalUnits, explic
   };
 }
 
+async function resolveAndDeductOutpostDepartureSupplies(tx, outpost, totalUnits, explicitCargo, nowIso) {
+  const units = Math.max(0, Math.floor(Number(totalUnits || 0)));
+  const foodCap = units;
+  const waterCap = Number((units * 0.1).toFixed(2));
+  if (!outpost || units <= 0) {
+    return { carriedFoodTons: foodCap, carriedWaterTons: waterCap };
+  }
+  const curFood = Math.max(0, Math.floor(Number(outpost.food_stock ?? 0)));
+  const curWater = Math.max(0, Math.floor(Number(outpost.water_stock ?? 0)));
+  const reqFood = explicitCargo?.foodTons !== undefined && explicitCargo?.foodTons !== null && Number.isFinite(Number(explicitCargo.foodTons))
+    ? Math.max(0, Math.min(foodCap, Number(explicitCargo.foodTons)))
+    : Math.min(foodCap, curFood);
+  const reqWater = explicitCargo?.waterTons !== undefined && explicitCargo?.waterTons !== null && Number.isFinite(Number(explicitCargo.waterTons))
+    ? Math.max(0, Math.min(waterCap, Number(explicitCargo.waterTons)))
+    : Math.min(waterCap, curWater);
+  const loadedFood = Math.min(curFood, Math.max(0, reqFood));
+  const loadedWater = Math.min(curWater, Math.max(0, reqWater));
+  const deductFood = Math.min(curFood, Math.floor(loadedFood));
+  const deductWater = Math.min(curWater, Math.floor(loadedWater));
+  if ((deductFood > 0 || deductWater > 0) && typeof tx?.query === 'function') {
+    await tx.query(
+      `UPDATE realm.outposts
+       SET food_stock = GREATEST(0, food_stock - $1),
+           water_stock = GREATEST(0, water_stock - $2),
+           updated_at = $3::timestamptz
+       WHERE outpost_id = $4;`,
+      [deductFood, deductWater, nowIso, outpost.outpost_id],
+    );
+  }
+  return {
+    carriedFoodTons: Number(loadedFood.toFixed(2)),
+    carriedWaterTons: Number(loadedWater.toFixed(2)),
+  };
+}
+
+function scaleUnitsJsonForSurvivors(unitsJson = {}, survivingCombatCount = 0) {
+  const uj = unitsJson && typeof unitsJson === 'object' ? { ...unitsJson } : {};
+  const stacks = Array.isArray(uj.stacks) ? uj.stacks : [];
+  if (stacks.length === 0) {
+    return { ...uj, totalUnits: Math.max(0, Math.floor(Number(survivingCombatCount || 0))) };
+  }
+  const combatStacks = stacks.filter((s) => s && s.unitType !== 'worker' && Number(s.count || 0) > 0);
+  const workerStacks = stacks.filter((s) => s && s.unitType === 'worker' && Number(s.count || 0) > 0);
+  const totalCombat = combatStacks.reduce((sum, s) => sum + Math.floor(Number(s.count || 0)), 0);
+  const targetCombat = Math.max(0, Math.min(totalCombat, Math.floor(Number(survivingCombatCount || 0))));
+  const scaled = [];
+  if (totalCombat > 0 && targetCombat > 0) {
+    const ratio = targetCombat / totalCombat;
+    let assigned = 0;
+    const temp = combatStacks.map((s) => {
+      const orig = Math.floor(Number(s.count || 0));
+      const keep = Math.min(orig, Math.floor(orig * ratio));
+      assigned += keep;
+      return { ...s, count: keep, _orig: orig };
+    });
+    let rem = Math.max(0, targetCombat - assigned);
+    for (const item of temp) {
+      if (rem <= 0) break;
+      if (item.count < item._orig) {
+        item.count += 1;
+        rem -= 1;
+      }
+    }
+    for (const item of temp) {
+      const { _orig, ...clean } = item;
+      if (clean.count > 0) scaled.push(clean);
+    }
+  }
+  for (const w of workerStacks) scaled.push({ ...w });
+  const totalUnits = scaled.reduce((sum, s) => sum + Math.max(0, Math.floor(Number(s.count || 0))), 0);
+  return { ...uj, stacks: scaled, totalUnits };
+}
+
 function computeFarmAndWaterYield(citadel, facilitiesList, seasonName, elapsedHours, seasonSeed) {
   const hours = Math.max(0, Math.min(24, Number(elapsedHours || 0)));
   if (!citadel || hours <= 0) {
@@ -1236,20 +1343,40 @@ async function findTargetCitadelAtHex(tx, seasonId, q, r, excludeUserId = null) 
   return null;
 }
 
-async function findTargetOutpostAtHex(tx, seasonId, q, r, excludeUserId = null) {
+async function findOutpostAtHex(tx, seasonId, q, r) {
   const isTxClient = Boolean(tx && typeof tx.connect !== 'function' && typeof tx.release === 'function');
   const spName = 'sp_find_target_outpost';
   try {
     if (isTxClient) await tx.query(`SAVEPOINT ${spName};`);
     const res = await tx.query(
-      `SELECT * FROM realm.outposts WHERE season_id = $1 AND status <> 'ruined' AND ABS(center_q - $2) <= 2 AND ABS(center_r - $3) <= 2;`,
+      `SELECT o.*,
+              p.alliance_id AS owner_alliance_id,
+              p.meta AS owner_meta,
+              p.newbie_shield_until AS owner_newbie_shield_until,
+              p.display_name AS owner_display_name
+       FROM realm.outposts o
+       LEFT JOIN realm.players p ON p.player_id = o.player_id
+       WHERE o.season_id = $1 AND o.status <> 'ruined'
+         AND ABS(o.center_q - $2) <= 2 AND ABS(o.center_r - $3) <= 2;`,
       [seasonId, q, r],
     );
     if (isTxClient) await tx.query(`RELEASE SAVEPOINT ${spName};`);
     for (const row of (res?.rows || [])) {
-      if (excludeUserId && String(row.user_id) === String(excludeUserId)) continue;
       const hexes = computeOutpostHexes(Number(row.center_q), Number(row.center_r), Number(row.level || 1));
-      if (hexes.some((h) => h.q === q && h.r === r)) return row;
+      if (hexes.some((h) => h.q === q && h.r === r)) {
+        const ownerMeta = unwrapPlayerMeta(row.owner_meta);
+        return {
+          ...row,
+          _ownerPlayer: {
+            player_id: row.player_id,
+            user_id: row.user_id,
+            alliance_id: row.owner_alliance_id ?? row.alliance_id ?? null,
+            meta: ownerMeta,
+            newbie_shield_until: row.owner_newbie_shield_until || null,
+            display_name: row.owner_display_name || null,
+          },
+        };
+      }
     }
   } catch {
     if (isTxClient) {
@@ -1257,6 +1384,42 @@ async function findTargetOutpostAtHex(tx, seasonId, q, r, excludeUserId = null) 
       await tx.query(`RELEASE SAVEPOINT ${spName};`).catch(() => {});
     }
     // Graceful fallback if realm.outposts table is not migrated yet
+  }
+  return null;
+}
+
+async function findTargetOutpostAtHex(tx, seasonId, q, r, excludeUserId = null, requesterPlayer = null) {
+  const found = await findOutpostAtHex(tx, seasonId, q, r);
+  if (!found) return null;
+  if (excludeUserId && String(found.user_id) === String(excludeUserId)) return null;
+  if (requesterPlayer && canAccessOutpostResupply(found, requesterPlayer, found._ownerPlayer)) {
+    return null;
+  }
+  return found;
+}
+
+async function findFriendlyOutpostForMarch(tx, seasonId, marchRow, requesterPlayer) {
+  if (!marchRow || !requesterPlayer) return null;
+  const coordsToCheck = [];
+  if (marchRow.to_q != null && marchRow.to_r != null) {
+    coordsToCheck.push({ q: Math.trunc(Number(marchRow.to_q)), r: Math.trunc(Number(marchRow.to_r)) });
+  }
+  const rp = Array.isArray(marchRow.cargo_json?.resolvedPath) ? marchRow.cargo_json.resolvedPath : [];
+  for (let i = rp.length - 1; i >= 1; i -= 1) {
+    const pt = rp[i];
+    if (pt && Number.isFinite(Number(pt.q)) && Number.isFinite(Number(pt.r))) {
+      const pq = Math.trunc(Number(pt.q));
+      const pr = Math.trunc(Number(pt.r));
+      if (!coordsToCheck.some((c) => c.q === pq && c.r === pr)) {
+        coordsToCheck.push({ q: pq, r: pr });
+      }
+    }
+  }
+  for (const pt of coordsToCheck.slice(0, 6)) {
+    const op = await findOutpostAtHex(tx, seasonId, pt.q, pt.r);
+    if (op && op.status === 'active' && canAccessOutpostResupply(op, requesterPlayer, op._ownerPlayer)) {
+      return op;
+    }
   }
   return null;
 }
@@ -1875,17 +2038,39 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
     const hasMaturedRecruit = curRecruitQ.some((j) => j?.readyAt && Date.parse(j.readyAt) <= nowMs);
     const hasMaturedRefine = curRefineQ.some((j) => j?.readyAt && Date.parse(j.readyAt) <= nowMs);
     const hasOverdueMarch = rawActiveMarches.some((m) => m?.eta_at && Date.parse(m.eta_at) <= nowMs)
-      || rawHostileMarches.some((m) => m?.eta_at && Date.parse(m.eta_at) <= nowMs && citadel
-        && hexDistance(Number(m.to_q), Number(m.to_r), Number(citadel.center_q), Number(citadel.center_r)) <= 3);
+      || rawHostileMarches.some((m) => {
+        if (!m?.eta_at || Date.parse(m.eta_at) > nowMs) return false;
+        const hitsCitadel = Boolean(citadel && hexDistance(Number(m.to_q), Number(m.to_r), Number(citadel.center_q), Number(citadel.center_r)) <= 3);
+        const hitsOutpost = (myOutpostRows || []).some(
+          (op) => op && op.status !== 'ruined' && hexDistance(Number(m.to_q), Number(m.to_r), Number(op.center_q), Number(op.center_r)) <= 2,
+        );
+        return hitsCitadel || hitsOutpost;
+      });
 
     const hasOutpostTickDue = (myOutpostRows || []).some((op) => {
       if (!op) return false;
       const lastAccMs = op.meta?.last_accrual_at ? Date.parse(op.meta.last_accrual_at) : (op.updated_at ? Date.parse(op.updated_at) : 0);
       const lastUpMs = op.last_upkeep_at ? Date.parse(op.last_upkeep_at) : 0;
-      const dueAcc = Number.isFinite(lastAccMs) && lastAccMs > 0 && nowMs - lastAccMs >= 300_000;
-      const dueUp = Number.isFinite(lastUpMs) && lastUpMs > 0 && nowMs - lastUpMs >= 86_400_000;
-      const dueRuinClean = op.status === 'ruined';
-      const dueAutoConvoy = Boolean(op.auto_convoy_json?.enabled && currentStage >= OUTPOST_CONSTANTS.AUTO_CONVOY_MIN_STAGE);
+      const dueAcc = op.status !== 'ruined' && Number.isFinite(lastAccMs) && lastAccMs > 0 && nowMs - lastAccMs >= 300_000;
+      const dueUp = op.status !== 'ruined' && Number.isFinite(lastUpMs) && lastUpMs > 0 && nowMs - lastUpMs >= 86_400_000;
+      const ruinedAtMs = op.ruined_at ? Date.parse(op.ruined_at) : (op.meta?.ruined_at ? Date.parse(op.meta.ruined_at) : (op.updated_at ? Date.parse(op.updated_at) : 0));
+      const hasResidualGar = op.garrison_json && typeof op.garrison_json === 'object'
+        && Object.values(op.garrison_json).some((v) => Math.floor(Number(v || 0)) > 0);
+      const dueRuinClean = op.status === 'ruined' && (
+        hasResidualGar
+        || (Number.isFinite(ruinedAtMs) && ruinedAtMs > 0 && (nowMs - ruinedAtMs) >= OUTPOST_CONSTANTS.RUIN_CLEANUP_HOURS * 3_600_000)
+      );
+      const acCfg = op.auto_convoy_json && typeof op.auto_convoy_json === 'object' ? op.auto_convoy_json : null;
+      const acIntervalH = OUTPOST_CONSTANTS.AUTO_CONVOY_INTERVALS_HOURS.includes(Math.floor(Number(acCfg?.intervalHours)))
+        ? Math.floor(Number(acCfg.intervalHours))
+        : 6;
+      const acLastRunMs = acCfg?.lastRunAt ? Date.parse(acCfg.lastRunAt) : 0;
+      const dueAutoConvoy = Boolean(
+        op.status === 'active'
+        && acCfg?.enabled
+        && currentStage >= OUTPOST_CONSTANTS.AUTO_CONVOY_MIN_STAGE
+        && (!Number.isFinite(acLastRunMs) || acLastRunMs <= 0 || (nowMs - acLastRunMs) >= acIntervalH * 3_600_000),
+      );
       return dueAcc || dueUp || dueRuinClean || dueAutoConvoy;
     });
 
@@ -1933,20 +2118,27 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
             }
           }
 
-          // 0b. Phase 3.0B Outpost Lazy Production, Upkeep/Decay/Ruin Cleanup & Stage 2+ Auto-Convoy
+          // 0b. Phase 3.0B Outpost Lazy Production, Upkeep/Decay/Ruin Cleanup (with garrison evacuation!) & Stage 2+ Auto-Convoy
           if (hasOutpostTickDue && myOutpostRows.length > 0) {
             const opLockRes = await tx.query(
               `SELECT * FROM realm.outposts WHERE season_id = $1 AND user_id = $2 FOR UPDATE;`,
               [season.season_id, auth.userId],
             );
             for (const op of (opLockRes?.rows || [])) {
+              const prevStatus = op.status;
               const opTiles = allOutpostTileRows.filter((t) => String(t.outpost_id) === String(op.outpost_id));
               const upRes = settleOutpostUpkeepAndDecay(op, { tri_linh: playerTl, pvp_spoils_tl: playerPvpSpoils }, nowMs);
+              let opChanged = Boolean(upRes.upkeepChargedTl > 0 || upRes.status !== prevStatus);
               if (upRes.upkeepChargedTl > 0) {
                 const takePvp = Math.min(playerPvpSpoils, upRes.upkeepChargedTl);
                 playerPvpSpoils -= takePvp;
                 playerTl = Math.max(0, playerTl - (upRes.upkeepChargedTl - takePvp));
                 playerDirty = true;
+              }
+              if (upRes.evacuatedGarrison && Object.keys(upRes.evacuatedGarrison).length > 0) {
+                await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, upRes.evacuatedGarrison, nowIso);
+                opChanged = true;
+                recentEvents.push(`Tiền Đồn ${op.name} suy tàn thành phế tích — quân đồn trú đã rút an toàn về Thành Chính!`);
               }
               if (upRes.shouldCleanup) {
                 await tx.query(`DELETE FROM realm.outpost_tiles WHERE outpost_id = $1;`, [op.outpost_id]);
@@ -1960,11 +2152,11 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
               let opWater = Math.max(0, Math.floor(Number(op.water_stock || 0)));
               const opInv = { ...(op.inventory_json && typeof op.inventory_json === 'object' ? op.inventory_json : {}) };
               const opMeta = { ...(op.meta && typeof op.meta === 'object' ? op.meta : {}) };
+              let rawCurTotal = Object.entries(opInv).filter(([k]) => k.startsWith('raw_')).reduce((s, [, v]) => s + Math.max(0, Math.floor(Number(v || 0))), 0);
               if (opElapsedH >= 0.08 && op.status !== 'ruined') {
                 const prod = computeOutpostProduction(op, opTiles, seasonState, opElapsedH, { seasonSeed: Number(season?.seed) || 202628 });
                 opFood = Math.max(0, Math.min(prod.foodCap, opFood - prod.spoilageLostFood + prod.foodGain));
                 opWater = Math.max(0, Math.min(prod.waterCap, opWater + prod.waterGain));
-                let rawCurTotal = Object.entries(opInv).filter(([k]) => k.startsWith('raw_')).reduce((s, [, v]) => s + Math.max(0, Math.floor(Number(v || 0))), 0);
                 for (const [rk, rv] of Object.entries(prod.rawGains)) {
                   const room = Math.max(0, prod.rawCap - rawCurTotal);
                   const add = Math.min(room, rv);
@@ -1974,22 +2166,55 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                   }
                 }
                 opMeta.last_accrual_at = nowIso;
+                opChanged = true;
               }
-              await tx.query(
-                `UPDATE realm.outposts
-                 SET status = $1, hp = $2, def_power = $3, food_stock = $4, water_stock = $5,
-                     inventory_json = $6::jsonb, last_upkeep_at = $7::timestamptz, ruined_at = $8::timestamptz,
-                     meta = $9::jsonb, updated_at = $10::timestamptz
-                 WHERE outpost_id = $11;`,
-                [op.status, op.hp, op.def_power, opFood, opWater, JSON.stringify(opInv), op.last_upkeep_at, op.ruined_at || null, JSON.stringify(opMeta), nowIso, op.outpost_id],
-              );
+              if (opChanged) {
+                await tx.query(
+                  `UPDATE realm.outposts
+                   SET status = $1, hp = $2, def_power = $3, food_stock = $4, water_stock = $5,
+                       inventory_json = $6::jsonb, garrison_json = $7::jsonb, last_upkeep_at = $8::timestamptz,
+                       ruined_at = $9::timestamptz, meta = $10::jsonb, updated_at = $11::timestamptz
+                   WHERE outpost_id = $12;`,
+                  [op.status, op.hp, op.def_power, opFood, opWater, JSON.stringify(opInv), JSON.stringify(op.garrison_json || {}), op.last_upkeep_at, op.ruined_at || null, JSON.stringify(opMeta), nowIso, op.outpost_id],
+                );
+              }
 
-              // Stage 2+ Auto-Convoy evaluation respecting 25% source safety floor
+              // Stage 2+ Auto-Convoy evaluation respecting 25% source safety floor & configured direction (`to_citadel` vs `to_outpost`)
               if (op.status === 'active' && op.auto_convoy_json?.enabled && currentStage >= OUTPOST_CONSTANTS.AUTO_CONVOY_MIN_STAGE) {
                 const specs = getOutpostSpecs(op.specialty, op.level, opTiles, { q: op.center_q, r: op.center_r });
-                const acEval = evaluateAutoConvoyDispatch(
-                  op,
-                  {
+                const acDir = String(op.auto_convoy_json?.direction || 'to_citadel');
+                let acSourceStock;
+                let acDestCaps;
+                if (acDir === 'to_outpost') {
+                  const [citArmyRes, citBusyRes] = await Promise.all([
+                    tx.query(`SELECT unit_type, count FROM realm.army_units WHERE citadel_id = $1;`, [txCitadel.citadel_id]),
+                    tx.query(
+                      `SELECT units_json, cargo_json, carts_count, from_outpost_id FROM realm.marches
+                       WHERE season_id = $1 AND player_id = $2 AND status IN ('marching', 'returning', 'retreating', 'camping');`,
+                      [season.season_id, txPlayer.player_id],
+                    ),
+                  ]);
+                  const citFreeUnits = {};
+                  const { busyUnits: citBusy } = computeBusyResourcesFromMarches(citBusyRes?.rows || []);
+                  for (const r of (citArmyRes?.rows || [])) {
+                    citFreeUnits[r.unit_type] = Math.max(0, Math.floor(Number(r.count || 0)) - (citBusy[r.unit_type] || 0));
+                  }
+                  acSourceStock = {
+                    food: foodStockVal,
+                    water: waterStockVal,
+                    capFood: Math.max(foodStockVal, 1000),
+                    capWater: Math.max(waterStockVal, 1000),
+                    capRaw: 0,
+                    items: inv,
+                    availableUnits: citFreeUnits,
+                  };
+                  acDestCaps = {
+                    foodRoom: Math.max(0, specs.foodCap - opFood),
+                    waterRoom: Math.max(0, specs.waterCap - opWater),
+                    rawRoom: Math.max(0, specs.rawCap - rawCurTotal),
+                  };
+                } else {
+                  acSourceStock = {
                     food: opFood,
                     water: opWater,
                     capFood: specs.foodCap,
@@ -1997,22 +2222,44 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                     capRaw: specs.rawCap,
                     items: opInv,
                     availableUnits: op.garrison_json || {},
-                  },
-                  { foodRoom: Math.max(0, 50000 - foodStockVal), waterRoom: Math.max(0, 50000 - waterStockVal) },
-                  { stage: currentStage },
-                  nowMs,
-                );
+                  };
+                  acDestCaps = {
+                    foodRoom: Math.max(0, 50000 - foodStockVal),
+                    waterRoom: Math.max(0, 50000 - waterStockVal),
+                  };
+                }
+                const acEval = evaluateAutoConvoyDispatch(op, acSourceStock, acDestCaps, { stage: currentStage }, nowMs);
                 if (acEval.shouldDispatch) {
-                  await dispatchOutpostConvoy(tx, auth.userId, {
-                    seasonId: season.season_id,
-                    fromOutpostId: op.outpost_id,
-                    food: acEval.payload.food,
-                    water: acEval.payload.water,
-                    items: acEval.payload.items,
-                    units: acEval.payload.units,
-                    wagonsCount: acEval.payload.wagonsCount,
-                    useLinhChu: acEval.payload.useLinhChu,
-                  }, nowMs);
+                  const convoyParams = acDir === 'to_outpost'
+                    ? {
+                        seasonId: season.season_id,
+                        toOutpostId: op.outpost_id,
+                        food: acEval.payload.food,
+                        water: acEval.payload.water,
+                        items: acEval.payload.items,
+                        units: acEval.payload.units,
+                        wagonsCount: acEval.payload.wagonsCount,
+                        useLinhChu: acEval.payload.useLinhChu,
+                      }
+                    : {
+                        seasonId: season.season_id,
+                        fromOutpostId: op.outpost_id,
+                        food: acEval.payload.food,
+                        water: acEval.payload.water,
+                        items: acEval.payload.items,
+                        units: acEval.payload.units,
+                        wagonsCount: acEval.payload.wagonsCount,
+                        useLinhChu: acEval.payload.useLinhChu,
+                      };
+                  const dispAc = await dispatchOutpostConvoy(tx, auth.userId, convoyParams, nowMs);
+                  if (acDir === 'to_outpost' && dispAc?.transferred) {
+                    // Sync local buffered Citadel stock so final flush never overwrites the debited convoy supplies!
+                    foodStockVal = Math.max(0, foodStockVal - Math.max(0, Math.floor(Number(dispAc.transferred.food || 0))));
+                    waterStockVal = Math.max(0, waterStockVal - Math.max(0, Math.floor(Number(dispAc.transferred.water || 0))));
+                    for (const [ik, iq] of Object.entries(dispAc.transferred.items || {})) {
+                      inv[ik] = Math.max(0, Math.floor(Number(inv[ik] || 0)) - Math.max(0, Math.floor(Number(iq || 0))));
+                    }
+                  }
                   const nextAc = { ...op.auto_convoy_json, lastRunAt: nowIso };
                   await tx.query(
                     `UPDATE realm.outposts SET auto_convoy_json = $1::jsonb, updated_at = $2::timestamptz WHERE outpost_id = $3;`,
@@ -2171,43 +2418,125 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
 
             if (m.mission_type === 'found_outpost' && m.status === 'marching' && cargo.foundOutpost) {
               const spawned = await completeFoundOutpostOnArrival(tx, m, arriveMs, { userId: auth.userId });
-              recentEvents.push(`Đoàn Khai Hoang đã dựng xong ${spawned.outpost.name} Lv.1 tại (${spawned.outpost.center_q}, ${spawned.outpost.center_r})!`);
+              if (spawned?.spawned && spawned.outpost) {
+                recentEvents.push(`Đoàn Khai Hoang đã dựng xong ${spawned.outpost.name} Lv.1 tại (${spawned.outpost.center_q}, ${spawned.outpost.center_r})!`);
+              } else if (spawned?.collision) {
+                // Re-sync local buffered balances/inventory so final flush never overwrites the exact collision refund! (Finding #1)
+                playerPvpSpoils += Math.max(0, Math.floor(Number(spawned.refundedPvpTl || 0)));
+                playerTl += Math.max(0, Math.floor(Number(spawned.refundedPureTl || 0)));
+                for (const [rk, rq] of Object.entries(spawned.refundedMaterials || {})) {
+                  inv[rk] = Math.max(0, Math.floor(Number(inv[rk] || 0))) + Math.max(0, Math.floor(Number(rq || 0)));
+                }
+                recentEvents.push('Tọa độ Tiền Đồn đã có người lập trại trước — đã hoàn trả toàn bộ Tri Linh, vật liệu và Dân Công về Thành Chính!');
+              }
             } else if ((m.mission_type === 'supply_convoy' || m.mission_type === 'garrison_transfer') && m.status === 'marching' && cargo.convoyPayload) {
               const cp = cargo.convoyPayload;
               const destOpId = cp.toOutpostId || m.to_outpost_id || null;
               const uMap = extractUnitsMapFromMarch(m);
+              const hasOutpostCols = 'to_outpost_id' in m && 'relay_meta' in m;
               if (destOpId) {
                 const opRes = await tx.query(`SELECT * FROM realm.outposts WHERE outpost_id = $1 LIMIT 1 FOR UPDATE;`, [destOpId]);
                 const destOp = opRes?.rows?.[0] || null;
                 if (destOp && destOp.status !== 'ruined') {
                   const specs = getOutpostSpecs(destOp.specialty, destOp.level);
-                  const nextF = Math.min(specs.foodCap, Math.max(0, Math.floor(Number(destOp.food_stock || 0))) + Math.max(0, Math.floor(Number(cp.food || 0))));
-                  const nextW = Math.min(specs.waterCap, Math.max(0, Math.floor(Number(destOp.water_stock || 0))) + Math.max(0, Math.floor(Number(cp.water || 0))));
-                  const opInv = { ...(destOp.inventory_json && typeof destOp.inventory_json === 'object' ? destOp.inventory_json : {}) };
-                  for (const [k, qAdd] of Object.entries(cp.items || {})) {
-                    opInv[k] = Math.max(0, Math.floor(Number(opInv[k] || 0))) + Math.max(0, Math.floor(Number(qAdd || 0)));
-                  }
-                  const opGar = { ...(destOp.garrison_json && typeof destOp.garrison_json === 'object' ? destOp.garrison_json : {}) };
-                  if (cp.stayAtDestination) {
-                    for (const [ut, cnt] of Object.entries(uMap)) {
-                      opGar[ut] = Math.max(0, Math.floor(Number(opGar[ut] || 0))) + cnt;
-                    }
-                  }
+                  const curF = Math.max(0, Math.floor(Number(destOp.food_stock || 0)));
+                  const curW = Math.max(0, Math.floor(Number(destOp.water_stock || 0)));
+                  const addF = Math.max(0, Math.floor(Number(cp.food || 0)));
+                  const addW = Math.max(0, Math.floor(Number(cp.water || 0)));
+                  const nextF = Math.min(specs.foodCap, curF + addF);
+                  const nextW = Math.min(specs.waterCap, curW + addW);
+                  const overflowF = Math.max(0, (curF + addF) - nextF);
+                  const overflowW = Math.max(0, (curW + addW) - nextW);
+
+                  // Enforce rawCap & garrisonCap strictly on arrival (Finding #2)
+                  const rawAlloc = allocateRawItemsIntoOutpostWithCap(destOp.inventory_json || {}, cp.items || {}, specs.rawCap);
+                  const garAlloc = cp.stayAtDestination
+                    ? allocateUnitsIntoOutpostWithCap(destOp.garrison_json || {}, uMap, specs.garrisonCap)
+                    : { nextGarrison: destOp.garrison_json || {}, stationed: {}, overflow: {} };
+
                   await tx.query(
                     `UPDATE realm.outposts SET food_stock = $1, water_stock = $2, inventory_json = $3::jsonb, garrison_json = $4::jsonb, updated_at = $5::timestamptz WHERE outpost_id = $6;`,
-                    [nextF, nextW, JSON.stringify(opInv), JSON.stringify(opGar), nowIso, destOp.outpost_id],
+                    [nextF, nextW, JSON.stringify(rawAlloc.nextInv), JSON.stringify(garAlloc.nextGarrison), nowIso, destOp.outpost_id],
                   );
-                  await tx.query(
-                    `UPDATE realm.marches SET status = 'arrived', cur_q = $1, cur_r = $2, updated_at = $3::timestamptz WHERE march_id = $4;`,
-                    [destOp.center_q, destOp.center_r, nowIso, m.march_id],
-                  );
-                  recentEvents.push(`Đoàn Hậu Cần đã cập bến ${destOp.name}!`);
+
+                  // Return any food/water/raw/troop overflow cleanly to Main Citadel (0 lost items/troops!)
+                  if (overflowF > 0 || overflowW > 0 || Object.keys(rawAlloc.overflow).length > 0) {
+                    foodStockVal = Math.min(50000, foodStockVal + overflowF);
+                    waterStockVal = Math.min(50000, waterStockVal + overflowW);
+                    for (const [ok, oq] of Object.entries(rawAlloc.overflow)) {
+                      inv[ok] = Math.max(0, Math.floor(Number(inv[ok] || 0))) + oq;
+                    }
+                    citadelDirty = true;
+                  }
+                  if (cp.stayAtDestination && Object.keys(garAlloc.overflow).length > 0) {
+                    await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, garAlloc.overflow, nowIso);
+                  }
+
+                  if (cp.stayAtDestination) {
+                    await tx.query(
+                      `UPDATE realm.marches SET status = 'arrived', cur_q = $1, cur_r = $2, updated_at = $3::timestamptz WHERE march_id = $4;`,
+                      [destOp.center_q, destOp.center_r, nowIso, m.march_id],
+                    );
+                    recentEvents.push(`Đoàn Điều Quân đã nhập đồn ${destOp.name}!`);
+                  } else {
+                    // Non-staying supply_convoy returns its crew cleanly to origin (Outpost or Main Citadel)
+                    const retDest = m.from_outpost_id
+                      ? await resolveReturnDestination(tx, m, { mainCitadel: txCitadel, forRecall: true })
+                      : { rerouted: false, targetType: 'citadel', to_q: txCitadel.center_q, to_r: txCitadel.center_r };
+                    const returnEtaMs = arriveMs + legMs;
+                    if (nowMs >= returnEtaMs) {
+                      if (retDest.targetType === 'outpost' && retDest.outpost) {
+                        const origRes = await tx.query(`SELECT * FROM realm.outposts WHERE outpost_id = $1 LIMIT 1 FOR UPDATE;`, [retDest.outpostId]);
+                        const origOp = origRes?.rows?.[0];
+                        if (origOp && origOp.status !== 'ruined') {
+                          const oSpecs = getOutpostSpecs(origOp.specialty, origOp.level);
+                          const retGar = allocateUnitsIntoOutpostWithCap(origOp.garrison_json || {}, uMap, oSpecs.garrisonCap);
+                          await tx.query(`UPDATE realm.outposts SET garrison_json = $1::jsonb, updated_at = $2::timestamptz WHERE outpost_id = $3;`, [JSON.stringify(retGar.nextGarrison), nowIso, origOp.outpost_id]);
+                          if (Object.keys(retGar.overflow).length > 0) {
+                            await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, retGar.overflow, nowIso);
+                          }
+                        } else {
+                          await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, uMap, nowIso);
+                        }
+                      } else {
+                        await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, uMap, nowIso);
+                      }
+                      await tx.query(
+                        `UPDATE realm.marches SET status = 'arrived', cur_q = $1, cur_r = $2, updated_at = $3::timestamptz WHERE march_id = $4;`,
+                        [retDest.to_q, retDest.to_r, nowIso, m.march_id],
+                      );
+                    } else {
+                      const retToOpId = retDest.targetType === 'outpost' ? retDest.outpostId : null;
+                      const retCargo = { ...cargo, ...turnSnap.cargoPatch, convoyPayload: null, resolvedPath: [{ q: destOp.center_q, r: destOp.center_r }, { q: retDest.to_q, r: retDest.to_r }] };
+                      if (hasOutpostCols) {
+                        await tx.query(
+                          `UPDATE realm.marches
+                           SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
+                               to_outpost_id = $5, started_at = $6::timestamptz, eta_at = $7::timestamptz, cargo_json = $8::jsonb, updated_at = $9::timestamptz
+                           WHERE march_id = $10;`,
+                          [destOp.center_q, destOp.center_r, retDest.to_q, retDest.to_r, retToOpId, arriveIso, new Date(returnEtaMs).toISOString(), JSON.stringify(retCargo), nowIso, m.march_id],
+                        );
+                      } else {
+                        await tx.query(
+                          `UPDATE realm.marches
+                           SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
+                               started_at = $5::timestamptz, eta_at = $6::timestamptz, cargo_json = $7::jsonb, updated_at = $8::timestamptz
+                           WHERE march_id = $9;`,
+                          [destOp.center_q, destOp.center_r, retDest.to_q, retDest.to_r, arriveIso, new Date(returnEtaMs).toISOString(), JSON.stringify(retCargo), nowIso, m.march_id],
+                        );
+                      }
+                    }
+                    recentEvents.push(`Đoàn Hậu Cần đã cập bến ${destOp.name}!`);
+                  }
                 } else {
-                  // Destination outpost was razed mid-transit -> reroute to Main Citadel!
+                  // Destination outpost was razed mid-transit -> safely deliver supplies & troops to Main Citadel!
                   foodStockVal = Math.min(50000, foodStockVal + Math.max(0, Math.floor(Number(cp.food || 0))));
                   waterStockVal = Math.min(50000, waterStockVal + Math.max(0, Math.floor(Number(cp.water || 0))));
                   for (const [k, qAdd] of Object.entries(cp.items || {})) {
                     inv[k] = Math.max(0, Math.floor(Number(inv[k] || 0))) + Math.max(0, Math.floor(Number(qAdd || 0)));
+                  }
+                  if (cargo.unitsDeductedFromSource || m.from_outpost_id) {
+                    await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, uMap, nowIso);
                   }
                   citadelDirty = true;
                   await tx.query(
@@ -2221,6 +2550,9 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                 waterStockVal = Math.min(50000, waterStockVal + Math.max(0, Math.floor(Number(cp.water || 0))));
                 for (const [k, qAdd] of Object.entries(cp.items || {})) {
                   inv[k] = Math.max(0, Math.floor(Number(inv[k] || 0))) + Math.max(0, Math.floor(Number(qAdd || 0)));
+                }
+                if (cargo.unitsDeductedFromSource || m.from_outpost_id) {
+                  await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, uMap, nowIso);
                 }
                 citadelDirty = true;
                 await tx.query(
@@ -2250,40 +2582,107 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
               const qtyGain = Math.max(0, Math.floor(Number(harvestRes?.harvestedQty || 0)));
               const fCost = Math.min(foodStockVal, Math.max(2, Math.ceil(harvestRes?.consumedFood || 4)));
               const wCost = Math.min(waterStockVal, Math.max(2, Math.ceil(harvestRes?.consumedWater || 4)));
-              foodStockVal = Math.max(0, foodStockVal - fCost);
-              waterStockVal = Math.max(0, waterStockVal - wCost);
-              citadelDirty = true;
+              if (!ht.fromOutpostId && !m.from_outpost_id) {
+                foodStockVal = Math.max(0, foodStockVal - fCost);
+                waterStockVal = Math.max(0, waterStockVal - wCost);
+                citadelDirty = true;
+              }
 
               const harvestedCargo = { rawId: ht.rawId, rawName: ht.rawName || ht.rawId, qty: qtyGain };
-              const returnEtaMs = arriveMs + legMs;
+              const hasOriginOutpost = Boolean(ht.fromOutpostId || m.from_outpost_id);
+              const retDest = hasOriginOutpost
+                ? await resolveReturnDestination(tx, m, { mainCitadel: txCitadel, forRecall: true })
+                : { rerouted: false, targetType: 'citadel', to_q: txCitadel.center_q, to_r: txCitadel.center_r };
+              const returnLegMs = retDest.rerouted
+                ? Math.max(15_000, Math.round(hexDistance(ht.q, ht.r, retDest.to_q, retDest.to_r) * Math.max(1, Number(m.pace_min_per_hex || 5)) * 60_000))
+                : legMs;
+              const returnEtaMs = arriveMs + returnLegMs;
+              const hasOutpostCols = 'to_outpost_id' in m && 'relay_meta' in m;
               if (nowMs >= returnEtaMs) {
-                inv[ht.rawId] = Math.max(0, Math.floor(Number(inv[ht.rawId] || 0))) + qtyGain;
-                if (FOOD_RAW_IDS.has(ht.rawId)) foodStockVal += Math.floor(qtyGain * 0.5);
                 const endSnap = snapshotMarchSupplies({ ...m, cargo_json: { ...cargo, ...turnSnap.cargoPatch } }, returnEtaMs, season?.starts_at || null);
-                foodStockVal = Math.min(50000, foodStockVal + Math.floor(endSnap.sup.foodTonsLeft || 0));
-                waterStockVal = Math.min(50000, waterStockVal + Math.floor(endSnap.sup.waterTonsLeft || 0));
+                const uMap = extractUnitsMapFromMarch(m);
+                if (retDest.targetType === 'outpost' && retDest.outpost) {
+                  const opLock = await tx.query(`SELECT * FROM realm.outposts WHERE outpost_id = $1 LIMIT 1 FOR UPDATE;`, [retDest.outpostId]);
+                  const destOp = opLock?.rows?.[0];
+                  if (destOp && destOp.status !== 'ruined') {
+                    const specs = getOutpostSpecs(destOp.specialty, destOp.level);
+                    const rawAlloc = allocateRawItemsIntoOutpostWithCap(destOp.inventory_json || {}, { [ht.rawId]: qtyGain }, specs.rawCap);
+                    const garAlloc = (cargo.unitsDeductedFromSource || m.from_outpost_id)
+                      ? allocateUnitsIntoOutpostWithCap(destOp.garrison_json || {}, uMap, specs.garrisonCap)
+                      : { nextGarrison: destOp.garrison_json || {}, overflow: {} };
+                    const nextOpF = Math.min(specs.foodCap, Math.max(0, Math.floor(Number(destOp.food_stock || 0))) + Math.floor(endSnap.sup.foodTonsLeft || 0));
+                    const nextOpW = Math.min(specs.waterCap, Math.max(0, Math.floor(Number(destOp.water_stock || 0))) + Math.floor(endSnap.sup.waterTonsLeft || 0));
+                    await tx.query(
+                      `UPDATE realm.outposts SET food_stock = $1, water_stock = $2, inventory_json = $3::jsonb, garrison_json = $4::jsonb, updated_at = $5::timestamptz WHERE outpost_id = $6;`,
+                      [nextOpF, nextOpW, JSON.stringify(rawAlloc.nextInv), JSON.stringify(garAlloc.nextGarrison), nowIso, destOp.outpost_id],
+                    );
+                    if (Object.keys(rawAlloc.overflow).length > 0) {
+                      for (const [ok, oq] of Object.entries(rawAlloc.overflow)) inv[ok] = Math.max(0, Math.floor(Number(inv[ok] || 0))) + oq;
+                      citadelDirty = true;
+                    }
+                    if (Object.keys(garAlloc.overflow).length > 0) {
+                      await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, garAlloc.overflow, nowIso);
+                    }
+                    recentEvents.push(`Đoàn Dân Công đã mang +${qtyGain} ${harvestedCargo.rawName} về ${destOp.name}!`);
+                  } else {
+                    inv[ht.rawId] = Math.max(0, Math.floor(Number(inv[ht.rawId] || 0))) + qtyGain;
+                    if (FOOD_RAW_IDS.has(ht.rawId)) foodStockVal += Math.floor(qtyGain * 0.5);
+                    foodStockVal = Math.min(50000, foodStockVal + Math.floor(endSnap.sup.foodTonsLeft || 0));
+                    waterStockVal = Math.min(50000, waterStockVal + Math.floor(endSnap.sup.waterTonsLeft || 0));
+                    if (cargo.unitsDeductedFromSource || m.from_outpost_id) {
+                      await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, uMap, nowIso);
+                    }
+                    citadelDirty = true;
+                    recentEvents.push(`Tiền Đồn xuất phát đã bị phá hủy — đoàn Dân Công chuyển +${qtyGain} ${harvestedCargo.rawName} an toàn về Kho Thành!`);
+                  }
+                } else {
+                  inv[ht.rawId] = Math.max(0, Math.floor(Number(inv[ht.rawId] || 0))) + qtyGain;
+                  if (FOOD_RAW_IDS.has(ht.rawId)) foodStockVal += Math.floor(qtyGain * 0.5);
+                  foodStockVal = Math.min(50000, foodStockVal + Math.floor(endSnap.sup.foodTonsLeft || 0));
+                  waterStockVal = Math.min(50000, waterStockVal + Math.floor(endSnap.sup.waterTonsLeft || 0));
+                  if (cargo.unitsDeductedFromSource || m.from_outpost_id) {
+                    await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, uMap, nowIso);
+                  }
+                  citadelDirty = true;
+                  recentEvents.push(`Đoàn Dân Công đã mang +${qtyGain} ${harvestedCargo.rawName} về Kho Thành!`);
+                }
                 await tx.query(
                   `UPDATE realm.marches
                    SET status = 'arrived', cur_q = $1, cur_r = $2, cargo_json = $3::jsonb, updated_at = $4::timestamptz
                    WHERE march_id = $5;`,
-                  [txCitadel.center_q, txCitadel.center_r, JSON.stringify({ ...cargo, ...endSnap.cargoPatch, harvestedCargo }), nowIso, m.march_id],
+                  [retDest.to_q, retDest.to_r, JSON.stringify({ ...cargo, ...endSnap.cargoPatch, harvestedCargo }), nowIso, m.march_id],
                 );
-                recentEvents.push(`Đoàn Dân Công đã mang +${qtyGain} ${harvestedCargo.rawName} về Kho Thành!`);
               } else {
                 const nextCargo = {
                   ...cargo,
                   ...turnSnap.cargoPatch,
                   harvestedCargo,
-                  resolvedPath: [{ q: ht.q, r: ht.r }, { q: txCitadel.center_q, r: txCitadel.center_r }],
+                  resolvedPath: [{ q: ht.q, r: ht.r }, { q: retDest.to_q, r: retDest.to_r }],
                 };
-                await tx.query(
-                  `UPDATE realm.marches
-                   SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
-                       started_at = $5::timestamptz, eta_at = $6::timestamptz, cargo_json = $7::jsonb, updated_at = $8::timestamptz
-                   WHERE march_id = $9;`,
-                  [ht.q, ht.r, txCitadel.center_q, txCitadel.center_r, arriveIso, new Date(returnEtaMs).toISOString(), JSON.stringify(nextCargo), nowIso, m.march_id],
-                );
-                recentEvents.push(`Dân Công đã khai thác +${qtyGain} ${harvestedCargo.rawName} tại (${ht.q}, ${ht.r}) và đang gùi về Thành!`);
+                const retToOpId = retDest.targetType === 'outpost' ? retDest.outpostId : null;
+                const nextRelayMeta = {
+                  ...(m.relay_meta && typeof m.relay_meta === 'object' ? m.relay_meta : {}),
+                  ...(retDest.rerouted ? { reroutedFromOutpostId: retDest.clearedOutpostId, rerouteReason: retDest.reason, reroutedToCitadelId: txCitadel.citadel_id, reroutedAt: arriveIso } : {}),
+                };
+                if (hasOutpostCols) {
+                  await tx.query(
+                    `UPDATE realm.marches
+                     SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
+                         to_outpost_id = $5, relay_meta = $6::jsonb, started_at = $7::timestamptz, eta_at = $8::timestamptz,
+                         cargo_json = $9::jsonb, updated_at = $10::timestamptz
+                     WHERE march_id = $11;`,
+                    [ht.q, ht.r, retDest.to_q, retDest.to_r, retToOpId, JSON.stringify(nextRelayMeta), arriveIso, new Date(returnEtaMs).toISOString(), JSON.stringify(nextCargo), nowIso, m.march_id],
+                  );
+                } else {
+                  await tx.query(
+                    `UPDATE realm.marches
+                     SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
+                         started_at = $5::timestamptz, eta_at = $6::timestamptz, cargo_json = $7::jsonb, updated_at = $8::timestamptz
+                     WHERE march_id = $9;`,
+                    [ht.q, ht.r, retDest.to_q, retDest.to_r, arriveIso, new Date(returnEtaMs).toISOString(), JSON.stringify(nextCargo), nowIso, m.march_id],
+                  );
+                }
+                recentEvents.push(`Dân Công đã khai thác +${qtyGain} ${harvestedCargo.rawName} tại (${ht.q}, ${ht.r}) và đang gùi về ${retDest.targetType === 'outpost' ? (retDest.outpost?.name || 'Tiền Đồn') : 'Thành Chính'}!`);
               }
             } else if (m.mission_type === 'trade' && m.status === 'marching' && cargo.tradeOrder) {
               const to = cargo.tradeOrder;
@@ -2638,27 +3037,46 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                 }
               } else {
                 const tradeCity = findRegionalTradeCityAtHex(Number(m.to_q), Number(m.to_r), Number(season?.grid_size || 900));
-                const targetOutpost = !tradeCity
-                  ? await findTargetOutpostAtHex(tx, season.season_id, Number(m.to_q), Number(m.to_r), auth.userId)
+                const targetOutpostAny = !tradeCity
+                  ? await findOutpostAtHex(tx, season.season_id, Number(m.to_q), Number(m.to_r))
                   : null;
+                const isFriendlyOutpost = Boolean(
+                  targetOutpostAny && canAccessOutpostResupply(targetOutpostAny, txPlayer, targetOutpostAny._ownerPlayer),
+                );
+                const targetOutpost = targetOutpostAny && !isFriendlyOutpost ? targetOutpostAny : null;
+                const hasOutpostCols = 'to_outpost_id' in m && 'relay_meta' in m;
+
                 if (targetOutpost) {
                   const raidRes = await resolveOutpostSupplyCutRaid(tx, m, targetOutpost, {
                     nowMs: arriveMs,
                     seasonId: season.season_id,
                     attackerPlayer: txPlayer,
                   });
-                  if (raidRes.attackerWon) {
-                    foodStockVal = Math.min(50000, foodStockVal + Math.max(0, Number(raidRes.loot?.food || 0)));
-                    waterStockVal = Math.min(50000, waterStockVal + Math.max(0, Number(raidRes.loot?.water || 0)));
-                    for (const [rk, rq] of Object.entries(raidRes.loot?.raw || {})) {
-                      inv[rk] = Math.max(0, Math.floor(Number(inv[rk] || 0))) + Math.max(0, Math.floor(Number(rq || 0)));
+                  // Apply attacker casualties/wounded consistently (Finding #6)
+                  const clash = raidRes.clash || { attackerLosses: 0, attackerWounded: 0, attackerSurvivors: atkGroup.count, defenderLosses: 0, defenderWounded: 0 };
+                  if (!cargo.unitsDeductedFromSource && !m.from_outpost_id && atkGroup.count > 0 && clash.attackerLosses > 0) {
+                    const lossFrac = clash.attackerLosses / atkGroup.count;
+                    const woundFrac = clash.attackerWounded / Math.max(1, clash.attackerLosses);
+                    for (const [ut, cnt] of Object.entries(atkUnitsMap)) {
+                      if (ut === 'worker' || cnt <= 0) continue;
+                      const lost = Math.min(cnt, Math.round(cnt * lossFrac));
+                      const wnd = Math.round(lost * woundFrac);
+                      if (lost > 0) {
+                        await tx.query(
+                          `UPDATE realm.army_units
+                           SET count = GREATEST(0, count - $1), wounded = wounded + $2, updated_at = $3::timestamptz
+                           WHERE citadel_id = $4 AND unit_type = $5;`,
+                          [lost, wnd, nowIso, txCitadel.citadel_id, ut],
+                        );
+                      }
                     }
-                    citadelDirty = true;
                   }
+                  const scaledUnitsJson = scaleUnitsJsonForSurvivors(m.units_json, clash.attackerSurvivors);
+
                   const raidSummary = raidRes.attackerWon
                     ? `Đột kích Tiền Đồn ${targetOutpost.name} THẮNG! Cướp ${raidRes.loot.food} Lương, ${raidRes.loot.water} Nước (pvp_spoils • 0 TL • 0% Chư Hầu)${raidRes.razed ? ' và thiêu rụi thành Phế Tích!' : ` (hạ xuống Lv.${raidRes.newLevel})!`}`
-                    : `Đột kích Tiền Đồn ${targetOutpost.name} THẤT BẠI!`;
-                  pMeta = appendBattleReport(pMeta, buildDetailedBattleReport({
+                    : `Đột kích Tiền Đồn ${targetOutpost.name} THẤT BẠI (tổn thất ${clash.attackerLosses} quân, thương binh ${clash.attackerWounded})!`;
+                  const atkRaidReport = buildDetailedBattleReport({
                     id: `br_op_${m.march_id}`,
                     type: 'outpost_raid',
                     kind: 'outpost_raid',
@@ -2670,11 +3088,122 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                     q: Number(targetOutpost.center_q),
                     r: Number(targetOutpost.center_r),
                     attackerUnits: atkGroup.count,
+                    defenderUnits: Number(raidRes.defenderUnitsCount || 0),
+                    attackerLosses: clash.attackerLosses,
+                    defenderLosses: clash.defenderLosses,
+                    woundedRecovered: clash.attackerWounded,
                     vassalized: false,
                     extra: { raid: raidRes },
-                  }));
+                  });
+                  pMeta = appendBattleReport(pMeta, atkRaidReport);
                   playerDirty = true;
+
+                  // Persist Defender Battle Report on defender player (Finding #6)
+                  const defPid = raidRes.defenderPlayerId || targetOutpost.player_id;
+                  if (defPid) {
+                    const defPRes = await tx.query(`SELECT player_id, meta FROM realm.players WHERE player_id = $1 LIMIT 1 FOR UPDATE;`, [defPid]);
+                    const defPRow = defPRes?.rows?.[0];
+                    if (defPRow) {
+                      const defReport = buildDetailedBattleReport({
+                        id: `br_def_op_${m.march_id}`,
+                        type: 'outpost_raid',
+                        kind: 'outpost_raid',
+                        at: arriveIso,
+                        outcome: raidRes.attackerWon ? 'defeat' : 'victory',
+                        title: raidRes.attackerWon ? `Tiền Đồn ${targetOutpost.name} Bị Đột Kích` : `Thủ Tiền Đồn ${targetOutpost.name} Thành Công`,
+                        summary: raidRes.attackerWon
+                          ? `${myOwnerName || txCitadel.name} đã đột kích ${targetOutpost.name} (cướp ${raidRes.loot.food} Lương, ${raidRes.loot.water} Nước • 0 TL • 0% Chư Hầu)${raidRes.razed ? ' và phá thành Phế Tích!' : ` (hạ xuống Lv.${raidRes.newLevel}).`}`
+                          : `Đã đẩy lùi ${myOwnerName || txCitadel.name} đột kích ${targetOutpost.name} (địch tổn thất ${clash.attackerLosses} quân).`,
+                        targetName: myOwnerName || txCitadel.name,
+                        q: Number(targetOutpost.center_q),
+                        r: Number(targetOutpost.center_r),
+                        attackerUnits: atkGroup.count,
+                        defenderUnits: Number(raidRes.defenderUnitsCount || 0),
+                        attackerLosses: clash.attackerLosses,
+                        defenderLosses: clash.defenderLosses,
+                        woundedRecovered: clash.defenderWounded,
+                        vassalized: false,
+                        extra: { raid: raidRes },
+                      });
+                      const nextDefMeta = appendBattleReport(unwrapPlayerMeta(defPRow.meta), defReport);
+                      await tx.query(
+                        `UPDATE realm.players SET meta = $1::jsonb, updated_at = $2::timestamptz WHERE player_id = $3;`,
+                        [JSON.stringify(nextDefMeta), nowIso, defPRow.player_id],
+                      );
+                    }
+                  }
                   recentEvents.push(raidSummary);
+
+                  const retDest = m.from_outpost_id
+                    ? await resolveReturnDestination(tx, m, { mainCitadel: txCitadel, forRecall: true })
+                    : { rerouted: false, targetType: 'citadel', to_q: txCitadel.center_q, to_r: txCitadel.center_r };
+                  const raidLootPayload = raidRes.attackerWon && clash.attackerSurvivors > 0 ? raidRes.loot : null;
+
+                  if (clash.attackerSurvivors <= 0) {
+                    await tx.query(
+                      `UPDATE realm.marches SET status = 'arrived', cur_q = $1, cur_r = $2, units_json = $3::jsonb, cargo_json = $4::jsonb, updated_at = $5::timestamptz WHERE march_id = $6;`,
+                      [targetOutpost.center_q, targetOutpost.center_r, JSON.stringify(scaledUnitsJson), JSON.stringify({ ...cargo, ...turnSnap.cargoPatch, siegeReport: atkRaidReport }), nowIso, m.march_id],
+                    );
+                  } else if (nowMs >= returnEtaMs) {
+                    const endSnap = snapshotMarchSupplies({ ...m, units_json: scaledUnitsJson, cargo_json: { ...cargo, ...turnSnap.cargoPatch } }, returnEtaMs, season?.starts_at || null);
+                    const survUnitsMap = extractUnitsMapFromMarch({ units_json: scaledUnitsJson });
+                    if (raidLootPayload) {
+                      foodStockVal = Math.min(50000, foodStockVal + Math.max(0, Number(raidLootPayload.food || 0)));
+                      waterStockVal = Math.min(50000, waterStockVal + Math.max(0, Number(raidLootPayload.water || 0)));
+                      for (const [rk, rq] of Object.entries(raidLootPayload.raw || {})) {
+                        inv[rk] = Math.max(0, Math.floor(Number(inv[rk] || 0))) + Math.max(0, Math.floor(Number(rq || 0)));
+                      }
+                      citadelDirty = true;
+                    }
+                    foodStockVal = Math.min(50000, foodStockVal + Math.floor(endSnap.sup.foodTonsLeft || 0));
+                    waterStockVal = Math.min(50000, waterStockVal + Math.floor(endSnap.sup.waterTonsLeft || 0));
+                    citadelDirty = true;
+                    if (cargo.unitsDeductedFromSource || m.from_outpost_id) {
+                      await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, survUnitsMap, nowIso);
+                    }
+                    await tx.query(
+                      `UPDATE realm.marches SET status = 'arrived', cur_q = $1, cur_r = $2, units_json = $3::jsonb, cargo_json = $4::jsonb, updated_at = $5::timestamptz WHERE march_id = $6;`,
+                      [retDest.to_q, retDest.to_r, JSON.stringify(scaledUnitsJson), JSON.stringify({ ...cargo, ...endSnap.cargoPatch, siegeReport: atkRaidReport }), nowIso, m.march_id],
+                    );
+                  } else {
+                    const nextCargo = {
+                      ...cargo,
+                      ...turnSnap.cargoPatch,
+                      ...(raidLootPayload ? { raidLoot: raidLootPayload } : {}),
+                      siegeReport: atkRaidReport,
+                      resolvedPath: [{ q: Number(m.to_q), r: Number(m.to_r) }, { q: retDest.to_q, r: retDest.to_r }],
+                    };
+                    const retToOpId = retDest.targetType === 'outpost' ? retDest.outpostId : null;
+                    if (hasOutpostCols) {
+                      await tx.query(
+                        `UPDATE realm.marches
+                         SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
+                             to_outpost_id = $5, started_at = $6::timestamptz, eta_at = $7::timestamptz,
+                             units_json = $8::jsonb, cargo_json = $9::jsonb, updated_at = $10::timestamptz
+                         WHERE march_id = $11;`,
+                        [m.to_q, m.to_r, retDest.to_q, retDest.to_r, retToOpId, arriveIso, new Date(returnEtaMs).toISOString(), JSON.stringify(scaledUnitsJson), JSON.stringify(nextCargo), nowIso, m.march_id],
+                      );
+                    } else {
+                      await tx.query(
+                        `UPDATE realm.marches
+                         SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
+                             started_at = $5::timestamptz, eta_at = $6::timestamptz,
+                             units_json = $7::jsonb, cargo_json = $8::jsonb, updated_at = $9::timestamptz
+                         WHERE march_id = $10;`,
+                        [m.to_q, m.to_r, retDest.to_q, retDest.to_r, arriveIso, new Date(returnEtaMs).toISOString(), JSON.stringify(scaledUnitsJson), JSON.stringify(nextCargo), nowIso, m.march_id],
+                      );
+                    }
+                  }
+                } else if (targetOutpostAny && isFriendlyOutpost) {
+                  // Target became Ally/Clan mid-march: strictly ZERO friendly-fire raid!
+                  if (targetOutpostAny.status === 'active') {
+                    await resupplyMarchAtFriendlyOutpost(tx, m, targetOutpostAny, txPlayer, targetOutpostAny._ownerPlayer, arriveMs);
+                  }
+                  await tx.query(
+                    `UPDATE realm.marches SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2, started_at = $5::timestamptz, eta_at = $6::timestamptz, updated_at = $7::timestamptz WHERE march_id = $8;`,
+                    [m.to_q, m.to_r, txCitadel.center_q, txCitadel.center_r, arriveIso, new Date(returnEtaMs).toISOString(), nowIso, m.march_id],
+                  );
+                  recentEvents.push(`Tiền Đồn ${targetOutpostAny.name} thuộc phe Đồng Minh/Gia Tộc — hủy đột kích và chuyển sang rút quân an toàn.`);
                 } else if (tradeCity) {
                   const npcClash = resolveArmyClash(atkGroup, { type: 'shield', count: 450, atk: 150, def: 220, trainLv: 8 }, { isCitadelDefense: true });
                   if (!npcClash.attackerWon) {
@@ -2713,11 +3242,16 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                     playerDirty = true;
                     recentEvents.push(`Đánh ${tradeCity.city} thất bại! Thành Thương phản công ép bạn làm Chư Hầu (cống nạp 15%)!`);
                   }
+                  await tx.query(
+                    `UPDATE realm.marches SET status = 'arrived', cur_q = $1, cur_r = $2, updated_at = $3::timestamptz WHERE march_id = $4;`,
+                    [txCitadel.center_q, txCitadel.center_r, nowIso, m.march_id],
+                  );
+                } else {
+                  await tx.query(
+                    `UPDATE realm.marches SET status = 'arrived', cur_q = $1, cur_r = $2, updated_at = $3::timestamptz WHERE march_id = $4;`,
+                    [txCitadel.center_q, txCitadel.center_r, nowIso, m.march_id],
+                  );
                 }
-                await tx.query(
-                  `UPDATE realm.marches SET status = 'arrived', cur_q = $1, cur_r = $2, updated_at = $3::timestamptz WHERE march_id = $4;`,
-                  [txCitadel.center_q, txCitadel.center_r, nowIso, m.march_id],
-                );
               }
             } else if (m.mission_type === 'pet_skirmish' && m.status === 'marching' && cargo.petDeployment) {
               const pd = cargo.petDeployment;
@@ -2893,31 +3427,123 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                 await tx.query(`UPDATE realm.marches SET status = 'arrived', updated_at = $1::timestamptz WHERE march_id = $2;`, [nowIso, m.march_id]);
               }
             } else if (m.status === 'returning' || m.status === 'retreating') {
-              // Pinned Review Focus #3: Check razed origin outpost reroute before finalizing delivery!
-              if (m.from_outpost_id || m.to_outpost_id || m.relay_meta?.originOutpostId) {
-                const retDest = await resolveReturnDestination(tx, m, { mainCitadel: txCitadel });
-                if (retDest.rerouted) {
-                  recentEvents.push('Tiền Đồn xuất phát đã bị thiêu rụi — đoàn quân tự động chuyển hướng an toàn về Thành Chính!');
+              // Pinned Review Focus #3 & Finding #5: Live returning-march settlement with razed-outpost reroute AND active outpost delivery!
+              const hasOutpostCols = 'to_outpost_id' in m && 'relay_meta' in m;
+              const existingRelay = m.relay_meta && typeof m.relay_meta === 'object' ? { ...m.relay_meta } : {};
+              const hasOutpostRef = Boolean(m.from_outpost_id || m.to_outpost_id || existingRelay.originOutpostId || cargo.fromOutpostId);
+              const retDest = (hasOutpostRef && !existingRelay.reroutedToCitadelId)
+                ? await resolveReturnDestination(tx, m, { mainCitadel: txCitadel })
+                : { rerouted: false, targetType: 'citadel', citadelId: txCitadel.citadel_id, to_q: txCitadel.center_q, to_r: txCitadel.center_r };
+
+              if (retDest.rerouted) {
+                const pivotQ = Math.trunc(Number(m.to_q ?? m.cur_q ?? txCitadel.center_q));
+                const pivotR = Math.trunc(Number(m.to_r ?? m.cur_r ?? txCitadel.center_r));
+                const extraDist = hexDistance(pivotQ, pivotR, txCitadel.center_q, txCitadel.center_r);
+                const pace = Number(m.pace_min_per_hex || 3.0) > 0 ? Number(m.pace_min_per_hex || 3.0) : 3.0;
+                const rerouteEtaMs = arriveMs + Math.round(extraDist * pace * 60_000);
+                const nextRelay = {
+                  ...existingRelay,
+                  reroutedFromOutpostId: retDest.clearedOutpostId,
+                  rerouteReason: retDest.reason,
+                  reroutedToCitadelId: txCitadel.citadel_id,
+                  reroutedAt: arriveIso,
+                };
+                recentEvents.push('Tiền Đồn xuất phát đã bị thiêu rụi — đoàn quân tự động chuyển hướng an toàn về Thành Chính!');
+                if (nowMs < rerouteEtaMs) {
+                  const rerouteCargo = {
+                    ...cargo,
+                    ...turnSnap.cargoPatch,
+                    resolvedPath: [{ q: pivotQ, r: pivotR }, { q: txCitadel.center_q, r: txCitadel.center_r }],
+                  };
+                  if (hasOutpostCols) {
+                    await tx.query(
+                      `UPDATE realm.marches
+                       SET status = $1, from_q = $2, from_r = $3, to_q = $4, to_r = $5, cur_q = $2, cur_r = $3,
+                           to_outpost_id = NULL, relay_meta = $6::jsonb, started_at = $7::timestamptz, eta_at = $8::timestamptz,
+                           cargo_json = $9::jsonb, updated_at = $10::timestamptz
+                       WHERE march_id = $11;`,
+                      [m.status, pivotQ, pivotR, txCitadel.center_q, txCitadel.center_r, JSON.stringify(nextRelay), arriveIso, new Date(rerouteEtaMs).toISOString(), JSON.stringify(rerouteCargo), nowIso, m.march_id],
+                    );
+                  } else {
+                    await tx.query(
+                      `UPDATE realm.marches
+                       SET status = $1, from_q = $2, from_r = $3, to_q = $4, to_r = $5, cur_q = $2, cur_r = $3,
+                           started_at = $6::timestamptz, eta_at = $7::timestamptz, cargo_json = $8::jsonb, updated_at = $9::timestamptz
+                       WHERE march_id = $10;`,
+                      [m.status, pivotQ, pivotR, txCitadel.center_q, txCitadel.center_r, arriveIso, new Date(rerouteEtaMs).toISOString(), JSON.stringify(rerouteCargo), nowIso, m.march_id],
+                    );
+                  }
+                  continue;
+                }
+                existingRelay.reroutedFromOutpostId = nextRelay.reroutedFromOutpostId;
+                existingRelay.rerouteReason = nextRelay.rerouteReason;
+                existingRelay.reroutedToCitadelId = txCitadel.citadel_id;
+                existingRelay.reroutedAt = arriveIso;
+                existingRelay.deliveredToCitadelAt = nowIso;
+              }
+
+              const retUnits = extractUnitsMapFromMarch(m);
+              const needsUnitCredit = Boolean(cargo.unitsDeductedFromSource || m.from_outpost_id || existingRelay.reroutedToCitadelId);
+
+              if (retDest.targetType === 'outpost' && retDest.outpost) {
+                const opLock = await tx.query(`SELECT * FROM realm.outposts WHERE outpost_id = $1 LIMIT 1 FOR UPDATE;`, [retDest.outpostId]);
+                const destOp = opLock?.rows?.[0] || null;
+                if (destOp && destOp.status !== 'ruined') {
+                  const specs = getOutpostSpecs(destOp.specialty, destOp.level);
+                  let addOpFood = !turnSnap.sup.isPetMarch ? Math.floor(turnSnap.sup.foodTonsLeft || 0) : 0;
+                  let addOpWater = !turnSnap.sup.isPetMarch ? Math.floor(turnSnap.sup.waterTonsLeft || 0) : 0;
+                  const addOpItems = {};
+                  if (cargo.harvestedCargo && Number(cargo.harvestedCargo.qty || 0) > 0) {
+                    addOpItems[cargo.harvestedCargo.rawId] = (addOpItems[cargo.harvestedCargo.rawId] || 0) + Math.floor(Number(cargo.harvestedCargo.qty || 0));
+                  }
+                  if (cargo.raidLoot) {
+                    addOpFood += Math.max(0, Math.floor(Number(cargo.raidLoot.food || 0)));
+                    addOpWater += Math.max(0, Math.floor(Number(cargo.raidLoot.water || 0)));
+                    for (const [rk, rq] of Object.entries(cargo.raidLoot.raw || {})) {
+                      addOpItems[rk] = (addOpItems[rk] || 0) + Math.max(0, Math.floor(Number(rq || 0)));
+                    }
+                  }
+                  if (cargo.wildForage?.qty > 0) {
+                    addOpItems[cargo.wildForage.rawId] = (addOpItems[cargo.wildForage.rawId] || 0) + Math.floor(Number(cargo.wildForage.qty || 0));
+                    addOpFood += Math.floor(Number(cargo.wildForage.qty || 0));
+                  }
+                  const rawAlloc = allocateRawItemsIntoOutpostWithCap(destOp.inventory_json || {}, addOpItems, specs.rawCap);
+                  const garAlloc = needsUnitCredit
+                    ? allocateUnitsIntoOutpostWithCap(destOp.garrison_json || {}, retUnits, specs.garrisonCap)
+                    : { nextGarrison: destOp.garrison_json || {}, overflow: {} };
+                  const nextOpF = Math.min(specs.foodCap, Math.max(0, Math.floor(Number(destOp.food_stock || 0))) + addOpFood);
+                  const nextOpW = Math.min(specs.waterCap, Math.max(0, Math.floor(Number(destOp.water_stock || 0))) + addOpWater);
+                  const ovF = Math.max(0, (Math.floor(Number(destOp.food_stock || 0)) + addOpFood) - nextOpF);
+                  const ovW = Math.max(0, (Math.floor(Number(destOp.water_stock || 0)) + addOpWater) - nextOpW);
+                  await tx.query(
+                    `UPDATE realm.outposts SET food_stock = $1, water_stock = $2, inventory_json = $3::jsonb, garrison_json = $4::jsonb, updated_at = $5::timestamptz WHERE outpost_id = $6;`,
+                    [nextOpF, nextOpW, JSON.stringify(rawAlloc.nextInv), JSON.stringify(garAlloc.nextGarrison), nowIso, destOp.outpost_id],
+                  );
+                  if (ovF > 0 || ovW > 0 || Object.keys(rawAlloc.overflow).length > 0) {
+                    foodStockVal = Math.min(50000, foodStockVal + ovF);
+                    waterStockVal = Math.min(50000, waterStockVal + ovW);
+                    for (const [ok, oq] of Object.entries(rawAlloc.overflow)) inv[ok] = Math.max(0, Math.floor(Number(inv[ok] || 0))) + oq;
+                    citadelDirty = true;
+                  }
+                  if (needsUnitCredit && Object.keys(garAlloc.overflow).length > 0) {
+                    await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, garAlloc.overflow, nowIso);
+                  }
+                  await tx.query(
+                    `UPDATE realm.marches SET status = 'arrived', cur_q = $1, cur_r = $2, cargo_json = $3::jsonb, updated_at = $4::timestamptz WHERE march_id = $5;`,
+                    [destOp.center_q, destOp.center_r, JSON.stringify({ ...cargo, ...turnSnap.cargoPatch }), nowIso, m.march_id],
+                  );
+                  recentEvents.push(`Đoàn quân đã trở về ${destOp.name} an toàn!`);
+                  continue;
                 }
               }
+
+              // Main Citadel delivery (standard return OR rerouted from razed outpost!)
               if (cargo.outpostEvacuation) {
                 const ev = cargo.outpostEvacuation;
                 foodStockVal = Math.min(50000, foodStockVal + Math.max(0, Math.floor(Number(ev.food || 0))));
                 waterStockVal = Math.min(50000, waterStockVal + Math.max(0, Math.floor(Number(ev.water || 0))));
                 for (const [ik, iq] of Object.entries(ev.items || {})) {
                   inv[ik] = Math.max(0, Math.floor(Number(inv[ik] || 0))) + Math.max(0, Math.floor(Number(iq || 0)));
-                }
-                const evUnits = extractUnitsMapFromMarch(m);
-                for (const [ut, cnt] of Object.entries(evUnits)) {
-                  await tx.query(
-                    `INSERT INTO realm.army_units (
-                       unit_stack_id, season_id, player_id, citadel_id, unit_type, count, wounded, train_level, updated_at
-                     )
-                     VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7::timestamptz)
-                     ON CONFLICT (citadel_id, unit_type)
-                     DO UPDATE SET count = realm.army_units.count + EXCLUDED.count, updated_at = EXCLUDED.updated_at;`,
-                    [`stack_${txCitadel.citadel_id}_${ut}`, season.season_id, txPlayer.player_id, txCitadel.citadel_id, ut, cnt, nowIso],
-                  );
                 }
                 citadelDirty = true;
                 recentEvents.push('Quân đồn trú & vật tư từ Tiền Đồn phá dỡ đã về tới Thành Chính an toàn!');
@@ -2928,6 +3554,15 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                 if (FOOD_RAW_IDS.has(hc.rawId)) foodStockVal += Math.floor(qAdd * 0.5);
                 citadelDirty = true;
                 recentEvents.push(`Đoàn Dân Công đã mang +${qAdd} ${hc.rawName || hc.rawId} về Kho Thành!`);
+              } else if (cargo.raidLoot) {
+                const rl = cargo.raidLoot;
+                foodStockVal = Math.min(50000, foodStockVal + Math.max(0, Math.floor(Number(rl.food || 0))));
+                waterStockVal = Math.min(50000, waterStockVal + Math.max(0, Math.floor(Number(rl.water || 0))));
+                for (const [rk, rq] of Object.entries(rl.raw || {})) {
+                  inv[rk] = Math.max(0, Math.floor(Number(inv[rk] || 0))) + Math.max(0, Math.floor(Number(rq || 0)));
+                }
+                citadelDirty = true;
+                recentEvents.push(`Đoàn đột kích đã áp tải chiến lợi phẩm (${rl.food || 0} Lương, ${rl.water || 0} Nước • pvp_spoils) về Thành Chính!`);
               } else if (cargo.tradeReturn) {
                 await creditTradeReturnToPlayer(cargo.tradeReturn, m.march_id);
               } else if (cargo.tradeCancelledReturn && cargo.tradeOrder) {
@@ -2953,40 +3588,100 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
               } else {
                 recentEvents.push('Đoàn quân đã trở về Thành Chính an toàn!');
               }
+              if (needsUnitCredit && Object.keys(retUnits).length > 0 && !existingRelay.unitsCreditedAt) {
+                await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, retUnits, nowIso);
+                existingRelay.unitsCreditedAt = nowIso;
+              }
               if (!turnSnap.sup.isPetMarch && (turnSnap.sup.foodTonsLeft > 0 || turnSnap.sup.waterTonsLeft > 0)) {
                 foodStockVal = Math.min(50000, foodStockVal + Math.floor(turnSnap.sup.foodTonsLeft || 0));
                 waterStockVal = Math.min(50000, waterStockVal + Math.floor(turnSnap.sup.waterTonsLeft || 0));
                 citadelDirty = true;
               }
-              await tx.query(
-                `UPDATE realm.marches
-                 SET status = 'arrived', cur_q = $1, cur_r = $2, cargo_json = $3::jsonb, updated_at = $4::timestamptz
-                 WHERE march_id = $5;`,
-                [txCitadel.center_q, txCitadel.center_r, JSON.stringify({ ...cargo, ...turnSnap.cargoPatch }), nowIso, m.march_id],
-              );
+              if (hasOutpostCols && (existingRelay.reroutedToCitadelId || existingRelay.unitsCreditedAt)) {
+                await tx.query(
+                  `UPDATE realm.marches
+                   SET status = 'arrived', to_q = $1, to_r = $2, cur_q = $1, cur_r = $2, to_outpost_id = NULL,
+                       relay_meta = $3::jsonb, cargo_json = $4::jsonb, updated_at = $5::timestamptz
+                   WHERE march_id = $6;`,
+                  [txCitadel.center_q, txCitadel.center_r, JSON.stringify(existingRelay), JSON.stringify({ ...cargo, ...turnSnap.cargoPatch }), nowIso, m.march_id],
+                );
+              } else {
+                await tx.query(
+                  `UPDATE realm.marches
+                   SET status = 'arrived', cur_q = $1, cur_r = $2, cargo_json = $3::jsonb, updated_at = $4::timestamptz
+                   WHERE march_id = $5;`,
+                  [txCitadel.center_q, txCitadel.center_r, JSON.stringify({ ...cargo, ...turnSnap.cargoPatch }), nowIso, m.march_id],
+                );
+              }
             } else {
+              // Check live Owner / Ally / Clan friendly outpost resupply on arrival or along path (Finding #4)
+              const friendlyOp = await findFriendlyOutpostForMarch(tx, season.season_id, m, txPlayer);
+              let resupTurnSnap = turnSnap;
+              if (friendlyOp) {
+                const resup = await resupplyMarchAtFriendlyOutpost(tx, m, friendlyOp, txPlayer, friendlyOp._ownerPlayer, arriveMs);
+                if (resup?.resupplied) {
+                  Object.assign(cargo, m.cargo_json || {});
+                  resupTurnSnap = snapshotMarchSupplies(m, arriveMs, season?.starts_at || null);
+                  recentEvents.push(
+                    `Đoàn quân đã ghé Tiền Đồn ${friendlyOp.name} tiếp tế +${Math.round(resup.foodTaken)} Lương, +${Math.round(resup.waterTaken)} Nước${resup.isAllyResupply ? ' (Đồng Minh/Gia Tộc)' : ''}!`,
+                  );
+                }
+              }
               await settleArrivedOrBlockedMarches(tx, m, nowMs, {
                 ...(season?.starts_at ? { seasonStartedAt: season.starts_at } : {}),
               });
               const uTotal = Math.max(0, Math.floor(Number(m.units_json?.totalUnits || 0)));
+              const retDest = m.from_outpost_id
+                ? await resolveReturnDestination(tx, m, { mainCitadel: txCitadel, forRecall: true })
+                : { rerouted: false, targetType: 'citadel', to_q: txCitadel.center_q, to_r: txCitadel.center_r };
               const returnEtaMs = arriveMs + legMs;
-              const wildForage = { rawId: 'raw_03_gia_suc', qty: Math.min(12, Math.max(4, Math.floor(uTotal / 8))) };
+              const wildForage = friendlyOp
+                ? null
+                : { rawId: 'raw_03_gia_suc', qty: Math.min(12, Math.max(4, Math.floor(uTotal / 8))) };
+              const hasOutpostCols = 'to_outpost_id' in m && 'relay_meta' in m;
               if (nowMs >= returnEtaMs) {
-                const endSnap = snapshotMarchSupplies({ ...m, cargo_json: { ...cargo, ...turnSnap.cargoPatch } }, returnEtaMs, season?.starts_at || null);
-                inv[wildForage.rawId] = Math.max(0, Math.floor(Number(inv[wildForage.rawId] || 0))) + wildForage.qty;
-                foodStockVal = Math.min(50000, foodStockVal + wildForage.qty + Math.floor(endSnap.sup.foodTonsLeft || 0));
+                const endSnap = snapshotMarchSupplies({ ...m, cargo_json: { ...cargo, ...resupTurnSnap.cargoPatch } }, returnEtaMs, season?.starts_at || null);
+                if (wildForage) {
+                  inv[wildForage.rawId] = Math.max(0, Math.floor(Number(inv[wildForage.rawId] || 0))) + wildForage.qty;
+                  foodStockVal = Math.min(50000, foodStockVal + wildForage.qty);
+                }
+                foodStockVal = Math.min(50000, foodStockVal + Math.floor(endSnap.sup.foodTonsLeft || 0));
                 waterStockVal = Math.min(50000, waterStockVal + Math.floor(endSnap.sup.waterTonsLeft || 0));
                 citadelDirty = true;
-                recentEvents.push(`Đoàn quân (${uTotal} lính) đã khảo sát (${m.to_q}, ${m.to_r}) & săn +${wildForage.qty} gia súc hoang về Thành!`);
+                if (cargo.unitsDeductedFromSource || m.from_outpost_id) {
+                  await creditCitadelUnits(tx, txCitadel, txPlayer.player_id, season.season_id, extractUnitsMapFromMarch(m), nowIso);
+                }
+                if (wildForage) {
+                  recentEvents.push(`Đoàn quân (${uTotal} lính) đã khảo sát (${m.to_q}, ${m.to_r}) & săn +${wildForage.qty} gia súc hoang về Thành!`);
+                }
               } else {
-                await tx.query(
-                  `UPDATE realm.marches
-                   SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
-                       started_at = $5::timestamptz, eta_at = $6::timestamptz, cargo_json = $7::jsonb, updated_at = $8::timestamptz
-                   WHERE march_id = $9;`,
-                  [m.to_q, m.to_r, txCitadel.center_q, txCitadel.center_r, arriveIso, new Date(returnEtaMs).toISOString(), JSON.stringify({ ...cargo, ...turnSnap.cargoPatch, wildForage }), nowIso, m.march_id],
-                );
-                recentEvents.push(`Đoàn quân (${uTotal} lính) đã tới (${m.to_q}, ${m.to_r}) và đang quay về Thành!`);
+                const retToOpId = retDest.targetType === 'outpost' ? retDest.outpostId : null;
+                const nextCargo = {
+                  ...cargo,
+                  ...resupTurnSnap.cargoPatch,
+                  ...(wildForage ? { wildForage } : {}),
+                  resolvedPath: [{ q: Number(m.to_q), r: Number(m.to_r) }, { q: retDest.to_q, r: retDest.to_r }],
+                };
+                if (hasOutpostCols) {
+                  await tx.query(
+                    `UPDATE realm.marches
+                     SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
+                         to_outpost_id = $5, started_at = $6::timestamptz, eta_at = $7::timestamptz, cargo_json = $8::jsonb, updated_at = $9::timestamptz
+                     WHERE march_id = $10;`,
+                    [m.to_q, m.to_r, retDest.to_q, retDest.to_r, retToOpId, arriveIso, new Date(returnEtaMs).toISOString(), JSON.stringify(nextCargo), nowIso, m.march_id],
+                  );
+                } else {
+                  await tx.query(
+                    `UPDATE realm.marches
+                     SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
+                         started_at = $5::timestamptz, eta_at = $6::timestamptz, cargo_json = $7::jsonb, updated_at = $8::timestamptz
+                     WHERE march_id = $9;`,
+                    [m.to_q, m.to_r, retDest.to_q, retDest.to_r, arriveIso, new Date(returnEtaMs).toISOString(), JSON.stringify(nextCargo), nowIso, m.march_id],
+                  );
+                }
+                if (!friendlyOp) {
+                  recentEvents.push(`Đoàn quân (${uTotal} lính) đã tới (${m.to_q}, ${m.to_r}) và đang quay về ${retDest.targetType === 'outpost' ? (retDest.outpost?.name || 'Tiền Đồn') : 'Thành Chính'}!`);
+                }
               }
             }
           }
@@ -3009,8 +3704,8 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
           }
         }, { pool });
 
-        // Re-fetch updated player, citadel, active marches, army units, vassals & outposts after settlement
-        const [pRef, cRef, mRef, aRef, vRef, opRef] = await Promise.all([
+        // Re-fetch updated player, citadel, active marches, army units, vassals, outposts, otherOutposts & outpostTiles after settlement (Minor #14)
+        const [pRef, cRef, mRef, aRef, vRef, opRef, otherOpRef, opTilesRef] = await Promise.all([
           safeQuery(`SELECT * FROM realm.players WHERE player_id = $1 LIMIT 1;`, [player.player_id]),
           safeQuery(`SELECT * FROM realm.citadels WHERE citadel_id = $1 LIMIT 1;`, [citadel.citadel_id]),
           safeQuery(
@@ -3035,8 +3730,27 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
             `SELECT * FROM realm.outposts WHERE season_id = $1 AND user_id = $2 ORDER BY created_at ASC LIMIT 20;`,
             [season.season_id, auth.userId],
           ),
+          safeQuery(
+            `SELECT o.*, p.alliance_id, p.display_name, p.meta->>'owner_name' AS meta_owner_name,
+                    p.meta->>'clan_id' AS meta_clan_id
+             FROM realm.outposts o
+             LEFT JOIN realm.players p ON p.player_id = o.player_id
+             WHERE o.season_id = $1 AND o.user_id <> $2
+             ORDER BY o.created_at ASC
+             LIMIT 200;`,
+            [season.season_id, auth.userId],
+          ),
+          safeQuery(
+            `SELECT outpost_id, q, r, slot_index, building_id, building_level
+             FROM realm.outpost_tiles
+             WHERE season_id = $1
+             ORDER BY outpost_id ASC, q ASC, r ASC, slot_index ASC;`,
+            [season.season_id],
+          ),
         ]);
         if (Array.isArray(opRef?.rows)) myOutpostRows = opRef.rows;
+        if (Array.isArray(otherOpRef?.rows)) otherOutpostRows = otherOpRef.rows;
+        if (Array.isArray(opTilesRef?.rows)) allOutpostTileRows = opTilesRef.rows;
         if (pRef?.rows?.[0]) {
           player = { ...pRef.rows[0], meta: unwrapPlayerMeta(pRef.rows[0].meta) };
           const updatedTl = Math.max(0, Math.floor(Number(player.tri_linh || 0)));
@@ -3134,16 +3848,27 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
       pets = await fetchUserPetsForRealmDefault(pool, auth.userId, season.season_id, safeQuery);
     }
 
-    // Incoming hostile marches within 144-hex radar
+    // Incoming hostile marches within 144-hex Citadel radar OR 36-hex Outpost radar (Finding #6 & Minor #14)
     if (citadel) {
       const myQ = Number(citadel.center_q);
       const myR = Number(citadel.center_r);
+      const activeMyOps = (myOutpostRows || []).filter((op) => op && op.status !== 'ruined');
       incomingHostileMarches = (rawHostileMarches || [])
         .map((hm) => {
           const interp = interpolateMarchHex(hm, nowMs);
           const dNow = hexDistance(interp.q, interp.r, myQ, myR);
           const dDest = hexDistance(Number(hm.to_q), Number(hm.to_r), myQ, myR);
-          if (dDest > 3 && dNow > 144) return null;
+          let nearOutpost = false;
+          let minOutpostDist = Infinity;
+          for (const op of activeMyOps) {
+            const odNow = hexDistance(interp.q, interp.r, Number(op.center_q), Number(op.center_r));
+            const odDest = hexDistance(Number(hm.to_q), Number(hm.to_r), Number(op.center_q), Number(op.center_r));
+            if (odDest <= 2 || odNow <= OUTPOST_CONSTANTS.RADAR_WATCHTOWER_HEXES) {
+              nearOutpost = true;
+              if (odNow < minOutpostDist) minOutpostDist = odNow;
+            }
+          }
+          if (dDest > 3 && dNow > 144 && !nearOutpost) return null;
           const uMap = extractUnitsMapFromMarch(hm);
           const totalUnits = Object.values(uMap).reduce((s, n) => s + n, 0)
             || Math.max(0, Math.floor(Number(hm.units_json?.totalUnits || 0)));
@@ -3158,9 +3883,12 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
             status: hm.status,
             startedAt: hm.started_at || null,
             etaAt: hm.eta_at || null,
+            fromOutpostId: hm.from_outpost_id || hm.relay_meta?.originOutpostId || null,
+            toOutpostId: hm.to_outpost_id || hm.relay_meta?.destOutpostId || null,
+            relayMeta: hm.relay_meta && typeof hm.relay_meta === 'object' ? hm.relay_meta : {},
             leadUnit: deriveLeadUnitFromMarchRow(hm),
             totalUnits,
-            distHexes: dNow,
+            distHexes: nearOutpost ? Math.min(dNow, minOutpostDist) : dNow,
             isHostile: true,
           };
         })
@@ -3275,6 +4003,9 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
         status: m.status,
         startedAt: m.started_at || null,
         etaAt: m.eta_at || null,
+        fromOutpostId: m.from_outpost_id || m.relay_meta?.originOutpostId || null,
+        toOutpostId: m.to_outpost_id || m.relay_meta?.destOutpostId || null,
+        relayMeta: m.relay_meta && typeof m.relay_meta === 'object' ? m.relay_meta : {},
         leadUnit: deriveLeadUnitFromMarchRow(m),
         hasScout: Boolean(m.has_scout || (uMap.scout || 0) > 0 || m.mission_type === 'scout'),
         totalUnits,
@@ -3802,7 +4533,6 @@ export function mountRealmRoutes(app, deps = {}) {
         wagonsCount: body.wagonsCount ?? body.cartsCount ?? 0,
         useLinhChu: Boolean(body.useLinhChu),
         keepWorkersAtOutpost: body.keepWorkersAtOutpost !== false,
-        ...(body.fog !== undefined ? { fog: body.fog } : {}),
         ...(seasonId ? { seasonId } : {}),
         ...(name ? { name } : {}),
       }, nowMs),
@@ -4396,20 +5126,68 @@ export function mountRealmRoutes(app, deps = {}) {
       const season = sRes?.rows?.[0];
       const attackerPlayer = pRes?.rows?.[0];
       const citadel = cRes?.rows?.[0];
+
+      // Finding #5: Validate & lock origin Outpost when launching a relay march from an Outpost
+      let originOutpost = null;
+      if (normalizedParams.fromOutpostId) {
+        const opRes = await tx.query(
+          `SELECT * FROM realm.outposts WHERE outpost_id = $1 AND season_id = $2 LIMIT 1 FOR UPDATE;`,
+          [normalizedParams.fromOutpostId, seasonId],
+        );
+        originOutpost = opRes?.rows?.[0] || null;
+        if (!originOutpost) {
+          const err = new Error('OUTPOST_NOT_FOUND: Không tìm thấy Tiền Đồn xuất phát.');
+          err.code = 'OUTPOST_NOT_FOUND';
+          throw err;
+        }
+        if (String(originOutpost.user_id) !== String(gate.auth.userId)) {
+          const err = new Error('OUTPOST_NOT_OWNED: Bạn không sở hữu Tiền Đồn xuất phát này.');
+          err.code = 'OUTPOST_NOT_OWNED';
+          err.status = 403;
+          throw err;
+        }
+        if (originOutpost.status !== 'active') {
+          const err = new Error('OUTPOST_OUTBOUND_BLOCKED: Tiền Đồn đang suy tàn hoặc phế tích, không thể xuất quân.');
+          err.code = 'OUTPOST_OUTBOUND_BLOCKED';
+          err.status = 403;
+          throw err;
+        }
+        if (pathArr.length >= 2) {
+          pathArr[0] = { q: Number(originOutpost.center_q), r: Number(originOutpost.center_r) };
+        } else if (pathArr.length === 1) {
+          pathArr.unshift({ q: Number(originOutpost.center_q), r: Number(originOutpost.center_r) });
+        }
+      }
+
       const lastPt = pathArr.length > 0 ? pathArr[pathArr.length - 1] : null;
       const targetCit = lastPt
         ? await findTargetCitadelAtHex(tx, seasonId, Number(lastPt.q), Number(lastPt.r), gate.auth.userId)
         : null;
-      const targetEnemyOutpost = (!targetCit && lastPt)
-        ? await findTargetOutpostAtHex(tx, seasonId, Number(lastPt.q), Number(lastPt.r), gate.auth.userId)
+      const targetOutpostAny = (!targetCit && lastPt)
+        ? await findOutpostAtHex(tx, seasonId, Number(lastPt.q), Number(lastPt.r))
         : null;
+      const isFriendlyTargetOutpost = Boolean(
+        targetOutpostAny && attackerPlayer && canAccessOutpostResupply(targetOutpostAny, attackerPlayer, targetOutpostAny._ownerPlayer),
+      );
+      const targetEnemyOutpost = targetOutpostAny && !isFriendlyTargetOutpost ? targetOutpostAny : null;
       const requestedMissionType = String(normalizedParams.marchType || '').trim().toLowerCase();
-      // A4: Keep 'scout' as 'scout' even when targeting an enemy citadel (never rewrite scout -> siege!)
+
+      // Finding #4: Block explicit friendly-fire siege on Owner / Alliance / Clan outposts!
+      if (isFriendlyTargetOutpost && requestedMissionType === 'siege') {
+        const err = new Error('OUTPOST_FRIENDLY_FIRE_FORBIDDEN: Không thể tấn công Tiền Đồn của chính mình hoặc Đồng Minh / Gia Tộc!');
+        err.code = 'OUTPOST_FRIENDLY_FIRE_FORBIDDEN';
+        err.status = 403;
+        throw err;
+      }
+
+      // A4 + Finding #4: Keep 'scout' as 'scout', NEVER rewrite friendly Ally/Clan outpost march to 'siege'!
       const effectiveMissionType = requestedMissionType === 'scout'
         ? 'scout'
-        : (requestedMissionType === 'siege' || targetCit || targetEnemyOutpost)
-          ? 'siege'
-          : (requestedMissionType || 'march');
+        : isFriendlyTargetOutpost
+          ? (requestedMissionType || 'march')
+          : (requestedMissionType === 'siege' || targetCit || targetEnemyOutpost)
+            ? 'siege'
+            : (requestedMissionType || 'march');
       if (effectiveMissionType === 'siege') {
         const stageState = season?.starts_at ? getSeasonStageState(season.starts_at, nowMs) : { stage: 1 };
         const currentStage = Math.max(Number(season?.current_stage || 1), Number(stageState.stage || 1));
@@ -4423,6 +5201,17 @@ export function mountRealmRoutes(app, deps = {}) {
           const defPlayer = defPRes?.rows?.[0];
           if (defPlayer && getPlayerShieldState(defPlayer, nowMs).active) {
             const err = new Error('Thành mục tiêu đang có Khiên Tân Thủ bảo hộ, chưa thể công thành!');
+            err.code = 'NEWBIE_SHIELD_ACTIVE';
+            err.status = 403;
+            throw err;
+          }
+        }
+        // Finding #6: Check defender 5-day Newbie Shield on enemy Outpost BEFORE creating march!
+        if (targetEnemyOutpost) {
+          const defPRes = await tx.query(`SELECT * FROM realm.players WHERE player_id = $1 LIMIT 1;`, [targetEnemyOutpost.player_id]);
+          const defPlayer = defPRes?.rows?.[0] || targetEnemyOutpost._ownerPlayer || null;
+          if (defPlayer && getPlayerShieldState(defPlayer, nowMs).active) {
+            const err = new Error('Chủ Tiền Đồn đang được Khiên Tân Thủ 5 ngày bảo hộ, chưa thể tấn công!');
             err.code = 'NEWBIE_SHIELD_ACTIVE';
             err.status = 403;
             throw err;
@@ -4442,11 +5231,35 @@ export function mountRealmRoutes(app, deps = {}) {
           });
         }
       }
-      if (citadel) {
+      const nowIso = new Date(nowMs).toISOString();
+      let unitsDeductedFromSource = false;
+      if (originOutpost) {
+        // Validate & deduct troops strictly from originOutpost.garrison_json (Finding #5)
+        const gar = { ...(originOutpost.garrison_json && typeof originOutpost.garrison_json === 'object' ? originOutpost.garrison_json : {}) };
+        for (const u of (normalizedParams.units || [])) {
+          const have = Math.max(0, Math.floor(Number(gar[u.unitType] || 0)));
+          if (u.count > have) {
+            const label = UNIT_BY_ID[u.unitType]?.name || u.unitType;
+            const err = new Error(`INSUFFICIENT_FREE_UNITS: Tiền Đồn ${originOutpost.name} chỉ còn ${have} ${label} đồn trú (yêu cầu ${u.count}).`);
+            err.code = 'INSUFFICIENT_FREE_UNITS';
+            throw err;
+          }
+        }
+        for (const u of (normalizedParams.units || [])) {
+          const nextCnt = Math.max(0, Math.floor(Number(gar[u.unitType] || 0)) - u.count);
+          if (nextCnt > 0) gar[u.unitType] = nextCnt;
+          else delete gar[u.unitType];
+        }
+        await tx.query(
+          `UPDATE realm.outposts SET garrison_json = $1::jsonb, updated_at = $2::timestamptz WHERE outpost_id = $3;`,
+          [JSON.stringify(gar), nowIso, originOutpost.outpost_id],
+        );
+        unitsDeductedFromSource = true;
+      } else if (citadel) {
         const [aRes, mRes] = await Promise.all([
           tx.query(`SELECT unit_type, count FROM realm.army_units WHERE citadel_id = $1;`, [citadel.citadel_id]),
           tx.query(
-            `SELECT units_json, cargo_json, carts_count FROM realm.marches
+            `SELECT * FROM realm.marches
              WHERE season_id = $1 AND player_id = $2 AND status IN ('marching', 'returning', 'retreating', 'camping');`,
             [seasonId, citadel.player_id],
           ),
@@ -4491,17 +5304,32 @@ export function mountRealmRoutes(app, deps = {}) {
           : await fetchUserPetsForRealmDefault(tx, gate.auth.userId, seasonId, safeQ);
         resolvedCommanderCap = Math.max(200, ...(squad || []).map((p) => Number(p?.commanderCap || 200)));
       }
-      const depSupplies = await resolveAndDeductDepartureSupplies(tx, citadel, totalDispatchUnits, body.cargo, new Date(nowMs).toISOString());
+      const depSupplies = originOutpost
+        ? await resolveAndDeductOutpostDepartureSupplies(tx, originOutpost, totalDispatchUnits, body.cargo, nowIso)
+        : await resolveAndDeductDepartureSupplies(tx, citadel, totalDispatchUnits, body.cargo, nowIso);
       const marchId = `m_${seasonId}_${gate.auth.userId}_${nowMs}_${crypto.randomUUID().slice(0, 6)}`;
+      const resolvedToOutpostId = normalizedParams.toOutpostId
+        || (isFriendlyTargetOutpost ? targetOutpostAny.outpost_id : null);
       const created = await services.createMarch(tx, gate.auth.userId, {
         ...normalizedParams,
+        path: pathArr,
         ...(resolvedCommanderCap != null ? { commanderCap: resolvedCommanderCap } : {}),
+        ...(originOutpost ? { fromOutpostId: originOutpost.outpost_id, outpost: originOutpost } : {}),
+        ...(resolvedToOutpostId ? { toOutpostId: resolvedToOutpostId } : {}),
         seasonId,
         marchId,
         missionType: effectiveMissionType,
         trainLevel: Number(attackerPlayer?.army_train_lv || 0),
         carriedFoodTons: depSupplies.carriedFoodTons,
         carriedWaterTons: depSupplies.carriedWaterTons,
+        ...(unitsDeductedFromSource || isFriendlyTargetOutpost
+          ? {
+              extraCargoMeta: {
+                ...(unitsDeductedFromSource ? { unitsDeductedFromSource: true, fromOutpostId: originOutpost.outpost_id } : {}),
+                ...(isFriendlyTargetOutpost ? { friendlyResupplyOutpostId: targetOutpostAny.outpost_id } : {}),
+              },
+            }
+          : {}),
       }, nowMs);
       if (effectiveMissionType === 'siege' && targetCit && created?.march) {
         await scanRadarAndEnqueueDm(tx, created.march, targetCit, nowMs, { seasonId });
@@ -4591,12 +5419,30 @@ export function mountRealmRoutes(app, deps = {}) {
       }
       const recallSnap = snapshotMarchSupplies(m, nowMs, null);
       Object.assign(cargo, recallSnap.cargoPatch);
-      const recallDest = (m.from_outpost_id || m.relay_meta?.originOutpostId)
-        ? await resolveReturnDestination(tx, m, { mainCitadel: citadel })
+      const recallDest = (m.from_outpost_id || m.relay_meta?.originOutpostId || cargo.fromOutpostId)
+        ? await resolveReturnDestination(tx, m, { mainCitadel: citadel, forRecall: true })
         : { rerouted: false, targetType: 'citadel', to_q: citadel.center_q, to_r: citadel.center_r };
       const retToQ = Number(recallDest.to_q ?? citadel.center_q);
       const retToR = Number(recallDest.to_r ?? citadel.center_r);
+      const pace = Number(m.pace_min_per_hex || 3.0) > 0 ? Number(m.pace_min_per_hex || 3.0) : 3.0;
+      const distReturnMs = Math.max(10_000, Math.round(hexDistance(interp.q, interp.r, retToQ, retToR) * pace * 60_000));
+      const finalReturnMs = (recallDest.rerouted || recallDest.targetType === 'outpost') ? distReturnMs : elapsedMs;
+      const finalReturnEtaIso = new Date(nowMs + finalReturnMs).toISOString();
       cargo.resolvedPath = [{ q: interp.q, r: interp.r }, { q: retToQ, r: retToR }];
+
+      const nextToOutpostId = recallDest.targetType === 'outpost' ? recallDest.outpostId : null;
+      const nextRelayMeta = {
+        ...(m.relay_meta && typeof m.relay_meta === 'object' ? m.relay_meta : {}),
+        ...(recallDest.rerouted
+          ? {
+              reroutedFromOutpostId: recallDest.clearedOutpostId,
+              rerouteReason: recallDest.reason,
+              reroutedToCitadelId: citadel.citadel_id,
+              reroutedAt: nowIso,
+            }
+          : {}),
+      };
+      const hasOutpostCols = 'to_outpost_id' in m && 'relay_meta' in m;
 
       const nextPlayerMeta = appendExploredCorridorsFromMarch(unwrapPlayerMeta(player.meta), m, { q: interp.q, r: interp.r });
       await tx.query(
@@ -4604,18 +5450,35 @@ export function mountRealmRoutes(app, deps = {}) {
         [JSON.stringify(nextPlayerMeta), nowIso, player.player_id],
       );
 
-      await tx.query(
-        `UPDATE realm.marches
-         SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
-             started_at = $5::timestamptz, eta_at = $6::timestamptz, cargo_json = $7::jsonb, updated_at = $5::timestamptz
-         WHERE march_id = $8;`,
-        [interp.q, interp.r, retToQ, retToR, nowIso, returnEtaIso, JSON.stringify(cargo), marchId],
-      );
+      if (hasOutpostCols) {
+        await tx.query(
+          `UPDATE realm.marches
+           SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
+               to_outpost_id = $5, relay_meta = $6::jsonb,
+               started_at = $7::timestamptz, eta_at = $8::timestamptz, cargo_json = $9::jsonb, updated_at = $7::timestamptz
+           WHERE march_id = $10;`,
+          [interp.q, interp.r, retToQ, retToR, nextToOutpostId, JSON.stringify(nextRelayMeta), nowIso, finalReturnEtaIso, JSON.stringify(cargo), marchId],
+        );
+      } else {
+        await tx.query(
+          `UPDATE realm.marches
+           SET status = 'returning', from_q = $1, from_r = $2, to_q = $3, to_r = $4, cur_q = $1, cur_r = $2,
+               started_at = $5::timestamptz, eta_at = $6::timestamptz, cargo_json = $7::jsonb, updated_at = $5::timestamptz
+           WHERE march_id = $8;`,
+          [interp.q, interp.r, retToQ, retToR, nowIso, finalReturnEtaIso, JSON.stringify(cargo), marchId],
+        );
+      }
+      const destLabel = recallDest.targetType === 'outpost'
+        ? (recallDest.outpost?.name || 'Tiền Đồn')
+        : (recallDest.rerouted ? 'Thành Chính (tự chuyển hướng do Tiền Đồn đã bị phá hủy)' : 'Thành Chính');
       return {
         ok: true,
         marchId,
-        returnEtaAt: returnEtaIso,
-        message: `Đã ra lệnh Thu Hồi đoàn quân về Thành Chính (dự kiến ${formatShortDurationVi(elapsedMs / 1000)})!`,
+        returnEtaAt: finalReturnEtaIso,
+        returnTargetType: recallDest.targetType,
+        toOutpostId: nextToOutpostId,
+        reroutedToMainCitadel: Boolean(recallDest.rerouted),
+        message: `Đã ra lệnh Thu Hồi đoàn quân về ${destLabel} (dự kiến ${formatShortDurationVi(finalReturnMs / 1000)})!`,
       };
     });
   });
@@ -4806,14 +5669,44 @@ export function mountRealmRoutes(app, deps = {}) {
         throw err;
       }
 
-      const dist = hexDistance(Number(citadel.center_q), Number(citadel.center_r), q, r);
+      // Finding #8: Support optional `fromOutpostId` (with Mining Camp -25% harvest time within <= 20 hexes!)
+      const fromOutpostId = safeOptionalString(body.fromOutpostId ?? body.from_outpost_id, 128);
+      let originOutpost = null;
+      if (fromOutpostId) {
+        const opRes = await tx.query(
+          `SELECT * FROM realm.outposts WHERE outpost_id = $1 AND season_id = $2 LIMIT 1 FOR UPDATE;`,
+          [fromOutpostId, seasonId],
+        );
+        originOutpost = opRes?.rows?.[0] || null;
+        if (!originOutpost) {
+          const err = new Error('OUTPOST_NOT_FOUND: Không tìm thấy Tiền Đồn xuất phát khai thác mỏ.');
+          err.code = 'OUTPOST_NOT_FOUND';
+          throw err;
+        }
+        if (String(originOutpost.user_id) !== String(gate.auth.userId)) {
+          const err = new Error('OUTPOST_NOT_OWNED: Bạn không sở hữu Tiền Đồn này.');
+          err.code = 'OUTPOST_NOT_OWNED';
+          err.status = 403;
+          throw err;
+        }
+        if (originOutpost.status !== 'active') {
+          const err = new Error('OUTPOST_OUTBOUND_BLOCKED: Tiền Đồn không ở trạng thái hoạt động.');
+          err.code = 'OUTPOST_OUTBOUND_BLOCKED';
+          err.status = 403;
+          throw err;
+        }
+      }
+
+      const originQ = originOutpost ? Number(originOutpost.center_q) : Number(citadel.center_q);
+      const originR = originOutpost ? Number(originOutpost.center_r) : Number(citadel.center_r);
+      const dist = hexDistance(originQ, originR, q, r);
       if (dist <= 0) {
-        const err = new Error('CANNOT_MARCH_ZERO_DISTANCE: Mỏ trùng tọa độ Thành Chính.');
+        const err = new Error('CANNOT_MARCH_ZERO_DISTANCE: Mỏ trùng tọa độ xuất phát.');
         err.code = 'CANNOT_MARCH_ZERO_DISTANCE';
         throw err;
       }
       if (dist > 24) {
-        const err = new Error(`TOO_FAR_TO_HARVEST: Mỏ tại (${q}, ${r}) cách Thành ${dist} ô (> 24 ô tầm Dân Công). Hãy khai thác mỏ gần hơn!`);
+        const err = new Error(`TOO_FAR_TO_HARVEST: Mỏ tại (${q}, ${r}) cách điểm xuất phát ${dist} ô (> 24 ô tầm Dân Công). Hãy khai thác mỏ gần hơn!`);
         err.code = 'TOO_FAR_TO_HARVEST';
         throw err;
       }
@@ -4821,7 +5714,7 @@ export function mountRealmRoutes(app, deps = {}) {
       const [aRes, mRes] = await Promise.all([
         tx.query(`SELECT unit_type, count FROM realm.army_units WHERE citadel_id = $1;`, [citadel.citadel_id]),
         tx.query(
-          `SELECT march_id, mission_type, to_q, to_r, status, units_json, cargo_json, carts_count
+          `SELECT *
            FROM realm.marches
            WHERE season_id = $1 AND player_id = $2 AND status IN ('marching', 'returning', 'retreating', 'camping');`,
           [seasonId, player.player_id],
@@ -4838,11 +5731,18 @@ export function mountRealmRoutes(app, deps = {}) {
       }
 
       const owned = {};
-      for (const row of (aRes?.rows || [])) owned[row.unit_type] = Math.max(0, Math.floor(Number(row.count || 0)));
+      if (originOutpost) {
+        const gar = originOutpost.garrison_json && typeof originOutpost.garrison_json === 'object' ? originOutpost.garrison_json : {};
+        for (const [ut, cnt] of Object.entries(gar)) owned[ut] = Math.max(0, Math.floor(Number(cnt || 0)));
+      } else {
+        for (const row of (aRes?.rows || [])) owned[row.unit_type] = Math.max(0, Math.floor(Number(row.count || 0)));
+      }
       const { busyUnits, busyWagons } = computeBusyResourcesFromMarches(activeMarches);
-      const freeWorkers = Math.max(0, (owned.worker || 0) - (busyUnits.worker || 0));
+      const freeWorkers = originOutpost
+        ? Math.max(0, owned.worker || 0)
+        : Math.max(0, (owned.worker || 0) - (busyUnits.worker || 0));
       if (freeWorkers <= 0) {
-        const err = new Error('NO_WORKERS_AVAILABLE: Không còn Dân Công đang rảnh tại Thành (đang đi mỏ hoặc chưa chiêu mộ).');
+        const err = new Error('NO_WORKERS_AVAILABLE: Không còn Dân Công đang rảnh (đang đi mỏ hoặc chưa chiêu mộ).');
         err.code = 'NO_WORKERS_AVAILABLE';
         throw err;
       }
@@ -4861,9 +5761,11 @@ export function mountRealmRoutes(app, deps = {}) {
           if (ut === 'worker') continue;
           const cnt = Math.floor(Number(rawCnt || 0));
           if (cnt <= 0) continue;
-          const free = Math.max(0, (owned[ut] || 0) - (busyUnits[ut] || 0));
+          const free = originOutpost
+            ? Math.max(0, owned[ut] || 0)
+            : Math.max(0, (owned[ut] || 0) - (busyUnits[ut] || 0));
           if (cnt > free) {
-            const err = new Error(`INSUFFICIENT_FREE_UNITS: Chỉ còn ${free} ${UNIT_BY_ID[ut]?.name || ut} rảnh tại Thành.`);
+            const err = new Error(`INSUFFICIENT_FREE_UNITS: Chỉ còn ${free} ${UNIT_BY_ID[ut]?.name || ut} rảnh.`);
             err.code = 'INSUFFICIENT_FREE_UNITS';
             throw err;
           }
@@ -4871,14 +5773,33 @@ export function mountRealmRoutes(app, deps = {}) {
         }
       }
 
-      const reqWagons = Math.max(0, Math.min(3, Math.floor(Number(body.wagonsCount || 0))));
-      const freeWagons = Math.max(0, Math.floor(Number(citadel.inventory_json?.wagon || 0)) - busyWagons);
-      if (reqWagons > freeWagons) {
-        const err = new Error(`INSUFFICIENT_FREE_UNITS: Chỉ còn ${freeWagons} Xe Thồ đang rảnh tại Thành.`);
-        err.code = 'INSUFFICIENT_FREE_UNITS';
-        throw err;
+      const reqWagons = originOutpost ? 0 : Math.max(0, Math.min(3, Math.floor(Number(body.wagonsCount || 0))));
+      if (!originOutpost) {
+        const freeWagons = Math.max(0, Math.floor(Number(citadel.inventory_json?.wagon || 0)) - busyWagons);
+        if (reqWagons > freeWagons) {
+          const err = new Error(`INSUFFICIENT_FREE_UNITS: Chỉ còn ${freeWagons} Xe Thồ đang rảnh tại Thành.`);
+          err.code = 'INSUFFICIENT_FREE_UNITS';
+          throw err;
+        }
       }
 
+      const nowIso = new Date(nowMs).toISOString();
+      if (originOutpost) {
+        const nextGar = { ...(originOutpost.garrison_json && typeof originOutpost.garrison_json === 'object' ? originOutpost.garrison_json : {}) };
+        for (const u of unitList) {
+          const left = Math.max(0, Math.floor(Number(nextGar[u.unitType] || 0)) - u.count);
+          if (left > 0) nextGar[u.unitType] = left;
+          else delete nextGar[u.unitType];
+        }
+        await tx.query(
+          `UPDATE realm.outposts SET garrison_json = $1::jsonb, updated_at = $2::timestamptz WHERE outpost_id = $3;`,
+          [JSON.stringify(nextGar), nowIso, originOutpost.outpost_id],
+        );
+      }
+
+      const miningBonus = originOutpost
+        ? resolveMiningCampHarvestBonus(originOutpost, { q, r })
+        : { applies: false, timeReductionPct: 0 };
       const biome = BIOMES_BY_ID[tile.biomeId] || BIOMES_BY_ID[1];
       const rawId = biome.rawIds?.[0] || 'raw_16_khoang_tho_linh_thach';
       const rawMeta = RAW_RESOURCE_BY_ID[rawId];
@@ -4886,18 +5807,22 @@ export function mountRealmRoutes(app, deps = {}) {
       const marchId = `m_${seasonId}_${gate.auth.userId}_${nowMs}_${crypto.randomUUID().slice(0, 6)}`;
 
       const totalHarvestUnits = unitList.reduce((s, u) => s + Math.max(0, Number(u.count || 0)), 0);
-      const depSupplies = await resolveAndDeductDepartureSupplies(tx, citadel, totalHarvestUnits, body.cargo, new Date(nowMs).toISOString());
+      const depSupplies = originOutpost
+        ? await resolveAndDeductOutpostDepartureSupplies(tx, originOutpost, totalHarvestUnits, body.cargo, nowIso)
+        : await resolveAndDeductDepartureSupplies(tx, citadel, totalHarvestUnits, body.cargo, nowIso);
       const created = await services.createMarch(tx, gate.auth.userId, {
         seasonId,
         marchId,
         missionType: 'harvest',
-        path: [{ q: citadel.center_q, r: citadel.center_r }, { q, r }],
+        ...(originOutpost ? { fromOutpostId: originOutpost.outpost_id, outpost: originOutpost } : {}),
+        path: [{ q: originQ, r: originR }, { q, r }],
         units: unitList,
         wagonsCount: reqWagons,
         hasBridge: true,
         carriedFoodTons: depSupplies.carriedFoodTons,
         carriedWaterTons: depSupplies.carriedWaterTons,
         extraCargoMeta: {
+          ...(originOutpost ? { unitsDeductedFromSource: true, fromOutpostId: originOutpost.outpost_id } : {}),
           harvestTarget: {
             q,
             r,
@@ -4906,6 +5831,7 @@ export function mountRealmRoutes(app, deps = {}) {
             workers,
             isRareMine: Boolean(tile.isRareMine),
             biomeId: tile.biomeId,
+            ...(originOutpost ? { fromOutpostId: originOutpost.outpost_id, miningCampBonus: miningBonus.applies } : {}),
           },
         },
       }, nowMs);
@@ -4926,12 +5852,15 @@ export function mountRealmRoutes(app, deps = {}) {
         rawId,
         rawName,
         workersUsed: workers,
+        fromOutpostId: originOutpost?.outpost_id || null,
+        miningCampBonus: Boolean(miningBonus.applies),
+        harvestTimeReductionPct: miningBonus.applies ? 25 : 0,
         etaAt: created.march.eta_at,
         etaMinutes: Number(realEtaMinutes.toFixed(2)),
         roundTripMinutes: Number((realEtaMinutes * 2).toFixed(2)),
         paceMinPerHex: Number(created.paceMinPerHex || created.march?.pace_min_per_hex || 5),
         travelMinutes: Number(realEtaMinutes.toFixed(2)),
-        message: `Đã cử ${workers} Dân Công hành quân tới Mỏ ${rawName} (${q}, ${r}) — đi ${formatShortDurationVi(legSec)}, về ${formatShortDurationVi(legSec)} mới nhập Kho Thành!`,
+        message: `Đã cử ${workers} Dân Công hành quân tới Mỏ ${rawName} (${q}, ${r})${miningBonus.applies ? ' [Trạm Khai Khoáng -25% thời gian]' : ''} — đi ${formatShortDurationVi(legSec)}, về ${formatShortDurationVi(legSec)}!`,
       };
     });
   });

@@ -95,13 +95,18 @@ function buildUpsertSqlForTable(tableMeta, rowVar = 'v_row') {
   const { tableName, pkColumn, columns } = tableMeta;
   const qTable = `realm.${quoteIdent(tableName)}`;
   const colList = columns.map(quoteIdent).join(', ');
+  const selectExprList = columns
+    .map((c) => (tableName === 'marches' && c === 'relay_meta'
+      ? `COALESCE(${quoteIdent(c)}, '{}'::jsonb)`
+      : quoteIdent(c)))
+    .join(', ');
   const nonPkCols = columns.filter((c) => c !== pkColumn);
   const updateAssignments = nonPkCols
     .map((c) => `${quoteIdent(c)} = EXCLUDED.${quoteIdent(c)}`)
     .join(', ');
   return [
     `INSERT INTO ${qTable} (${colList})`,
-    `SELECT ${colList} FROM jsonb_populate_record(NULL::${qTable}, ${rowVar})`,
+    `SELECT ${selectExprList} FROM jsonb_populate_record(NULL::${qTable}, ${rowVar})`,
     `ON CONFLICT (${quoteIdent(pkColumn)}) DO UPDATE SET ${updateAssignments};`,
   ].join('\n        ');
 }
@@ -161,7 +166,7 @@ export function buildV30OutpostsSchemaStatements(nodeName = 'legacy') {
     v_rows := COALESCE(p_snapshot -> '${tName}', p_snapshot -> 'realm.${tName}', '[]'::jsonb);
     IF jsonb_typeof(v_rows) = 'array' AND jsonb_array_length(v_rows) > 0 THEN
       INSERT INTO ${qTable} (${colList})
-      SELECT ${t.columns.map((c) => `r.${quoteIdent(c)}`).join(', ')}
+      SELECT ${t.columns.map((c) => (t.tableName === 'marches' && c === 'relay_meta' ? `COALESCE(r.${quoteIdent(c)}, '{}'::jsonb)` : `r.${quoteIdent(c)}`)).join(', ')}
       FROM jsonb_array_elements(v_rows) AS e(val)
       CROSS JOIN LATERAL jsonb_populate_record(NULL::${qTable}, e.val) AS r
       ON CONFLICT (${quoteIdent(t.pkColumn)}) DO UPDATE SET ${updateAssignments};
@@ -227,7 +232,7 @@ CREATE TRIGGER "trg_realm_sync_capture"
 
     `ALTER TABLE realm.marches ADD COLUMN IF NOT EXISTS from_outpost_id TEXT;`,
     `ALTER TABLE realm.marches ADD COLUMN IF NOT EXISTS to_outpost_id TEXT;`,
-    `ALTER TABLE realm.marches ADD COLUMN IF NOT EXISTS relay_meta JSONB NOT NULL DEFAULT '{}'::jsonb;`,
+    `ALTER TABLE realm.marches ADD COLUMN IF NOT EXISTS relay_meta JSONB DEFAULT '{}'::jsonb;`,
 
     `CREATE INDEX IF NOT EXISTS idx_realm_outposts_owner ON realm.outposts (season_id, user_id, status);`,
     `CREATE INDEX IF NOT EXISTS idx_realm_outposts_coords ON realm.outposts (season_id, center_q, center_r);`,

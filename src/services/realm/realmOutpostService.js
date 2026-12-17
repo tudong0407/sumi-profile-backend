@@ -374,14 +374,15 @@ export function validateOutpostPlacement(tx, userId, q, r, specialty, opts = {})
     }
   }
 
-  // Spacing >= 4 from all existing Outposts
+  // Spacing >= 4 from all existing Outposts (full Lv.1..3 footprints!)
   const allOutposts = collectMockOutposts(tx, opts);
   for (const o of allOutposts) {
     if (!o || o.outpost_id === opts.ignoreOutpostId) continue;
     const oq = parseStrictInt(o.center_q ?? o.q);
     const or = parseStrictInt(o.center_r ?? o.r);
     if (oq === null || or === null) continue;
-    if (hexDistance(iq, ir, oq, or) < OUTPOST_CONSTANTS.MIN_SPACING_HEXES) {
+    const opHexes = computeOutpostHexes(oq, or, Number(o.level || 1));
+    if (opHexes.some((oh) => hexDistance(iq, ir, oh.q, oh.r) < OUTPOST_CONSTANTS.MIN_SPACING_HEXES)) {
       throw makeRealmError(
         'OUTPOST_TOO_CLOSE_TO_OUTPOST',
         `Tiền Đồn phải cách Tiền Đồn khác tối thiểu ${OUTPOST_CONSTANTS.MIN_SPACING_HEXES} ô.`,
@@ -466,6 +467,260 @@ function normalizeUnitsInput(rawUnits) {
   return [];
 }
 
+function aggregateUnitList(unitList = []) {
+  const out = {};
+  for (const u of unitList) {
+    if (!u?.unitType) continue;
+    const cnt = Math.max(0, Math.floor(Number(u.count || 0)));
+    if (cnt > 0) out[u.unitType] = (out[u.unitType] || 0) + cnt;
+  }
+  return out;
+}
+
+function extractUnitCountsFromMarch(marchRow) {
+  const out = {};
+  const uj = marchRow?.units_json;
+  if (!uj || typeof uj !== 'object') return out;
+  if (Array.isArray(uj.stacks)) {
+    for (const st of uj.stacks) {
+      const ut = String(st?.unitType || st?.unit_type || '').trim();
+      const cnt = Math.max(0, Math.floor(Number(st?.count || 0)));
+      if (ut && cnt > 0) out[ut] = (out[ut] || 0) + cnt;
+    }
+  } else if (uj.units && typeof uj.units === 'object') {
+    for (const [ut, rawCnt] of Object.entries(uj.units)) {
+      const cnt = Math.max(0, Math.floor(Number(rawCnt || 0)));
+      if (ut && cnt > 0) out[ut] = (out[ut] || 0) + cnt;
+    }
+  }
+  return out;
+}
+
+function computeBusyUnitsNotDeducted(activeMarches = []) {
+  const busy = {};
+  for (const m of activeMarches || []) {
+    if (!m) continue;
+    if (m.cargo_json?.unitsDeductedFromSource || m.from_outpost_id) continue;
+    const uMap = extractUnitCountsFromMarch(m);
+    for (const [ut, cnt] of Object.entries(uMap)) {
+      busy[ut] = (busy[ut] || 0) + cnt;
+    }
+  }
+  return busy;
+}
+
+/**
+ * Enforces `garrisonCap` when stationing troops into an Outpost; excess troops are returned in `overflow`.
+ */
+export function allocateUnitsIntoOutpostWithCap(curGarrison = {}, incomingMap = {}, garrisonCap = 100) {
+  const nextGarrison = {};
+  let curTotal = 0;
+  for (const [ut, rawCnt] of Object.entries(curGarrison && typeof curGarrison === 'object' ? curGarrison : {})) {
+    const n = Math.max(0, Math.floor(Number(rawCnt || 0)));
+    if (ut && n > 0) {
+      nextGarrison[ut] = n;
+      curTotal += n;
+    }
+  }
+  const stationed = {};
+  const overflow = {};
+  let room = Math.max(0, Math.floor(Number(garrisonCap || 0)) - curTotal);
+  for (const [ut, rawCnt] of Object.entries(incomingMap && typeof incomingMap === 'object' ? incomingMap : {})) {
+    const n = Math.max(0, Math.floor(Number(rawCnt || 0)));
+    if (!ut || n <= 0) continue;
+    const accept = Math.min(room, n);
+    const excess = n - accept;
+    if (accept > 0) {
+      nextGarrison[ut] = (nextGarrison[ut] || 0) + accept;
+      stationed[ut] = accept;
+      room -= accept;
+    }
+    if (excess > 0) {
+      overflow[ut] = excess;
+    }
+  }
+  return { nextGarrison, stationed, overflow };
+}
+
+/**
+ * Enforces `rawCap` on all `raw_*` items deposited into an Outpost warehouse; excess items are returned in `overflow`.
+ */
+export function allocateRawItemsIntoOutpostWithCap(curInv = {}, incomingItems = {}, rawCap = 300) {
+  const nextInv = {};
+  let curRawTotal = 0;
+  for (const [k, rawQty] of Object.entries(curInv && typeof curInv === 'object' ? curInv : {})) {
+    const n = Math.max(0, Math.floor(Number(rawQty || 0)));
+    if (n <= 0) continue;
+    nextInv[k] = n;
+    if (k.startsWith('raw_')) curRawTotal += n;
+  }
+  const deposited = {};
+  const overflow = {};
+  let rawRoom = Math.max(0, Math.floor(Number(rawCap || 0)) - curRawTotal);
+  for (const [k, rawQty] of Object.entries(incomingItems && typeof incomingItems === 'object' ? incomingItems : {})) {
+    const n = Math.max(0, Math.floor(Number(rawQty || 0)));
+    if (!k || n <= 0) continue;
+    if (k.startsWith('raw_')) {
+      const accept = Math.min(rawRoom, n);
+      const excess = n - accept;
+      if (accept > 0) {
+        nextInv[k] = (nextInv[k] || 0) + accept;
+        deposited[k] = accept;
+        rawRoom -= accept;
+      }
+      if (excess > 0) overflow[k] = excess;
+    } else {
+      nextInv[k] = (nextInv[k] || 0) + n;
+      deposited[k] = n;
+    }
+  }
+  return { nextInv, deposited, overflow };
+}
+
+/**
+ * Credits units atomically into Main Citadel `realm.army_units` (PG or mock tx).
+ */
+export async function creditCitadelUnits(tx, citadel, playerId, seasonId, unitMap = {}, nowIso = new Date().toISOString()) {
+  if (!citadel || !unitMap || typeof unitMap !== 'object') return;
+  const entries = Object.entries(unitMap)
+    .map(([ut, cnt]) => [String(ut || '').trim(), Math.max(0, Math.floor(Number(cnt || 0)))])
+    .filter(([ut, cnt]) => ut && cnt > 0);
+  if (entries.length === 0) return;
+
+  if (isPgTx(tx)) {
+    const pid = String(playerId || citadel.player_id || `${seasonId}:${citadel.user_id || ''}`);
+    for (const [ut, cnt] of entries) {
+      await tx.query(
+        `INSERT INTO realm.army_units (
+           unit_stack_id, season_id, player_id, citadel_id, unit_type, count, wounded, train_level, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7::timestamptz)
+         ON CONFLICT (citadel_id, unit_type)
+         DO UPDATE SET count = realm.army_units.count + EXCLUDED.count, updated_at = EXCLUDED.updated_at;`,
+        [`stack_${citadel.citadel_id}_${ut}`, seasonId, pid, citadel.citadel_id, ut, cnt, nowIso],
+      );
+    }
+  } else if (Array.isArray(tx?.armyUnits)) {
+    for (const [ut, cnt] of entries) {
+      const existing = tx.armyUnits.find(
+        (a) => a && String(a.citadel_id) === String(citadel.citadel_id) && String(a.unit_type) === ut,
+      );
+      if (existing) existing.count = Math.max(0, Math.floor(Number(existing.count || 0))) + cnt;
+      else tx.armyUnits.push({ citadel_id: citadel.citadel_id, unit_type: ut, count: cnt, wounded: 0 });
+    }
+  }
+}
+
+async function validateAndDeductCitadelUnits(tx, citadel, player, seasonId, unitList, nowIso) {
+  const needed = aggregateUnitList(unitList);
+  const neededEntries = Object.entries(needed);
+  if (neededEntries.length === 0) return false;
+
+  if (isPgTx(tx)) {
+    const [aRes, mRes] = await Promise.all([
+      tx.query(`SELECT unit_type, count FROM realm.army_units WHERE citadel_id = $1 FOR UPDATE;`, [citadel.citadel_id]),
+      tx.query(
+        `SELECT units_json, cargo_json, from_outpost_id
+         FROM realm.marches
+         WHERE season_id = $1 AND player_id = $2 AND status IN ('marching', 'returning', 'retreating', 'camping');`,
+        [seasonId, player.player_id],
+      ),
+    ]);
+    const owned = {};
+    for (const r of (aRes?.rows || [])) owned[r.unit_type] = Math.max(0, Math.floor(Number(r.count || 0)));
+    const busy = computeBusyUnitsNotDeducted(mRes?.rows || []);
+    for (const [ut, reqCnt] of neededEntries) {
+      const free = Math.max(0, (owned[ut] || 0) - (busy[ut] || 0));
+      if (reqCnt > free) {
+        throw makeRealmError(
+          'INSUFFICIENT_FREE_UNITS',
+          `Không đủ binh lực rảnh tại Thành Chính: cần ${reqCnt} ${ut}, hiện có ${free}.`,
+        );
+      }
+    }
+    for (const [ut, reqCnt] of neededEntries) {
+      await tx.query(
+        `UPDATE realm.army_units
+         SET count = GREATEST(0, count - $1), updated_at = $2::timestamptz
+         WHERE citadel_id = $3 AND unit_type = $4;`,
+        [reqCnt, nowIso, citadel.citadel_id, ut],
+      );
+    }
+    return true;
+  }
+
+  if (Array.isArray(tx?.armyUnits)) {
+    const owned = {};
+    for (const row of tx.armyUnits) {
+      if (!row || (row.citadel_id != null && String(row.citadel_id) !== String(citadel.citadel_id))) continue;
+      owned[row.unit_type] = (owned[row.unit_type] || 0) + Math.max(0, Math.floor(Number(row.count || 0)));
+    }
+    const activeMarches = Array.isArray(tx?.marches)
+      ? tx.marches.filter((m) => m && ['marching', 'returning', 'retreating', 'camping'].includes(m.status))
+      : [];
+    const busy = computeBusyUnitsNotDeducted(activeMarches);
+    for (const [ut, reqCnt] of neededEntries) {
+      const free = Math.max(0, (owned[ut] || 0) - (busy[ut] || 0));
+      if (reqCnt > free) {
+        throw makeRealmError(
+          'INSUFFICIENT_FREE_UNITS',
+          `Không đủ binh lực rảnh tại Thành Chính: cần ${reqCnt} ${ut}, hiện có ${free}.`,
+        );
+      }
+    }
+    for (const [ut, reqCnt] of neededEntries) {
+      const row = tx.armyUnits.find(
+        (a) => a && (a.citadel_id == null || String(a.citadel_id) === String(citadel.citadel_id)) && String(a.unit_type) === ut,
+      );
+      if (row) row.count = Math.max(0, Math.floor(Number(row.count || 0)) - reqCnt);
+    }
+    return true;
+  }
+  return false;
+}
+
+async function validateAndDeductOutpostGarrison(tx, outpost, unitList, nowIso) {
+  const needed = aggregateUnitList(unitList);
+  const neededEntries = Object.entries(needed);
+  if (neededEntries.length === 0) return false;
+
+  const gar = { ...(outpost.garrison_json && typeof outpost.garrison_json === 'object' ? outpost.garrison_json : {}) };
+  for (const [ut, reqCnt] of neededEntries) {
+    const have = Math.max(0, Math.floor(Number(gar[ut] || 0)));
+    if (reqCnt > have) {
+      throw makeRealmError(
+        'INSUFFICIENT_FREE_UNITS',
+        `Tiền Đồn ${outpost.name || outpost.outpost_id} chỉ còn ${have} ${ut} đồn trú (yêu cầu ${reqCnt}).`,
+      );
+    }
+  }
+  for (const [ut, reqCnt] of neededEntries) {
+    const nextCnt = Math.max(0, Math.floor(Number(gar[ut] || 0)) - reqCnt);
+    if (nextCnt > 0) gar[ut] = nextCnt;
+    else delete gar[ut];
+  }
+  if (isPgTx(tx)) {
+    await tx.query(
+      `UPDATE realm.outposts SET garrison_json = $1::jsonb, updated_at = $2::timestamptz WHERE outpost_id = $3;`,
+      [JSON.stringify(gar), nowIso, outpost.outpost_id],
+    );
+  }
+  outpost.garrison_json = gar;
+  return true;
+}
+
+function interpolateMarchCoordForVision(m, nowMs) {
+  const fromQ = Math.trunc(Number(m.from_q ?? m.cur_q ?? 0));
+  const fromR = Math.trunc(Number(m.from_r ?? m.cur_r ?? 0));
+  const toQ = Math.trunc(Number(m.to_q ?? fromQ));
+  const toR = Math.trunc(Number(m.to_r ?? fromR));
+  const sMs = m.started_at ? Date.parse(m.started_at) : 0;
+  const eMs = m.eta_at ? Date.parse(m.eta_at) : 0;
+  if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || eMs <= sMs) return { q: toQ, r: toR };
+  const p = Math.max(0, Math.min(1, (nowMs - sMs) / (eMs - sMs)));
+  return { q: Math.round(fromQ + (toQ - fromQ) * p), r: Math.round(fromR + (toR - fromR) * p) };
+}
+
 /**
  * Dispatches a real `found_outpost` march carrying `>= 10` Workers + `1,200 TL + 10 ref_19 + 10 ref_21`.
  * Outpost spawns ONLY upon arrival (`completeFoundOutpostOnArrival`).
@@ -485,39 +740,80 @@ export async function dispatchFoundOutpostMarch(tx, userId, params = {}, nowMs =
   let existingCitadels = [];
   let existingOutposts = [];
   let inFlightFoundMarches = [];
+  let allOutpostTiles = [];
+  let activePlayerMarches = [];
+  let citWatchtowers = [];
   let seasonRow = params.season || tx?.season || null;
   if (isPgTx(tx)) {
-    const [sRes, allCitRes, allOpRes, flRes] = await Promise.all([
+    const [sRes, allCitRes, allOpRes, flRes, opTilesRes, citWtRes] = await Promise.all([
       seasonRow ? Promise.resolve({ rows: [seasonRow] }) : tx.query(`SELECT * FROM realm.seasons WHERE season_id = $1 LIMIT 1;`, [seasonId]),
       tx.query(`SELECT citadel_id, user_id, center_q, center_r, level FROM realm.citadels WHERE season_id = $1;`, [seasonId]),
-      tx.query(`SELECT outpost_id, user_id, center_q, center_r, status FROM realm.outposts WHERE season_id = $1;`, [seasonId]),
+      tx.query(`SELECT outpost_id, user_id, center_q, center_r, level, specialty, status FROM realm.outposts WHERE season_id = $1;`, [seasonId]),
       tx.query(
-        `SELECT march_id, player_id, citadel_id, mission_type, status FROM realm.marches
-         WHERE season_id = $1 AND player_id = $2 AND mission_type = 'found_outpost' AND status = 'marching';`,
+        `SELECT march_id, player_id, citadel_id, mission_type, status, from_q, from_r, to_q, to_r, cur_q, cur_r, started_at, eta_at, has_scout, has_mage, units_json
+         FROM realm.marches
+         WHERE season_id = $1 AND player_id = $2 AND status IN ('marching', 'returning', 'retreating', 'camping');`,
         [seasonId, player.player_id],
       ),
+      tx.query(`SELECT outpost_id, building_id, building_level FROM realm.outpost_tiles WHERE season_id = $1;`, [seasonId]),
+      tx.query(`SELECT q, r, building_id FROM realm.citadel_tiles WHERE citadel_id = $1 AND building_id = 'bld_10_thap_trinh_sat';`, [citadel.citadel_id]),
     ]);
     seasonRow = sRes?.rows?.[0] || seasonRow;
     existingCitadels = allCitRes?.rows || [];
     existingOutposts = allOpRes?.rows || [];
-    inFlightFoundMarches = flRes?.rows || [];
+    activePlayerMarches = flRes?.rows || [];
+    inFlightFoundMarches = activePlayerMarches.filter((m) => m.mission_type === 'found_outpost' && m.status === 'marching');
+    allOutpostTiles = opTilesRes?.rows || [];
+    citWatchtowers = (citWtRes?.rows || []).map((w) => ({ q: Number(w.q), r: Number(w.r), visionRadius: 10 }));
   } else {
     existingCitadels = collectMockCitadels(tx, params);
     existingOutposts = collectMockOutposts(tx, params);
-    inFlightFoundMarches = Array.isArray(tx?.marches) ? tx.marches : [];
+    activePlayerMarches = Array.isArray(tx?.marches) ? tx.marches : [];
+    inFlightFoundMarches = activePlayerMarches;
+    allOutpostTiles = Array.isArray(tx?.outpostTiles) ? tx.outpostTiles : [];
   }
 
   const targetQ = params.q ?? params.targetQ ?? params.target?.q;
   const targetR = params.r ?? params.targetR ?? params.target?.r;
   const specialty = String(params.specialty || 'farm_estate').trim();
 
-  // Compute viewer fog automatically if caller did not pass explicit `fog`
-  let resolvedFog = params.fog ?? params.fogLevel;
+  // Compute authoritative server Fog-of-War on PG (NEVER trust client params.fog on PG!)
+  let resolvedFog = isPgTx(tx) ? undefined : (params.fog ?? params.fogLevel);
   if (resolvedFog === undefined && params.requireRevealed !== false) {
-    const myOutposts = existingOutposts.filter((o) => String(o.user_id) === uid && o.status !== 'ruined');
+    const tilesByOpId = new Map();
+    for (const ot of allOutpostTiles) {
+      if (!ot?.outpost_id) continue;
+      const k = String(ot.outpost_id);
+      if (!tilesByOpId.has(k)) tilesByOpId.set(k, []);
+      tilesByOpId.get(k).push(ot);
+    }
+    const myOutposts = existingOutposts
+      .filter((o) => String(o.user_id) === uid && o.status !== 'ruined')
+      .map((o) => ({
+        ...o,
+        facilities: tilesByOpId.get(String(o.outpost_id)) || (Array.isArray(o.facilities) ? o.facilities : []),
+      }));
+    const mobileVis = activePlayerMarches
+      .filter((m) => m && ['marching', 'returning', 'retreating', 'camping'].includes(m.status))
+      .map((m) => {
+        const pos = interpolateMarchCoordForVision(m, now);
+        const uMap = extractUnitCountsFromMarch(m);
+        return {
+          q: pos.q,
+          r: pos.r,
+          hasScout: Boolean(m.has_scout || (uMap.scout || 0) > 0 || m.mission_type === 'scout'),
+          hasMage: Boolean(m.has_mage || (uMap.mage || 0) > 0),
+        };
+      });
     const corridors = Array.isArray(player?.meta?.explored_corridors) ? player.meta.explored_corridors : [];
     const vis = resolveFogVisibilityMap(
-      { citadels: [citadel], outposts: myOutposts, exploredCorridors: corridors },
+      {
+        citadels: [citadel],
+        outposts: myOutposts,
+        watchtowers: citWatchtowers,
+        marches: mobileVis,
+        exploredCorridors: corridors,
+      },
       [{ q: Number(targetQ), r: Number(targetR) }],
       { season: seasonRow, nowMs: now, isNight: false },
     );
@@ -563,6 +859,9 @@ export async function dispatchFoundOutpostMarch(tx, userId, params = {}, nowMs =
     weekKey,
     reasonLabel: 'lập Tiền Đồn Viễn Chinh',
   });
+
+  // Validate & deduct free troops atomically from Main Citadel BEFORE mutating resources/march (Finding #2)
+  const unitsDeducted = await validateAndDeductCitadelUnits(tx, citadel, player, seasonId, unitList, nowIso);
 
   // Deduct materials & Tri Linh atomically
   for (const [matId, reqQty] of Object.entries(OUTPOST_CONSTANTS.FOUNDING_MATERIALS)) {
@@ -623,6 +922,7 @@ export async function dispatchFoundOutpostMarch(tx, userId, params = {}, nowMs =
     commanderCap: params.commanderCap ?? 800,
     tileResolver: params.tileResolver,
     extraCargoMeta: {
+      unitsDeductedFromSource: unitsDeducted,
       foundOutpost: {
         name: outpostName,
         specialty,
@@ -632,6 +932,8 @@ export async function dispatchFoundOutpostMarch(tx, userId, params = {}, nowMs =
         isInCore: placement.isInCore,
         upkeepTlPerDay: placement.upkeepTlPerDay,
         foundingCostTl: OUTPOST_CONSTANTS.FOUNDING_COST_TL,
+        pvpSpent: debit.pvpSpent,
+        pureSpent: debit.pureSpent,
         materialsSpent: { ...OUTPOST_CONSTANTS.FOUNDING_MATERIALS },
         keepWorkersAtOutpost: params.keepWorkersAtOutpost !== false,
       },
@@ -686,15 +988,27 @@ export async function completeFoundOutpostOnArrival(tx, marchRow, nowMs = Date.n
   }
   if (collidedOutpost) {
     const refundTl = Math.max(0, Math.floor(Number(meta.foundingCostTl ?? OUTPOST_CONSTANTS.FOUNDING_COST_TL)));
+    const hasBucketBreakdown = meta.pvpSpent != null || meta.pureSpent != null;
+    const refundPvpTl = hasBucketBreakdown
+      ? Math.max(0, Math.min(refundTl, Math.floor(Number(meta.pvpSpent || 0))))
+      : 0;
+    const refundPureTl = hasBucketBreakdown
+      ? Math.max(0, Math.floor(Number(meta.pureSpent ?? Math.max(0, refundTl - refundPvpTl))))
+      : refundTl;
     const refundMats = meta.materialsSpent && typeof meta.materialsSpent === 'object'
       ? meta.materialsSpent
       : OUTPOST_CONSTANTS.FOUNDING_MATERIALS;
+    const marchUnits = extractUnitCountsFromMarch(marchRow);
     const { player, citadel } = await resolvePlayerAndCitadel(tx, uid, seasonId, { forUpdate: true });
     if (isPgTx(tx)) {
-      if (player && refundTl > 0) {
+      if (player && (refundPvpTl > 0 || refundPureTl > 0)) {
         await tx.query(
-          `UPDATE realm.players SET tri_linh = tri_linh + $1, updated_at = $2::timestamptz WHERE player_id = $3;`,
-          [refundTl, nowIso, player.player_id],
+          `UPDATE realm.players
+           SET pvp_spoils_tl = pvp_spoils_tl + $1,
+               tri_linh = tri_linh + $2,
+               updated_at = $3::timestamptz
+           WHERE player_id = $4;`,
+          [refundPvpTl, refundPureTl, nowIso, player.player_id],
         );
       }
       if (citadel) {
@@ -706,6 +1020,9 @@ export async function completeFoundOutpostOnArrival(tx, marchRow, nowMs = Date.n
           `UPDATE realm.citadels SET inventory_json = $1::jsonb, updated_at = $2::timestamptz WHERE citadel_id = $3;`,
           [JSON.stringify(nextInv), nowIso, citadel.citadel_id],
         );
+        if (cargo.unitsDeductedFromSource && Object.keys(marchUnits).length > 0) {
+          await creditCitadelUnits(tx, citadel, playerId, seasonId, marchUnits, nowIso);
+        }
       }
       if (marchRow.march_id) {
         await tx.query(
@@ -714,11 +1031,17 @@ export async function completeFoundOutpostOnArrival(tx, marchRow, nowMs = Date.n
         );
       }
     } else {
-      if (player && refundTl > 0) player.tri_linh = Math.max(0, Math.floor(Number(player.tri_linh || 0))) + refundTl;
+      if (player) {
+        if (refundPvpTl > 0) player.pvp_spoils_tl = Math.max(0, Math.floor(Number(player.pvp_spoils_tl || 0))) + refundPvpTl;
+        if (refundPureTl > 0) player.tri_linh = Math.max(0, Math.floor(Number(player.tri_linh || 0))) + refundPureTl;
+      }
       if (citadel) {
         citadel.inventory_json = { ...(citadel.inventory_json || {}) };
         for (const [k, qAdd] of Object.entries(refundMats)) {
           citadel.inventory_json[k] = Math.max(0, Math.floor(Number(citadel.inventory_json[k] || 0))) + Math.max(0, Math.floor(Number(qAdd || 0)));
+        }
+        if (cargo.unitsDeductedFromSource && Object.keys(marchUnits).length > 0) {
+          await creditCitadelUnits(tx, citadel, playerId, seasonId, marchUnits, nowIso);
         }
       }
       if (marchRow) marchRow.status = 'arrived';
@@ -728,23 +1051,23 @@ export async function completeFoundOutpostOnArrival(tx, marchRow, nowMs = Date.n
       spawned: false,
       collision: true,
       refunded: true,
-      refundedTl: refundTl,
+      refundedTl: refundPvpTl + refundPureTl,
+      refundedPvpTl: refundPvpTl,
+      refundedPureTl: refundPureTl,
       refundedMaterials: { ...refundMats },
+      refundedUnits: cargo.unitsDeductedFromSource ? { ...marchUnits } : {},
       reason: 'OUTPOST_TILE_OCCUPIED_ON_ARRIVAL',
     };
   }
 
   const specs = getOutpostSpecs(specialty, 1, [], { isInCore: Boolean(meta.isInCore), q: targetQ, r: targetR });
 
-  const garrisonMap = {};
-  if (meta.keepWorkersAtOutpost !== false) {
-    const stacks = Array.isArray(marchRow.units_json?.stacks) ? marchRow.units_json.stacks : [];
-    for (const st of stacks) {
-      const ut = String(st?.unitType || st?.unit_type || '').trim();
-      const cnt = Math.max(0, Math.floor(Number(st?.count || 0)));
-      if (ut && cnt > 0) garrisonMap[ut] = (garrisonMap[ut] || 0) + cnt;
-    }
-  }
+  const incomingUnits = extractUnitCountsFromMarch(marchRow);
+  const allocation = meta.keepWorkersAtOutpost !== false
+    ? allocateUnitsIntoOutpostWithCap({}, incomingUnits, specs.garrisonCap)
+    : { nextGarrison: {}, stationed: {}, overflow: incomingUnits };
+  const garrisonMap = allocation.nextGarrison;
+  const overflowUnits = allocation.overflow;
 
   const outpostId = String(opts.outpostId || `op_${seasonId}_${uid}_${targetQ}_${targetR}_${now}`);
   const outpostRow = {
@@ -818,8 +1141,9 @@ export async function completeFoundOutpostOnArrival(tx, marchRow, nowMs = Date.n
     );
     savedOutpost = insRes?.rows?.[0] || outpostRow;
 
-    // Deduct stationed founding garrison from Main Citadel army_units so troops are conserved
-    if (marchRow.citadel_id && Object.keys(garrisonMap).length > 0) {
+    // Conserve troops: only deduct from army_units on arrival if NOT already deducted at dispatch,
+    // and return any garrisonCap overflow (or unkept workers) safely back to Main Citadel!
+    if (!cargo.unitsDeductedFromSource && marchRow.citadel_id && Object.keys(garrisonMap).length > 0) {
       for (const [ut, cnt] of Object.entries(garrisonMap)) {
         await tx.query(
           `UPDATE realm.army_units
@@ -827,6 +1151,11 @@ export async function completeFoundOutpostOnArrival(tx, marchRow, nowMs = Date.n
            WHERE citadel_id = $3 AND unit_type = $4;`,
           [cnt, nowIso, marchRow.citadel_id, ut],
         );
+      }
+    } else if (cargo.unitsDeductedFromSource && Object.keys(overflowUnits).length > 0) {
+      const { citadel: ownerCit } = await resolvePlayerAndCitadel(tx, uid, seasonId);
+      if (ownerCit) {
+        await creditCitadelUnits(tx, ownerCit, playerId, seasonId, overflowUnits, nowIso);
       }
     }
     if (marchRow.march_id) {
@@ -839,6 +1168,12 @@ export async function completeFoundOutpostOnArrival(tx, marchRow, nowMs = Date.n
     }
   } else {
     if (Array.isArray(tx?.outposts)) tx.outposts.push(savedOutpost);
+    if (cargo.unitsDeductedFromSource && Object.keys(overflowUnits).length > 0) {
+      const { citadel: ownerCit } = await resolvePlayerAndCitadel(tx, uid, seasonId);
+      if (ownerCit) {
+        await creditCitadelUnits(tx, ownerCit, playerId, seasonId, overflowUnits, nowIso);
+      }
+    }
     if (marchRow) {
       marchRow.status = 'arrived';
       marchRow.cur_q = targetQ;
@@ -916,19 +1251,67 @@ export async function upgradeOutpost(tx, userId, outpostId, opts = {}) {
     );
   }
 
-  // Validate new footprint hexes are on land and outside Imperial Capital
-  const { gridSize, seasonSeed, cfg } = resolveWorldContext(opts, tx?.season || null);
+  // Validate new footprint hexes are on land, non-mine, outside Imperial Capital (r > 10),
+  // and do NOT overlap Regional Trade Cities, Citadels, or other Outposts (Finding #11)
+  const { gridSize, scale, seasonSeed, cfg } = resolveWorldContext(opts, tx?.season || null);
+  const capQ = cfg.CAPITAL_Q ?? Math.floor(gridSize / 2);
+  const capR = cfg.CAPITAL_R ?? Math.floor(gridSize / 2);
+  let otherCitadelsForUpgrade = [];
+  let otherOutpostsForUpgrade = [];
+  if (isPgTx(tx)) {
+    const [cAllRes, oAllRes] = await Promise.all([
+      tx.query(`SELECT citadel_id, center_q, center_r, level FROM realm.citadels WHERE season_id = $1;`, [seasonId]),
+      tx.query(`SELECT outpost_id, center_q, center_r, level FROM realm.outposts WHERE season_id = $1 AND outpost_id <> $2;`, [seasonId, outpost.outpost_id]),
+    ]);
+    otherCitadelsForUpgrade = cAllRes?.rows || [];
+    otherOutpostsForUpgrade = oAllRes?.rows || [];
+  } else {
+    otherCitadelsForUpgrade = collectMockCitadels(tx, opts);
+    otherOutpostsForUpgrade = collectMockOutposts(tx, opts).filter((o) => o && String(o.outpost_id) !== String(outpost.outpost_id));
+  }
+
   const nextHexes = computeOutpostHexes(Number(outpost.center_q), Number(outpost.center_r), targetLv);
   for (const h of nextHexes) {
     if (h.q < 0 || h.q >= gridSize || h.r < 0 || h.r >= gridSize) {
       throw makeRealmError('OUTPOST_OUT_OF_BOUNDS', `Ô mở rộng (${h.q}, ${h.r}) vượt biên bản đồ.`);
     }
-    if (isImperialCapitalHex(h.q, h.r, cfg)) {
-      throw makeRealmError('OUTPOST_TOO_CLOSE_TO_CAPITAL', `Ô mở rộng (${h.q}, ${h.r}) chồng lấn Đế Đô.`);
+    const capDist = hexDistance(h.q, h.r, capQ, capR);
+    if (isImperialCapitalHex(h.q, h.r, cfg) || capDist <= OUTPOST_CONSTANTS.MIN_CAPITAL_CENTER_DISTANCE) {
+      throw makeRealmError('OUTPOST_TOO_CLOSE_TO_CAPITAL', `Ô mở rộng (${h.q}, ${h.r}) cách tâm Đế Đô <= ${OUTPOST_CONSTANTS.MIN_CAPITAL_CENTER_DISTANCE} ô.`);
     }
     const tile = typeof opts.tileResolver === 'function' ? opts.tileResolver(h.q, h.r) : getTile(h.q, h.r, seasonSeed, cfg);
     if (tile?.water) {
       throw makeRealmError('OUTPOST_WATER_HEX_FORBIDDEN', `Ô mở rộng (${h.q}, ${h.r}) chạm mặt nước (${tile.water}).`);
+    }
+    if (tile?.hasMine) {
+      throw makeRealmError('OUTPOST_MINE_HEX_FORBIDDEN', `Ô mở rộng (${h.q}, ${h.r}) chồng lấn ô Mỏ Tài Nguyên.`);
+    }
+    for (let bId = 1; bId <= 20; bId += 1) {
+      const b = BIOMES[bId];
+      if (!b) continue;
+      const cx = Math.round(b.cx * scale);
+      const cy = Math.round(b.cy * scale);
+      if (hexDistance(h.q, h.r, cx, cy) <= 2) {
+        throw makeRealmError('OUTPOST_TOO_CLOSE_TO_TRADE_CITY', `Ô mở rộng (${h.q}, ${h.r}) chồng lấn Thành Thương ${b.city}.`);
+      }
+    }
+    for (const c of otherCitadelsForUpgrade) {
+      const cq = parseStrictInt(c.center_q ?? c.q);
+      const cr = parseStrictInt(c.center_r ?? c.r);
+      if (cq === null || cr === null) continue;
+      const citHexes = computeCitadelHexes(cq, cr, Number(c.level || 1));
+      if (citHexes.some((ch) => ch.q === h.q && ch.r === h.r)) {
+        throw makeRealmError('OUTPOST_TOO_CLOSE_TO_CITADEL', `Ô mở rộng (${h.q}, ${h.r}) chồng lấn lãnh thổ Thành Chính.`);
+      }
+    }
+    for (const o of otherOutpostsForUpgrade) {
+      const oq = parseStrictInt(o.center_q ?? o.q);
+      const or = parseStrictInt(o.center_r ?? o.r);
+      if (oq === null || or === null) continue;
+      const opHexes = computeOutpostHexes(oq, or, Number(o.level || 1));
+      if (opHexes.some((oh) => oh.q === h.q && oh.r === h.r)) {
+        throw makeRealmError('OUTPOST_TOO_CLOSE_TO_OUTPOST', `Ô mở rộng (${h.q}, ${h.r}) chồng lấn Tiền Đồn khác.`);
+      }
     }
   }
 
@@ -1112,6 +1495,34 @@ export async function buildOutpostTileFacility(tx, userId, outpostId, q, r, buil
     );
   }
 
+  const tileKey = `${outpost.outpost_id}:${iq},${ir}:${slot}`;
+  const maxLv = Math.max(1, Number(bMeta.maxLevel || 10));
+  const requestedBaseLv = Math.max(1, Math.min(maxLv, Math.floor(Number(opts.buildingLevel || 1))));
+
+  // Validate slot occupancy & max building level BEFORE debiting Tri Linh (Finding #11)!
+  let existingTile = null;
+  if (isPgTx(tx)) {
+    const exRes = await tx.query(
+      `SELECT * FROM realm.outpost_tiles WHERE outpost_id = $1 AND q = $2 AND r = $3 AND slot_index = $4 LIMIT 1 FOR UPDATE;`,
+      [outpost.outpost_id, iq, ir, slot],
+    );
+    existingTile = exRes?.rows?.[0] || null;
+  } else {
+    if (!Array.isArray(tx.outpostTiles)) tx.outpostTiles = [];
+    existingTile = tx.outpostTiles.find(
+      (t) => t && String(t.outpost_id) === String(outpost.outpost_id) && Number(t.q) === iq && Number(t.r) === ir && Number(t.slot_index) === slot,
+    ) || null;
+  }
+
+  if (existingTile && existingTile.building_id && existingTile.building_id !== normalizedId) {
+    throw makeRealmError('FACILITY_SLOT_OCCUPIED', `Slot #${slot} tại (${iq}, ${ir}) đã có công trình khác.`);
+  }
+  const currentBuildingLv = existingTile ? Math.max(1, Math.floor(Number(existingTile.building_level || 1))) : 0;
+  if (existingTile && currentBuildingLv >= maxLv) {
+    throw makeRealmError('BUILDING_MAX_LEVEL_REACHED', `Công trình ${bMeta.name} tại slot #${slot} đã đạt cấp tối đa Lv.${maxLv}.`);
+  }
+  const nextLv = existingTile ? Math.min(maxLv, currentBuildingLv + 1) : requestedBaseLv;
+
   const costTl = Math.max(0, Math.floor(Number(bMeta.baseCostTl || 350)));
   if (opts.requireTriLinh !== false && costTl > 0) {
     const { player } = await resolvePlayerAndCitadel(tx, uid, seasonId, { forUpdate: true });
@@ -1130,6 +1541,19 @@ export async function buildOutpostTileFacility(tx, userId, outpostId, q, r, buil
          WHERE player_id = $5 AND pvp_spoils_tl >= $1 AND tri_linh >= $2;`,
         [debit.pvpSpent, debit.pureSpent, JSON.stringify(debit.nextMeta), nowIso, player.player_id],
       );
+      await tx.query(
+        `INSERT INTO realm.economy_ledger (ledger_id, season_id, player_id, tx_type, tl_delta, lt_delta, is_pvp_spoils, meta, created_at)
+         VALUES ($1, $2, $3, 'outpost_build', $4, 0, $5, $6::jsonb, $7::timestamptz);`,
+        [
+          `opb_${crypto.randomUUID()}`,
+          seasonId,
+          player.player_id,
+          -costTl,
+          debit.pvpSpent > 0 && debit.pureSpent === 0,
+          JSON.stringify({ outpostId: outpost.outpost_id, buildingId: normalizedId, q: iq, r: ir, slotIndex: slot, nextLv }),
+          nowIso,
+        ],
+      );
     } else {
       player.pvp_spoils_tl = debit.nextPvpTl;
       player.tri_linh = debit.nextPureTl;
@@ -1137,8 +1561,6 @@ export async function buildOutpostTileFacility(tx, userId, outpostId, q, r, buil
     }
   }
 
-  const tileKey = `${outpost.outpost_id}:${iq},${ir}:${slot}`;
-  const targetBuildingLv = Math.max(1, Math.min(Number(bMeta.maxLevel || 10), Math.floor(Number(opts.buildingLevel || 1))));
   const tileRow = {
     tile_key: tileKey,
     season_id: seasonId,
@@ -1147,21 +1569,11 @@ export async function buildOutpostTileFacility(tx, userId, outpostId, q, r, buil
     r: ir,
     slot_index: slot,
     building_id: normalizedId,
-    building_level: targetBuildingLv,
+    building_level: nextLv,
     updated_at: nowIso,
   };
 
   if (isPgTx(tx)) {
-    const exRes = await tx.query(
-      `SELECT * FROM realm.outpost_tiles WHERE outpost_id = $1 AND q = $2 AND r = $3 AND slot_index = $4 LIMIT 1 FOR UPDATE;`,
-      [outpost.outpost_id, iq, ir, slot],
-    );
-    const existing = exRes?.rows?.[0] || null;
-    if (existing && existing.building_id && existing.building_id !== normalizedId) {
-      throw makeRealmError('FACILITY_SLOT_OCCUPIED', `Slot #${slot} tại (${iq}, ${ir}) đã có công trình khác.`);
-    }
-    const nextLv = existing ? Math.min(Number(bMeta.maxLevel || 10), Number(existing.building_level || 1) + 1) : targetBuildingLv;
-    tileRow.building_level = nextLv;
     await tx.query(
       `INSERT INTO realm.outpost_tiles (tile_key, season_id, outpost_id, q, r, slot_index, building_id, building_level, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz)
@@ -1178,17 +1590,9 @@ export async function buildOutpostTileFacility(tx, userId, outpostId, q, r, buil
       );
     }
   } else {
-    if (!Array.isArray(tx.outpostTiles)) tx.outpostTiles = [];
-    const existing = tx.outpostTiles.find(
-      (t) => t && String(t.outpost_id) === String(outpost.outpost_id) && Number(t.q) === iq && Number(t.r) === ir && Number(t.slot_index) === slot,
-    );
-    if (existing && existing.building_id && existing.building_id !== normalizedId) {
-      throw makeRealmError('FACILITY_SLOT_OCCUPIED', `Slot #${slot} tại (${iq}, ${ir}) đã có công trình khác.`);
-    }
-    if (existing) {
-      existing.building_level = Math.min(Number(bMeta.maxLevel || 10), Number(existing.building_level || 1) + 1);
-      existing.updated_at = nowIso;
-      tileRow.building_level = existing.building_level;
+    if (existingTile) {
+      existingTile.building_level = nextLv;
+      existingTile.updated_at = nowIso;
     } else {
       tx.outpostTiles.push(tileRow);
     }
@@ -1312,6 +1716,11 @@ export async function dispatchOutpostConvoy(tx, userId, params = {}, nowMs = Dat
     throw makeRealmError('INVALID_MARCH_UNITS', 'Cần cử ít nhất 1 binh sĩ hoặc Dân Công cho đoàn tiếp tế.');
   }
 
+  // Validate & deduct convoy troops atomically from origin (Outpost garrison or Main Citadel army_units) (Finding #2)
+  const unitsDeducted = fromOutpost
+    ? await validateAndDeductOutpostGarrison(tx, fromOutpost, unitList, nowIso)
+    : await validateAndDeductCitadelUnits(tx, citadel, player, seasonId, unitList, nowIso);
+
   const foodQty = Math.max(0, Math.floor(Number(params.food ?? params.foodQty ?? 0)));
   const waterQty = Math.max(0, Math.floor(Number(params.water ?? params.waterQty ?? 0)));
   const rawItems = params.items && typeof params.items === 'object' ? params.items : {};
@@ -1384,6 +1793,7 @@ export async function dispatchOutpostConvoy(tx, userId, params = {}, nowMs = Dat
     commanderCap: params.commanderCap ?? 800,
     tileResolver: params.tileResolver,
     extraCargoMeta: {
+      unitsDeductedFromSource: unitsDeducted,
       convoyPayload: {
         food: actualFood,
         water: actualWater,
@@ -1488,6 +1898,12 @@ export async function abandonOutpost(tx, userId, outpostId, nowMs = Date.now(), 
   const nowIso = new Date(now).toISOString();
 
   const outpost = await resolveOutpostForOwner(tx, uid, outpostId, { forUpdate: true });
+  if (outpost.status === 'ruined') {
+    throw makeRealmError(
+      'OUTPOST_ALREADY_RUINED',
+      'Tiền Đồn đã là phế tích (đang chờ tự dọn dẹp sau 24 giờ), không thể phá dỡ để thu hồi vật liệu.',
+    );
+  }
   const seasonId = String(outpost.season_id || opts.seasonId || 'season_1');
   const { player, citadel } = await resolvePlayerAndCitadel(tx, uid, seasonId, { forUpdate: true });
   if (!citadel) {
@@ -1568,6 +1984,7 @@ export async function abandonOutpost(tx, userId, outpostId, nowMs = Date.now(), 
       commanderCap: 800,
       tileResolver: opts.tileResolver,
       extraCargoMeta: {
+        unitsDeductedFromSource: true,
         outpostEvacuation: {
           abandonedOutpostId: outpost.outpost_id,
           food: remFood,

@@ -41,7 +41,11 @@ import {
 } from './realmLogisticsEngine.js';
 import { breakNewbieShieldOnPvp, getPlayerShieldState } from './realmCitadelService.js';
 import { resolveArmyClash } from './realmCombatEngine.js';
-import { computeOutpostHexes, getOutpostSpecs } from './realmOutpostService.js';
+import {
+  canAccessOutpostResupply,
+  computeOutpostHexes,
+  getOutpostSpecs,
+} from './realmOutpostService.js';
 import {
   cubeToOddR,
   getTile,
@@ -1828,9 +1832,34 @@ function scaleUnitMapBySurvivors(unitsMap = {}, survivingCount = 0) {
 export async function scanOutpostRadarAndEnqueueDm(tx, marchRow, targetOutpost, nowMs = Date.now(), opts = {}) {
   const now = toEpochMs(nowMs, Date.now());
   const nowIso = new Date(now).toISOString();
-  const facilities = Array.isArray(opts?.facilities)
+  let facilities = Array.isArray(opts?.facilities)
     ? opts.facilities
     : (Array.isArray(targetOutpost?.facilities) ? targetOutpost.facilities : []);
+  if (
+    facilities.length === 0
+    && !opts?.hasWatchtower
+    && !targetOutpost?.has_watchtower
+    && isPgTx(tx)
+    && targetOutpost?.outpost_id
+  ) {
+    const isTxClient = Boolean(tx && typeof tx.connect !== 'function' && typeof tx.release === 'function');
+    const spName = 'sp_scan_op_radar_tiles';
+    try {
+      if (isTxClient) await tx.query(`SAVEPOINT ${spName};`);
+      const tileRes = await tx.query(
+        `SELECT building_id, building_level FROM realm.outpost_tiles WHERE outpost_id = $1;`,
+        [targetOutpost.outpost_id],
+      );
+      if (isTxClient) await tx.query(`RELEASE SAVEPOINT ${spName};`);
+      facilities = tileRes?.rows || [];
+    } catch {
+      if (isTxClient) {
+        await tx.query(`ROLLBACK TO SAVEPOINT ${spName};`).catch(() => {});
+        await tx.query(`RELEASE SAVEPOINT ${spName};`).catch(() => {});
+      }
+      facilities = [];
+    }
+  }
   const hasWatchtower = Boolean(
     opts?.hasWatchtower
     || targetOutpost?.has_watchtower
@@ -2025,6 +2054,11 @@ export async function resolveOutpostSupplyCutRaid(tx, attackerMarch, targetOutpo
     }
   }
 
+  // Friendly-fire guard: Owner, Alliance, and Clan members can NEVER raid friendly Outposts!
+  if (attackerPlayer && canAccessOutpostResupply(targetOutpost, attackerPlayer, defenderPlayer)) {
+    throw makeRealmError('OUTPOST_FRIENDLY_FIRE_FORBIDDEN', 'Không thể tấn công Tiền Đồn của chính mình hoặc Đồng Minh / Gia Tộc!');
+  }
+
   // Defender 5-day Newbie Shield protects their Outposts too
   if (defenderPlayer && getPlayerShieldState(defenderPlayer, now).active) {
     throw makeRealmError('NEWBIE_SHIELD_ACTIVE', 'Chủ Tiền Đồn đang được Khiên Tân Thủ 5 ngày bảo hộ, chưa thể tấn công!');
@@ -2076,6 +2110,9 @@ export async function resolveOutpostSupplyCutRaid(tx, attackerMarch, targetOutpo
       razed: false,
       previousLevel: prevLevel,
       newLevel: prevLevel,
+      defenderPlayerId: defenderPlayer?.player_id || targetOutpost.player_id || null,
+      defenderUserId: defenderPlayer?.user_id || targetOutpost.user_id || null,
+      defenderUnitsCount: defGroup.count,
       clash,
     };
   }
@@ -2287,6 +2324,9 @@ export async function resolveOutpostSupplyCutRaid(tx, attackerMarch, targetOutpo
     ruinCleanupHours: razed ? OUTPOST_CONSTANTS.RUIN_CLEANUP_HOURS : 0,
     cleanupAt: cleanupAtIso,
     retreatingGarrison,
+    defenderPlayerId: defenderPlayer?.player_id || targetOutpost.player_id || null,
+    defenderUserId: defenderPlayer?.user_id || targetOutpost.user_id || null,
+    defenderUnitsCount: defGroup.count,
     clash,
   };
 }

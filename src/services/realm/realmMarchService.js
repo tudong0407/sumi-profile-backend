@@ -23,6 +23,7 @@ import {
   resolveGoodsItemMetrics,
   summarizeGoodsList,
   computeCargoCompartments,
+  computeMiningCampHarvestDuration,
 } from './realmLogisticsEngine.js';
 
 export const MAX_UNITS_PER_HEX = 100;
@@ -143,20 +144,43 @@ async function lookupMainCitadelForMarch(tx, marchRow, opts = {}) {
  * automatically reroutes to the owner's Main Citadel (`0` stranded troops!).
  */
 export async function resolveReturnDestination(tx, marchRow, opts = {}) {
-  const targetOutpostId = (
-    marchRow?.to_outpost_id
-    || marchRow?.from_outpost_id
-    || marchRow?.relay_meta?.originOutpostId
-    || marchRow?.cargo_json?.fromOutpostId
-    || null
-  );
+  const isOutboundRecall = Boolean(opts?.forRecall || marchRow?.status === 'marching');
+  const alreadyReroutedCitId = marchRow?.relay_meta?.reroutedToCitadelId || null;
+  const targetOutpostId = alreadyReroutedCitId
+    ? null
+    : (isOutboundRecall
+      ? (
+          marchRow?.from_outpost_id
+          || marchRow?.relay_meta?.originOutpostId
+          || marchRow?.cargo_json?.fromOutpostId
+          || null
+        )
+      : (
+          marchRow?.from_outpost_id
+          || marchRow?.relay_meta?.originOutpostId
+          || marchRow?.cargo_json?.fromOutpostId
+          || marchRow?.to_outpost_id
+          || null
+        ));
   if (!targetOutpostId) {
+    const mainCit = await lookupMainCitadelForMarch(tx, marchRow, opts);
+    if (mainCit && (isOutboundRecall || alreadyReroutedCitId)) {
+      return {
+        rerouted: false,
+        targetType: 'citadel',
+        citadelId: mainCit.citadel_id,
+        to_q: Math.trunc(Number(mainCit.center_q)),
+        to_r: Math.trunc(Number(mainCit.center_r)),
+        citadel: mainCit,
+      };
+    }
     return {
       rerouted: false,
       targetType: 'citadel',
-      citadelId: marchRow?.citadel_id || null,
-      to_q: Math.trunc(Number(marchRow?.to_q ?? 0)),
-      to_r: Math.trunc(Number(marchRow?.to_r ?? 0)),
+      citadelId: mainCit?.citadel_id || marchRow?.citadel_id || null,
+      to_q: Math.trunc(Number(mainCit?.center_q ?? marchRow?.to_q ?? 0)),
+      to_r: Math.trunc(Number(mainCit?.center_r ?? marchRow?.to_r ?? 0)),
+      ...(mainCit ? { citadel: mainCit } : {}),
     };
   }
   const outpost = await lookupOutpostById(tx, targetOutpostId, opts);
@@ -601,6 +625,40 @@ export async function createMarch(tx, userId, params = {}, nowMs = Date.now()) {
     totalHexes += dist;
   }
 
+  const startStep = resolvedPath[0];
+  const endStep = resolvedPath[resolvedPath.length - 1];
+  const missionType = String(params.missionType || 'march');
+  const fromOutpostId = params.fromOutpostId ?? params.from_outpost_id ?? null;
+  const toOutpostId = params.toOutpostId ?? params.to_outpost_id ?? null;
+  const rawRelayMeta = params.relayMeta ?? params.relay_meta ?? null;
+
+  let originOutpost = null;
+  if (fromOutpostId && params.skipOriginStatusCheck !== true) {
+    originOutpost = await lookupOutpostById(tx, fromOutpostId, params);
+    if (!originOutpost) {
+      throw makeRealmError('OUTPOST_NOT_FOUND', `Không tìm thấy Tiền Đồn xuất phát '${fromOutpostId}'.`);
+    }
+    if (originOutpost.user_id != null && String(originOutpost.user_id) !== uid) {
+      throw makeRealmError('OUTPOST_NOT_OWNED', 'Bạn không sở hữu Tiền Đồn xuất phát này.');
+    }
+    if (originOutpost.status !== 'active') {
+      throw makeRealmError(
+        'OUTPOST_OUTBOUND_BLOCKED',
+        `Tiền Đồn '${originOutpost.outpost_id}' đang ở trạng thái '${originOutpost.status}', không thể xuất quân.`,
+      );
+    }
+  }
+
+  const miningCampHarvestBonus = Boolean(
+    missionType === 'harvest'
+    && originOutpost?.specialty === 'mining_camp'
+    && originOutpost?.status === 'active'
+    && hexDistance(Number(originOutpost.center_q), Number(originOutpost.center_r), endStep.q, endStep.r) <= 20,
+  );
+  if (miningCampHarvestBonus && totalMinutes > 0) {
+    totalMinutes = computeMiningCampHarvestDuration(totalMinutes, originOutpost, endStep);
+  }
+
   const wheelBroken = Boolean(
     logistics.stoneRoadWheelBreakChance > 0 && (params.wheelBroken === true || params.triggerWheelBreak === true),
   );
@@ -623,32 +681,8 @@ export async function createMarch(tx, userId, params = {}, nowMs = Date.now()) {
     ? Number((totalMinutes / totalHexes).toFixed(4))
     : Number((bottleneckPace / Math.max(0.1, fallbackSpeedMult)).toFixed(4));
 
-  const startStep = resolvedPath[0];
-  const endStep = resolvedPath[resolvedPath.length - 1];
   const etaIso = new Date(now + Math.round(totalMinutes * MS_PER_MINUTE)).toISOString();
   const marchId = String(params.marchId || `m_${seasonId}_${uid}_${now}`);
-  const missionType = String(params.missionType || 'march');
-  const fromOutpostId = params.fromOutpostId ?? params.from_outpost_id ?? null;
-  const toOutpostId = params.toOutpostId ?? params.to_outpost_id ?? null;
-  const rawRelayMeta = params.relayMeta ?? params.relay_meta ?? null;
-
-  let originOutpost = null;
-  if (fromOutpostId && params.skipOriginStatusCheck !== true) {
-    originOutpost = await lookupOutpostById(tx, fromOutpostId, params);
-    if (originOutpost && originOutpost.status !== 'active') {
-      throw makeRealmError(
-        'OUTPOST_OUTBOUND_BLOCKED',
-        `Tiền Đồn '${originOutpost.outpost_id}' đang ở trạng thái '${originOutpost.status}', không thể xuất quân.`,
-      );
-    }
-  }
-
-  const miningCampHarvestBonus = Boolean(
-    missionType === 'harvest'
-    && originOutpost?.specialty === 'mining_camp'
-    && originOutpost?.status === 'active'
-    && hexDistance(Number(originOutpost.center_q), Number(originOutpost.center_r), endStep.q, endStep.r) <= 20,
-  );
   const relayMeta = {
     ...(rawRelayMeta && typeof rawRelayMeta === 'object' ? rawRelayMeta : {}),
     ...(fromOutpostId ? { originOutpostId: String(fromOutpostId) } : {}),

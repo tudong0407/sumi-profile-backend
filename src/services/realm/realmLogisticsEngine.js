@@ -971,11 +971,16 @@ export function computeOutpostProduction(outpost, facilitiesList = [], seasonSta
   const specialtyYieldMult = Number(spec.foodWaterYieldMult || 1.0);
   const combinedYieldMult = Number((statusYieldMult * specialtyYieldMult).toFixed(4));
 
-  // Water supply from local river/lake/oasis proximity + wells
+  // Water supply from local river/lake/oasis proximity (exact 6 pointy-top odd-r hex neighbors) + wells
   let nearFreshWater = tile?.water === 'river' || tile?.water === 'lake' || tile?.water === 'oasis';
   if (!nearFreshWater) {
-    for (const [dq, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nb = isWaterFeature(q + dq, r + dr, seasonSeed, cfg);
+    const [bx, , bz] = oddRToCube(q, r);
+    const hexDirs = [
+      [1, -1], [1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1],
+    ];
+    for (const [dx, dz] of hexDirs) {
+      const [nq, nr] = cubeToOddR(bx + dx, bz + dz);
+      const nb = isWaterFeature(nq, nr, seasonSeed, cfg);
       if (nb === 'river' || nb === 'lake' || nb === 'oasis') {
         nearFreshWater = true;
         break;
@@ -1042,11 +1047,25 @@ export function settleOutpostUpkeepAndDecay(outpost, player, nowMs = Date.now(),
     lvMeta.upkeepTlPerDay * (isInCore ? (1 + OUTPOST_CONSTANTS.CORE_UPKEEP_SURCHARGE_PCT / 100) : 1),
   );
 
-  // Already ruined -> check 24h cleanup window
+  const extractPositiveGarrison = (rawGar) => {
+    const out = {};
+    if (!rawGar || typeof rawGar !== 'object') return out;
+    for (const [ut, rawCnt] of Object.entries(rawGar)) {
+      const n = Math.max(0, Math.floor(Number(rawCnt || 0)));
+      if (ut && n > 0) out[ut] = n;
+    }
+    return out;
+  };
+
+  // Already ruined -> check 24h cleanup window (evacuate any residual garrison safely)
   if (prevStatus === 'ruined') {
     const ruinedAtMs = toEpochMs(outpost?.ruined_at ?? outpost?.meta?.ruined_at ?? outpost?.updated_at, now);
     const ruinedHours = Math.max(0, (now - ruinedAtMs) / 3_600_000);
     const shouldCleanup = ruinedHours >= OUTPOST_CONSTANTS.RUIN_CLEANUP_HOURS;
+    const evacuatedGarrison = extractPositiveGarrison(outpost?.garrison_json);
+    if (Object.keys(evacuatedGarrison).length > 0 && outpost && typeof outpost === 'object' && opts.mutate !== false) {
+      outpost.garrison_json = {};
+    }
     return {
       status: 'ruined',
       previousStatus: prevStatus,
@@ -1059,6 +1078,7 @@ export function settleOutpostUpkeepAndDecay(outpost, player, nowMs = Date.now(),
       shouldCleanup,
       ruinedHours: Number(ruinedHours.toFixed(2)),
       ruinCodexId: OUTPOST_CONSTANTS.RUIN_CODEX_ID,
+      evacuatedGarrison,
     };
   }
 
@@ -1100,6 +1120,7 @@ export function settleOutpostUpkeepAndDecay(outpost, player, nowMs = Date.now(),
 
   const shouldCleanup = nextStatus === 'ruined'
     && ((now - Date.parse(ruinedAtIso)) / 3_600_000) >= OUTPOST_CONSTANTS.RUIN_CLEANUP_HOURS;
+  const evacuatedGarrison = nextStatus === 'ruined' ? extractPositiveGarrison(outpost?.garrison_json) : {};
 
   if (outpost && typeof outpost === 'object' && opts.mutate !== false) {
     outpost.status = nextStatus;
@@ -1109,6 +1130,7 @@ export function settleOutpostUpkeepAndDecay(outpost, player, nowMs = Date.now(),
       outpost.hp = 0;
       outpost.def_power = 0;
       outpost.ruined_at = ruinedAtIso;
+      outpost.garrison_json = {};
       outpost.meta = {
         ...(outpost.meta && typeof outpost.meta === 'object' ? outpost.meta : {}),
         ruined_at: ruinedAtIso,
@@ -1130,6 +1152,7 @@ export function settleOutpostUpkeepAndDecay(outpost, player, nowMs = Date.now(),
     shouldCleanup,
     ruinedAt: ruinedAtIso,
     ruinCodexId: nextStatus === 'ruined' ? OUTPOST_CONSTANTS.RUIN_CODEX_ID : null,
+    evacuatedGarrison,
   };
 }
 
@@ -1188,17 +1211,22 @@ export function evaluateAutoConvoyDispatch(outpost, sourceStock = {}, destCaps =
     };
   }
 
-  // Check escort & worker availability
+  // Compute effective convoy crew BEFORE validating availableUnits (zero phantom workers!)
   const availUnits = sourceStock.availableUnits && typeof sourceStock.availableUnits === 'object'
     ? sourceStock.availableUnits
     : null;
   const escortUnits = cfg.escortUnits && typeof cfg.escortUnits === 'object' ? cfg.escortUnits : {};
-  const workersNeeded = Math.max(0, Math.floor(Number(cfg.workersCount ?? 0)));
+  const hasNonWorkerEscort = Object.entries(escortUnits).some(
+    ([ut, cnt]) => ut !== 'worker' && Math.floor(Number(cnt || 0)) > 0,
+  );
+  const rawWorkersNeeded = Math.max(0, Math.floor(Number(cfg.workersCount ?? 0)));
+  const effectiveWorkers = (rawWorkersNeeded === 0 && !hasNonWorkerEscort) ? 5 : rawWorkersNeeded;
   if (availUnits) {
-    if (workersNeeded > Math.max(0, Math.floor(Number(availUnits.worker || 0)))) {
+    if (effectiveWorkers > Math.max(0, Math.floor(Number(availUnits.worker || 0)))) {
       return { shouldDispatch: false, reason: 'INSUFFICIENT_ESCORT_OR_WORKERS' };
     }
     for (const [ut, reqCnt] of Object.entries(escortUnits)) {
+      if (ut === 'worker') continue;
       const need = Math.max(0, Math.floor(Number(reqCnt || 0)));
       if (need > Math.max(0, Math.floor(Number(availUnits[ut] || 0)))) {
         return { shouldDispatch: false, reason: 'INSUFFICIENT_ESCORT_OR_WORKERS' };
@@ -1268,12 +1296,11 @@ export function evaluateAutoConvoyDispatch(outpost, sourceStock = {}, destCaps =
   }
 
   const units = [];
-  if (workersNeeded > 0) units.push({ unitType: 'worker', count: workersNeeded });
+  if (effectiveWorkers > 0) units.push({ unitType: 'worker', count: effectiveWorkers });
   for (const [ut, cnt] of Object.entries(escortUnits)) {
     const n = Math.max(0, Math.floor(Number(cnt || 0)));
     if (n > 0 && ut !== 'worker') units.push({ unitType: ut, count: n });
   }
-  if (units.length === 0) units.push({ unitType: 'worker', count: 5 });
 
   return {
     shouldDispatch: true,
