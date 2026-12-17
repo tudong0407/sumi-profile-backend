@@ -59,7 +59,6 @@ import {
   computeFrameMetrics512,
   scrubFrameExteriorLightHaze,
 } from './ingest_v2_6_expansion_assets.mjs';
-import { buildVaultCapacityReport } from './ingest_v2_7_mega_assets.mjs';
 import { runCleanupCli } from './cleanup_v3_0_emoji_slots.mjs';
 import {
   CODEX_OUTPUT_ROOT,
@@ -84,7 +83,6 @@ export {
   collectNonVaultPreExistingEmojiIds,
   formatCustomEmojiRecord,
   planVaultEmojiPlacements,
-  buildVaultCapacityReport,
 };
 
 export const V30_TOTAL_ASSETS = 482;
@@ -379,7 +377,13 @@ export function scanV30SourceFiles(codexRoot, { overrideDir = null } = {}) {
   return { staticMap, gifMap };
 }
 
-function resolveCodexAssetDiskPath(entry, codexRoot, staticMap) {
+export function resolveCodexAssetDiskPath(entry, codexRoot, staticMap) {
+  const uid = String(entry?.id || entry?.uid || '').trim();
+  const overrideHit = uid ? staticMap?.get(uid) : null;
+  if (overrideHit?.packLabel === 'override' && overrideHit.abs && fs.existsSync(overrideHit.abs)) {
+    return overrideHit.abs;
+  }
+
   const rel = String(entry?.target_asset_path || entry?.target_rel_path || '').trim().replace(/^\/+/, '');
   if (codexRoot && rel) {
     const exact = path.join(codexRoot, rel);
@@ -391,7 +395,6 @@ function resolveCodexAssetDiskPath(entry, codexRoot, staticMap) {
       if (fs.existsSync(sibling)) return sibling;
     }
   }
-  const uid = String(entry?.id || entry?.uid || '').trim();
   if (uid && staticMap?.has(uid)) {
     return staticMap.get(uid).abs;
   }
@@ -787,6 +790,12 @@ export async function normalizeV30AssetBuffer(sourcePathOrBuffer, kind = 'standa
   if (kind === 'standard_sprite') {
     return normalizeDongPhuSpriteBuffer(sourcePathOrBuffer);
   }
+  if (kind === 'hn_medallion') {
+    // Strip pure #000000 exterior on source canvas first, measure true alpha bbox,
+    // scale to ~92% (471px on 512x512, centered in 90-94% band) WITHOUT hard circular clipping
+    // so 3D frame-breaking crown spires / Vampire & Elf ears / rim gems stay 100% intact.
+    return normalizeSquareCenteredSprite(sourcePathOrBuffer, 512, 0.92);
+  }
   if (kind === 'realm_outpost') {
     return normalizeSquareCenteredSprite(sourcePathOrBuffer, 1024, 0.78);
   }
@@ -795,46 +804,6 @@ export async function normalizeV30AssetBuffer(sourcePathOrBuffer, kind = 'standa
   }
 
   const img = await loadImage(sourcePathOrBuffer);
-
-  if (kind === 'hn_medallion') {
-    const size = 512;
-    const canvas = createCanvas(size, size);
-    const ctx = canvas.getContext('2d');
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    const scale = Math.max(size / Math.max(1, img.width), size / Math.max(1, img.height));
-    const dw = Math.round(img.width * scale);
-    const dh = Math.round(img.height * scale);
-    ctx.drawImage(img, Math.round((size - dw) / 2), Math.round((size - dh) / 2), dw, dh);
-    const imgData = ctx.getImageData(0, 0, size, size);
-    if (!hasTransparentCorners(imgData, size, size)) {
-      const cornerInfo = detectOpaqueDarkCorners(imgData, size, size, 24);
-      if (cornerInfo.hasDarkCorners) {
-        stripPitchBlackExterior(imgData, size, size, Math.min(24, Math.max(16, cornerInfo.maxDetectedCornerRgb + 2)));
-      }
-    }
-    const cx = size / 2;
-    const cy = size / 2;
-    const maxR = size * 0.495;
-    for (let y = 0; y < size; y += 1) {
-      for (let x = 0; x < size; x += 1) {
-        const p = (y * size + x) * 4;
-        if (Math.hypot(x - cx, y - cy) > maxR || imgData.data[p + 3] <= 2) {
-          imgData.data[p + 3] = 0;
-        }
-      }
-    }
-    for (const [ox, oy] of [[0, 0], [size - 1, 0], [0, size - 1], [size - 1, size - 1]]) {
-      imgData.data[(oy * size + ox) * 4 + 3] = 0;
-    }
-    ctx.putImageData(imgData, 0, 0);
-    return {
-      buffer: await canvas.encode('webp', 92),
-      format: 'webp',
-      width: size,
-      height: size,
-    };
-  }
 
   if (kind === 'frame') {
     const size = 1000;
@@ -911,6 +880,135 @@ export function syncV30SignatureEmojiAliases(customEmojis = {}, uploadedS3Keys =
   return { map: next, aliasedKeys };
 }
 
+/**
+ * Deduplicated 12-Vault capacity reporter: deduplicates custom_emojis.json entries by
+ * Discord snowflake `rec.id` per guild so aliased `_s1`/`_s2`/bare signature keys never
+ * inflate guild usage above real Discord slots (e.g. prevents phantom 51/50 readings).
+ */
+export function buildVaultCapacityReport({
+  totalManifestEmojisNeeded = 0,
+  matchedStaticNeeded = 0,
+  matchedAnimatedNeeded = 0,
+  desiredEntries = [],
+  customEmojis = {},
+  guildEmojiListsById = null,
+  vaultGuilds = EMOJI_VAULT_GUILDS,
+} = {}) {
+  const guildSet = new Set(vaultGuilds.map((g) => String(g.id)));
+  const existingKeys = new Set();
+  const usedByGuild = Object.fromEntries(
+    vaultGuilds.map((g) => [g.id, { staticUsed: 0, animatedUsed: 0, seenIds: new Set() }]),
+  );
+
+  if (guildEmojiListsById && typeof guildEmojiListsById === 'object') {
+    for (const g of vaultGuilds) {
+      const list = Array.isArray(guildEmojiListsById[g.id]) ? guildEmojiListsById[g.id] : [];
+      for (const em of list) {
+        const emId = String(em?.id || '').trim();
+        if (emId) {
+          if (usedByGuild[g.id].seenIds.has(emId)) continue;
+          usedByGuild[g.id].seenIds.add(emId);
+        }
+        if (em?.animated) usedByGuild[g.id].animatedUsed += 1;
+        else usedByGuild[g.id].staticUsed += 1;
+        if (em?.name) existingKeys.add(String(em.name));
+      }
+    }
+  } else {
+    for (const [k, rec] of Object.entries(customEmojis || {})) {
+      const gid = String(rec?.guild_id || '').trim();
+      if (!gid || !guildSet.has(gid)) continue;
+      existingKeys.add(k);
+      const emId = String(rec?.id || '').trim();
+      if (emId) {
+        if (usedByGuild[gid].seenIds.has(emId)) continue;
+        usedByGuild[gid].seenIds.add(emId);
+      }
+      if (rec?.animated) usedByGuild[gid].animatedUsed += 1;
+      else usedByGuild[gid].staticUsed += 1;
+    }
+  }
+
+  const newManifestEmojisNeeded = desiredEntries.length > 0
+    ? desiredEntries.filter((e) => e.emoji_key && !existingKeys.has(e.emoji_key)).length
+    : totalManifestEmojisNeeded;
+
+  let totalStaticUsed = 0;
+  let totalStaticCapacity = 0;
+  let totalAnimatedUsed = 0;
+  let totalAnimatedCapacity = 0;
+
+  const perGuild = vaultGuilds.map((g) => {
+    const u = usedByGuild[g.id] || { staticUsed: 0, animatedUsed: 0 };
+    const staticLimit = Number(g.staticLimit || 50);
+    const animatedLimit = Number(g.animatedLimit || 50);
+    const staticRemaining = Math.max(0, staticLimit - u.staticUsed);
+    const animatedRemaining = Math.max(0, animatedLimit - u.animatedUsed);
+    totalStaticUsed += u.staticUsed;
+    totalStaticCapacity += staticLimit;
+    totalAnimatedUsed += u.animatedUsed;
+    totalAnimatedCapacity += animatedLimit;
+    return {
+      order: g.order,
+      id: g.id,
+      name: g.name,
+      staticUsed: u.staticUsed,
+      staticLimit,
+      staticRemaining,
+      animatedUsed: u.animatedUsed,
+      animatedLimit,
+      animatedRemaining,
+    };
+  });
+
+  const totalStaticRemaining = Math.max(0, totalStaticCapacity - totalStaticUsed);
+  const totalAnimatedRemaining = Math.max(0, totalAnimatedCapacity - totalAnimatedUsed);
+  const shortfallStaticSlots = Math.max(0, newManifestEmojisNeeded - totalStaticRemaining);
+  const needsExtraVaults = shortfallStaticSlots > 0;
+  const maxVaultOrder = Math.max(
+    vaultGuilds.length || 1,
+    ...vaultGuilds.map((g) => Number(g?.order || 0)),
+  );
+
+  let remToPlace = newManifestEmojisNeeded;
+  const spilloverPlan = perGuild.map((g) => {
+    const assign = Math.min(remToPlace, g.staticRemaining);
+    remToPlace -= assign;
+    return {
+      order: g.order,
+      id: g.id,
+      name: g.name,
+      alreadyUsed: g.staticUsed,
+      availableBefore: g.staticRemaining,
+      plannedNewStaticUploads: assign,
+      remainingAfter: g.staticRemaining - assign,
+    };
+  });
+
+  return {
+    totalVaultGuilds: vaultGuilds.length,
+    totalStaticCapacity,
+    totalStaticUsed,
+    totalStaticRemaining,
+    totalAnimatedCapacity,
+    totalAnimatedUsed,
+    totalAnimatedRemaining,
+    totalManifestEmojisNeeded,
+    newManifestEmojisNeeded,
+    matchedStaticNeeded,
+    matchedAnimatedNeeded,
+    shortfallStaticSlots,
+    needsVault7: needsExtraVaults,
+    needsExtraVaults,
+    recommendedExtraVaultGuilds: needsExtraVaults ? Math.ceil(shortfallStaticSlots / 50) : 0,
+    perGuild,
+    spilloverPlan,
+    summaryLine: needsExtraVaults
+      ? `NEEDS VAULT #${maxVaultOrder + 1}: ${newManifestEmojisNeeded} static emojis needed vs ${totalStaticRemaining} static slots free across Vault #1-#${maxVaultOrder} (shortfall: ${shortfallStaticSlots} slots -> run Level-2 cleanup or add ${Math.ceil(shortfallStaticSlots / 50)} extra Vault server).`
+      : `OK: ${newManifestEmojisNeeded} static emojis fit inside ${totalStaticRemaining} free static slots across Vault #1-#${maxVaultOrder}.`,
+  };
+}
+
 export function planV30MegaIngestion({
   manifest = null,
   promptsPath = null,
@@ -969,11 +1067,12 @@ export function planV30MegaIngestion({
 
     const directHit = resolveCodexAssetDiskPath(entry, codexRoot, staticMap);
     const gifHit = gifMap.get(uid) || null;
-    const primaryTarget = absTargets[0];
-    const installedTargetExists = Boolean(emojisOnly && primaryTarget && fs.existsSync(primaryTarget));
-    const effectiveStaticPath = directHit || (installedTargetExists ? primaryTarget : null);
+    const installedTargetPath = absTargets.find((p) => hasValidImageMagicHeader(p).valid) || null;
+    // In --emojis-only mode, ONLY trust already-normalized target assets on disk in repo assets/
+    // (never fall back to unapproved/unnormalized raw Codex files!)
+    const effectiveStaticPath = emojisOnly ? installedTargetPath : directHit;
 
-    if (effectiveStaticPath || gifHit?.abs) {
+    if (effectiveStaticPath || (!emojisOnly && gifHit?.abs)) {
       matched.push({
         uid,
         batch: entry.batch ?? null,
@@ -982,8 +1081,9 @@ export function planV30MegaIngestion({
         emoji_api_name: emojiKey,
         name_vi: entry.name_vi || uid,
         staticSourcePath: effectiveStaticPath,
-        animatedGifPath: gifHit?.abs || null,
-        isAnimatedEmoji: Boolean(gifHit?.abs),
+        installedTargetPath,
+        animatedGifPath: emojisOnly ? null : (gifHit?.abs || null),
+        isAnimatedEmoji: Boolean(!emojisOnly && gifHit?.abs),
         relTargets,
         absTargets,
       });
@@ -1125,10 +1225,15 @@ export async function runV30MegaAssetIngest(
     };
   }
 
-  // STRICT FAIL-CLOSED GATE ON --apply: refuse unless ALL 482/482 assets exist & pass Codex validation!
+  // STRICT FAIL-CLOSED GATE ON --apply (BOTH standard AND --emojis-only!)
+  const expectedEmojiCount =
+    expectedTotalAssets === V30_TOTAL_ASSETS
+      ? V30_TOTAL_NEW_EMOJIS
+      : plan.vaultCapacityReport.totalManifestEmojisNeeded;
+
   if (!args.emojisOnly && !plan.codexAudit.readyForApply) {
     throw new Error(
-      `V30_CODEX_ASSETS_INCOMPLETE: Refusing --apply until 482/482 assets exist & pass validation. ${plan.codexAudit.summaryLine}`,
+      `V30_CODEX_ASSETS_INCOMPLETE: Refusing --apply until ${expectedTotalAssets}/${expectedTotalAssets} assets exist & pass validation. ${plan.codexAudit.summaryLine}`,
     );
   }
 
@@ -1141,19 +1246,20 @@ export async function runV30MegaAssetIngest(
     : {};
 
   if (args.emojisOnly) {
+    // Fail-closed: EVERY expected normalized target asset for all emoji items MUST already exist
+    // and pass image header validation at item.absTargets — NEVER fall back to raw/unapproved codexRoot!
+    const missingNormalizedEmojiTargets = [];
     for (const item of plan.matched) {
       if (!item.emoji_key) continue;
-      let normBuf = null;
-      if (!item.animatedGifPath) {
-        const diskPath = item.absTargets.find((p) => fs.existsSync(p)) || item.staticSourcePath;
-        if (!diskPath || !fs.existsSync(diskPath)) {
-          throw new Error(`--emojis-only expected normalized asset on disk: ${item.absTargets[0]}`);
-        }
-        normBuf = fs.readFileSync(diskPath);
+      const diskPath = item.absTargets.find((p) => hasValidImageMagicHeader(p).valid);
+      if (!diskPath) {
+        missingNormalizedEmojiTargets.push(item.absTargets[0] || item.uid);
+        continue;
       }
+      const normBuf = fs.readFileSync(diskPath);
       const payload = await buildDiscordEmojiUploadPayload({
         normalizedBuffer: normBuf,
-        animatedGifPath: item.animatedGifPath,
+        animatedGifPath: null,
       });
       emojiBatch.push({
         emoji_key: item.emoji_key,
@@ -1161,6 +1267,15 @@ export async function runV30MegaAssetIngest(
         payload,
       });
       if (/_s3$/.test(item.emoji_key)) uploadedS3Keys.push(item.emoji_key);
+    }
+    if (
+      plan.missingCount > 0
+      || missingNormalizedEmojiTargets.length > 0
+      || emojiBatch.length < expectedEmojiCount
+    ) {
+      throw new Error(
+        `V30_EMOJIS_ONLY_INCOMPLETE: Refusing --apply --emojis-only until all ${expectedEmojiCount}/${expectedEmojiCount} normalized target assets exist on disk (ready=${emojiBatch.length}, missingPlan=${plan.missingCount}, invalidTargets=${missingNormalizedEmojiTargets.length}).`,
+      );
     }
   } else {
     // Stage & validate all 482 normalized buffers BEFORE writing to repo assets/
@@ -1209,9 +1324,17 @@ export async function runV30MegaAssetIngest(
 
   let level2CleanupResult = null;
   let emojiUploadResult = null;
-  if (args.uploadVaultEmojis && emojiBatch.length > 0) {
+  if (args.uploadVaultEmojis) {
+    if (plan.missingCount > 0 || emojiBatch.length < expectedEmojiCount) {
+      throw new Error(
+        `V30_EMOJI_UPLOAD_INCOMPLETE: Refusing live Level-2 cleanup / Vault upload with incomplete emoji batch (${emojiBatch.length}/${expectedEmojiCount}, missing=${plan.missingCount}).`,
+      );
+    }
     if (args.runLevel2Cleanup) {
-      level2CleanupResult = await runCleanupCli(['--level=2', '--apply', '--sync-json']);
+      level2CleanupResult = await runCleanupCli(
+        ['--level=2', '--apply', '--sync-json'],
+        { customEmojisPath },
+      );
     }
     emojiUploadResult = await uploadVaultEmojisViaBotGhostCdp(emojiBatch, {
       customEmojisPath,

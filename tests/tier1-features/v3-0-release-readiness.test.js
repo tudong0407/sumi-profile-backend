@@ -27,12 +27,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import express from 'express';
 import LZString from 'lz-string';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+
+import { createV30EconomyRouter } from '../../src/routes/v30EconomyRoutes.js';
 
 import {
   PET_BY_TYPE,
@@ -77,10 +81,12 @@ import {
   parseV30IngestCliArgs,
   classifyV30AssetKind,
   resolveV30IngestionTargets,
+  resolveCodexAssetDiskPath,
   auditCodexV30Progress,
   validateFrameCenterHole,
   normalizeV30AssetBuffer,
   buildDiscordEmojiUploadPayload,
+  buildVaultCapacityReport,
   planV30MegaIngestion,
   syncV30SignatureEmojiAliases,
   runV30MegaAssetIngest,
@@ -476,10 +482,42 @@ test('3. ingest_v3_0_mega_assets enforces fail-closed 482/482 gate, normalizes a
   assert.equal(emojiPayload.animated, false);
   assert.ok(emojiPayload.byteLength < 128 * 1024);
 
-  const normMedallion = await normalizeV30AssetBuffer(rawSpritePng, 'hn_medallion');
+  // Medallion with protruding 12 o'clock 3D crown spire: must scale bbox to ~90-94% ([461..481])
+  // with 4 corners alpha == 0 and WITHOUT clipping the protruding crown spire!
+  const rawMedallionPng = await makeSyntheticPngBuffer(1024, 1024, (ctx, w, h) => {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#d4af37';
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2 + 20, 320, 0, Math.PI * 2);
+    ctx.fill();
+    // 3D frame-breaking crown spire breaking past top rim at 12 o'clock
+    ctx.fillStyle = '#f43f5e';
+    ctx.fillRect(w / 2 - 24, 110, 48, 120);
+  });
+  const normMedallion = await normalizeV30AssetBuffer(rawMedallionPng, 'hn_medallion');
   assert.equal(normMedallion.width, 512);
   assert.equal(normMedallion.height, 512);
   assert.equal(normMedallion.format, 'webp');
+  assert.ok(
+    Math.max(normMedallion.outW, normMedallion.outH) >= 461
+      && Math.max(normMedallion.outW, normMedallion.outH) <= 481,
+    `Medallion max fill must be in 90-94% band [461..481], got ${normMedallion.outW}x${normMedallion.outH}`,
+  );
+  const medImg = await loadImage(normMedallion.buffer);
+  const medCanv = createCanvas(512, 512);
+  const medCtx = medCanv.getContext('2d');
+  medCtx.drawImage(medImg, 0, 0);
+  const medPx = medCtx.getImageData(0, 0, 512, 512).data;
+  for (const [cx, cy] of [[0, 0], [511, 0], [0, 511], [511, 511]]) {
+    assert.equal(medPx[(cy * 512 + cx) * 4 + 3], 0, 'Medallion corner alpha must be 0');
+  }
+  // Top of 3D crown spire sits at y = Math.round((512 - outH) / 2) + 8, x = 256 -> must remain opaque (unclipped!)
+  const spireProbeY = Math.round((512 - normMedallion.outH) / 2) + 8;
+  assert.ok(
+    medPx[(spireProbeY * 512 + 256) * 4 + 3] > 200,
+    `Medallion 3D 12-o'clock crown spire at y=${spireProbeY} must NOT be clipped by circular crop`,
+  );
 
   const rawRingFramePng = await makeSyntheticPngBuffer(1000, 1000, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
@@ -570,6 +608,67 @@ test('3. ingest_v3_0_mega_assets enforces fail-closed 482/482 gate, normalizes a
     '--apply must fail closed when Codex assets are < 482/482',
   );
 
+  // Fail-closed --apply --emojis-only MUST ALSO refuse when normalized target assets are missing,
+  // NEVER falling back to raw/unapproved codexRoot files or triggering live Level-2 cleanup!
+  const emptyRepoForEmojisOnly = path.join(tmpRoot, 'empty_repo_for_emojis_only');
+  fs.mkdirSync(emptyRepoForEmojisOnly, { recursive: true });
+  await assert.rejects(
+    () => runV30MegaAssetIngest(
+      ['--apply', '--emojis-only', '--upload-vault-emojis', '--run-level2-cleanup', '--codex-root', tmpRoot],
+      { repoRoot: emptyRepoForEmojisOnly, manifest, silent: true },
+    ),
+    /V30_EMOJIS_ONLY_INCOMPLETE/,
+    '--apply --emojis-only must fail closed when normalized assets are missing on disk',
+  );
+  await assert.rejects(
+    () => runV30MegaAssetIngest(
+      ['--apply', '--emojis-only', '--batch', '1', '--upload-vault-emojis', '--run-level2-cleanup', '--codex-root', tmpRoot],
+      { repoRoot: emptyRepoForEmojisOnly, manifest, silent: true },
+    ),
+    /V30_EMOJIS_ONLY_INCOMPLETE/,
+    '--apply --emojis-only --batch 1 must not bypass the 298-emoji fail-closed gate',
+  );
+
+  // --override <dir> MUST take strict precedence over codexRoot
+  const overrideDir = path.join(tmpRoot, 'override_pack');
+  fs.mkdirSync(overrideDir, { recursive: true });
+  const overrideFirstPath = path.join(overrideDir, `${firstItem.id}.png`);
+  fs.writeFileSync(overrideFirstPath, rawSpritePng);
+  const overridePlan = planV30MegaIngestion({
+    codexRoot: tmpRoot,
+    overrideDir,
+    manifest,
+    repoRoot: WORKTREE_ROOT,
+  });
+  const overrideHit = overridePlan.matched.find((m) => m.uid === firstItem.id);
+  assert.ok(overrideHit, 'Expected firstItem to match in override plan');
+  assert.equal(
+    path.resolve(overrideHit.staticSourcePath),
+    path.resolve(overrideFirstPath),
+    '--override file must win over codexRoot file',
+  );
+  assert.equal(typeof resolveCodexAssetDiskPath, 'function');
+
+  // Minor #5: buildVaultCapacityReport deduplicates custom_emojis.json by rec.id so aliased
+  // _s1/_s2/bare keys never inflate guild usage above 50/50!
+  const gid0 = EMOJI_VAULT_GUILD_IDS[0];
+  const dedupMap = {};
+  for (let i = 0; i < 50; i += 1) {
+    dedupMap[`slot_${i}_s3`] = { id: `17000000000000000${String(i).padStart(2, '0')}`, guild_id: gid0, animated: false };
+  }
+  // Add 3 alias keys sharing the exact same Discord snowflake id as slot_0_s3
+  dedupMap.slot_0_s1 = { ...dedupMap.slot_0_s3 };
+  dedupMap.slot_0_s2 = { ...dedupMap.slot_0_s3 };
+  dedupMap.slot_0 = { ...dedupMap.slot_0_s3 };
+  const dedupCap = buildVaultCapacityReport({
+    totalManifestEmojisNeeded: 10,
+    desiredEntries: Array.from({ length: 10 }, (_, i) => ({ emoji_key: `new_k_${i}` })),
+    customEmojis: dedupMap,
+  });
+  const g0Report = dedupCap.perGuild.find((g) => g.id === gid0);
+  assert.equal(g0Report.staticUsed, 50, 'Aliased rec.id keys must deduplicate to exact 50/50, never 53/50');
+  assert.equal(g0Report.staticRemaining, 0);
+
   // --dry-run succeeds cleanly with 0 files written & accurate Vault capacity report
   const dryRes = await runV30MegaAssetIngest(['--dry-run', '--codex-root', tmpRoot], {
     repoRoot: WORKTREE_ROOT,
@@ -580,6 +679,9 @@ test('3. ingest_v3_0_mega_assets enforces fail-closed 482/482 gate, normalizes a
   assert.equal(dryRes.writtenFiles, 0);
   assert.equal(dryRes.totalEntries, 482);
   assert.equal(dryRes.vaultCapacityReport.totalManifestEmojisNeeded, 298);
+  for (const g of dryRes.vaultCapacityReport.perGuild) {
+    assert.ok(g.staticUsed <= g.staticLimit, `Vault #${g.order} staticUsed (${g.staticUsed}) must not exceed ${g.staticLimit}`);
+  }
 
   // Happy-path --apply on an isolated complete 4-kind synthetic fixture (sprite, medallion, frame, outpost)
   const fullTmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-v30-ingest-apply-'));
@@ -862,6 +964,95 @@ test('4. deploy_v3_0_release_botghost builds valid V8 DAGs (/truytinh,/batdiep,/
   assert.equal(audit.updatesHasWikiBtn, true);
   assert.equal(audit.staleV28AckCount, 0);
   assert.equal(audit.newEconomyCommandsVerified, 4);
+});
+
+// =============================================================================
+// 4B. E2E Contract: Every `{*.response.<key>}` in Ver 3.0 BotGhost DAGs exists
+//     as a string property on live `v30EconomyRoutes.js` JSON responses (incl. footer!)
+// =============================================================================
+test('4B. E2E contract: every {resVar.response.<key>} bound in /truytinh, /batdiep, /thuongdoan & /tulong DAGs exists as a string on real v30EconomyRoutes JSON', async (t) => {
+  const prevApiKey = process.env.BACKEND_API_KEY;
+  process.env.BACKEND_API_KEY = 'test-v30-contract-key';
+  t.after(() => {
+    if (prevApiKey === undefined) delete process.env.BACKEND_API_KEY;
+    else process.env.BACKEND_API_KEY = prevApiKey;
+  });
+
+  const app = express();
+  app.use(express.json());
+  app.use('/api/v30', createV30EconomyRouter());
+  const server = http.createServer(app);
+  await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', (err) => (err ? reject(err) : resolve())));
+  t.after(async () => {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(() => resolve()));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  // Collect every `{<resVar>.response.<key>}` bound on economy API action variables across all 4 DAGs
+  const economyCmds = [
+    buildTruyTinhV30Command(),
+    buildBatDiepV30Command(),
+    buildThuongDoanV30Command(),
+    buildTuLongV30Command(),
+  ];
+  const boundKeys = new Set();
+  const varRefRe = /\{([a-z0-9_]+)\.response\.([a-z0-9_]+)\}/gi;
+  for (const cmd of economyCmds) {
+    const json = JSON.stringify(cmd.elements);
+    for (const m of json.matchAll(varRefRe)) {
+      const varName = m[1];
+      const fieldKey = m[2];
+      // Skip ack_res (/api/update/ack) and gate-only update_title/update_description
+      if (varName.endsWith('_ack_res')) continue;
+      if (fieldKey === 'update_title' || fieldKey === 'update_description') continue;
+      boundKeys.add(fieldKey);
+    }
+  }
+  assert.ok(boundKeys.has('title'), 'Expected BotGhost DAGs to bind .response.title');
+  assert.ok(boundKeys.has('description'), 'Expected BotGhost DAGs to bind .response.description');
+  assert.ok(boundKeys.has('footer'), 'Expected BotGhost DAGs to bind .response.footer');
+  assert.ok(boundKeys.has('needs_update_ack'), 'Expected BotGhost DAGs to bind .response.needs_update_ack');
+
+  const endpointsToProbe = [
+    { method: 'GET', path: '/api/v30/truytinh/hub/not_a_snowflake?bg=1' },
+    { method: 'POST', path: '/api/v30/truytinh/observe?bg=1', body: { userId: 'not_a_snowflake', action: 'thu_tinh_vong' } },
+    { method: 'GET', path: '/api/v30/batdiep/hub/not_a_snowflake?bg=1' },
+    { method: 'POST', path: '/api/v30/batdiep/catch?bg=1', body: { userId: 'not_a_snowflake', action: 'vot_nhe' } },
+    { method: 'GET', path: '/api/v30/thuongdoan/hub/not_a_snowflake?bg=1' },
+    { method: 'POST', path: '/api/v30/thuongdoan/dispatch?bg=1', body: { userId: 'not_a_snowflake', routeId: 'thanh_long_hai_dao' } },
+    { method: 'GET', path: '/api/v30/tulong/hub/not_a_snowflake?bg=1' },
+    { method: 'POST', path: '/api/v30/tulong/activate?bg=1', body: { userId: 'not_a_snowflake', veinId: 'huyen_bang_mach' } },
+  ];
+
+  for (const probe of endpointsToProbe) {
+    const res = await fetch(`${baseUrl}${probe.path}`, {
+      method: probe.method,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': 'test-v30-contract-key',
+      },
+      ...(probe.body ? { body: JSON.stringify(probe.body) } : {}),
+    });
+    assert.equal(res.status, 200, `${probe.method} ${probe.path} with ?bg=1 must return HTTP 200`);
+    const data = await res.json();
+    for (const key of boundKeys) {
+      assert.equal(
+        typeof data[key],
+        'string',
+        `${probe.method} ${probe.path} missing top-level string field '${key}' (got ${typeof data[key]}: ${JSON.stringify(data[key])})`,
+      );
+      assert.ok(
+        data[key].length > 0,
+        `${probe.method} ${probe.path} top-level field '${key}' must be non-empty string`,
+      );
+      assert.equal(
+        UNICODE_PICTO_RE.test(data[key]),
+        false,
+        `${probe.method} ${probe.path} field '${key}' must not contain raw Unicode pictographs`,
+      );
+    }
+  }
 });
 
 // =============================================================================

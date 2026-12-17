@@ -1096,7 +1096,10 @@ export function writePreCleanupBackup(backupPath, liveState, meta = {}) {
   return { primaryPath: backupPath, writtenPath: backupPath, preservedOriginal: false };
 }
 
-export async function runCleanupCli(argv = process.argv.slice(2)) {
+export async function runCleanupCli(
+  argv = process.argv.slice(2),
+  { customEmojisPath = CUSTOM_EMOJIS_PATH } = {},
+) {
   const opts = parseCleanupCliArgs(argv);
   console.log(
     `[cleanup_v3_0_emoji_slots] mode=${opts.apply ? 'APPLY (LIVE DELETE)' : 'DRY-RUN'} | level=${opts.level} | vaults=${EMOJI_VAULT_GUILD_IDS.length}`,
@@ -1225,16 +1228,16 @@ export async function runCleanupCli(argv = process.argv.slice(2)) {
       throw new Error(`Completed with ${errors.length} deletion error(s); skipping --sync-json rewrite.`);
     }
 
-    if (opts.syncJson && fs.existsSync(CUSTOM_EMOJIS_PATH)) {
-      let currentMap = JSON.parse(fs.readFileSync(CUSTOM_EMOJIS_PATH, 'utf8'));
+    if (opts.syncJson && fs.existsSync(customEmojisPath)) {
+      let currentMap = JSON.parse(fs.readFileSync(customEmojisPath, 'utf8'));
       if (opts.level === '1' || opts.level === 'all') {
         currentMap = removeDeletedLevel1KeysFromMap(currentMap).map;
       }
       if (opts.level === '2' || opts.level === 'all') {
         currentMap = remapSignatureEmojisInMap(currentMap).map;
       }
-      fs.writeFileSync(CUSTOM_EMOJIS_PATH, `${JSON.stringify(currentMap, null, 2)}\n`, 'utf8');
-      console.log(`[SYNC] Updated ${CUSTOM_EMOJIS_PATH}`);
+      fs.writeFileSync(customEmojisPath, `${JSON.stringify(currentMap, null, 2)}\n`, 'utf8');
+      console.log(`[SYNC] Updated ${customEmojisPath}`);
     }
 
     return { opts, plan, postPlan, backupInfo, deleted, errors };

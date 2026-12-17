@@ -115,6 +115,11 @@ function sendV30BotGhostJson(req, res, result, defaults = {}) {
   );
   const safeDesc = sanitizeMsg(safeRes.description || safeRes.message || '');
   const safeMsg = sanitizeMsg(safeRes.message || safeRes.description || '');
+  const rawFooter =
+    typeof safeRes.footer === 'string'
+      ? safeRes.footer
+      : (safeRes.footer?.text || safeRes.embeds?.[0]?.footer?.text || '');
+  const safeFooter = sanitizeMsg(rawFooter).trim() || 'SuMi Family • Ver 3.0';
 
   const enriched = {
     ...safeRes,
@@ -123,6 +128,7 @@ function sendV30BotGhostJson(req, res, result, defaults = {}) {
     title: safeTitle,
     description: safeDesc,
     message: safeMsg || safeDesc,
+    footer: safeFooter,
     top_text: sanitizeMsg(safeRes.top_text || `## ${safeTitle}`),
     body_text: sanitizeMsg(safeRes.body_text || safeDesc || safeMsg || safeTitle),
     color: safeRes.color || (isOk ? (defaults.okColor || '#6366f1') : '#ef4444'),
@@ -140,6 +146,7 @@ function sendV30CatchError(req, res, errorCode, _err, errTitle) {
     error: errorCode,
     message: PUBLIC_DB_ERROR_FALLBACK,
     description: PUBLIC_DB_ERROR_FALLBACK,
+    footer: 'SuMi Family • Ver 3.0',
   }, { err: errTitle || `${uiEm('ui_warn')} LỖI HỆ THỐNG` });
 }
 
