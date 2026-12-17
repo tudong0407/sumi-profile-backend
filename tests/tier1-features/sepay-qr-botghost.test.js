@@ -225,7 +225,7 @@ test('Task 4 exports match verified live BotGhost constants and deep-frozen 8 QR
   }
 });
 
-test('buildQrAutoCommand() produces valid /qr slash graph preserving 8 roles, options, raw/safe JSON modes, Wait 1s pacing, and all 3 execution paths', () => {
+test('buildQrAutoCommand() produces valid /qr slash graph preserving 8 roles, options, raw/safe JSON modes, zero blocking wait on hot path, and all 3 execution paths', () => {
   const cmd = buildQrAutoCommand();
   assert.equal(cmd.name, 'qr');
   assert.equal(cmd.kind, 'command');
@@ -296,12 +296,8 @@ test('buildQrAutoCommand() produces valid /qr slash graph preserving 8 roles, op
   assert.equal(sendApi.data.data.request_options.options.failOnError, false);
   assert.equal(sendApi.data.data.request_options.rawBody, '{qr_ord.response.discord_message_payload_json}');
 
-  // Wait 1s before qr_bind_api
-  const waitNode = nodes.get('qr_wait_1s');
-  assert.ok(waitNode);
-  assert.equal(waitNode.data.data.type, 'wait_action');
-  assert.equal(waitNode.data.data.seconds, '1');
-  assert.equal(waitNode.data.data.unit, 'seconds');
+  // No blocking Wait 1s before Cloudflare qr_bind_api / ephemeral qr_done_msg (keeps /qr fast under Discord 3s ACK limit)
+  assert.equal(nodes.has('qr_wait_1s'), false, '/qr hot path must NOT contain blocking qr_wait_1s');
 
   // API action 3: qr_bind_api (template JSON -> jsonSafeVariables: true)
   const bindApi = nodes.get('qr_bind_api');
@@ -362,7 +358,7 @@ test('buildQrAutoCommand() produces valid /qr slash graph preserving 8 roles, op
       '{qr_ord.response.ok}': 'true',
       '{qr_send.response.id}': '1582000000000000001',
     }),
-    ['qr_ord_api', 'qr_send_api', 'qr_wait_1s', 'qr_bind_api', 'qr_done_msg'],
+    ['qr_ord_api', 'qr_send_api', 'qr_bind_api', 'qr_done_msg'],
   );
 });
 

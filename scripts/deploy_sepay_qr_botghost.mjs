@@ -8,8 +8,9 @@
  *      - Calls `POST /api/sepay/orders?bg=1` (`jsonSafeVariables: true`, `{SECRET_SEPAY_EDGE_KEY}`).
  *      - Sends Components V2 VietQR card to target channel via Discord REST
  *        (`jsonSafeVariables: false`, `Authorization: Bot {TOKEN_SECRET}`, raw JSON body).
- *      - Verifies numeric snowflake `{qr_send.response.id}` (`^[0-9]+$`), pauses `Wait 1s`,
- *        binds `(channel_id, message_id)` via `PATCH /api/sepay/orders/{order_code}/message?bg=1`,
+ *      - Verifies numeric snowflake `{qr_send.response.id}` (`^[0-9]+$`), immediately binds
+ *        `(channel_id, message_id)` via `PATCH /api/sepay/orders/{order_code}/message?bg=1`
+ *        on Cloudflare Edge (zero needless Wait 1s on the 3s Discord interaction path),
  *        and replies ephemerally to staff.
  *   2. `SePay QR Sync` (`buildSepayQrSyncWebhookEvent()`):
  *      - Verified live BotGhost webhook event schema:
@@ -344,8 +345,8 @@ export function buildQrAutoCommand() {
   );
   gb.link(condSent.no, sendErrMsg);
 
-  // Send succeeded branch: Wait 1s -> bind message -> ephemeral confirmation to staff
-  const wait1s = waitOneSecond(gb, 'qr_wait_1s', { x: -360, y: 1240 });
+  // Send succeeded branch: bind message immediately on Cloudflare Edge -> ephemeral confirmation to staff
+  // (No Wait 1s here: qr_bind_api targets Cloudflare api.thodong.com, not Discord REST, saving 1,000ms on the 3s slash interaction path.)
   const bindApi = apiAction(
     gb,
     'qr_bind_api',
@@ -353,16 +354,16 @@ export function buildQrAutoCommand() {
     'PATCH',
     `${BACKEND_BASE}/api/sepay/orders/{qr_ord.response.order_code}/message?bg=1`,
     '{"channel_id":"{qr_send.response.channel_id}","message_id":"{qr_send.response.id}"}',
-    { x: -360, y: 1420 },
+    { x: -360, y: 1240 },
     { jsonSafeVariables: true, replaceURL: true, failOnError: false },
   );
   const doneMsg = ephemeralReplyMsg(
     gb,
     'qr_done_msg',
     '<a:pink_verified:1517785671836631231> Đã tạo mã QR đơn `{qr_ord.response.order_code}` ({qr_ord.response.amount_formatted}) tại <#{qr_send.response.channel_id}> • Hết hạn <t:{qr_ord.response.expires_at_unix}:R>.',
-    { x: -360, y: 1600 },
+    { x: -360, y: 1420 },
   );
-  gb.chain([condSent.yes, wait1s, bindApi, doneMsg]);
+  gb.chain([condSent.yes, bindApi, doneMsg]);
 
   const elements = stampValidatedAllNodes(gb.elements());
   return {
@@ -772,8 +773,12 @@ export function verifyPostSaveSepayInventory(postInv) {
     throw new Error('Post-save audit failed: qr_send_api must keep jsonSafeVariables === false');
   }
   const qrWaitNode = qrEls.find((e) => e.id === 'qr_wait_1s');
-  if (qrWaitNode?.data?.data?.type !== 'wait_action' || String(qrWaitNode?.data?.data?.seconds) !== '1') {
-    throw new Error('Post-save audit failed: /qr missing 1s Wait block qr_wait_1s');
+  if (qrWaitNode) {
+    throw new Error('Post-save audit failed: /qr must NOT include blocking qr_wait_1s before qr_bind_api / qr_done_msg');
+  }
+  const qrBindNode = qrEls.find((e) => e.id === 'qr_bind_api');
+  if (!qrBindNode || qrBindNode?.data?.data?.type !== 'api_action') {
+    throw new Error('Post-save audit failed: /qr missing qr_bind_api');
   }
 
   const syncRoot = syncEls.find((e) => e.id === 'root');
