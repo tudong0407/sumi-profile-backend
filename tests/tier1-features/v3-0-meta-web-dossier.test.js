@@ -52,6 +52,9 @@ test('1. sumi-wiki/meta/index.html & data/meta_v30.json build cleanly with exact
   assert.equal(meta.top20.length, 20);
   assert.equal(meta.all_hon_nguyen_ecp.length, 73);
   assert.deepEqual(meta.top20.map((r) => r.pet_type), [...META_V30_TOP20_ORDER]);
+  assert.equal(meta.top20[0].pet_type, 'hon_don_so_nguyen_angel');
+  assert.equal(meta.top20[1].pet_type, 'xich_hong_cong_chua_vampire');
+  assert.equal(meta.top20[2].pet_type, 'co_moc_u_lam_elf');
 
   const top5 = meta.top20.slice(0, 5);
   assert.equal(top5.every((r) => r.is_new_v30 === true), true, 'Top 5 must be 100% Ver 3.0 NEW pets');

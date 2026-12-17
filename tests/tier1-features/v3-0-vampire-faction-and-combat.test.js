@@ -14,9 +14,10 @@
  *    defeats 100% of Sustain builds (`thanh_linh_angel`, `hong_mong_dao_lien_co`, `dao_tri_bach_nga_co`, `thanh_thu_angel`)
  *    in <= 16 turns in BOTH 1v1 (`battleService.js`) AND 3v3 (`teamBattleService.js`).
  * 5. Real Lv.100 10-star Round-Robin across all 73 public Hồn Nguyên proves 4-Faction Apex hierarchy:
- *    `hon_don_so_nguyen_angel` = #1 Public (TIER_RANK = 5, >= 95% WR), Top 5 is 100% Ver 3.0 NEW pets with >=1 from every faction (2 Angel + 1 Vampire + 1 Elf + 1 Kemo),
+ *    `hon_don_so_nguyen_angel` = #1 Public (TIER_RANK = 5, >= 95% WR), `xich_hong_cong_chua_vampire` = #2 Public (#1 Vampire),
+ *    `co_moc_u_lam_elf` = #3 Public (#1 Elf), Top 5 is 100% Ver 3.0 NEW pets with >=1 from every faction (2 Angel + 1 Vampire + 1 Elf + 1 Kemo),
  *    clear cliffs at #1->#2 and #5->#6, tight steps across #2..#5 & #6..#20, Top 12 includes all 4 factions (all 5 Gen-2 Angels, >=2 each rival),
- *    Top 20 balances exact 5A/5V/5E/5K (Angel mean WR highest > Vampire ≈ Kemo ≈ Elf; all 5 Vampires inside Top 20 led by Nữ Sơ in Top 5), and Fuyumi Rank 6 wins 10/10 vs all Top 5 + 5 Angels + 5 Vampires.
+ *    Top 20 balances exact 5A/5V/5E/5K (Angel mean WR highest > Vampire ≈ Kemo ≈ Elf), and Fuyumi Rank 6 wins 10/10 vs all Top 5 + 5 Angels + 5 Vampires.
  * 6. Unified `/quaytran` (73 Wish Pets / 219 Public Cứu Cực Items) + `/autoroll` `pool: 'signature'` routing Vampire drops/refine/awaken into `public.user_domains`,
  *    plus `scripts/migrate_v3_0_vampire_domains.mjs --dry-run`.
  */
@@ -845,13 +846,15 @@ test('5. Real Lv.100 10-star 73-Pet Round-Robin (4-Faction Apex: #1 Hỗn Độn
     `Angel mean WR (${angelMeanWr.toFixed(1)}%) must exceed Vampire (${vampMeanWr.toFixed(1)}%), Kemo (${kemoMeanWr.toFixed(1)}%) & Elf (${elfMeanWr.toFixed(1)}%) by > 5%`,
   );
 
-  const nuSoRow = board.find((r) => r.id === 'huyet_to_nu_so_vampire');
-  assert.ok(nuSoRow.rank >= 2 && nuSoRow.rank <= 5, `huyet_to_nu_so_vampire must represent Vampire inside Top 5 (#2..#5), got #${nuSoRow.rank} (WR ${nuSoRow.wr}%)`);
+  const xichHongRow = board.find((r) => r.id === 'xich_hong_cong_chua_vampire');
+  assert.equal(xichHongRow.rank, 2, `xich_hong_cong_chua_vampire MUST be Rank #2 Public (#1 Vampire), got #${xichHongRow.rank} (WR ${xichHongRow.wr}%)`);
+  const coMocRow = board.find((r) => r.id === 'co_moc_u_lam_elf');
+  assert.equal(coMocRow.rank, 3, `co_moc_u_lam_elf MUST be Rank #3 Public (#1 Elf), got #${coMocRow.rank} (WR ${coMocRow.wr}%)`);
   for (const vId of VAMPIRE_IDS) {
     const row = board.find((r) => r.id === vId);
     assert.ok(row.rank >= 2 && row.rank <= 20, `${vId} must rank in Top #2..#20, got #${row.rank} (WR ${row.wr}%)`);
-    if (vId !== 'huyet_to_nu_so_vampire') {
-      assert.ok(nuSoRow.wr >= row.wr, `Nữ Sơ (${nuSoRow.wr}%) must remain #1 Vampire vs ${vId} (${row.wr}%)`);
+    if (vId !== 'xich_hong_cong_chua_vampire') {
+      assert.ok(xichHongRow.wr >= row.wr, `Xích Hồng Đế Cơ (${xichHongRow.wr}%) must remain #1 Vampire vs ${vId} (${row.wr}%)`);
     }
   }
 });

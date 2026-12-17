@@ -2902,7 +2902,7 @@ function renderPetModal(pet, form) {
               <span>Sức Mạnh SuMi-ECP v3.0 (Lv.100 10 sao • Hồn Nguyên)</span>
               <strong class="stat-val num-mono">${fmtNum(pet.ecp_v30)} ECP${pet.meta_v30_rank ? ` • Top #${pet.meta_v30_rank}` : ''}</strong>
             </div>
-            <div class="stat-bar"><div class="stat-bar-fill is-ecp" style="width:${Math.max(8, Math.min(100, Math.round((pet.ecp_v30 / 197000) * 100)))}%"></div></div>
+            <div class="stat-bar"><div class="stat-bar-fill is-ecp" style="width:${Math.max(8, Math.min(100, Math.round((pet.ecp_v30 / 205000) * 100)))}%"></div></div>
           </div>` : ''}
         </div>
       </div>

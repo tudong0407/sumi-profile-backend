@@ -12,21 +12,21 @@ import { buildSharedHeader } from './wiki_v2_1_portal_pages.mjs';
  */
 export const META_V30_TOP20_ORDER = Object.freeze([
   'hon_don_so_nguyen_angel',
+  'xich_hong_cong_chua_vampire',
+  'co_moc_u_lam_elf',
   'hai_trieu_thien_su_angel',
   'quang_minh_linh_loc_co',
-  'huyet_to_nu_so_vampire',
-  'co_moc_u_lam_elf',
   'thien_hoa_chuc_phuc_angel',
   'canh_kim_than_su_angel',
+  'huyet_to_nu_so_vampire',
   'thanh_moc_sinh_menh_angel',
-  'xich_hong_cong_chua_vampire',
-  'thien_quang_doa_lac_elf',
   'u_huyet_co_nuong_vampire',
+  'thien_quang_doa_lac_elf',
   'hu_khong_ngan_diep_co',
   'cuu_thien_loi_ung_co',
-  'huyet_nguyet_ba_tuoc_vampire',
-  'hu_vo_doan_tuyet_elf',
   'vinh_da_huyen_mieu_co',
+  'hu_vo_doan_tuyet_elf',
+  'huyet_nguyet_ba_tuoc_vampire',
   'tan_hoa_tro_tan_elf',
   'hoang_tuyen_bi_ngan_elf',
   'ngan_huyet_thanh_vuong_vampire',
@@ -318,7 +318,7 @@ export async function buildMetaV30Data(pets = []) {
 export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
   const totalHn = Number(metaSummary.total_public_hon_nguyen || 73);
   const totalNew = Number(metaSummary.total_new_v30_pets || 20);
-  const maxEcpLabel = Number(metaSummary.max_public_ecp || 196634).toLocaleString('vi-VN');
+  const maxEcpLabel = Number(metaSummary.max_public_ecp || 204105).toLocaleString('vi-VN');
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
