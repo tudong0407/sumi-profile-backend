@@ -109,6 +109,21 @@ function resolvePetForLoadout(loadout, pets = []) {
   return null;
 }
 
+function attachPhapTuongToPets(pets = [], phapTuongRows = []) {
+  if (!Array.isArray(pets) || pets.length === 0) return [];
+  const ptByPetId = new Map(
+    (Array.isArray(phapTuongRows) ? phapTuongRows : [])
+      .filter((r) => r && r.pet_id !== undefined && r.pet_id !== null)
+      .map((r) => [String(r.pet_id), r]),
+  );
+  if (ptByPetId.size === 0) return pets;
+  return pets.map((p) => {
+    if (!p || p.phap_tuong || p.phapTuong) return p;
+    const ptRow = p.pet_id != null ? ptByPetId.get(String(p.pet_id)) : null;
+    return ptRow ? { ...p, phap_tuong: ptRow } : p;
+  });
+}
+
 export function buildSyntheticProfile(
   cleanId,
   displayName,
@@ -119,9 +134,25 @@ export function buildSyntheticProfile(
   items = [],
   domains = null,
   hasDomainInventory = Array.isArray(domains),
+  phapTuongRows = null,
 ) {
-  const pet = resolvePetForLoadout(loadout, pets);
+  const enrichedPets = Array.isArray(phapTuongRows) && phapTuongRows.length > 0
+    ? attachPhapTuongToPets(pets, phapTuongRows)
+    : pets;
+  const pet = resolvePetForLoadout(loadout, enrichedPets);
   if (!pet) return null;
+
+  if (!pet.phap_tuong && !pet.phapTuong) {
+    const basePet = baseProfile?.pet || null;
+    if (
+      basePet?.phap_tuong
+      && pet.pet_id != null
+      && basePet.pet_id != null
+      && String(basePet.pet_id) === String(pet.pet_id)
+    ) {
+      pet.phap_tuong = basePet.phap_tuong;
+    }
+  }
 
   const weapon = pickBestOwnedItem(items, loadout.weapon_id, 'weapon');
   const gem = pickBestOwnedItem(items, loadout.gem_id, 'gem');
@@ -192,14 +223,18 @@ async function loadBuildTestSourceData(cleanId, opts = {}) {
     const td = opts.testData;
     const baseUser = td.user || { user_id: cleanId, username: opts.username || 'TuSi', level: 1, active_loadout_slot: 1 };
     const hasDomains = Array.isArray(td.domains);
+    const phapTuong = Array.isArray(td.phapTuong)
+      ? td.phapTuong
+      : (Array.isArray(td.phap_tuong) ? td.phap_tuong : []);
     return {
       user: baseUser,
       baseProfile: baseUser,
-      pets: td.pets || [],
+      pets: attachPhapTuongToPets(td.pets || [], phapTuong),
       items: td.items || [],
       domains: hasDomains ? td.domains : null,
       hasDomainInventory: hasDomains,
       loadouts: td.loadouts || [],
+      phapTuong,
     };
   }
 
@@ -216,14 +251,16 @@ async function loadBuildTestSourceData(cleanId, opts = {}) {
   const activeSlot = [1, 2, 3].includes(Number(user?.active_loadout_slot)) ? Number(user.active_loadout_slot) : 1;
   await syncActiveLoadoutFromCurrentGear(cleanId, activeSlot).catch(() => {});
 
-  const [profileData, loadoutsRes, petsRes, itemsRes, domainsRes] = await Promise.all([
+  const [profileData, loadoutsRes, petsRes, itemsRes, domainsRes, phapTuongRes] = await Promise.all([
     getProfileData(cleanId).catch(() => user),
     supabase.from('user_loadouts').select('*').eq('user_id', cleanId),
     supabase.from('user_pets').select('*').eq('user_id', cleanId),
     supabase.from('user_pet_items').select('*').eq('user_id', cleanId),
     supabase.from('user_domains').select('*').eq('user_id', cleanId),
+    Promise.resolve(supabase.from('user_pet_phap_tuong').select('*').eq('user_id', cleanId)).catch(() => ({ data: [], error: null })),
   ]);
 
+  const phapTuongRows = (!phapTuongRes?.error && Array.isArray(phapTuongRes?.data)) ? phapTuongRes.data : [];
   const mergedBaseProfile = {
     ...(user || {}),
     ...(profileData || {}),
@@ -235,11 +272,12 @@ async function loadBuildTestSourceData(cleanId, opts = {}) {
   return {
     user,
     baseProfile: mergedBaseProfile,
-    pets: petsRes.data || [],
+    pets: attachPhapTuongToPets(petsRes.data || [], phapTuongRows),
     items: itemsRes.data || [],
     domains: domainsRes?.data || [],
     hasDomainInventory: !domainsRes?.error,
     loadouts: loadoutsRes.data || [],
+    phapTuong: phapTuongRows,
   };
 }
 
@@ -304,6 +342,7 @@ export async function runBuildTest(userId, opts = {}) {
     data.items,
     data.domains,
     data.hasDomainInventory,
+    data.phapTuong,
   );
   const profileB = buildSyntheticProfile(
     cleanId,
@@ -315,6 +354,7 @@ export async function runBuildTest(userId, opts = {}) {
     data.items,
     data.domains,
     data.hasDomainInventory,
+    data.phapTuong,
   );
 
   if (!profileA) {

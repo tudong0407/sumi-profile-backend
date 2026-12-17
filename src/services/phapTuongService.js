@@ -521,13 +521,21 @@ export function evaluateFodderPetSafetyLock(fodderPet, context = {}) {
     };
   }
 
-  // (c) Busy on /explorer
+  // (c) Busy on /explorer or injured
   if (String(fodderPet.status || '').toLowerCase() === 'exploring' || context.explorerPetIds?.has(pidStr)) {
     return {
       locked: true,
       error: 'FODDER_PET_BUSY_EXPLORING',
       pet_id: fodderPet.pet_id,
       message: `Không thể hiến tế **${fodderPet.pet_name || fodderPet.pet_type}** vì đang bận đi Thám Hiểm (\`/explorer\`)!`,
+    };
+  }
+  if (String(fodderPet.status || '').toLowerCase() === 'injured') {
+    return {
+      locked: true,
+      error: 'FODDER_PET_INJURED',
+      pet_id: fodderPet.pet_id,
+      message: `Không thể hiến tế **${fodderPet.pet_name || fodderPet.pet_type}** vì đang Trọng Thương!`,
     };
   }
 
@@ -979,7 +987,8 @@ export async function accrueLinhNguyenFromPetWallet(userId, payload = {}) {
     }
 
     const lnMeta = LINH_NGUYEN_BY_TIER_KEY[guard.tier_key] || LINH_NGUYEN_BY_TIER_KEY.common;
-    const grantQty = Math.max(1, Math.min(5, Math.floor(Number(payload.amount || 1))));
+    const rawAmount = Number(payload.amount ?? 1);
+    const grantQty = Number.isFinite(rawAmount) ? Math.max(1, Math.min(5, Math.floor(rawAmount))) : 1;
 
     if (bundle.isMem) {
       bundle.mem.inventory[lnMeta.id] = Number(bundle.mem.inventory[lnMeta.id] || 0) + grantQty;
@@ -1015,7 +1024,8 @@ export async function accrueLinhNguyenFromPetWallet(userId, payload = {}) {
       amount: grantQty,
       source: 'pet_wallet_daily',
     };
-    if (existingSnap && existingSnap.id) {
+    const isExistingSnapRow = Boolean(existingSnap && existingSnap.id);
+    if (isExistingSnapRow) {
       const { error: uErr } = await supabase
         .from('user_linh_nguyen_ledger')
         .update({ amount: grantQty, tier_key: guard.tier_key, linh_nguyen_item_id: lnMeta.id, source: 'pet_wallet_daily' })
@@ -1024,18 +1034,46 @@ export async function accrueLinhNguyenFromPetWallet(userId, payload = {}) {
     } else {
       const { error: iErr } = await supabase.from('user_linh_nguyen_ledger').insert(ledgerRow);
       if (iErr) {
-        return {
-          success: false,
-          status: 400,
-          error: 'DAILY_LINH_NGUYEN_ALREADY_CLAIMED',
-          date_vn: dateVn,
-          message: `Bạn đã tích lũy Linh Nguyên ngày **${dateVn}** (UTC+7) rồi!`,
-        };
+        const isDuplicate = String(iErr.code || '') === '23505'
+          || /duplicate key|unique constraint/i.test(String(iErr.message || ''));
+        if (isDuplicate) {
+          return {
+            success: false,
+            status: 400,
+            error: 'DAILY_LINH_NGUYEN_ALREADY_CLAIMED',
+            date_vn: dateVn,
+            message: `Bạn đã tích lũy Linh Nguyên ngày **${dateVn}** (UTC+7) rồi!`,
+          };
+        }
+        throw new Error(`Ledger insert failed: ${iErr.message || iErr.code || 'UNKNOWN'}`);
       }
     }
 
     const invRes = await adjustInventoryQtyAtomic(cleanId, lnMeta.id, 'consumable', grantQty, lnMeta.max_stack, { client: supabase });
-    if (!invRes.ok) throw new Error(`Grant Linh Nguyên failed: ${invRes.error}`);
+    if (!invRes.ok) {
+      try {
+        if (isExistingSnapRow) {
+          await supabase
+            .from('user_linh_nguyen_ledger')
+            .update({
+              amount: Number(existingSnap.amount ?? 0),
+              tier_key: existingSnap.tier_key ?? null,
+              linh_nguyen_item_id: existingSnap.linh_nguyen_item_id ?? null,
+              source: existingSnap.source ?? 'daily_snapshot',
+            })
+            .eq('id', existingSnap.id);
+        } else {
+          await supabase
+            .from('user_linh_nguyen_ledger')
+            .delete()
+            .eq('user_id', cleanId)
+            .eq('date_vn', dateVn);
+        }
+      } catch {
+        // best-effort rollback so daily claim is not burned
+      }
+      throw new Error(`Grant Linh Nguyên failed: ${invRes.error}`);
+    }
     invalidateInventoryCache(cleanId);
 
     return {
@@ -1597,7 +1635,17 @@ export async function upgradePhapTuong(userId, payload = {}) {
         })
         .eq('user_id', cleanId)
         .eq('pet_id', Number(pet.pet_id));
-      if (uErr) throw new Error(`Upgrade Pháp Tướng failed: ${uErr.message}`);
+      if (uErr) {
+        const refundOps = [
+          adjustInventoryQtyAtomic(cleanId, cost.linh_nguyen_id, 'consumable', cost.linh_nguyen_qty, null, { client: supabase }).catch(() => {}),
+          adjustUserLinhThachAtomic(cleanId, cost.lt_cost, { client: supabase }).catch(() => {}),
+        ];
+        if (cost.tt_cost > 0) {
+          refundOps.push(adjustUserRedGoldCrystalsAtomic(cleanId, cost.tt_cost, { client: supabase }).catch(() => {}));
+        }
+        await Promise.all(refundOps);
+        throw new Error(`Upgrade Pháp Tướng failed: ${uErr.message}`);
+      }
       invalidateInventoryCache(cleanId);
     }
 
@@ -1877,16 +1925,23 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
 
         // Step 2a: Decrement stacked fodder rows (quantity > 1 -> remainingQty)
         for (const dec of decrementedEntries) {
+          const prevNonGacha = Number(dec.pet.non_gacha_qty || 0);
+          const clampNonGacha = prevNonGacha > dec.remainingQty
+            ? { non_gacha_qty: Math.max(0, dec.remainingQty) }
+            : {};
+          const restoreNonGacha = prevNonGacha > dec.remainingQty
+            ? { non_gacha_qty: prevNonGacha }
+            : {};
           const { error: decErr } = await supabase
             .from('user_pets')
-            .update({ quantity: dec.remainingQty })
+            .update({ quantity: dec.remainingQty, ...clampNonGacha })
             .eq('user_id', cleanId)
             .eq('pet_id', Number(dec.pet.pet_id));
           if (decErr) throw new Error(`Decrement stacked fodder pet #${dec.pet.pet_id} failed: ${decErr.message}`);
           rollbacks.push(async () => {
             await supabase
               .from('user_pets')
-              .update({ quantity: dec.availableQty })
+              .update({ quantity: dec.availableQty, ...restoreNonGacha })
               .eq('user_id', cleanId)
               .eq('pet_id', Number(dec.pet.pet_id));
           });

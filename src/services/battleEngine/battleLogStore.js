@@ -9,6 +9,7 @@
 import { supabase } from '../../config/supabase.js';
 
 export const BATTLE_LOG_TTL_MS = 6 * 60 * 60 * 1000; // 6 giờ (trong 6h mở lại tự render on-demand)
+export const SINGLE_BATTLE_KINDS = Object.freeze(['1v1', 'tower', 'build_test']);
 const MAX_RAM_RECORDS = 40;
 export const MAX_FRAME_BUFFERS = 120;
 
@@ -135,6 +136,11 @@ export async function saveBattleLogRecord({
     const uk = `${battleKind}:${uid}`;
     latestByUserKind.delete(uk);
     latestByUserKind.set(uk, cleanId);
+    if (battleKind !== 'team') {
+      const singleKey = `single:${uid}`;
+      latestByUserKind.delete(singleKey);
+      latestByUserKind.set(singleKey, cleanId);
+    }
     const anyKey = `any:${uid}`;
     latestByUserKind.delete(anyKey);
     latestByUserKind.set(anyKey, cleanId);
@@ -194,7 +200,9 @@ export async function loadBattleLogRecord({
   }
   if (!cleanId && cleanUser) {
     const uk = `${battleKind || 'any'}:${cleanUser}`;
-    const uBid = latestByUserKind.get(uk) || latestByUserKind.get(`1v1:${cleanUser}`);
+    const uBid = battleKind === '1v1'
+      ? (latestByUserKind.get(`single:${cleanUser}`) || latestByUserKind.get(`1v1:${cleanUser}`) || latestByUserKind.get(`tower:${cleanUser}`) || latestByUserKind.get(`build_test:${cleanUser}`))
+      : (latestByUserKind.get(uk) || latestByUserKind.get(`1v1:${cleanUser}`));
     const ram = pickValidRam(uBid);
     if (ram) return ram;
   }
@@ -213,7 +221,7 @@ export async function loadBattleLogRecord({
       if (battleKind === 'team') {
         query = query.eq('battle_kind', 'team');
       } else if (battleKind === '1v1') {
-        query = query.in('battle_kind', ['1v1', 'tower']);
+        query = query.in('battle_kind', SINGLE_BATTLE_KINDS);
       }
     } else if (cleanChannel) {
       query = query.eq('channel_id', cleanChannel).order('created_at', { ascending: false }).limit(1);
@@ -221,7 +229,7 @@ export async function loadBattleLogRecord({
       if (battleKind === 'team') {
         query = query.eq('battle_kind', 'team');
       } else if (battleKind === '1v1') {
-        query = query.in('battle_kind', ['1v1', 'tower']);
+        query = query.in('battle_kind', SINGLE_BATTLE_KINDS);
       }
       query = query.contains('participant_ids', [cleanUser]).order('created_at', { ascending: false }).limit(1);
     } else {

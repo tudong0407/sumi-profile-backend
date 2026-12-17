@@ -1524,13 +1524,24 @@ test('8. [Fix Round 1] 2m ticks emit periodic_voice_verify at 30m capping ghost 
     const b = origFrom(table);
     if (table === 'user_dong_phu_profiles' && failProfileSave) {
       const origUpsert = b.upsert.bind(b);
+      const origUpdate = b.update.bind(b);
+      const makeFailBuilder = () => {
+        const failRes = () => Promise.resolve({ data: null, error: { message: 'simulated_zero_write_error' } });
+        const fb = {
+          eq: () => fb,
+          is: () => fb,
+          select: () => fb,
+          then: (onFulfilled, onRejected) => failRes().then(onFulfilled, onRejected),
+        };
+        return fb;
+      };
       b.upsert = (data, opts) => {
-        if (Number(data?.unclaimed_lt ?? -1) === 0) {
-          return {
-            then: (onFulfilled) => Promise.resolve({ data: null, error: { message: 'simulated_zero_write_error' } }).then(onFulfilled),
-          };
-        }
+        if (Number(data?.unclaimed_lt ?? -1) === 0) return makeFailBuilder();
         return origUpsert(data, opts);
+      };
+      b.update = (data) => {
+        if (Number(data?.unclaimed_lt ?? -1) === 0) return makeFailBuilder();
+        return origUpdate(data);
       };
     }
     return b;

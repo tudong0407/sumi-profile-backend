@@ -891,7 +891,7 @@ export async function convertExpToLinhThach(userId, amountExp, options = {}) {
 
     let ltRes = null;
     try {
-      ltRes = await adjustUserLinhThachAtomic(cleanId, gainedLinhThach);
+      ltRes = await adjustUserLinhThachAtomic(cleanId, gainedLinhThach, { client: supabase });
     } catch (ltErr) {
       console.error('[Economy] Convert EXP LT credit threw:', ltErr);
       ltRes = { ok: false, error: ltErr?.message || 'LT_CREDIT_THREW' };
@@ -919,6 +919,8 @@ export async function convertExpToLinhThach(userId, amountExp, options = {}) {
         'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã khôi phục nguyên vẹn Cấp Độ & Tu Vi của đạo hữu!',
       );
     }
+
+    invalidateInventoryCache(cleanId);
 
     const newBalance = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (Number(user.linh_thach || 0) + gainedLinhThach);
     const successMsg = demoted
@@ -1566,7 +1568,7 @@ export async function rollGacha(userId, options = {}) {
           if (roleReadErr) throw new Error(`Đọc Role thất bại: ${roleReadErr.message}`);
           const existing = (userRoles || []).find((r) => r.role_id === picked.role_id);
 
-          if (shouldAutoSellRarity(picked.rarity_key) && (existing || !autoSellCfg.keep_new)) {
+          if (!durTier.isPermanent && shouldAutoSellRarity(picked.rarity_key) && (existing || !autoSellCfg.keep_new)) {
             const sellLt = getGachaDismantleValue('role', picked.rarity_key, {
               isPermanent: Boolean(durTier.isPermanent),
               remDays: durTier.days || 7,
@@ -2853,7 +2855,8 @@ function normalizeAutoRollMax(raw) {
 function isAutoRollResultHit(item, target) {
   if (!item) return false;
   if (target === 'permanent_role') {
-    return Boolean(item.is_permanent) || item.duration_days === null || item.duration_days === 0;
+    if (String(item.kind || '').startsWith('autosell')) return false;
+    return Boolean(item.is_permanent);
   }
   const rk = String(item.rarity_key || '').toLowerCase();
   const isSignature = rk === 'cuu_cuc' || item.kind === 'signature_relic' || item.kind === 'signature_domain' || Boolean(item.is_signature_domain);
@@ -3770,10 +3773,26 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
         created_at: now.toISOString(),
       });
       if (giftLogErr) {
-        await adjustUserLinhThachAtomic(cleanReceiver, -netReceived, { client: supabase }).catch(() => {});
-        await adjustUserLinhThachAtomic(cleanSender, amount, { client: supabase }).catch(() => {});
+        const revRes = await adjustUserLinhThachAtomic(cleanReceiver, -netReceived, { client: supabase }).catch((e) => ({ ok: false, error: e?.message || 'EXCEPTION' }));
+        if (revRes?.ok) {
+          await adjustUserLinhThachAtomic(cleanSender, amount, { client: supabase }).catch(() => {});
+        } else {
+          console.error('[Economy] Gift log failed AND receiver debit rollback failed — withholding sender refund to prevent LT dupe:', {
+            cleanSender,
+            cleanReceiver,
+            amount,
+            netReceived,
+            revErr: revRes?.error,
+          });
+        }
         console.error('[Economy] Gift log insert failed:', giftLogErr);
-        return giftErr(500, 'GIFT_LOG_INSERT_FAILED', 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại nguyên vẹn Linh Thạch!');
+        return giftErr(
+          500,
+          'GIFT_LOG_INSERT_FAILED',
+          revRes?.ok
+            ? 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại nguyên vẹn Linh Thạch!'
+            : 'Hệ thống dữ liệu đang đồng bộ khi ghi nhận quà tặng — giao dịch đang chờ đối soát, vui lòng báo BQT nếu cần hỗ trợ!',
+        );
       }
 
       const limitText = isFuyumiExemptTransfer
@@ -3883,10 +3902,22 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       created_at: now.toISOString(),
     });
     if (giftItemLogErr) {
-      await adjustInventoryQtyAtomic(cleanReceiver, giftType, 'consumable', -amount, null, { client: supabase }).catch(() => {});
-      await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', amount, null, { client: supabase }).catch(() => {});
-      console.error('[Economy] Gift item log insert failed:', giftItemLogErr);
-      return giftErr(500, 'GIFT_ITEM_LOG_FAILED', 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại vật phẩm vào túi!');
+      const revItemRes = await adjustInventoryQtyAtomic(cleanReceiver, giftType, 'consumable', -amount, null, { client: supabase })
+        .catch((e) => ({ ok: false, error: e?.message || 'EXCEPTION' }));
+      if (revItemRes?.ok) {
+        await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', amount, null, { client: supabase }).catch(() => {});
+        console.error('[Economy] Gift item log insert failed (rolled back cleanly):', giftItemLogErr);
+        return giftErr(500, 'GIFT_ITEM_LOG_FAILED', 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại vật phẩm vào túi!');
+      }
+      console.error('[Economy] Gift item log insert failed AND receiver debit rollback failed — withholding sender refund to prevent duplication:', {
+        giftItemLogErr,
+        revItemRes,
+        cleanSender,
+        cleanReceiver,
+        giftType,
+        amount,
+      });
+      return giftErr(500, 'GIFT_ITEM_LOG_FAILED', 'Hệ thống ghi nhật ký tặng quà tạm thời gặp lỗi — vật phẩm đã chuyển tới người nhận và không bị hoàn trùng.');
     }
     const nextSenderQty = senderInvRes.newQty;
     const nextReceiverQty = recvInvRes.newQty;

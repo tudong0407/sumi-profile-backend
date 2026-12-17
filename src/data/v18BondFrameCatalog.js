@@ -1,3 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __bondFrameFilename = fileURLToPath(import.meta.url);
+const __bondFrameDirname = path.dirname(__bondFrameFilename);
+const BOND_FRAME_ASSETS_ROOT = path.resolve(__bondFrameDirname, '../../assets');
+
 /**
  * src/data/v18BondFrameCatalog.js
  * Zero-import helper danh sách 41 Khung Avatar Chân Thần (frame_bond_<pet_type>)
@@ -192,7 +200,7 @@ export const V20_MERCHANT_AVATAR_FRAMES = [
     description: 'Khung Thương Hội Phố Tiên Giới mở khóa khi Sổ Khách Quý đạt 8 Khách Quý (+4% EXP & +4% Linh Thạch).',
     buffs: { expPct: 4, ltPct: 4 },
     buff_desc: '+4% EXP & +4% LT',
-    image_path: 'frames/frame_merchant_bronze.png',
+    image_path: 'quanli/frames/frame_merchant_bronze.png',
   },
   {
     frame_id: 'frame_merchant_jade',
@@ -208,7 +216,7 @@ export const V20_MERCHANT_AVATAR_FRAMES = [
     description: 'Khung Chưởng Quỹ danh giá mở khóa khi Sổ Khách Quý đạt 20 Khách Quý (+7% EXP & +7% Linh Thạch).',
     buffs: { expPct: 7, ltPct: 7 },
     buff_desc: '+7% EXP & +7% LT',
-    image_path: 'frames/frame_merchant_jade.png',
+    image_path: 'quanli/frames/frame_merchant_jade.png',
   },
   {
     frame_id: 'frame_merchant_sovereign',
@@ -224,7 +232,7 @@ export const V20_MERCHANT_AVATAR_FRAMES = [
     description: 'Khung Đế Tôn Thương Hội tối cao mở khóa khi Sổ Khách Quý đạt 31 Khách Quý hoặc đón Cameo Fuyumi (+10% EXP & +10% Linh Thạch).',
     buffs: { expPct: 10, ltPct: 10 },
     buff_desc: '+10% EXP & +10% LT',
-    image_path: 'frames/frame_merchant_sovereign.png',
+    image_path: 'quanli/frames/frame_merchant_sovereign.png',
   },
 ];
 
@@ -263,6 +271,8 @@ export function buildV20HonNguyenBackgrounds(honNguyenByPet = {}, petByType = {}
   return Object.entries(honNguyenByPet).map(([petType, hnMeta]) => {
     const isFuyumi = petType === 'cuu_vi_hong_ho';
     const hnName = String(hnMeta?.hon_nguyen_name || petByType[petType]?.pet_name || petType).replace(/[«»]/g, '').trim();
+    const relFile = `backgrounds/bg_hon_nguyen_${petType}.webp`;
+    const isAssetAvailable = fs.existsSync(path.join(BOND_FRAME_ASSETS_ROOT, relFile));
     return {
       bg_id: `bg_hon_nguyen_${petType}.webp`,
       pet_type: petType,
@@ -273,8 +283,8 @@ export function buildV20HonNguyenBackgrounds(honNguyenByPet = {}, petByType = {}
       rarity_key: 'hon_nguyen',
       price: 0,
       is_hon_nguyen_exclusive: true,
-      file: `backgrounds/bg_hon_nguyen_${petType}.webp`,
-      available: true,
+      file: relFile,
+      available: isAssetAvailable,
       unlock_desc: isFuyumi
         ? 'Đột phá Tối Thượng Hồn Nguyên cùng « Hồng - Nguyên Sơ Thánh Nữ » (/tienhoa).'
         : `Đột phá Tối Thượng Hồn Nguyên cùng ${hnName} (/tienhoa).`,

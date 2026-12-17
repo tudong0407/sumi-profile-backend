@@ -13,7 +13,12 @@ import {
   DEFAULT_OPENAI_BASE_URL,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_OPENAI_TIMEOUT_MS,
+  LIVE_OPENAI_TIMEOUT_FLOOR_MS,
+  AI_E2E_DEADLINE_MS,
+  EXPANDED_RAG_MAX_CHARS,
+  EXPANDED_RAG_MAX_SLICES,
   DEFAULT_OPENAI_REASONING_EFFORT,
+  VERIFIED_GEMINI_MODELS,
   EXPANDED_TIER1_CHANNEL_LIMIT,
   EXPANDED_TIER2_USER_EXCHANGE_LIMIT,
   EXPANDED_TIER2_USER_ROW_LIMIT,
@@ -28,10 +33,13 @@ import {
   needsGoogleSearchGrounding,
   extractHeuristicUserFacts,
   buildUpdatedSummary,
+  clampDiscordEmotes,
+  truncateDiscordSafe,
+  __getCooldownMapSizeForTest,
   __resetAiMentionTestStore,
   __getAiMentionTestState,
 } from '../../src/services/aiMentionService.js';
-import { AI_KNOWLEDGE_SLICES, selectRelevantKnowledgeSlices } from '../../src/data/aiKnowledgeBase.js';
+import { AI_KNOWLEDGE_SLICES, SLICE_MATCH_RULES, selectRelevantKnowledgeSlices } from '../../src/data/aiKnowledgeBase.js';
 
 describe('SuMi Ver 2.8 — Task 14 @Nhiễm Nhiễm AI Mention (gemini-4-hydrogen + 30k Max Context + Google Gemini Fallback)', () => {
   it('1. Preserves legacy memory constants while exporting 30k context & expanded memory constants', () => {
@@ -259,7 +267,7 @@ describe('SuMi Ver 2.8 — Task 14 @Nhiễm Nhiễm AI Mention (gemini-4-hydroge
       );
       assert.equal(resA.success, true);
       assert.equal(resA.provider_used, 'gemini');
-      assert.equal(resA.model_used, 'gemini-3.6-flash');
+      assert.equal(resA.model_used, 'gemini-3-flash-preview');
       assert.ok(urlsA[0].includes('shopdonk.com'));
       assert.ok(urlsA.some((u) => u.includes('generativelanguage.googleapis.com')));
 
@@ -289,7 +297,7 @@ describe('SuMi Ver 2.8 — Task 14 @Nhiễm Nhiễm AI Mention (gemini-4-hydroge
         },
       );
       assert.equal(resTimeout.provider_used, 'gemini');
-      assert.equal(resTimeout.model_used, 'gemini-3.6-flash');
+      assert.equal(resTimeout.model_used, 'gemini-3-flash-preview');
 
       // C) ShopDonk returns empty choices -> falls back to Google Gemini
       const resEmpty = await handleAiMention(
@@ -371,7 +379,7 @@ describe('SuMi Ver 2.8 — Task 14 @Nhiễm Nhiễm AI Mention (gemini-4-hydroge
           },
         );
         assert.equal(resLegacy.provider_used, 'gemini');
-        assert.equal(resLegacy.model_used, 'gemini-3.6-flash');
+        assert.equal(resLegacy.model_used, 'gemini-3-flash-preview');
         assert.equal(legacyUrls.some((u) => u.includes('shopdonk')), false);
       } finally {
         if (prevEnvOpenAi === undefined) delete process.env.AI_OPENAI_API_KEY;
@@ -575,6 +583,298 @@ describe('SuMi Ver 2.8 — Task 14 @Nhiễm Nhiễm AI Mention (gemini-4-hydroge
       assert.match(sysPrompt, /NGUYÊN TẮC CHÍNH XÁC & TRÍ NHỚ VER 3\.0/);
       assert.equal(captured[0].temperature, 0.35, 'High-thinking factual queries use sharper 0.35 temperature');
     } finally {
+      __resetAiMentionTestStore(null);
+    }
+  });
+
+  it('8. Ver 3.0 Hardening: ShopDonk reasoning_effort omit, Gemini fast fallback chain, E2E deadline & logging, KB accuracy/fit, star/backtick/emoji-only/Vietnamese/memory/cooldown hygiene', async () => {
+    // 1) Constants & Verified Fast Gemini Fallback Chain
+    assert.equal(LIVE_OPENAI_TIMEOUT_FLOOR_MS, 22000);
+    assert.equal(AI_E2E_DEADLINE_MS, 38000);
+    assert.equal(EXPANDED_RAG_MAX_CHARS, 2900);
+    assert.equal(EXPANDED_RAG_MAX_SLICES, 3);
+    assert.deepEqual(
+      VERIFIED_GEMINI_MODELS.map((m) => ({
+        id: m.id,
+        supportsThinking: m.supportsThinking,
+        thinkingLevel: m.thinkingLevel,
+        maxOutputTokens: m.maxOutputTokens,
+        timeoutMs: m.timeoutMs,
+      })),
+      [
+        { id: 'gemini-3-flash-preview', supportsThinking: true, thinkingLevel: 'low', maxOutputTokens: 4096, timeoutMs: 10000 },
+        { id: 'gemini-3.1-flash-lite', supportsThinking: false, thinkingLevel: undefined, maxOutputTokens: 2048, timeoutMs: 8000 },
+        { id: 'gemini-4-hydrogen', supportsThinking: true, thinkingLevel: 'low', maxOutputTokens: 4096, timeoutMs: 10000 },
+      ],
+    );
+
+    // 2) ShopDonk gemini-4-hydrogen omits reasoning_effort in handleAiMention (even with env=high) & trims expanded RAG <= 2900 / 3 slices
+    const prevEnvEff = process.env.AI_OPENAI_REASONING_EFFORT;
+    process.env.AI_OPENAI_REASONING_EFFORT = 'high';
+    __resetAiMentionTestStore({ messages: [], memories: {} });
+    try {
+      const sdCalls = [];
+      const resSd = await handleAiMention(
+        {
+          userId: FUYUMI_USER_ID,
+          channelId: 'ch_v30_sd',
+          message: `<@${NHIEM_NHIEM_BOT_ID}> Giải thích /truytinh /batdiep /thuongdoan /tulong và Vampire 6-Cứu-Cực + Vạn Giới Chinh Đồ?`,
+        },
+        {
+          openaiApiKey: 'secret-sd-key-never-log',
+          apiKey: '',
+          fetchImpl: async (url, init) => {
+            sdCalls.push({ url: String(url), body: JSON.parse(init.body) });
+            return new Response(
+              JSON.stringify({ model: 'gemini-4-hydrogen', choices: [{ message: { content: 'Đã rõ Lv.100 10★ `<:fox_SilvervaleCool:1571059509642919966>`' } }] }),
+              { status: 200 },
+            );
+          },
+        },
+      );
+      assert.equal(resSd.success, true);
+      assert.equal(sdCalls.length, 1);
+      assert.equal(sdCalls[0].body.reasoning_effort, undefined, 'Live ShopDonk gemini-4-hydrogen must omit reasoning_effort by default');
+      const ragStart = sdCalls[0].body.messages[0].content.indexOf('[TÀI LIỆU SUMI CHỌN LỌC LIÊN QUAN]:');
+      const ragEnd = sdCalls[0].body.messages[0].content.indexOf('[NGUYÊN TẮC CHÍNH XÁC & TRÍ NHỚ VER 3.0]:');
+      assert.ok(ragStart >= 0 && ragEnd > ragStart);
+      const ragLen = ragEnd - ragStart;
+      assert.ok(ragLen <= 3000, `Expanded RAG must be trimmed near <= 2900 chars, got ${ragLen}`);
+      // Verify ★ preserved AND backticked custom emote unwrapped!
+      assert.ok(resSd.reply.includes('Lv.100 10★'), `★ must be preserved, got: ${resSd.reply}`);
+      assert.equal(resSd.reply.includes('`<:'), false, `Backticked emote must be unwrapped, got: ${resSd.reply}`);
+      assert.ok(resSd.reply.includes('<:fox_SilvervaleCool:1571059509642919966>'));
+
+      // Explicit opts.reasoningEffort still works when explicitly provided
+      const explicitCalls = [];
+      await handleAiMention(
+        {
+          userId: FUYUMI_USER_ID,
+          channelId: 'ch_v30_sd_exp',
+          message: `<@${NHIEM_NHIEM_BOT_ID}> test explicit reasoning?`,
+        },
+        {
+          openaiApiKey: 'secret-sd-key',
+          apiKey: '',
+          reasoningEffort: 'low',
+          fetchImpl: async (_url, init) => {
+            explicitCalls.push(JSON.parse(init.body));
+            return new Response(JSON.stringify({ model: 'gemini-4-hydrogen', choices: [{ message: { content: 'OK.' } }] }), { status: 200 });
+          },
+        },
+      );
+      assert.equal(explicitCalls[0].reasoning_effort, 'low');
+
+      // 3) Gemini fallback uses thinkingLevel='low' + maxOutputTokens=4096 (preventing thinking starvation), logs failure without leaking keys
+      const warnLogs = [];
+      const origWarn = console.warn;
+      console.warn = (...args) => warnLogs.push(args);
+      const geminiBodies = [];
+      try {
+        const resFb = await handleAiMention(
+          {
+            userId: FUYUMI_USER_ID,
+            channelId: 'ch_v30_fb_chain',
+            message: `<@${NHIEM_NHIEM_BOT_ID}> Giải thích kỹ thuật phức tạp?`,
+          },
+          {
+            openaiApiKey: 'SUPER_SECRET_OPENAI_KEY_XYZ',
+            apiKey: 'SUPER_SECRET_GEMINI_KEY_ABC',
+            fetchImpl: async (url, init) => {
+              const u = String(url);
+              if (u.includes('shopdonk.com')) {
+                return new Response('upstream overloaded', { status: 503 });
+              }
+              geminiBodies.push({ url: u, body: JSON.parse(init.body) });
+              if (u.includes('gemini-3-flash-preview')) {
+                return new Response('busy', { status: 503 });
+              }
+              return new Response(
+                JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Fallback nhanh từ 3.1 lite.' }] } }] }),
+                { status: 200 },
+              );
+            },
+          },
+        );
+        assert.equal(resFb.ok, true);
+        assert.equal(resFb.provider_used, 'gemini');
+        assert.equal(resFb.model_used, 'gemini-3.1-flash-lite');
+        assert.equal(geminiBodies[0].body.generationConfig.maxOutputTokens, 4096);
+        assert.equal(geminiBodies[0].body.generationConfig.thinkingConfig.thinkingLevel, 'low');
+        assert.equal(geminiBodies[1].body.generationConfig.maxOutputTokens, 2048);
+        assert.equal(geminiBodies[1].body.generationConfig.thinkingConfig, undefined);
+        const logText = JSON.stringify(warnLogs);
+        assert.ok(logText.includes('[AiMention] provider failure'), 'Must emit structured provider failure warning');
+        assert.equal(logText.includes('SUPER_SECRET_OPENAI_KEY_XYZ'), false, 'Must NEVER log OpenAI key');
+        assert.equal(logText.includes('SUPER_SECRET_GEMINI_KEY_ABC'), false, 'Must NEVER log Gemini key');
+      } finally {
+        console.warn = origWarn;
+      }
+
+      // 4) Emoji-only LLM output NEVER returns empty ""
+      const resEmojiOnly = await handleAiMention(
+        {
+          userId: '888888888888888811',
+          channelId: 'ch_emoji_only',
+          message: `<@${NHIEM_NHIEM_BOT_ID}> chào`,
+        },
+        {
+          openaiApiKey: 'mock-sd',
+          apiKey: '',
+          fetchImpl: async () => new Response(
+            JSON.stringify({ model: 'gemini-4-hydrogen', choices: [{ message: { content: '✨✨🔥😭❤️' } }] }),
+            { status: 200 },
+          ),
+        },
+      );
+      assert.ok(resEmojiOnly.reply_content.length > 10, `Emoji-only reply must fall back to non-empty text, got: "${resEmojiOnly.reply_content}"`);
+      assert.equal((resEmojiOnly.reply_content.match(/<a?:[a-zA-Z0-9_]+:[0-9]+>/g) || []).length >= 1, true);
+      assert.equal(clampDiscordEmotes('✨✨🔥', { min: 1, max: 2 }).length > 0, true);
+    } finally {
+      if (prevEnvEff === undefined) delete process.env.AI_OPENAI_REASONING_EFFORT;
+      else process.env.AI_OPENAI_REASONING_EFFORT = prevEnvEff;
+      __resetAiMentionTestStore(null);
+    }
+
+    // 5) Ver 3.0 KB accuracy & <= 1800 pair budget
+    assert.match(AI_KNOWLEDGE_SLICES.v30_economy_meta, /\/truytinh 8 lượt\/ngày/);
+    assert.match(AI_KNOWLEDGE_SLICES.v30_economy_meta, /\/batdiep 12 lượt\/ngày/);
+    assert.match(AI_KNOWLEDGE_SLICES.v30_economy_meta, /0 LT vốn/);
+    assert.match(AI_KNOWLEDGE_SLICES.v30_economy_meta, /#2 « Tinh Huyết - Xích Hồng Đế Cơ » \(Vampire Hỏa/);
+    assert.equal(/Xích Hồng Đế Cơ » \(Nữ Sơ/.test(AI_KNOWLEDGE_SLICES.v30_economy_meta), false);
+    assert.match(AI_KNOWLEDGE_SLICES.combat, /SPD 695–770/);
+    assert.match(AI_KNOWLEDGE_SLICES.quanli, /25%→15%\/ngày/);
+    assert.match(AI_KNOWLEDGE_SLICES.farm_alchemy_vein, /\/pet: 7 chăm sóc/);
+    assert.match(AI_KNOWLEDGE_SLICES.v28_van_gioi_chinh_do, /Tiền Đồn 24–36 ô/);
+    const caucaKws = SLICE_MATCH_RULES.cauca_pond.map((r) => r.kw);
+    for (const kw of ['195', '550', '1050', '11.5k', '11500']) {
+      assert.ok(caucaKws.includes(kw), `Missing updated cauca_pond kw: ${kw}`);
+    }
+    const econKws = SLICE_MATCH_RULES.economy_reset_drop.map((r) => r.kw);
+    for (const orphan of ['10 che do', 'tay hac am', 'pill_ess', 'dan tinh hoa']) {
+      assert.equal(econKws.includes(orphan), false, `Orphan kw must be removed: ${orphan}`);
+    }
+    const sliceEntries = Object.entries(AI_KNOWLEDGE_SLICES);
+    for (let i = 0; i < sliceEntries.length; i += 1) {
+      for (let j = i + 1; j < sliceEntries.length; j += 1) {
+        const pairLen = sliceEntries[i][1].length + 2 + sliceEntries[j][1].length;
+        assert.ok(pairLen <= 1800, `Pair ${sliceEntries[i][0]}+${sliceEntries[j][0]} exceeded 1800: ${pairLen}`);
+      }
+    }
+
+    // 6) Formatting edge cases: Vietnamese estimateTokens, code-fence indentation, truncateDiscordSafe atomic [...] & <@id>
+    const viSample = 'Tiếng Việt có dấu rất dày đặc về hệ thống Huyết Vực Cứu Cực và Lò Tinh Luyện trong Vạn Giới Chinh Đồ.';
+    assert.ok(estimateTokens(viSample) > Math.ceil(viSample.length / 3), 'Accented Vietnamese estimateTokens must be tighter than chars/3');
+    const fencedOut = clampDiscordEmotes('Code:\n```js\nfunction f() {\n  return [1, 2];\n}\n```\nXong.', { min: 0, max: 2 });
+    assert.ok(fencedOut.includes('  return [1, 2];'), `Code-fence indentation must be preserved: ${fencedOut}`);
+
+    const bracketBoundary = `${'A'.repeat(115)} [Sang Ải Tiếp] tail`;
+    const truncBracket = truncateDiscordSafe(bracketBoundary, 122);
+    assert.equal(truncBracket.includes('[Sang'), false, `Must not split [...] bracket: ${truncBracket}`);
+
+    const mentionBoundary = `${'A'.repeat(110)} <@!757091869183311872> tail`;
+    const truncMention = truncateDiscordSafe(mentionBoundary, 120);
+    assert.equal(truncMention.includes('<@!757'), false, `Must not split <@id> mention: ${truncMention}`);
+
+    // 7) Skip redundant ai_user_memory upsert when facts & summary unchanged + cooldown pruning & failure rollback
+    let upsertCount = 0;
+    let insertCount = 0;
+    const spyDb = {
+      from(table) {
+        return {
+          select() { return this; },
+          eq() { return this; },
+          in() { return this; },
+          order() { return this; },
+          limit() { return this; },
+          maybeSingle: async () => (
+            table === 'ai_user_memory'
+              ? { data: { user_id: '888888888888888855', facts_json: ['tên mình là An'], summary: 'Gần đây hay trao đổi: hỏi /truytinh' }, error: null }
+              : { data: null, error: null }
+          ),
+          insert: async () => { insertCount += 1; return { data: [], error: null }; },
+          upsert: async () => { upsertCount += 1; return { data: [], error: null }; },
+          then(resolve) { return Promise.resolve({ data: [], error: null }).then(resolve); },
+        };
+      },
+    };
+    __resetAiMentionTestStore(null);
+    let t = 1_750_000_000_000;
+    await handleAiMention(
+      { userId: '888888888888888855', channelId: 'ch_spy', message: `<@${NHIEM_NHIEM_BOT_ID}> hi` },
+      {
+        supabase: spyDb,
+        openaiApiKey: 'mock-sd',
+        apiKey: '',
+        now: () => t,
+        awaitMemoryHook: true,
+        fetchImpl: async () => new Response(JSON.stringify({ model: 'gemini-4-hydrogen', choices: [{ message: { content: 'Chào An.' } }] }), { status: 200 }),
+      },
+    );
+    assert.equal(insertCount, 1);
+    assert.equal(upsertCount, 0, 'Trivial "hi" with unchanged facts & summary must skip redundant ai_user_memory upsert');
+
+    // Non-Fuyumi reset memory within 3s is rate-limited
+    t += 500;
+    const cdReset = await handleAiMention(
+      { userId: '888888888888888855', channelId: 'ch_spy', message: `<@${NHIEM_NHIEM_BOT_ID}> reset memory` },
+      { supabase: spyDb, openaiApiKey: 'mock-sd', apiKey: '', now: () => t },
+    );
+    assert.equal(cdReset.rate_limited, true);
+
+    // Advance > 5m -> stale cooldown entries pruned; provider failure restores cooldown so user can retry immediately
+    t += 6 * 60 * 1000;
+    const origWarn2 = console.warn;
+    console.warn = () => {};
+    try {
+      const failRes = await handleAiMention(
+        { userId: '888888888888888856', channelId: 'ch_cd_fail', message: `<@${NHIEM_NHIEM_BOT_ID}> hỏi gì đó?` },
+        {
+          supabase: null,
+          openaiApiKey: 'mock-sd',
+          apiKey: '',
+          now: () => t,
+          fetchImpl: async () => new Response('err', { status: 503 }),
+        },
+      );
+      assert.equal(failRes.fallback_used, true);
+      assert.equal(__getCooldownMapSizeForTest(), 0, 'Stale entry >5m pruned and failed call rolled back cooldown');
+
+      // 8) Shared E2E deadline aborts cascading fallback cleanly when remaining budget < 500ms
+      let geminiAttempted = 0;
+      const dlWarns = [];
+      console.warn = (...args) => dlWarns.push(args);
+      const tStart = Date.now();
+      const resDl = await handleAiMention(
+        { userId: FUYUMI_USER_ID, channelId: 'ch_e2e_dl', message: `<@${NHIEM_NHIEM_BOT_ID}> test e2e deadline?` },
+        {
+          supabase: null,
+          openaiApiKey: 'mock-sd',
+          apiKey: 'mock-goog',
+          e2eDeadlineMs: 2000,
+          openaiTimeoutMs: 1700,
+          fetchImpl: async (url, init) => {
+            if (String(url).includes('shopdonk.com')) {
+              return new Promise((_resolve, reject) => {
+                init.signal?.addEventListener(
+                  'abort',
+                  () => reject(Object.assign(new Error('aborted'), { name: 'TimeoutError' })),
+                  { once: true },
+                );
+              });
+            }
+            geminiAttempted += 1;
+            return new Response('should not run', { status: 200 });
+          },
+        },
+      );
+      const elapsedDl = Date.now() - tStart;
+      assert.equal(resDl.fallback_used, true);
+      assert.equal(geminiAttempted, 0, 'Remaining budget < 500ms must abort Gemini fallback cascade');
+      assert.ok(elapsedDl < 2600, `Expected E2E deadline abort ~1.7s, got ${elapsedDl}ms`);
+      assert.ok(JSON.stringify(dlWarns).includes('deadline_exceeded'), 'Must log deadline_exceeded on abort');
+    } finally {
+      console.warn = origWarn2;
       __resetAiMentionTestStore(null);
     }
   });

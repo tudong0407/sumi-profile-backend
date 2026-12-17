@@ -594,6 +594,41 @@ async function fetchBatdiepState(db, uid, todayKey, nowIso, rng = Math.random) {
   return normalizeBatdiepState(row, uid, todayKey, nowIso, rng);
 }
 
+const SAFE_PRECOMMIT_LEDGER_ERRORS = new Set([
+  'INSUFFICIENT_LT',
+  'USER_NOT_FOUND',
+  'INVALID_INPUT',
+  'DB_UNAVAILABLE',
+  'CONCURRENT_BALANCE_MODIFICATION',
+]);
+
+function isAmbiguousNetworkError(errOrMsg) {
+  const raw = typeof errOrMsg === 'string'
+    ? errOrMsg
+    : `${errOrMsg?.code || ''} ${errOrMsg?.message || ''} ${errOrMsg?.details || ''}`;
+  return /timeout|timed out|etimedout|econnreset|econnrefused|epipe|08006|08001|57p01|524|504|502|503|fetch failed|network|socket hang up|aborted/i.test(raw);
+}
+
+async function shouldRestoreBatdiepAfterPayoutFailure(db, uid, prevBalance, payoutDelta, ltRes) {
+  const rawErr = String(ltRes?.error || '').trim();
+  if (isAmbiguousNetworkError(rawErr)) return false;
+  if (SAFE_PRECOMMIT_LEDGER_ERRORS.has(rawErr)) return true;
+  try {
+    const { data: row, error } = await db
+      .from('users')
+      .select('linh_thach')
+      .eq('user_id', uid)
+      .maybeSingle();
+    if (error || !row) return false;
+    const liveBal = Number(row.linh_thach);
+    if (!Number.isFinite(liveBal)) return false;
+    if (liveBal >= prevBalance + payoutDelta) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function commitBatdiepStateCas(db, state, { isNew = false, prevUpdatedAt = null, nowIso } = {}) {
   const nextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowIso);
   const payload = {
@@ -637,13 +672,15 @@ async function commitBatdiepStateCas(db, state, { isNew = false, prevUpdatedAt =
   } else {
     updQuery = updQuery.eq('updated_at', prevUpdatedAt);
   }
+  let attachedSelect = false;
   if (typeof updQuery.select === 'function') {
     updQuery = updQuery.select('user_id');
+    attachedSelect = true;
   }
 
   const { data: rows, error } = await updQuery;
   if (error) throw new Error(error.message || 'BATDIEP_STATE_UPDATE_FAILED');
-  if (Array.isArray(rows) && rows.length === 0) {
+  if (attachedSelect && (!Array.isArray(rows) || rows.length === 0)) {
     return { ok: false, conflict: true, payload: null };
   }
   return { ok: true, conflict: false, payload };
@@ -944,19 +981,37 @@ export async function catchBatdiep(userId, actionInput, opts = {}) {
       ltRes = { ok: false, error: ltErr?.message || 'LT_SETTLEMENT_FAILED' };
     }
     if (!ltRes?.ok) {
-      await restoreBatdiepStateSafe(
+      const safeToRestore = await shouldRestoreBatdiepAfterPayoutFailure(
         db,
         uid,
-        { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
-        'catch',
+        user.linh_thach,
+        reward.ltGained,
+        ltRes,
       );
+      if (safeToRestore) {
+        await restoreBatdiepStateSafe(
+          db,
+          uid,
+          { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
+          'catch',
+        );
+      } else {
+        console.error(
+          '[BatDiep] CRITICAL ambiguous payout timeout/error after CAS commit — NOT restoring turns to prevent double-mint:',
+          uid,
+          reward.ltGained,
+          ltRes?.error || 'UNKNOWN',
+        );
+      }
       const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'catch');
       return buildDiscordResult({
         success: false,
         status: 500,
         error: safeCode,
         title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
-        description: '• Không thể cộng Linh Thạch lúc này. Lượt bắt điệp của bạn vẫn được giữ nguyên.',
+        description: safeToRestore
+          ? '• Không thể cộng Linh Thạch lúc này. Lượt bắt điệp của bạn vẫn được giữ nguyên.'
+          : '• Kết nối cộng Linh Thạch bị gián đoạn sau khi chốt lượt. Vui lòng kiểm tra số dư trước khi tiếp tục.',
         color: '#ef4444',
       });
     }
@@ -1118,19 +1173,37 @@ export async function claimBatdiepChime(userId, opts = {}) {
       ltRes = { ok: false, error: ltErr?.message || 'LT_SETTLEMENT_FAILED' };
     }
     if (!ltRes?.ok) {
-      await restoreBatdiepStateSafe(
+      const safeToRestore = await shouldRestoreBatdiepAfterPayoutFailure(
         db,
         uid,
-        { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
-        'claimChime',
+        user.linh_thach,
+        chimeReward.ltGained,
+        ltRes,
       );
+      if (safeToRestore) {
+        await restoreBatdiepStateSafe(
+          db,
+          uid,
+          { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
+          'claimChime',
+        );
+      } else {
+        console.error(
+          '[BatDiep] CRITICAL ambiguous chime payout timeout/error after CAS commit — NOT restoring chime to prevent double-mint:',
+          uid,
+          chimeReward.ltGained,
+          ltRes?.error || 'UNKNOWN',
+        );
+      }
       const safeCode = normalizeLedgerSettlementError(ltRes, uid, 'claimChime');
       return buildDiscordResult({
         success: false,
         status: 500,
         error: safeCode,
         title: `${uiEm('ui_warn')} LỖI KẾT TOÁN LINH THẠCH`,
-        description: '• Không thể cộng Linh Thạch từ Chuông Gió lúc này. Linh mật vẫn còn nguyên trong chuông.',
+        description: safeToRestore
+          ? '• Không thể cộng Linh Thạch từ Chuông Gió lúc này. Linh mật vẫn còn nguyên trong chuông.'
+          : '• Kết nối cộng Linh Thạch bị gián đoạn sau khi thu Chuông Gió. Vui lòng kiểm tra số dư trước khi tiếp tục.',
         color: '#ef4444',
       });
     }

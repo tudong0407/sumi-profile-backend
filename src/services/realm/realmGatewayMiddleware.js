@@ -61,6 +61,7 @@ import {
   executeAutoDefensePolicy,
   applyVassalageConquest,
   triggerPetAutoRetreat,
+  applyRealmPermadeathPg,
   executeRealPetPermadeath,
   resolveOutpostSupplyCutRaid,
 } from './realmSiegeAndPetService.js';
@@ -131,7 +132,9 @@ import {
   DOMAIN_BY_ID,
   DIVINE_SENSE_BY_ID,
   DIVINE_REALM_BY_ID,
+  V30_VAMPIRE_SIG_DOMAIN_BY_ID,
   isSignatureRelicItem,
+  isVampireSignatureDomainItem,
 } from '../../data/catalog.js';
 import { computeCitadelHexes, getTile, hexDistance } from './realmWorldEngine.js';
 import {
@@ -704,6 +707,9 @@ function sanitizeRealmErrorMessageVi(code, rawMsg) {
       EXCEEDS_COMMAND_RADIUS: 'Mục tiêu vượt quá tầm chỉ huy tối đa của đoàn quân.',
       INVALID_BIOME_ID: 'Vùng địa hình / Thành Thương không hợp lệ (0–20).',
       INVALID_COORDINATES: 'Tọa độ lục giác (q, r) không hợp lệ.',
+      PET_BUSY_IN_EXPLORER: 'Linh Thú đang bận thám hiểm /explorer, không thể điều xuất trận.',
+      PET_BUSY_IN_THUTRIEU: 'Linh Thú đang bị khóa trong phiên /thutrieu, không thể điều xuất trận.',
+      PET_INJURED: 'Linh Thú đang bị thương, không thể điều xuất trận Vạn Giới Chinh Đồ.',
     };
     if (code && Object.hasOwn(FALLBACK_VI, code)) {
       return FALLBACK_VI[code];
@@ -1439,7 +1445,7 @@ async function findFriendlyOutpostForMarch(tx, seasonId, marchRow, requesterPlay
   return null;
 }
 
-function mapPetRowToRealmSquadEntry(petRow, items = [], deployRow = null, busyPetIds = new Set()) {
+function mapPetRowToRealmSquadEntry(petRow, items = [], deployRow = null, busyPetIds = new Set(), lockedThuTrieuPetIds = new Set()) {
   const meta = PET_BY_TYPE[String(petRow.pet_type || '')] || null;
   const isHn = Boolean(petRow.is_hon_nguyen || meta?.is_hon_nguyen);
   const isEvo = Boolean(petRow.is_evolved);
@@ -1476,21 +1482,41 @@ function mapPetRowToRealmSquadEntry(petRow, items = [], deployRow = null, busyPe
     def: deployRow?.def != null ? Number(deployRow.def) : profile.def,
     cur_q: deployRow?.cur_q != null ? Number(deployRow.cur_q) : null,
     cur_r: deployRow?.cur_r != null ? Number(deployRow.cur_r) : null,
-    busyInExplorer: busyPetIds.has(String(petRow.pet_id ?? petRow.id)) || Boolean(petRow.busyInExplorer),
-    injured: Boolean(petRow.injured || (deployRow?.hp_pct != null && Number(deployRow.hp_pct) > 0 && Number(deployRow.hp_pct) < 50 && depStatus === 'idle')),
+    busyInExplorer: busyPetIds.has(String(petRow.pet_id ?? petRow.id))
+      || Boolean(petRow.busyInExplorer)
+      || String(petRow.status || '').trim().toLowerCase() === 'exploring',
+    busyInThuTrieu: lockedThuTrieuPetIds.has(String(petRow.pet_id ?? petRow.id))
+      || Boolean(petRow.busyInThuTrieu),
+    injured: Boolean(
+      petRow.injured
+      || String(petRow.status || '').trim().toLowerCase() === 'injured'
+      || (deployRow?.hp_pct != null && Number(deployRow.hp_pct) > 0 && Number(deployRow.hp_pct) < 50 && depStatus === 'idle'),
+    ),
     equippedItems: items.map((it) => {
       const idStr = String(it.item_id || it.entity_id || '');
       const eMeta = EQUIPMENT_BY_ID[idStr]
+        || V30_VAMPIRE_SIG_DOMAIN_BY_ID[idStr]
         || DOMAIN_BY_ID[idStr]
         || DIVINE_SENSE_BY_ID[idStr]
         || DIVINE_REALM_BY_ID[idStr]
         || null;
-      const isSig = Boolean(it.is_signature || isSignatureRelicItem(idStr || it));
+      const isSigDomain = Boolean(
+        it.is_signature_domain
+        || eMeta?.is_signature_domain
+        || isVampireSignatureDomainItem(idStr || it),
+      );
+      const isSig = Boolean(
+        it.is_signature
+        || eMeta?.is_signature
+        || isSigDomain
+        || isSignatureRelicItem(idStr || it),
+      );
       return {
         item_id: idStr,
         name: String(it.name || eMeta?.item_name || eMeta?.name || idStr || 'Pháp Bảo'),
         category: String(it.category || it.entity_kind || eMeta?.item_type || eMeta?.category || (isSig ? 'signature' : 'weapon')),
         is_signature: isSig,
+        ...(isSigDomain ? { is_signature_domain: true } : {}),
         is_unique: Boolean(it.is_unique || eMeta?.is_unique),
       };
     }),
@@ -1605,26 +1631,54 @@ async function fetchUserPetsForRealmDefault(pool, userId, seasonId, safeQuery) {
         [seasonId, uid],
       )
     : Promise.resolve({ ok: true, rows: [] }));
+  const fetchBusyExplorations = () => runTryQuery(
+    `SELECT pet_id FROM public.explorer_expeditions WHERE user_id = $1 AND status = 'active';`,
+    [uid],
+  );
+  const fetchLockedMinigames = () => runTryQuery(
+    `SELECT active_mode, locked_pet_id, active_run_json FROM public.user_pet_minigames WHERE user_id = $1 LIMIT 1;`,
+    [uid],
+  );
 
   let petsRes;
   let itemsRes;
   let loadoutsRes;
   let domainsRes;
   let deployRes;
+  let busyExpRes;
+  let minigameRes;
   if (isTxClient) {
     petsRes = await fetchLiveOrMockPets();
     itemsRes = await fetchLiveOrMockItems();
     loadoutsRes = await fetchLoadouts();
     domainsRes = await fetchDomains();
     deployRes = await fetchDeploys();
+    busyExpRes = await fetchBusyExplorations();
+    minigameRes = await fetchLockedMinigames();
   } else {
-    [petsRes, itemsRes, loadoutsRes, domainsRes, deployRes] = await Promise.all([
+    [petsRes, itemsRes, loadoutsRes, domainsRes, deployRes, busyExpRes, minigameRes] = await Promise.all([
       fetchLiveOrMockPets(),
       fetchLiveOrMockItems(),
       fetchLoadouts(),
       fetchDomains(),
       fetchDeploys(),
+      fetchBusyExplorations(),
+      fetchLockedMinigames(),
     ]);
+  }
+  const busyPetIds = new Set();
+  for (const row of (busyExpRes?.rows || [])) {
+    if (row?.pet_id != null) busyPetIds.add(String(row.pet_id));
+  }
+  const lockedThuTrieuPetIds = new Set();
+  const lockingModes = new Set(['wave', 'van_du', 'ho_dao']);
+  for (const mg of (minigameRes?.rows || [])) {
+    const mode = String(mg?.active_mode || '').trim().toLowerCase();
+    if (!lockingModes.has(mode)) continue;
+    const lockedId = mg?.active_run_json?.locked_pet_id ?? mg?.locked_pet_id;
+    if (lockedId != null && Number.isFinite(Number(lockedId)) && Number(lockedId) > 0) {
+      lockedThuTrieuPetIds.add(String(lockedId));
+    }
   }
   const deployByPetId = new Map();
   for (const d of (deployRes?.rows || [])) {
@@ -1684,7 +1738,18 @@ async function fetchUserPetsForRealmDefault(pool, userId, seasonId, safeQuery) {
             : { item_id: idVal, category: kind });
         }
       }
-      return mapPetRowToRealmSquadEntry(p, matchedItems, deployByPetId.get(pidStr) || null);
+      if (p.is_active === true) {
+        for (const dm of allDomains) {
+          if (dm?.is_equipped === true && dm.entity_id) {
+            pushUniqueItem({
+              item_id: dm.entity_id,
+              category: dm.entity_kind || 'domain',
+              is_unique: dm.is_unique,
+            });
+          }
+        }
+      }
+      return mapPetRowToRealmSquadEntry(p, matchedItems, deployByPetId.get(pidStr) || null, busyPetIds, lockedThuTrieuPetIds);
     })
     .filter((p) => p.status !== 'dead');
 }
@@ -2094,6 +2159,7 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
 
     if ((hasFarmAccrualDue || hasMaturedRecruit || hasMaturedRefine || hasOverdueMarch || hasOutpostTickDue) && player?.player_id && citadel?.citadel_id && typeof pool?.connect === 'function') {
       const nowIso = new Date(nowMs).toISOString();
+      const deferredPermadeaths = [];
       try {
         await withRealmTransaction(async (tx) => {
           const [pLock, cLock] = await Promise.all([
@@ -3591,25 +3657,30 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                 const shouldRetreat = !isLethal && (skirmish.shouldAutoRetreat || Boolean(pd.forceAutoRetreatTest));
 
                 if (isLethal) {
-                  const permRes = await executeRealPetPermadeath(
-                    auth.userId,
-                    { ...depRow, hp_pct: 0, cur_q: Number(m.to_q), cur_r: Number(m.to_r) },
-                    { killerName, q: Number(m.to_q), r: Number(m.to_r), reason: 'pet_skirmish_defeat' },
-                    {
-                      realmTx: tx,
-                      seasonId: season.season_id,
-                      ...(opts.publicDbAdapter ? { publicDb: opts.publicDbAdapter } : {}),
-                    },
-                  );
-                  const permSummary = `SINH TỬ: ${pd.petName} đã tử trận trước ${killerName} tại (${m.to_q}, ${m.to_r})! Đã dựng Đài Anh Linh (giữ Cứu Cực + ${Number(permRes.refundedWalletLt || 0).toLocaleString('vi-VN')} LT Ví Bé, mất Pháp Bảo thường/Chân Thần).`;
+                  // Phase 1 (Pure PG inside realmTx, ZERO JS withGlobalUserLock):
+                  // Atomically transition pet_deployments -> 'dead', spawn Hero Shrine & enqueue DM outbox.
+                  // Discord PostgREST permadeath runs AFTER realmTx commits to eliminate PG<->JS AB-BA deadlocks & partial commits!
+                  const permDeploySnapshot = { ...depRow, hp_pct: 0, cur_q: Number(m.to_q), cur_r: Number(m.to_r) };
+                  const permKillerInfo = { killerName, q: Number(m.to_q), r: Number(m.to_r), reason: 'pet_skirmish_defeat' };
+                  const shrineResult = await applyRealmPermadeathPg(tx, {
+                    userId: auth.userId,
+                    seasonId: season.season_id,
+                    petDeployRow: permDeploySnapshot,
+                    killerInfo: permKillerInfo,
+                    destroyedItemIds: [],
+                    preservedSignatureIds: [],
+                    refundedWalletLt: 0,
+                  });
+                  const reportId = `br_pet_${m.march_id}`;
+                  const prelimSummary = `SINH TỬ: ${pd.petName} đã tử trận trước ${killerName} tại (${m.to_q}, ${m.to_r})! Đã dựng Đài Anh Linh (đang hoàn tất bảo toàn Cứu Cực & Ví Bé LT).`;
                   pMeta = appendBattleReport(pMeta, buildDetailedBattleReport({
-                    id: `br_pet_${m.march_id}`,
+                    id: reportId,
                     type: 'pet_skirmish',
                     kind: 'pet_permadeath',
                     at: arriveIso,
                     outcome: 'permadeath',
                     title: `Sinh Tử Linh Thú: ${pd.petName} Tử Trận`,
-                    summary: permSummary,
+                    summary: prelimSummary,
                     targetName: killerName,
                     q: Number(m.to_q),
                     r: Number(m.to_r),
@@ -3620,17 +3691,31 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
                     petOutcome: 'permadeath',
                     extra: {
                       defenderName: killerName,
-                      destroyedItems: permRes.destroyedItemIds || [],
-                      preservedSignatures: permRes.preservedSignatureIds || [],
-                      refundedWalletLt: permRes.refundedWalletLt || 0,
+                      destroyedItems: [],
+                      preservedSignatures: [],
+                      refundedWalletLt: 0,
+                      permadeathPending: true,
                     },
                   }));
                   playerDirty = true;
-                  recentEvents.push(permSummary);
+                  recentEvents.push(prelimSummary);
                   await tx.query(
                     `UPDATE realm.marches SET status = 'arrived', cur_q = $1, cur_r = $2, cargo_json = $3::jsonb, updated_at = $4::timestamptz WHERE march_id = $5;`,
-                    [m.to_q, m.to_r, JSON.stringify({ ...cargo, petPermadeath: permRes }), nowIso, m.march_id],
+                    [m.to_q, m.to_r, JSON.stringify({ ...cargo, petPermadeathPending: true, shrineResult }), nowIso, m.march_id],
                   );
+                  deferredPermadeaths.push({
+                    marchId: m.march_id,
+                    reportId,
+                    outboxId: shrineResult.outboxId,
+                    depRow: permDeploySnapshot,
+                    killerInfo: permKillerInfo,
+                    pd,
+                    killerName,
+                    q: Number(m.to_q),
+                    r: Number(m.to_r),
+                    cargo,
+                    shrineResult,
+                  });
                 } else if (shouldRetreat) {
                   const retreatHp = Math.min(25, Math.max(1, Math.round(finalHpPct || 20)));
                   const retreat = triggerPetAutoRetreat(
@@ -4071,6 +4156,74 @@ async function fetchDefaultRealmState(auth, nodeRole, pool, opts = {}) {
             );
           }
         }, { pool });
+
+        // Phase 2 (Post-commit, ZERO PG locks held): finalize Discord public.* permadeath inside withGlobalUserLock,
+        // then enrich the persisted march/outbox/battle report with finalized destroyed/preserved/refund totals.
+        for (const item of deferredPermadeaths) {
+          try {
+            const permRes = await executeRealPetPermadeath(
+              auth.userId,
+              item.depRow,
+              item.killerInfo,
+              {
+                seasonId: season.season_id,
+                realmCommitted: true,
+                ...(opts.publicDbAdapter ? { publicDb: opts.publicDbAdapter } : {}),
+              },
+            );
+            const permSummary = `SINH TỬ: ${item.pd.petName} đã tử trận trước ${item.killerName} tại (${item.q}, ${item.r})! Đã dựng Đài Anh Linh (giữ Cứu Cực + ${Number(permRes.refundedWalletLt || 0).toLocaleString('vi-VN')} LT Ví Bé, mất Pháp Bảo thường/Chân Thần).`;
+            recentEvents.push(permSummary);
+            const finalizedPayload = {
+              petId: Number(item.depRow.pet_id),
+              petType: item.depRow.pet_type || null,
+              killerId: item.killerInfo?.killerId || null,
+              destroyedItemIds: permRes.destroyedItemIds || [],
+              destroyedDomainIds: permRes.destroyedDomainIds || [],
+              preservedSignatureIds: permRes.preservedSignatureIds || [],
+              refundedWalletLt: permRes.refundedWalletLt || 0,
+              shrineCoords: { q: item.q, r: item.r },
+            };
+            await withRealmTransaction(async (postTx) => {
+              await postTx.query(
+                `UPDATE realm.marches SET cargo_json = $1::jsonb, updated_at = $2::timestamptz WHERE march_id = $3;`,
+                [JSON.stringify({ ...item.cargo, petPermadeath: permRes, shrineResult: item.shrineResult }), nowIso, item.marchId],
+              );
+              await postTx.query(
+                `UPDATE realm.dm_outbox SET payload = $1::jsonb, updated_at = $2::timestamptz WHERE outbox_id = $3;`,
+                [JSON.stringify(finalizedPayload), nowIso, item.outboxId],
+              );
+              const pRowRes = await postTx.query(
+                `SELECT meta FROM realm.players WHERE player_id = $1 LIMIT 1 FOR UPDATE;`,
+                [player.player_id],
+              );
+              const curMeta = unwrapPlayerMeta(pRowRes?.rows?.[0]?.meta);
+              if (Array.isArray(curMeta.battleReports)) {
+                curMeta.battleReports = curMeta.battleReports.map((br) => (
+                  br && br.id === item.reportId
+                    ? {
+                        ...br,
+                        summary: permSummary,
+                        extra: {
+                          ...(br.extra || {}),
+                          destroyedItems: permRes.destroyedItemIds || [],
+                          destroyedDomains: permRes.destroyedDomainIds || [],
+                          preservedSignatures: permRes.preservedSignatureIds || [],
+                          refundedWalletLt: permRes.refundedWalletLt || 0,
+                          permadeathPending: false,
+                        },
+                      }
+                    : br
+                ));
+                await postTx.query(
+                  `UPDATE realm.players SET meta = $1::jsonb, updated_at = $2::timestamptz WHERE player_id = $3;`,
+                  [JSON.stringify(curMeta), nowIso, player.player_id],
+                );
+              }
+            }, { pool });
+          } catch (permErr) {
+            console.error(`[RealmPermadeath] Deferred post-commit execution failed for pet ${item.depRow?.pet_id}:`, permErr?.message || permErr);
+          }
+        }
 
         // Re-fetch updated player, citadel, active marches, army units, vassals, outposts, otherOutposts & outpostTiles after settlement (Minor #14)
         const [pRef, cRef, mRef, aRef, vRef, opRef, otherOpRef, opTilesRef] = await Promise.all([
@@ -4884,7 +5037,6 @@ export function mountRealmRoutes(app, deps = {}) {
         body.slotIndex,
         {
           ...(seasonId ? { seasonId } : {}),
-          ...(body.buildingLevel !== undefined ? { buildingLevel: body.buildingLevel } : {}),
           ...(body.replaceExisting || body.replace ? { replaceExisting: true } : {}),
           ...(hasVirtualClock ? { nowMs } : {}),
           requireTriLinh: !useMock,
@@ -5067,11 +5219,11 @@ export function mountRealmRoutes(app, deps = {}) {
           direction: safeOptionalString(body.direction, 32) || 'to_citadel',
           foodQty: body.foodQty ?? body.food ?? 0,
           waterQty: body.waterQty ?? body.water ?? 0,
-          items: body.items && typeof body.items === 'object' ? body.items : {},
           workersCount: body.workersCount ?? 5,
-          escortUnits: body.escortUnits && typeof body.escortUnits === 'object' ? body.escortUnits : {},
-          wagonsCount: body.wagonsCount ?? 0,
-          useLinhChu: Boolean(body.useLinhChu),
+          ...(body.items !== undefined ? { items: body.items && typeof body.items === 'object' ? body.items : {} } : {}),
+          ...(body.escortUnits !== undefined ? { escortUnits: body.escortUnits && typeof body.escortUnits === 'object' ? body.escortUnits : {} } : {}),
+          ...(body.wagonsCount !== undefined ? { wagonsCount: body.wagonsCount } : {}),
+          ...(body.useLinhChu !== undefined ? { useLinhChu: Boolean(body.useLinhChu) } : {}),
         },
         {
           ...(seasonId ? { seasonId } : {}),
@@ -5433,14 +5585,44 @@ export function mountRealmRoutes(app, deps = {}) {
         err.code = 'PET_ALREADY_DEPLOYED';
         throw err;
       }
-      if (petEntry.busyInExplorer) {
+      if (petEntry.busyInExplorer || String(petEntry.pet_status || '').trim().toLowerCase() === 'exploring') {
         const err = new Error('PET_BUSY_IN_EXPLORER: Linh Thú đang bận thám hiểm /explorer.');
         err.code = 'PET_BUSY_IN_EXPLORER';
         throw err;
       }
+      if (petEntry.busyInThuTrieu) {
+        const err = new Error('PET_BUSY_IN_THUTRIEU: Linh Thú đang bị khóa trong phiên /thutrieu.');
+        err.code = 'PET_BUSY_IN_THUTRIEU';
+        throw err;
+      }
+      if (petEntry.injured || String(petEntry.pet_status || '').trim().toLowerCase() === 'injured') {
+        const err = new Error('PET_INJURED: Linh Thú đang bị thương, không thể xuất trận.');
+        err.code = 'PET_INJURED';
+        throw err;
+      }
 
-      const targetQ = Math.trunc(Number(body.target?.q ?? body.targetQ ?? (citadel.center_q + 5)));
-      const targetR = Math.trunc(Number(body.target?.r ?? body.targetR ?? citadel.center_r));
+      const gridSize = Math.max(1, Math.floor(Number(season?.grid_size || 900)));
+      const defaultTargetQ = Number(citadel.center_q) + 5 < gridSize
+        ? Number(citadel.center_q) + 5
+        : Math.max(0, Number(citadel.center_q) - 5);
+      const rawTargetQ = body.target?.q ?? body.targetQ ?? defaultTargetQ;
+      const rawTargetR = body.target?.r ?? body.targetR ?? citadel.center_r;
+      const targetQ = (rawTargetQ === '' || rawTargetQ === null || typeof rawTargetQ === 'boolean') ? NaN : Number(rawTargetQ);
+      const targetR = (rawTargetR === '' || rawTargetR === null || typeof rawTargetR === 'boolean') ? NaN : Number(rawTargetR);
+      if (
+        !Number.isFinite(targetQ)
+        || !Number.isFinite(targetR)
+        || !Number.isInteger(targetQ)
+        || !Number.isInteger(targetR)
+        || targetQ < 0
+        || targetQ >= gridSize
+        || targetR < 0
+        || targetR >= gridSize
+      ) {
+        const err = new Error(`INVALID_COORDINATES: Tọa độ đích (${rawTargetQ}, ${rawTargetR}) phải là số nguyên nằm trong bản đồ [0, ${gridSize - 1}].`);
+        err.code = 'INVALID_COORDINATES';
+        throw err;
+      }
       const dist = Math.max(1, hexDistance(Number(citadel.center_q), Number(citadel.center_r), targetQ, targetR));
       const petTrainLv = Math.max(0, Math.min(10, Math.floor(Number(player.pet_train_lv || 0))));
       const pace = Number((2.05 * (1 - 0.01 * petTrainLv)).toFixed(4));
@@ -5448,6 +5630,11 @@ export function mountRealmRoutes(app, deps = {}) {
       const etaIso = new Date(etaMs).toISOString();
       const deploymentId = `dep_${seasonId}_${petId}`;
       const marchId = `m_pet_${seasonId}_${petId}_${nowMs}`;
+      const snapshotItems = Array.isArray(petEntry.equippedItems) ? petEntry.equippedItems : [];
+      const snapshotDomains = snapshotItems
+        .filter((it) => ['domain', 'sense', 'realm'].includes(String(it?.category || '').toLowerCase()))
+        .map((it) => it.item_id)
+        .filter(Boolean);
 
       await tx.query(
         `INSERT INTO realm.pet_deployments (
@@ -5457,8 +5644,18 @@ export function mountRealmRoutes(app, deps = {}) {
          )
          VALUES ($1, $2, $3, $4, $5, $6, $7, 'field', 'active', $8, $9, 100, $10, $11, 25, $12::jsonb, TRUE, $13::timestamptz, $13::timestamptz)
          ON CONFLICT (season_id, pet_id) DO UPDATE SET
-           status = 'active', cur_q = EXCLUDED.cur_q, cur_r = EXCLUDED.cur_r,
-           hp_pct = 100, confirmed_permadeath = TRUE, deployed_at = EXCLUDED.deployed_at, updated_at = EXCLUDED.updated_at;`,
+           pet_type = EXCLUDED.pet_type,
+           rarity_key = EXCLUDED.rarity_key,
+           status = 'active',
+           cur_q = EXCLUDED.cur_q,
+           cur_r = EXCLUDED.cur_r,
+           hp_pct = 100,
+           atk = EXCLUDED.atk,
+           def = EXCLUDED.def,
+           loadout_snapshot = EXCLUDED.loadout_snapshot,
+           confirmed_permadeath = TRUE,
+           deployed_at = EXCLUDED.deployed_at,
+           updated_at = EXCLUDED.updated_at;`,
         [
           deploymentId,
           seasonId,
@@ -5471,7 +5668,7 @@ export function mountRealmRoutes(app, deps = {}) {
           citadel.center_r,
           petEntry.atk || 160,
           petEntry.def || 170,
-          JSON.stringify({ items: petEntry.equippedItems || [], wallet_lt: petEntry.wallet_lt || 0 }),
+          JSON.stringify({ items: snapshotItems, domains: snapshotDomains, wallet_lt: petEntry.wallet_lt || 0 }),
           nowIso,
         ],
       );

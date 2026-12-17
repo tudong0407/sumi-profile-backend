@@ -163,8 +163,7 @@ export function tickUltimateTurn(combatant, turnNumber = 1, target = null, opts 
     if (u.cooldown > 0) u.cooldown = Math.max(0, u.cooldown - 1);
     u.turnsLived += 1;
     if (Number(combatant.shield || 0) > 0) u.shieldTurns += 1;
-    if (turnNumber === 1 && u.firstStrikes === 0) {
-      // Fallback cho unit test gọi tickUltimateTurn trực tiếp không qua battle loop
+    if (opts?.isFirstStrike === true) {
       u.firstStrikes += 1;
     }
   }
@@ -202,12 +201,12 @@ export function tickUltimateTurn(combatant, turnNumber = 1, target = null, opts 
             if (!fastMode) parts.push(`Rút -${drained.toLocaleString('vi-VN')} HP (+${hAmt.toLocaleString('vi-VN')} HP / +${sAmt.toLocaleString('vi-VN')} Khiên)`);
           }
         }
-        if (cfg.shieldErodePct > 0 && Number(target.shield || 0) > 0) {
+        if (cfg.shieldErodePct > 0 && Number(target.shield || 0) > 0 && !isLaw2Superior(target, combatant, lawOpts)) {
           const cut = Math.max(1, Math.floor(Number(target.shield) * Number(cfg.shieldErodePct)));
           target.shield = Math.max(0, Number(target.shield) - cut);
           if (!fastMode) parts.push(`Ăn Mòn -${cut.toLocaleString('vi-VN')} Khiên`);
         }
-        if (cfg.stripBuffPerTurn > 0 && target.state) {
+        if (cfg.stripBuffPerTurn > 0 && target.state && !isLaw2Superior(target, combatant, lawOpts)) {
           let stripped = 0;
           let left = Number(cfg.stripBuffPerTurn);
           if (left > 0 && (target.state.damageReductionTurns || 0) > 0) {
@@ -767,8 +766,8 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     if (!fastMode) pushLog(`Giảm ${Math.round(ef.dmgRedPct * 100)}% ST (${ef.dmgRedTurns || 2}h)`);
   }
 
-  // 8. Xóa buff địch (Strip all enemy buffs / shield — tôn trọng Bất Tử!)
-  if (ef.stripAllBuffs && target.currentHp > 0 && !targetImmortal) {
+  // 8. Xóa buff địch (Strip all enemy buffs / shield — tôn trọng Bất Tử & Định Luật 2!)
+  if (ef.stripAllBuffs && target.currentHp > 0 && !targetImmortal && !isLaw2Superior(target, actor, lawOpts)) {
     target.shield = 0;
     if (target.state) {
       if ((target.state.atkBonusApplied || 0) > 0) {
@@ -866,7 +865,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       applyDebuffSource(target, 'healRed', ultSrc, Number(ef.healReductionPct), Number(ef.healReductionTurns || 2));
       if (!fastMode) pushLog(`Giảm ${Math.round(ef.healReductionPct * 100)}% Hồi Máu`);
     }
-    if (ef.spdStealPct > 0) {
+    if (ef.spdStealPct > 0 && !isLaw2Superior(target, actor, lawOpts)) {
       const res = rollControlResist(target, rng, 'steal');
       if (!res.resisted) {
         const stealAmt = Math.round(Number(target.baseSpd || target.spd || 300) * Number(ef.spdStealPct));
@@ -885,7 +884,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       });
       if (!fastMode) pushLog(`Chảy Máu ${Math.round(ef.bleedPct * 100)}% MaxHP`);
     }
-    if (ef.stealAtkDefPct > 0) {
+    if (ef.stealAtkDefPct > 0 && !isLaw2Superior(target, actor, lawOpts) && !isControlImmune(target, 'steal')) {
       const stAtk = Math.floor(Number(target.atk || 0) * Number(ef.stealAtkDefPct));
       const stDef = Math.floor(Number(target.def || 0) * Number(ef.stealAtkDefPct));
       target.atk = Math.max(50, target.atk - stAtk);
@@ -894,7 +893,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       actor.def += stDef;
       if (!fastMode) pushLog(`Cướp ${Math.round(ef.stealAtkDefPct * 100)}% ATK/DEF`);
     }
-    if (ef.blindTurns > 0) {
+    if (ef.blindTurns > 0 && !isLaw2Superior(target, actor, lawOpts) && !isControlImmune(target, 'blind')) {
       target.state.blindTurns = Math.max(target.state.blindTurns || 0, Number(ef.blindTurns));
       if (!fastMode) pushLog(`Mù ${ef.blindTurns} Hiệp`);
     }
@@ -908,7 +907,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       cleansedSelf = true;
       if (cl.length > 0 && !fastMode) pushLog(`Phản Ngược ${cl.length} Debuff`);
     }
-    if (ef.stripBuffCount > 0 && !targetImmortal) {
+    if (ef.stripBuffCount > 0 && !targetImmortal && !isLaw2Superior(target, actor, lawOpts)) {
       let left = Number(ef.stripBuffCount);
       if (left > 0 && !targetImmortal && target.shield > 0) { target.shield = 0; left -= 1; }
       if (left > 0 && target.state.damageReductionTurns > 0) { target.state.damageReductionTurns = 0; target.state.damageReductionPct = 0; left -= 1; }

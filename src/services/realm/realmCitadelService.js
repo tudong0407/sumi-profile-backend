@@ -1692,6 +1692,8 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
   }
 
   const buildingMeta = BUILDING_BY_ID[buildingId] || AGRICULTURE_BUILDING_BY_ID[buildingId];
+  const hydrated = hydrateCitadelRow(citadel);
+  const seasonId = String(hydrated.season_id || opts.seasonId || 'season_1');
   let explicitStage = null;
   if (opts.seasonStage !== undefined && opts.seasonStage !== null) {
     explicitStage = Math.floor(Number(opts.seasonStage));
@@ -1701,9 +1703,25 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
     explicitStage = getSeasonStageState(opts.seasonStartedAt, now).stage;
   } else if (tx?.seasonStage !== undefined && tx?.seasonStage !== null) {
     explicitStage = Math.floor(Number(tx.seasonStage));
-  } else if (tx?.season) {
-    const exp = tx.season.current_stage != null ? Math.floor(Number(tx.season.current_stage)) : 1;
-    const elp = tx.season.starts_at != null ? getSeasonStageState(tx.season.starts_at, now).stage : 1;
+  } else if (opts.season || tx?.season) {
+    const s = opts.season || tx.season;
+    const exp = s.current_stage != null ? Math.floor(Number(s.current_stage)) : 1;
+    const elp = s.starts_at != null ? getSeasonStageState(s.starts_at, now).stage : 1;
+    explicitStage = Math.max(exp, elp);
+  } else if (isPgTx(tx)) {
+    let sRes = await tx.query(
+      `SELECT current_stage, starts_at FROM realm.seasons WHERE season_id = $1 LIMIT 1;`,
+      [seasonId],
+    );
+    let sRow = sRes?.rows?.[0] || null;
+    if (!sRow) {
+      sRes = await tx.query(
+        `SELECT current_stage, starts_at FROM realm.seasons WHERE status = 'active' ORDER BY starts_at DESC LIMIT 1;`,
+      );
+      sRow = sRes?.rows?.[0] || null;
+    }
+    const exp = sRow?.current_stage != null ? Math.floor(Number(sRow.current_stage)) : 1;
+    const elp = sRow?.starts_at != null ? getSeasonStageState(sRow.starts_at, now).stage : 1;
     explicitStage = Math.max(exp, elp);
   }
 
@@ -1715,7 +1733,6 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
     throw err;
   }
 
-  const hydrated = hydrateCitadelRow(citadel);
   const inFootprint = hydrated.hexes.some((h) => h.q === iq && h.r === ir);
   if (!inFootprint) {
     const err = new Error(
@@ -1727,7 +1744,6 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
 
   const maxLv = buildingMeta.maxLevel || 10;
   const isCore = iq === hydrated.center_q && ir === hydrated.center_r;
-  const seasonId = String(hydrated.season_id || opts.seasonId || 'season_1');
   const tileKey = `${hydrated.citadel_id}:${iq}:${ir}:slot${slot}`;
 
   // Inspect existing slot occupancy BEFORE debiting Tri Linh
@@ -1764,18 +1780,14 @@ export async function buildCitadelTileFacility(tx, userId, q, r, facilityType, s
     throw err;
   }
 
-  let buildingLevel = 1;
-  if (isSameExisting && opts.buildingLevel === undefined) {
-    if (existingBuildingLv >= maxLv) {
-      const err = new Error(`BUILDING_MAX_LEVEL_REACHED: ${buildingMeta.name} tại Ô ${slot + 1} đã đạt cấp tối đa Lv.${maxLv}.`);
-      err.code = 'BUILDING_MAX_LEVEL_REACHED';
-      throw err;
-    }
-    buildingLevel = Math.min(maxLv, existingBuildingLv + 1);
-  } else if (opts.buildingLevel !== undefined) {
-    const requestedLv = Math.floor(Number(opts.buildingLevel));
-    buildingLevel = Math.max(1, Math.min(maxLv, Number.isFinite(requestedLv) ? requestedLv : 1));
+  if (isSameExisting && existingBuildingLv >= maxLv) {
+    const err = new Error(`BUILDING_MAX_LEVEL_REACHED: ${buildingMeta.name} tại Ô ${slot + 1} đã đạt cấp tối đa Lv.${maxLv}.`);
+    err.code = 'BUILDING_MAX_LEVEL_REACHED';
+    throw err;
   }
+  const buildingLevel = isDifferentExisting
+    ? 1
+    : (isSameExisting ? Math.min(maxLv, existingBuildingLv + 1) : 1);
 
   const baseCostTl = Math.max(0, Math.floor(Number(buildingMeta.baseCostTl ?? 400)));
   const buildCostTl = Math.max(0, Math.round(baseCostTl * buildingLevel));

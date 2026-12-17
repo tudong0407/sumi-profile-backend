@@ -552,6 +552,23 @@ function rollChamberSpecialtyDrop(chamber, rng = Math.random) {
   return drops[drops.length - 1];
 }
 
+function computeNextCasUpdatedAt(prevUpdatedAt, nowIso) {
+  const nowMs = Date.parse(nowIso);
+  const prevMs = prevUpdatedAt ? Date.parse(prevUpdatedAt) : NaN;
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  if (Number.isFinite(prevMs) && safeNowMs <= prevMs) {
+    return new Date(prevMs + 1).toISOString();
+  }
+  return new Date(safeNowMs).toISOString();
+}
+
+function isAmbiguousNetworkError(errOrMsg) {
+  const raw = typeof errOrMsg === 'string'
+    ? errOrMsg
+    : `${errOrMsg?.code || ''} ${errOrMsg?.message || ''} ${errOrMsg?.details || ''}`;
+  return /timeout|timed out|etimedout|econnreset|econnrefused|epipe|08006|08001|57p01|524|504|502|503|fetch failed|network|socket hang up|aborted/i.test(raw);
+}
+
 async function fetchOrInitProfile(db, uid, nowIso) {
   const { data, error } = await db
     .from('user_dong_phu_profiles')
@@ -563,6 +580,7 @@ async function fetchOrInitProfile(db, uid, nowIso) {
     return {
       ...buildDefaultProfile(uid, nowIso),
       ...data,
+      updated_at: Object.prototype.hasOwnProperty.call(data, 'updated_at') ? data.updated_at : null,
       unclaimed_items_json: normalizeBufferedItems(data.unclaimed_items_json),
     };
   }
@@ -581,7 +599,68 @@ async function persistProfile(db, profile, nowIso) {
     .from('user_dong_phu_profiles')
     .upsert(next, { onConflict: 'user_id' });
   if (error) throw new Error(error.message || 'DONG_PHU_PROFILE_SAVE_FAILED');
+  profile.updated_at = next.updated_at;
   return next;
+}
+
+async function commitProfileCas(db, profile, { prevUpdatedAt = null, nowIso } = {}) {
+  const nextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowIso);
+  const next = {
+    ...profile,
+    unclaimed_items_json: normalizeBufferedItems(profile.unclaimed_items_json),
+    updated_at: nextUpdatedAt,
+  };
+  let updQuery = db
+    .from('user_dong_phu_profiles')
+    .update(next)
+    .eq('user_id', profile.user_id);
+
+  if (prevUpdatedAt === null || prevUpdatedAt === undefined) {
+    if (typeof updQuery.is === 'function') {
+      updQuery = updQuery.is('updated_at', null);
+    }
+  } else {
+    updQuery = updQuery.eq('updated_at', prevUpdatedAt);
+  }
+  let attachedSelect = false;
+  if (typeof updQuery.select === 'function') {
+    updQuery = updQuery.select('user_id');
+    attachedSelect = true;
+  }
+
+  const { data: rows, error } = await updQuery;
+  if (error) throw new Error(error.message || 'DONG_PHU_PROFILE_SAVE_FAILED');
+  if (attachedSelect && (!Array.isArray(rows) || rows.length === 0)) {
+    return { ok: false, conflict: true, payload: null };
+  }
+  profile.updated_at = next.updated_at;
+  return { ok: true, conflict: false, payload: next };
+}
+
+async function restoreProfileSafe(db, prevProfile, committedUpdatedAt) {
+  try {
+    if (!prevProfile || !prevProfile.user_id) return false;
+    const restorePayload = {
+      ...prevProfile,
+      unclaimed_items_json: normalizeBufferedItems(prevProfile.unclaimed_items_json),
+    };
+    let updQuery = db
+      .from('user_dong_phu_profiles')
+      .update(restorePayload)
+      .eq('user_id', prevProfile.user_id);
+    if (committedUpdatedAt !== null && committedUpdatedAt !== undefined) {
+      updQuery = updQuery.eq('updated_at', committedUpdatedAt);
+    }
+    const { error } = await updQuery;
+    if (error) {
+      console.error('[DongPhu] CRITICAL profile rollback failed:', prevProfile.user_id, error.message || error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('[DongPhu] CRITICAL profile rollback exception:', prevProfile?.user_id, err?.message || err);
+    return false;
+  }
 }
 
 async function fetchActivePetForUser(db, uid) {
@@ -874,6 +953,112 @@ async function settleActiveCultivationInPlace({
     effectiveMin,
     earnedLt,
     rates,
+  };
+}
+
+async function computeProjectedTrocKhi({ db, uid, profile, activePet, now }) {
+  if (!profile.active_chamber_id || profile.session_mode !== 'cultivating') {
+    return { projectedTk: Number(profile.troc_khi_pct || 0), wouldOverflow: false, rawDelta: 0 };
+  }
+  const nowMs = now.getTime();
+  const prevMs = profile.last_settled_at ? Date.parse(profile.last_settled_at) : nowMs;
+  const rawDelta = Number.isFinite(prevMs) && nowMs > prevMs ? (nowMs - prevMs) / 60_000 : 0;
+  const chamber = DONG_PHU_BY_ID[profile.active_chamber_id] || null;
+  const rates = await computeCultivationRates({ db, uid, profile, activePet, chamber, now });
+  const projectedTk = Number(profile.troc_khi_pct || 0) + rawDelta * rates.ratePctPerMin;
+  const wouldOverflow = uid !== FUYUMI_USER_ID && projectedTk >= 100 - 1e-9;
+  return { projectedTk, wouldOverflow, rawDelta, rates };
+}
+
+/**
+ * Enforces 100% Trọc Khí Tẩu Hỏa settlement (Meridian Shield Save OR full Phản Phệ)
+ * whenever `projectedTk >= 100%`, preventing leave/switch/rejoin/vent/potion/minigame bypasses.
+ */
+async function enforceTauHoaOverflowIfTriggered({ db, uid, profile, activePet, now }) {
+  if (uid === FUYUMI_USER_ID || !profile.active_chamber_id || profile.session_mode !== 'cultivating') {
+    return { triggered: false, action: null };
+  }
+  const proj = await computeProjectedTrocKhi({ db, uid, profile, activePet, now });
+  if (!proj.wouldOverflow) {
+    return { triggered: false, action: null, projectedTk: proj.projectedTk };
+  }
+
+  const nowMs = now.getTime();
+  const nowIso = now.toISOString();
+  const chamberId = profile.active_chamber_id;
+  await settleActiveCultivationInPlace({
+    db,
+    uid,
+    profile,
+    activePet,
+    now,
+    preventExact100: false,
+  });
+  profile.pending_overflow_kick = false;
+  profile.pending_overflow_at = null;
+
+  if (Number(profile.meridian_shield_charges || 0) >= 1) {
+    profile.meridian_shield_charges = Math.max(0, Number(profile.meridian_shield_charges || 1) - 1);
+    profile.troc_khi_pct = DONG_PHU_CONSTANTS.SHIELD_SAVE_TROC_KHI_PCT; // 75
+    profile.troc_khi_updated_at = nowIso;
+    markVoiceVerified(uid, nowMs);
+    return {
+      triggered: true,
+      action: 'shield_saved',
+      chamber_id: chamberId,
+      burned_lt: 0,
+      pet_discontent_added: 0,
+    };
+  }
+
+  const settledLt = Math.max(0, Math.floor(Number(profile.unclaimed_lt || 0)));
+  const retainedLt = Math.floor(settledLt * (1 - DONG_PHU_CONSTANTS.OVERFLOW_LT_BURN_RATIO));
+  const burnedLt = Math.max(0, settledLt - retainedLt);
+
+  let petDiscontentAdded = 0;
+  if (activePet && isPetAvailableForDongPhu(activePet)) {
+    const curDisc = Math.max(0, Math.min(100, Number(activePet.discontent || 0)));
+    const nextPetDiscontent = Math.min(100, curDisc + DONG_PHU_CONSTANTS.OVERFLOW_PET_DISCONTENT_ADD);
+    petDiscontentAdded = nextPetDiscontent - curDisc;
+    if (petDiscontentAdded > 0) {
+      await db
+        .from('user_pets')
+        .update({ discontent: nextPetDiscontent })
+        .eq('pet_id', activePet.pet_id);
+      activePet.discontent = nextPetDiscontent;
+    }
+  }
+
+  const reflectionUntilIso = new Date(
+    nowMs + DONG_PHU_CONSTANTS.OVERFLOW_LUCK_DEBUFF_HOURS * 3600_000,
+  ).toISOString();
+  const lockoutUntilIso = new Date(
+    nowMs + DONG_PHU_CONSTANTS.OVERFLOW_LOCKOUT_MINUTES * 60_000,
+  ).toISOString();
+
+  profile.unclaimed_lt = retainedLt;
+  profile.troc_khi_pct = DONG_PHU_CONSTANTS.OVERFLOW_RESET_TROC_KHI_PCT; // 40
+  profile.troc_khi_updated_at = nowIso;
+  profile.reflection_debuff_until = reflectionUntilIso;
+  profile.lockout_until = lockoutUntilIso;
+  profile.continuous_minutes = 0;
+  profile.active_chamber_id = null;
+  profile.active_channel_id = null;
+  profile.session_mode = 'idle';
+  profile.last_left_chamber_id = null;
+  profile.last_left_at = null;
+  clearVoiceVerified(uid);
+
+  return {
+    triggered: true,
+    action: 'kicked_overflow',
+    chamber_id: chamberId,
+    burned_lt: burnedLt,
+    unclaimed_lt: retainedLt,
+    pet_discontent_added: petDiscontentAdded,
+    reflection_debuff_until: reflectionUntilIso,
+    lockout_until: lockoutUntilIso,
+    kick_voice: uid !== SERVER_OWNER_USER_ID,
   };
 }
 
@@ -1476,11 +1661,21 @@ export async function switchDongPhuRental(userId, fromChamberId, toChamberId, op
       };
     }
 
-    await db
+    const { error: delErr } = await db
       .from('user_dong_phu_rentals')
       .delete()
       .eq('user_id', uid)
       .eq('chamber_id', fromCh.chamber_id);
+
+    if (delErr) {
+      await adjustUserLinhThachAtomic(uid, feeLt, { client: db }).catch(() => {});
+      return {
+        success: false,
+        status: 500,
+        error: 'SWITCH_DELETE_FAILED',
+        message: 'Không thể hủy hợp đồng Động Phủ cũ lúc này — đã hoàn lại Linh Thạch.',
+      };
+    }
 
     const { error: insErr } = await db
       .from('user_dong_phu_rentals')
@@ -1496,7 +1691,11 @@ export async function switchDongPhuRental(userId, fromChamberId, toChamberId, op
       );
 
     if (insErr) {
-      await db.from('user_dong_phu_rentals').upsert(fromRental, { onConflict: 'user_id,chamber_id' }).catch(() => {});
+      try {
+        await db.from('user_dong_phu_rentals').upsert(fromRental, { onConflict: 'user_id,chamber_id' });
+      } catch (restoreErr) {
+        console.error('[DongPhu] CRITICAL failed to restore old rental on switch failure:', uid, restoreErr?.message || restoreErr);
+      }
       await adjustUserLinhThachAtomic(uid, feeLt, { client: db }).catch(() => {});
       return {
         success: false,
@@ -1511,47 +1710,56 @@ export async function switchDongPhuRental(userId, fromChamberId, toChamberId, op
       fetchActivePetForUser(db, uid),
     ]);
 
-    const isLockoutActive = uid !== FUYUMI_USER_ID && isFutureTimestamp(profile.lockout_until, nowMs);
     let wasInOldChamber = false;
     let vacatedTransition = null;
     let promotedSession = false;
 
     if (profile.active_chamber_id === fromCh.chamber_id) {
       wasInOldChamber = true;
+      let overflowSettled = null;
       if (profile.session_mode === 'cultivating') {
-        await settleActiveCultivationInPlace({
-          db,
-          uid,
-          profile,
-          activePet,
-          now,
-          preventExact100: true,
-        });
-        profile.last_left_chamber_id = fromCh.chamber_id;
-        profile.last_left_at = nowIso;
+        overflowSettled = await enforceTauHoaOverflowIfTriggered({ db, uid, profile, activePet, now });
+        if (!overflowSettled.triggered || overflowSettled.action === 'shield_saved') {
+          if (!overflowSettled.triggered) {
+            await settleActiveCultivationInPlace({
+              db,
+              uid,
+              profile,
+              activePet,
+              now,
+              preventExact100: true,
+            });
+          }
+          profile.last_left_chamber_id = fromCh.chamber_id;
+          profile.last_left_at = nowIso;
+        }
       }
-      profile.pending_overflow_kick = false;
-      profile.pending_overflow_at = null;
-      profile.continuous_minutes = 0;
-      clearVoiceVerified(uid);
+      if (overflowSettled?.action !== 'kicked_overflow') {
+        profile.pending_overflow_kick = false;
+        profile.pending_overflow_at = null;
+        profile.continuous_minutes = 0;
+        clearVoiceVerified(uid);
 
-      if (uid === SERVER_OWNER_USER_ID) {
-        profile.session_mode = 'observer';
-        vacatedTransition = 'observer';
-      } else if (isStaffPatrolEligible(opts)) {
-        profile.session_mode = 'patrol';
-        vacatedTransition = 'patrol';
+        if (uid === SERVER_OWNER_USER_ID) {
+          profile.session_mode = 'observer';
+          vacatedTransition = 'observer';
+        } else if (isStaffPatrolEligible(opts)) {
+          profile.session_mode = 'patrol';
+          vacatedTransition = 'patrol';
+        } else {
+          profile.active_chamber_id = null;
+          profile.active_channel_id = null;
+          profile.session_mode = 'idle';
+          vacatedTransition = 'closed';
+        }
       } else {
-        profile.active_chamber_id = null;
-        profile.active_channel_id = null;
-        profile.session_mode = 'idle';
-        vacatedTransition = 'closed';
+        vacatedTransition = 'kicked_overflow';
       }
       await persistProfile(db, profile, nowIso);
     } else if (
       profile.active_chamber_id === toCh.chamber_id
       && ['observer', 'patrol'].includes(profile.session_mode)
-      && !isLockoutActive
+      && !(uid !== FUYUMI_USER_ID && isFutureTimestamp(profile.lockout_until, nowMs))
     ) {
       applyOffVoiceDecayInPlace(profile, now);
       if (Number(profile.troc_khi_pct || 0) >= 100) {
@@ -1695,18 +1903,32 @@ export async function harvestDongPhu(userId, opts = {}) {
       };
     }
 
-    // Zero unclaimed_lt & unclaimed_items_json in user_dong_phu_profiles FIRST to eliminate double-claim window
+    // Zero unclaimed_lt & unclaimed_items_json via Write-Ahead Optimistic CAS FIRST to eliminate dual-node double-claim
+    const prevUpdatedAt = profile.updated_at ?? null;
+    const prevProfileSnapshot = {
+      ...profile,
+      unclaimed_items_json: normalizeBufferedItems(profile.unclaimed_items_json),
+    };
     const prevTotalHarvestedLt = Math.max(0, Number(profile.total_harvested_lt || 0));
     profile.unclaimed_lt = 0;
     profile.unclaimed_items_json = [];
     profile.total_harvested_lt = prevTotalHarvestedLt + pendingLt;
 
+    let committedUpdatedAt = null;
     try {
-      await persistProfile(db, profile, nowIso);
+      const casRes = await commitProfileCas(db, profile, { prevUpdatedAt, nowIso });
+      if (!casRes.ok) {
+        Object.assign(profile, prevProfileSnapshot);
+        return {
+          success: false,
+          status: 409,
+          error: 'CONCURRENT_STATE_CONFLICT',
+          message: 'Tụ Bảo Bồn vừa được cập nhật ở phiên khác, vui lòng thử thu hoạch lại!',
+        };
+      }
+      committedUpdatedAt = casRes.payload.updated_at;
     } catch (zeroErr) {
-      profile.unclaimed_lt = pendingLt;
-      profile.unclaimed_items_json = pendingItems;
-      profile.total_harvested_lt = prevTotalHarvestedLt;
+      Object.assign(profile, prevProfileSnapshot);
       return {
         success: false,
         status: 500,
@@ -1720,10 +1942,12 @@ export async function harvestDongPhu(userId, opts = {}) {
     if (pendingLt > 0) {
       const ltRes = await adjustUserLinhThachAtomic(uid, pendingLt, { client: db });
       if (!ltRes?.ok) {
-        profile.unclaimed_lt = pendingLt;
-        profile.unclaimed_items_json = pendingItems;
-        profile.total_harvested_lt = prevTotalHarvestedLt;
-        await persistProfile(db, profile, nowIso).catch(() => {});
+        if (!isAmbiguousNetworkError(ltRes?.error)) {
+          Object.assign(profile, prevProfileSnapshot);
+          await restoreProfileSafe(db, prevProfileSnapshot, committedUpdatedAt);
+        } else {
+          console.error('[DongPhu] CRITICAL ambiguous LT timeout after harvest CAS commit — NOT reverting unclaimed_lt:', uid, pendingLt, ltRes?.error);
+        }
         return {
           success: false,
           status: 500,
@@ -1821,20 +2045,43 @@ export async function useDongPhuPotion(userId, itemId, opts = {}) {
       fetchActivePetForUser(db, uid),
     ]);
 
+    let potionOverflowRes = { triggered: false, action: null };
     if (profile.active_chamber_id && profile.session_mode === 'cultivating') {
-      const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
-      if (!profile.pending_overflow_kick && (uid === FUYUMI_USER_ID || unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)) {
-        await settleActiveCultivationInPlace({
-          db,
-          uid,
-          profile,
-          activePet,
-          now,
-          preventExact100: true,
-        });
+      // Enforce 100% Trọc Khí Tẩu Hỏa settlement BEFORE any potion can vent or clear pending_overflow_kick!
+      potionOverflowRes = await enforceTauHoaOverflowIfTriggered({ db, uid, profile, activePet, now });
+      if (!potionOverflowRes.triggered) {
+        const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
+        if (!profile.pending_overflow_kick && (uid === FUYUMI_USER_ID || unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)) {
+          await settleActiveCultivationInPlace({
+            db,
+            uid,
+            profile,
+            activePet,
+            now,
+            preventExact100: true,
+          });
+        }
+      } else {
+        await persistProfile(db, profile, nowIso);
       }
     } else {
       applyOffVoiceDecayInPlace(profile, now);
+    }
+
+    if (potionOverflowRes.action === 'kicked_overflow' && potion.effect_kind !== 'nirvana_cleanse') {
+      const msg = `• **Tẩu Hỏa Nhập Ma Đã Bạo Phát:** Trọc Khí đã chạm \`100%\` trước khi uống Linh Dược — Phản Phệ đã giáng xuống *(đốt \`${potionOverflowRes.burned_lt.toLocaleString('vi-VN')} LT\`, khóa phòng 30 phút)*! Bình **${potion.name}** **chưa bị tiêu hao**; hãy dùng **Tịnh Thế Niết Bàn Đan** để giải Phản Phệ nếu cần.`;
+      return {
+        success: false,
+        status: 409,
+        error: 'TAU_HOA_OVERFLOW_TRIGGERED',
+        action: 'kicked_overflow',
+        burned_lt: potionOverflowRes.burned_lt,
+        troc_khi_pct: Number(profile.troc_khi_pct || 40),
+        lockout_until: profile.lockout_until,
+        title: `${uiEm('ui_warn')} TẨU HỎA NHẬP MA ĐÃ BẠO PHÁT`,
+        description: msg,
+        message: msg,
+      };
     }
 
     // Reject BEFORE consuming inventory if Meridian Shield is already active (1/1)
@@ -1874,13 +2121,7 @@ export async function useDongPhuPotion(userId, itemId, opts = {}) {
       const vent = Number(potion.vent_pct || 25);
       profile.troc_khi_pct = Math.max(0, Number((prevTrocKhi - vent).toFixed(6)));
       profile.troc_khi_updated_at = nowIso;
-      if (
-        profile.troc_khi_pct < 100
-        && (uid === FUYUMI_USER_ID || computeUnverifiedVoiceMinutes(uid, profile, nowMs).unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)
-      ) {
-        profile.pending_overflow_kick = false;
-        profile.pending_overflow_at = null;
-      }
+      // Never clear pending_overflow_kick when already flagged for unverified voice/overflow reconciliation
       effectLine = `• **Tịnh Hóa Kinh Mạch:** Trọc Khí \`${prevTrocKhi.toFixed(1)}%\` → **\`${profile.troc_khi_pct.toFixed(1)}%\`** *(Xả **-${vent}%**)*`;
     } else if (potion.effect_kind === 'nirvana_cleanse') {
       profile.troc_khi_pct = 0;
@@ -2055,10 +2296,30 @@ export async function assistPeerTruyenCong(userId, targetUserId, opts = {}) {
       };
     }
 
+    // Enforce 100% Trọc Khí Tẩu Hỏa settlement on target FIRST before peer assist can vent!
+    const targetOverflowRes = await enforceTauHoaOverflowIfTriggered({
+      db,
+      uid: targetUid,
+      profile: targetProfile,
+      activePet: targetData.activePet,
+      now,
+    });
+    if (targetOverflowRes.action === 'kicked_overflow') {
+      await persistProfile(db, targetProfile, nowIso);
+      return {
+        success: false,
+        status: 409,
+        error: 'TARGET_TAU_HOA_OVERFLOW',
+        action: 'kicked_overflow',
+        message: '• **Đồng Đạo Đã Bạo Phát Tẩu Hỏa:** Trọc Khí của đồng đạo đã chạm `100%` trước khi kịp Truyền Công nên Phản Phệ đã giáng xuống!',
+      };
+    }
+
     // Settle target Trọc Khí up to now (only while within verified 30m window) before checking >= 15% threshold
     const { unverifiedMin: targetUnverifiedMin } = computeUnverifiedVoiceMinutes(targetUid, targetProfile, nowMs);
     if (
-      !targetProfile.pending_overflow_kick
+      !targetOverflowRes.triggered
+      && !targetProfile.pending_overflow_kick
       && (targetUid === FUYUMI_USER_ID || targetUnverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)
     ) {
       await settleActiveCultivationInPlace({
@@ -2086,10 +2347,6 @@ export async function assistPeerTruyenCong(userId, targetUserId, opts = {}) {
     const targetNextTk = Math.max(0, Number((targetPrevTk - DONG_PHU_CONSTANTS.ASSIST_REDUCE_PCT).toFixed(6)));
     targetProfile.troc_khi_pct = targetNextTk;
     targetProfile.troc_khi_updated_at = nowIso;
-    if (targetUid === FUYUMI_USER_ID || targetUnverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9) {
-      targetProfile.pending_overflow_kick = false;
-      targetProfile.pending_overflow_at = null;
-    }
     targetProfile.assist_date_vn = todayVn;
     targetProfile.assist_received_today = receivedToday + 1;
     if (!targetWasSameDay) {
@@ -2191,16 +2448,19 @@ export async function ventTrocKhiFromMinigame(
     ]);
 
     if (profile.active_chamber_id && profile.session_mode === 'cultivating') {
-      const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
-      if (!profile.pending_overflow_kick && (uid === FUYUMI_USER_ID || unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)) {
-        await settleActiveCultivationInPlace({
-          db,
-          uid,
-          profile,
-          activePet,
-          now,
-          preventExact100: true,
-        });
+      const overflowRes = await enforceTauHoaOverflowIfTriggered({ db, uid, profile, activePet, now });
+      if (!overflowRes.triggered) {
+        const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
+        if (!profile.pending_overflow_kick && (uid === FUYUMI_USER_ID || unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)) {
+          await settleActiveCultivationInPlace({
+            db,
+            uid,
+            profile,
+            activePet,
+            now,
+            preventExact100: true,
+          });
+        }
       }
     } else {
       applyOffVoiceDecayInPlace(profile, now);
@@ -2211,13 +2471,6 @@ export async function ventTrocKhiFromMinigame(
     const nextTk = Math.max(0, Number((prevTk - safeVent).toFixed(6)));
     profile.troc_khi_pct = nextTk;
     profile.troc_khi_updated_at = nowIso;
-    if (
-      nextTk < 100
-      && (uid === FUYUMI_USER_ID || computeUnverifiedVoiceMinutes(uid, profile, nowMs).unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)
-    ) {
-      profile.pending_overflow_kick = false;
-      profile.pending_overflow_at = null;
-    }
 
     const safeHours = Math.max(0, Number(buffHours) || 0);
     const baseMs = isFutureTimestamp(profile.minigame_buff_until, nowMs)
@@ -2273,16 +2526,19 @@ export async function ventTrocKhiInstantForWish(
     ]);
 
     if (profile.active_chamber_id && profile.session_mode === 'cultivating') {
-      const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
-      if (!profile.pending_overflow_kick && (uid === FUYUMI_USER_ID || unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)) {
-        await settleActiveCultivationInPlace({
-          db,
-          uid,
-          profile,
-          activePet,
-          now,
-          preventExact100: true,
-        });
+      const overflowRes = await enforceTauHoaOverflowIfTriggered({ db, uid, profile, activePet, now });
+      if (!overflowRes.triggered) {
+        const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
+        if (!profile.pending_overflow_kick && (uid === FUYUMI_USER_ID || unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)) {
+          await settleActiveCultivationInPlace({
+            db,
+            uid,
+            profile,
+            activePet,
+            now,
+            preventExact100: true,
+          });
+        }
       }
     } else {
       applyOffVoiceDecayInPlace(profile, now);
@@ -2293,13 +2549,6 @@ export async function ventTrocKhiInstantForWish(
     const nextTk = Math.max(0, Number((prevTk - safeVent).toFixed(6)));
     profile.troc_khi_pct = nextTk;
     profile.troc_khi_updated_at = nowIso;
-    if (
-      nextTk < 100
-      && (uid === FUYUMI_USER_ID || computeUnverifiedVoiceMinutes(uid, profile, nowMs).unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)
-    ) {
-      profile.pending_overflow_kick = false;
-      profile.pending_overflow_at = null;
-    }
 
     await persistProfile(db, profile, nowIso);
 
@@ -2404,14 +2653,35 @@ export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
 
       const leavingChamberId = profile.active_chamber_id || oldChamber?.chamber_id || null;
       if (profile.active_chamber_id && profile.session_mode === 'cultivating') {
-        await settleActiveCultivationInPlace({
-          db,
-          uid,
-          profile,
-          activePet,
-          now,
-          preventExact100: true,
-        });
+        const overflowRes = await enforceTauHoaOverflowIfTriggered({ db, uid, profile, activePet, now });
+        if (overflowRes.action === 'kicked_overflow') {
+          await persistProfile(db, profile, nowIso);
+          return {
+            success: true,
+            status: 200,
+            action: 'kicked_overflow',
+            chamber_id: leavingChamberId,
+            continuous_minutes: 0,
+            troc_khi_pct: Number(profile.troc_khi_pct || 40),
+            unclaimed_lt: Number(profile.unclaimed_lt || 0),
+            burned_lt: overflowRes.burned_lt,
+            pet_discontent_added: overflowRes.pet_discontent_added,
+            reflection_debuff_until: overflowRes.reflection_debuff_until,
+            lockout_until: overflowRes.lockout_until,
+            kick_voice: false,
+            send_dm: false,
+          };
+        }
+        if (!overflowRes.triggered) {
+          await settleActiveCultivationInPlace({
+            db,
+            uid,
+            profile,
+            activePet,
+            now,
+            preventExact100: true,
+          });
+        }
         profile.last_left_chamber_id = leavingChamberId;
         profile.last_left_at = nowIso;
       }
@@ -2439,14 +2709,36 @@ export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
     // Case 2: Joining or Switching INTO `targetChamber`
     // 2a. Idempotent duplicate join for the exact same active chamber
     if (profile.active_chamber_id === targetChamber.chamber_id && profile.session_mode === 'cultivating') {
-      await settleActiveCultivationInPlace({
-        db,
-        uid,
-        profile,
-        activePet,
-        now,
-        preventExact100: true,
-      });
+      const overflowRes = await enforceTauHoaOverflowIfTriggered({ db, uid, profile, activePet, now });
+      if (overflowRes.action === 'kicked_overflow') {
+        await persistProfile(db, profile, nowIso);
+        return {
+          success: true,
+          status: 200,
+          action: 'kicked_overflow',
+          session_mode: 'idle',
+          chamber_id: targetChamber.chamber_id,
+          continuous_minutes: 0,
+          troc_khi_pct: Number(profile.troc_khi_pct || 40),
+          unclaimed_lt: Number(profile.unclaimed_lt || 0),
+          burned_lt: overflowRes.burned_lt,
+          pet_discontent_added: overflowRes.pet_discontent_added,
+          reflection_debuff_until: overflowRes.reflection_debuff_until,
+          lockout_until: overflowRes.lockout_until,
+          kick_voice: overflowRes.kick_voice,
+          send_dm: false,
+        };
+      }
+      if (!overflowRes.triggered) {
+        await settleActiveCultivationInPlace({
+          db,
+          uid,
+          profile,
+          activePet,
+          now,
+          preventExact100: true,
+        });
+      }
       profile.active_channel_id = String(rawNewChannel || targetChamber.chamber_id);
       profile.pending_overflow_kick = false;
       profile.pending_overflow_at = null;
@@ -2455,7 +2747,7 @@ export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
       return {
         success: true,
         status: 200,
-        action: 'cultivating',
+        action: overflowRes.action === 'shield_saved' ? 'shield_saved' : 'cultivating',
         session_mode: 'cultivating',
         chamber_id: targetChamber.chamber_id,
         continuous_minutes: Number(profile.continuous_minutes || 0),
@@ -2467,24 +2759,32 @@ export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
 
     // 2b. If switching directly from a different Động Phủ chamber, settle previous chamber first
     if (profile.active_chamber_id && profile.active_chamber_id !== targetChamber.chamber_id) {
+      let switchOverflowRes = { triggered: false, action: null };
       if (profile.session_mode === 'cultivating') {
         const prevChamberId = profile.active_chamber_id;
-        await settleActiveCultivationInPlace({
-          db,
-          uid,
-          profile,
-          activePet,
-          now,
-          preventExact100: true,
-        });
-        profile.last_left_chamber_id = prevChamberId;
-        profile.last_left_at = nowIso;
+        switchOverflowRes = await enforceTauHoaOverflowIfTriggered({ db, uid, profile, activePet, now });
+        if (switchOverflowRes.action !== 'kicked_overflow') {
+          if (!switchOverflowRes.triggered) {
+            await settleActiveCultivationInPlace({
+              db,
+              uid,
+              profile,
+              activePet,
+              now,
+              preventExact100: true,
+            });
+          }
+          profile.last_left_chamber_id = prevChamberId;
+          profile.last_left_at = nowIso;
+        }
       }
-      profile.active_chamber_id = null;
-      profile.active_channel_id = null;
-      profile.session_mode = 'idle';
-      profile.pending_overflow_kick = false;
-      profile.pending_overflow_at = null;
+      if (switchOverflowRes.action !== 'kicked_overflow') {
+        profile.active_chamber_id = null;
+        profile.active_channel_id = null;
+        profile.session_mode = 'idle';
+        profile.pending_overflow_kick = false;
+        profile.pending_overflow_at = null;
+      }
     }
 
     // 2c. Apply off-voice passive Trọc Khí decay (-20% / hour) while active_chamber_id === null

@@ -697,7 +697,8 @@ export async function handleVoiceExp(params = {}, opts = {}) {
     let newBalance = Number(user.linh_thach || 0) + ltReward.totalReward;
 
     const rewardedMinutes = blocks * VOICE_BLOCK_MINUTES;
-    const newTotalVoiceMinutes = (Number(user.total_voice_minutes) || 0) + (action === 'leave' ? elapsedMinutes : rewardedMinutes);
+    const creditedVoiceMinutes = action === 'leave' ? elapsedMinutes : rewardedMinutes;
+    const newTotalVoiceMinutes = (Number(user.total_voice_minutes) || 0) + creditedVoiceMinutes;
 
     let nextVoiceJoinedAt = null;
     if (action === 'leave') {
@@ -737,11 +738,11 @@ export async function handleVoiceExp(params = {}, opts = {}) {
       }
     }
 
-    if (expGained > 0 || elapsedMinutes > 0) {
+    if (expGained > 0 || creditedVoiceMinutes > 0) {
       await recordDailyActivityStat(cleanId, {
         username: user.username,
         voiceExp: expGained,
-        voiceMinutes: elapsedMinutes,
+        voiceMinutes: creditedVoiceMinutes,
         now: new Date(nowMs),
       });
     }
@@ -1054,7 +1055,7 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
     `• **Tu Sĩ:** **${displayName}** — ${realmEmoji(level)} **Lv.${level}** *(${realmName})*`,
     `• **Thiện Cảm Pet Chính (\`/pet\`):** ${bondInfo?.hasPet ? `**Bậc ${bondInfo.tier}/${bondInfo.maxTier}** — ${bondInfo.tierLabel}` : 'Chưa có Linh Thú'}`,
     '',
-    `**${em('su_sparkle')} 1. BUFF LUCK (/roll & /dothach)**`,
+    `**${em('su_sparkle')} 1. BUFF LUCK (/roll & /quaytran)**`,
     `• **Tổng Luck:** **${totalLuckPct >= 0 ? '+' : ''}${totalLuckPct}%** *(×${luckMultiplier} Thần Thoại thường)*`,
     `${indent1} Bùa Linh Lộ: ${potionText}`,
     `${indent1} Gieo Quẻ (\`/gieoque\`): **${fortuneLuckPct >= 0 ? '+' : ''}${fortuneLuckPct}%** • Thắp Hương: **+${fortuneInfo?.incenseLuckPct || 0}%**`,

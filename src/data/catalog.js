@@ -668,7 +668,7 @@ function resolvePlaceholderFallbackAsset(normalized) {
     return 'assets/items/weapon_mythic_1.webp';
   }
   if (lower.startsWith('assets/consumables/linh_nguyen_') || lower.startsWith('assets/consumables/ve_cau_tran')) {
-    return 'assets/items/evo_crystal.webp';
+    return 'assets/shop/evo_crystal.webp';
   }
   if (lower.startsWith('assets/pets/')) return 'assets/pets/cuu_vi_hong_ho_evo.webp';
   if (lower.startsWith('assets/items/')) {
@@ -1182,9 +1182,9 @@ export const SHOP_CONSUMABLES = [
  * Gồm 3 bình Khí Vận (Luck Potion) chuyển từ consumables sang + 6 Linh Dược Động Phủ mới (tổng 9 món).
  */
 export const SHOP_POTIONS = [
-  { item_id: 'potion_luck_minor', name: 'Tiểu Vận Linh Lộ', category: 'consumable', shop_category: 'potions', rarity: 'Linh Phẩm', rarity_key: 'rare', price: 1200, max_stack: 50, icon: em('potion_luck_minor', em('su_sparkle')), is_luck_potion: true, luck_bonus_pct: 20, charges: 40, description: 'Tăng +20% Luck cho 40 lượt /roll hoặc Đổ Thạch (VD: 0.5% -> 0.6%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_minor để uống.' },
-  { item_id: 'potion_luck_major', name: 'Thiên Cơ Thụy Lộ', category: 'consumable', shop_category: 'potions', rarity: 'Tiên Phẩm', rarity_key: 'epic', price: 3200, max_stack: 50, icon: em('potion_luck_major', em('su_realm_star')), is_luck_potion: true, luck_bonus_pct: 40, charges: 60, description: 'Tăng +40% Luck cho 60 lượt /roll hoặc Đổ Thạch (VD: 0.5% -> 0.7%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_major để uống.' },
-  { item_id: 'potion_luck_supreme', name: 'Hồng Mông Khí Vận Dịch', category: 'consumable', shop_category: 'potions', rarity: 'Thần Thoại', rarity_key: 'mythic', price: 6800, max_stack: 50, icon: em('potion_luck_supreme', em('dao_ap_crest')), is_luck_potion: true, luck_bonus_pct: 60, charges: 80, description: 'Tăng +60% Luck cho 80 lượt /roll hoặc Đổ Thạch (VD: 0.65% -> 1.04%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_supreme để uống.' },
+  { item_id: 'potion_luck_minor', name: 'Tiểu Vận Linh Lộ', category: 'consumable', shop_category: 'potions', rarity: 'Linh Phẩm', rarity_key: 'rare', price: 1200, max_stack: 50, icon: em('potion_luck_minor', em('su_sparkle')), is_luck_potion: true, luck_bonus_pct: 20, charges: 40, description: 'Tăng +20% Luck cho 40 lượt /roll (VD: 0.5% -> 0.6%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_minor để uống.' },
+  { item_id: 'potion_luck_major', name: 'Thiên Cơ Thụy Lộ', category: 'consumable', shop_category: 'potions', rarity: 'Tiên Phẩm', rarity_key: 'epic', price: 3200, max_stack: 50, icon: em('potion_luck_major', em('su_realm_star')), is_luck_potion: true, luck_bonus_pct: 40, charges: 60, description: 'Tăng +40% Luck cho 60 lượt /roll (VD: 0.5% -> 0.7%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_major để uống.' },
+  { item_id: 'potion_luck_supreme', name: 'Hồng Mông Khí Vận Dịch', category: 'consumable', shop_category: 'potions', rarity: 'Thần Thoại', rarity_key: 'mythic', price: 6800, max_stack: 50, icon: em('potion_luck_supreme', em('dao_ap_crest')), is_luck_potion: true, luck_bonus_pct: 60, charges: 80, description: 'Tăng +60% Luck cho 80 lượt /roll (VD: 0.65% -> 1.04%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_supreme để uống.' },
   ...DONG_PHU_POTIONS.map((p) => ({
     ...p,
     icon: em(p.item_id),

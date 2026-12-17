@@ -44,7 +44,12 @@ import {
   isCombatantImmortal,
   getEffectiveCombatSpd,
 } from './haxEngine.js';
-import { addDomainEnergy, syncVampireModeShockState } from './domainEngine.js';
+import {
+  addDomainEnergy,
+  drainEnemyDomainEnergy,
+  syncDomainModifiersAndMaxHp,
+  syncVampireModeShockState,
+} from './domainEngine.js';
 
 function runVampireBloodTaxTurnEnd(ctx, cfg = {}) {
   const { actor, enemies, turnNumber } = ctx;
@@ -438,13 +443,14 @@ export function applyGenesisCodexChannelCheck(target, rawDmg, meta = {}) {
  */
 export function guardGenesisIncomingHpChange(target, rawLoss, turnNumber = 1, meta = {}) {
   let loss = Math.max(0, Math.floor(Number(rawLoss) || 0));
-  if (!target || loss <= 0) {
+  const initialCurHp = Math.max(0, Number(target?.currentHp || 0));
+  if (!target || loss <= 0 || initialCurHp <= 0) {
     return {
       appliedLoss: 0,
       originalLoss: loss,
       capped: false,
       lifeFloored: false,
-      newHp: Number(target?.currentHp || 0),
+      newHp: initialCurHp,
     };
   }
   if (!meta?.codexHandled) {
@@ -453,8 +459,8 @@ export function guardGenesisIncomingHpChange(target, rawLoss, turnNumber = 1, me
       loss = codexRes.damage;
     }
   }
-  const minHp = Math.max(0, Number(meta?.minHp || 0));
   const curHp = Math.max(0, Number(target.currentHp || 0));
+  const minHp = Math.min(curHp, Math.max(0, Number(meta?.minHp || 0)));
   const targetRank = getTierRank(target);
   const exempt = Boolean(meta?.bypassLaw2)
     || isGenesisExemptBattle(target, meta?.attacker, meta)
@@ -750,12 +756,29 @@ const RAW_GENESIS_SKILLS = [
       }
       if (target && target.currentHp > 0) {
         const drainSide = target.domainRuntime?.side;
-        if (drainSide && drainSide.hasDomain && !drainSide.indestructible && drainSide.energy > 0) {
+        if (drainSide && drainSide.hasDomain && drainSide.activated && !drainSide.indestructible && drainSide.energy > 0) {
           const drainAmt = ctx.pairCtx.isMirrorEnemy ? 0 : 2;
           if (drainAmt > 0) {
-            drainSide.energy = Math.max(0, drainSide.energy - drainAmt);
+            const ownSide = actor.domainRuntime?.side || null;
+            const dRes = drainEnemyDomainEnergy(ownSide, drainSide, drainAmt, {
+              sourceLabel: 'Đoạt Linh Mạch Vực',
+              ownerId: actor.id,
+              targetName: target.name,
+            });
             if (target.domainRuntime?.own) target.domainRuntime.own.energy = drainSide.energy;
-            log(`Đoạt -${drainAmt} Linh Mạch Vực`);
+            if (dRes.brokeEnemyDomain && ownSide && drainSide) {
+              const syncEvs = [];
+              syncDomainModifiersAndMaxHp(actor, target, { attacker: ownSide, defender: drainSide }, syncEvs, turnNumber, {
+                mode: ctx.mode,
+                dungeonRules: ctx.dungeonRules,
+              });
+              for (const sev of syncEvs) {
+                if (sev?.skill) log(sev.skill);
+              }
+            }
+            if (dRes.drained > 0) {
+              log(`Đoạt -${dRes.drained} Linh Mạch Vực${dRes.brokeEnemyDomain ? ' (Vỡ Vực!)' : ''}`);
+            }
           }
         }
         ctx.applyDebuff(target, 'atk', 'gen_fuyumi_decree', 0.45, 2);
@@ -3272,9 +3295,9 @@ const RAW_GENESIS_SKILLS = [
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { scale } = ctx;
-      if (Number(dmgCtx.damage || 0) > 0) {
+      if (Number(dmgCtx.incomingDamage || 0) > 0) {
         const cut = Math.min(0.20, scale(0.14, 'selfDr'));
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(Number(dmgCtx.incomingDamage) * (1 - cut)));
       }
     },
     onTurnEnd(ctx) {
@@ -3303,6 +3326,8 @@ const RAW_GENESIS_SKILLS = [
   // #56 (Gen-2 Angel 2 — Mộc Support): thanh_moc_sinh_menh_angel
   {
     ...V30_GEN2_GENESIS_BY_PET.thanh_moc_sinh_menh_angel,
+    mirrorEnemyFactor: 0.18,
+    mirrorSelfFactor: 0.38,
     onBattleStart(ctx) {
       const { allies, scale, log } = ctx;
       const g = getOrCreateGenesisState(ctx.actor);
@@ -3338,9 +3363,9 @@ const RAW_GENESIS_SKILLS = [
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { actor, scale } = ctx;
-      if (Number(actor.shield || 0) > 0 && Number(dmgCtx.damage || 0) > 0) {
+      if (Number(actor.shield || 0) > 0 && Number(dmgCtx.incomingDamage || 0) > 0) {
         const cut = Math.min(0.22, scale(0.18, 'selfDr'));
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(Number(dmgCtx.incomingDamage) * (1 - cut)));
       }
     },
     onTurnEnd(ctx) {
@@ -3397,9 +3422,9 @@ const RAW_GENESIS_SKILLS = [
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { scale } = ctx;
-      if (Number(dmgCtx.damage || 0) > 0) {
+      if (Number(dmgCtx.incomingDamage || 0) > 0) {
         const cut = Math.min(0.21, scale(0.15, 'selfDr'));
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(Number(dmgCtx.incomingDamage) * (1 - cut)));
       }
     },
     onTurnEnd(ctx) {
@@ -3457,9 +3482,9 @@ const RAW_GENESIS_SKILLS = [
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { scale } = ctx;
-      if (Number(dmgCtx.damage || 0) > 0) {
+      if (Number(dmgCtx.incomingDamage || 0) > 0) {
         const cut = Math.min(0.18, scale(0.12, 'selfDr'));
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(Number(dmgCtx.incomingDamage) * (1 - cut)));
       }
     },
     onPostDamage(ctx, postCtx) {
@@ -3530,9 +3555,9 @@ const RAW_GENESIS_SKILLS = [
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { scale } = ctx;
-      if (Number(dmgCtx.damage || 0) > 0) {
+      if (Number(dmgCtx.incomingDamage || 0) > 0) {
         const cut = Math.min(0.24, scale(0.18, 'selfDr'));
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(Number(dmgCtx.incomingDamage) * (1 - cut)));
       }
     },
     onTurnEnd(ctx) {
@@ -3695,9 +3720,9 @@ const RAW_GENESIS_SKILLS = [
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { scale } = ctx;
-      if (Number(dmgCtx.damage || 0) > 0) {
+      if (Number(dmgCtx.incomingDamage || 0) > 0) {
         const cut = Math.min(0.22, scale(0.16, 'selfDr'));
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(Number(dmgCtx.incomingDamage) * (1 - cut)));
       }
     },
     onPostDamage(ctx, postCtx) {
@@ -3716,7 +3741,7 @@ const RAW_GENESIS_SKILLS = [
       ctx.shield(actor, actor.maxHp * scale(0.14, 'selfShield'), 'Nhật Thực Quang Khiên');
       for (const foe of enemies) {
         if (foe && foe.currentHp > 0) {
-          ctx.applyDebuff(foe, 'acc', 'gen_v30_eclipse_blind', 0.16, 2);
+          ctx.applyDebuff(foe, 'enemyAcc', 'gen_v30_eclipse_blind', 0.16, 2);
         }
       }
       log('Nhật Thực Đoạn Pháp Khai Ấn');
@@ -3769,9 +3794,9 @@ const RAW_GENESIS_SKILLS = [
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { scale } = ctx;
-      if (Number(dmgCtx.damage || 0) > 0) {
+      if (Number(dmgCtx.incomingDamage || 0) > 0) {
         const cut = Math.min(0.21, scale(0.15, 'selfDr'));
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(Number(dmgCtx.incomingDamage) * (1 - cut)));
       }
     },
     onTurnEnd(ctx) {
@@ -3818,9 +3843,9 @@ const RAW_GENESIS_SKILLS = [
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { actor, scale } = ctx;
-      if (Number(dmgCtx.damage || 0) > 0) {
+      if (Number(dmgCtx.incomingDamage || 0) > 0) {
         const cut = dmgCtx.isCrit ? Math.min(0.26, scale(0.20, 'selfDr')) : Math.min(0.20, scale(0.14, 'selfDr'));
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(Number(dmgCtx.incomingDamage) * (1 - cut)));
         if (dmgCtx.isCrit) ctx.heal(actor, actor.maxHp * scale(0.08, 'selfHeal'), 'Cửu Mệnh Nguyệt Ấn');
       }
     },
@@ -3875,9 +3900,9 @@ const RAW_GENESIS_SKILLS = [
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { scale } = ctx;
-      if (Number(dmgCtx.damage || 0) > 0) {
+      if (Number(dmgCtx.incomingDamage || 0) > 0) {
         const cut = Math.min(0.18, scale(0.12, 'selfDr'));
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(Number(dmgCtx.incomingDamage) * (1 - cut)));
       }
     },
     onTurnEnd(ctx) {
@@ -3914,9 +3939,9 @@ const RAW_GENESIS_SKILLS = [
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { scale } = ctx;
-      if (Number(dmgCtx.damage || 0) > 0) {
+      if (Number(dmgCtx.incomingDamage || 0) > 0) {
         const cut = Math.min(0.18, scale(0.12, 'selfDr'));
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(Number(dmgCtx.incomingDamage) * (1 - cut)));
       }
     },
     onTurnEnd(ctx) {
@@ -4164,12 +4189,14 @@ const RAW_GENESIS_SKILLS = [
   // #74 (Vampire 5 — Hư Không Spider-Lily Phantom Maiden): u_huyet_co_nuong_vampire
   {
     ...V30_VAMPIRE_GENESIS_BY_PET.u_huyet_co_nuong_vampire,
+    mirrorEnemyFactor: 0.17,
+    mirrorSelfFactor: 0.37,
     onBattleStart(ctx) {
       const { actor, enemies, scale, log } = ctx;
       ctx.shield(actor, actor.maxHp * scale(0.17, 'selfShield'), 'Bỉ Ngạn Huyết Hoa Màn');
       for (const foe of enemies) {
         if (foe && foe.currentHp > 0 && !isLaw2Superior(foe, actor, ctx)) {
-          ctx.applyDebuff(foe, 'acc', 'gen_v30_conuong_acc', 0.14, 2);
+          ctx.applyDebuff(foe, 'enemyAcc', 'gen_v30_conuong_acc', 0.14, 2);
           ctx.applyPoison(foe, 'gen_v30_conuong_poison', { pct: 0.05, turns: 3, ignoresShield: true, label: 'Bỉ Ngạn Huyết Độc' });
         }
       }
@@ -4681,6 +4708,11 @@ export function triggerGenesisReceiveDamage(target, attacker, dmgCtx = {}, rng =
   const events = [];
   if (!target) return dmgCtx;
 
+  const callerHadDamageKey = Object.prototype.hasOwnProperty.call(dmgCtx, 'damage');
+  if (dmgCtx.incomingDamage === undefined && callerHadDamageKey) {
+    dmgCtx.incomingDamage = Number(dmgCtx.damage || 0);
+  }
+
   const turnNumber = Number(opts?.turnNumber || target.state?.turnCount || 1);
   const skills = resolveCombatantGenesisSkills(target);
   const icon = tierEmoji('hon_nguyen', em('su_realm_star'));
@@ -4718,8 +4750,8 @@ export function triggerGenesisReceiveDamage(target, attacker, dmgCtx = {}, rng =
     const sigIcon = tierEmoji('cuu_cuc', icon);
     for (const sg of sigGemGens) {
       const cutPct = Math.min(0.25, Number(sg.params?.wardDmgCutPct || 0) * selfDamp);
-      if (cutPct > 0 && Number(dmgCtx.damage || 0) > 0) {
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cutPct)));
+      if (cutPct > 0 && Number(dmgCtx.incomingDamage || 0) > 0) {
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(Number(dmgCtx.incomingDamage) * (1 - cutPct)));
         if (!fastMode) {
           events.push({
             actor: target.id,
@@ -4729,6 +4761,10 @@ export function triggerGenesisReceiveDamage(target, attacker, dmgCtx = {}, rng =
         }
       }
     }
+  }
+
+  if (callerHadDamageKey) {
+    dmgCtx.damage = dmgCtx.incomingDamage;
   }
 
   if (!fastMode && events.length > 0) {

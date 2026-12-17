@@ -81,9 +81,42 @@ function pickParam(...candidates) {
   return null;
 }
 
+function shouldFailClosedWhenApiKeyUnset() {
+  const nodeEnv = String(process.env.NODE_ENV || '').trim().toLowerCase();
+  if (nodeEnv === 'test' || String(process.env.ALLOW_UNAUTH_LOCAL_TEST || '').trim() === '1') {
+    return false;
+  }
+  return (
+    nodeEnv === 'production'
+    || Boolean(process.env.RENDER)
+    || String(process.env.REQUIRE_BACKEND_API_KEY || '').trim() === '1'
+  );
+}
+
 function requireBackendApiKey(req, res, next) {
-  const configuredKey = process.env.BACKEND_API_KEY;
-  if (!configuredKey) return next();
+  const configuredKey = String(process.env.BACKEND_API_KEY || '').trim();
+  if (!configuredKey) {
+    if (!shouldFailClosedWhenApiKeyUnset()) return next();
+    res.set('Cache-Control', 'no-store');
+    const errTitle = `${uiEm('ui_warn')} LỖI CẤU HÌNH XÁC THỰC`;
+    const errDesc = 'Máy chủ chưa cấu hình khóa xác thực BACKEND_API_KEY.';
+    return res.status(503).json({
+      success: false,
+      status: 503,
+      error: 'BACKEND_API_KEY_NOT_CONFIGURED',
+      title: errTitle,
+      description: errDesc,
+      message: errDesc,
+      footer: 'SuMi Family • Ver 3.0',
+      top_text: `## ${errTitle}`,
+      body_text: errDesc,
+      color: '#ef4444',
+      update_required: 'false',
+      needs_update_ack: 'false',
+      update_title: '',
+      update_description: '',
+    });
+  }
 
   const provided = String(req.headers['x-api-key'] || req.query?.api_key || '');
   const a = Buffer.from(configuredKey, 'utf8');
@@ -189,8 +222,8 @@ export function createV30EconomyRouter({ requireUpdateAck } = {}) {
       return sendV30CatchError(req, res, 'TRUYTINH_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐÀI QUAN TINH`);
     }
   };
-  router.get('/truytinh/hub', updateAckMw, handleTruytinhHub);
-  router.get('/truytinh/hub/:userId', updateAckMw, handleTruytinhHub);
+  router.get('/truytinh/hub', requireBackendApiKey, updateAckMw, handleTruytinhHub);
+  router.get('/truytinh/hub/:userId', requireBackendApiKey, updateAckMw, handleTruytinhHub);
 
   router.post('/truytinh/observe', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
@@ -262,8 +295,8 @@ export function createV30EconomyRouter({ requireUpdateAck } = {}) {
       return sendV30CatchError(req, res, 'BATDIEP_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ VƯỜN BÁCH HOA`);
     }
   };
-  router.get('/batdiep/hub', updateAckMw, handleBatdiepHub);
-  router.get('/batdiep/hub/:userId', updateAckMw, handleBatdiepHub);
+  router.get('/batdiep/hub', requireBackendApiKey, updateAckMw, handleBatdiepHub);
+  router.get('/batdiep/hub/:userId', requireBackendApiKey, updateAckMw, handleBatdiepHub);
 
   router.post('/batdiep/catch', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
@@ -336,8 +369,8 @@ export function createV30EconomyRouter({ requireUpdateAck } = {}) {
       return sendV30CatchError(req, res, 'THUONGDOAN_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ BẾN THƯƠNG ĐOÀN`);
     }
   };
-  router.get('/thuongdoan/hub', updateAckMw, handleThuongdoanHub);
-  router.get('/thuongdoan/hub/:userId', updateAckMw, handleThuongdoanHub);
+  router.get('/thuongdoan/hub', requireBackendApiKey, updateAckMw, handleThuongdoanHub);
+  router.get('/thuongdoan/hub/:userId', requireBackendApiKey, updateAckMw, handleThuongdoanHub);
 
   router.post('/thuongdoan/upgrade', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {
@@ -428,8 +461,8 @@ export function createV30EconomyRouter({ requireUpdateAck } = {}) {
       return sendV30CatchError(req, res, 'TULONG_HUB_FAILED', err, `${uiEm('ui_warn')} KHÔNG THỂ MỞ TỤ LONG ĐẠI TRẬN`);
     }
   };
-  router.get('/tulong/hub', updateAckMw, handleTulongHub);
-  router.get('/tulong/hub/:userId', updateAckMw, handleTulongHub);
+  router.get('/tulong/hub', requireBackendApiKey, updateAckMw, handleTulongHub);
+  router.get('/tulong/hub/:userId', requireBackendApiKey, updateAckMw, handleTulongHub);
 
   router.post('/tulong/upgrade', requireBackendApiKey, updateAckMw, async (req, res) => {
     try {

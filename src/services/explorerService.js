@@ -77,7 +77,12 @@ import { trackQuestActivity } from './questService.js';
 import { getEffectiveLuckAndFortune, getAbsEnchantCharmRuns, consumeAbsEnchantCharmRun } from './luckAndFortuneService.js';
 import { evaluateSetBonus, DOMAIN_TO_PET_ELEMENTS } from './battleEngine/setBonusEngine.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
-import { getActivePetBondBuffs, applyAllSourceLtBonus, grantCombatBondPoints } from './petBondService.js';
+import {
+  getActivePetBondBuffs,
+  applyAllSourceLtBonus,
+  grantCombatBondPoints,
+  __getSupabaseClientForPetBond,
+} from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import {
   getActivePetDiscontentState,
@@ -574,7 +579,7 @@ async function resolveUserLoadoutDetails(userId) {
   }
   const [roleBuffs, activeBond] = await Promise.all([
     computeRoleBuffTotals(userId, userLevel),
-    getActivePetBondBuffs(userId).catch(() => null),
+    getActivePetBondBuffs(userId, { client: supabase }).catch(() => null),
   ]);
   const buffContext = {
     couplePowerPct,
@@ -638,6 +643,12 @@ async function resolveUserLoadoutDetails(userId) {
     domain = allDomains.find((d) => d.entity_kind === 'domain' && d.is_equipped) || null;
     sense = allDomains.find((d) => d.entity_kind === 'sense' && d.is_equipped) || null;
     realm = allDomains.find((d) => d.entity_kind === 'realm' && d.is_equipped) || null;
+  }
+
+  if (chosenPet && String(chosenPet.pet_id) !== String(activeBond?.petId ?? '')) {
+    const chosenBond = await getActivePetBondBuffs(userId, { petId: chosenPet.pet_id, client: supabase }).catch(() => null);
+    buffContext.bondPetPowerPct = Number(chosenBond?.buffs?.petPowerPct || 0);
+    buffContext.bondSurvivePct = Number(chosenBond?.buffs?.explorerSurvivePct || 0);
   }
 
   const power = computeExplorerLoadoutPower(chosenPet, [weapon, gem, soul].filter(Boolean), domain, {
@@ -1625,8 +1636,6 @@ export async function startExpedition(userId, opts = {}) {
       veinForfeitNotice,
     ].filter(Boolean).join('\n');
 
-    await trackQuestActivity(cleanId, { explorerDelta: 1, now });
-
     return {
       success: true,
       expedition: exp,
@@ -1760,10 +1769,14 @@ export async function claimExpedition(userId, opts = {}) {
     }
     const lockedDomainIds = Array.isArray(exp.locked_domain_ids) ? exp.locked_domain_ids : [];
     const terrain = evaluateExplorerTerrainBonus(mapDef, { pet_type: exp.pet_type }, lockedDomainIds);
-    const activeBond = supabase === _supabase
-      ? await getActivePetBondBuffs(cleanId).catch(() => null)
+    // Đọc Buff Thiện Cảm theo đúng `exp.pet_id` (Linh Thú thực sự đi khám phá), KHÔNG lấy Pet đang active nếu đã đổi!
+    const useBondInClaim = supabase === _supabase
+      || __getSupabaseClientForPetBond() === supabase
+      || Boolean(opts.includeBond);
+    const expBond = useBondInClaim
+      ? await getActivePetBondBuffs(cleanId, { petId: exp.pet_id, client: supabase }).catch(() => null)
       : null;
-    const bondSurv = Number(activeBond?.buffs?.explorerSurvivePct || 0) / 100;
+    const bondSurv = Number(expBond?.buffs?.explorerSurvivePct || 0) / 100;
     const surv = computeExplorerSurvival(exp.pet_power, exp.map_power, exp.food_item_id, terrain.survivalBonus, bondSurv);
     const ovMode = opts.forceOutcome || adminOv?.mode || null;
     const survivalRoll = rng();
@@ -1811,7 +1824,7 @@ export async function claimExpedition(userId, opts = {}) {
         const minLtHr = Number(cfg.baseLtPerHourMin ?? EXPLORER_BASE_LT_PER_HOUR_MIN);
         const maxLtHr = Math.max(minLtHr, Number(cfg.baseLtPerHourMax ?? EXPLORER_BASE_LT_PER_HOUR_MAX));
         const basePerHour = minLtHr + rng() * (maxLtHr - minLtHr);
-        const bondLtPct = Number(activeBond?.buffs?.allSourceLtPct || 0);
+        const bondLtPct = Number(expBond?.buffs?.allSourceLtPct || 0);
         const roleExplorerLtPct = await loadExplorerRoleLtPctSafe(cleanId, { userLevel: uRow?.level, db: supabase, now });
         const naturalEarnedLt = Math.round(exp.duration_hours * basePerHour * mapDef.reward_multiplier * Math.max(0.5, 1 + foodYieldBonus + terrain.yieldBonus + (cosmeticBuffs.ltPct || 0) / 100 + Number(fortuneInfo?.fortuneLtPct || 0) / 100 + bondLtPct / 100 + roleExplorerLtPct / 100));
         const hasCustomLt = adminOv?.custom_lt !== undefined && adminOv?.custom_lt !== null && adminOv?.custom_lt !== '' && Number.isFinite(Number(adminOv.custom_lt));
@@ -2125,8 +2138,14 @@ export async function claimExpedition(userId, opts = {}) {
 
         const expBondPts = Number(exp.duration_hours) >= 12 ? 25 : Number(exp.duration_hours) >= 6 ? 18 : Number(exp.duration_hours) >= 3 ? 14 : 10;
         if (supabase === _supabase) {
-          await Promise.resolve(trackQuestActivity(cleanId, { explorerDelta: 1 })).catch(() => null);
-          await grantCombatBondPoints(cleanId, 'explorer', expBondPts, { now }).catch(() => null);
+          await Promise.resolve(trackQuestActivity(cleanId, { explorerDelta: 1, now })).catch(() => null);
+        }
+        if (useBondInClaim) {
+          await grantCombatBondPoints(cleanId, 'explorer', expBondPts, {
+            now,
+            petId: exp.pet_id,
+            client: supabase,
+          }).catch(() => null);
         }
 
         return {
@@ -2320,7 +2339,9 @@ export async function claimExpedition(userId, opts = {}) {
         `• ${em('su_shield_def')} **Linh Vực / Thần Thức / Thần Cảnh:** Hoàn toàn nguyên vẹn, đã thu hồi về kho.`,
       ].filter(Boolean);
 
-      await trackQuestActivity(cleanId, { explorerDelta: 1 });
+      if (supabase === _supabase) {
+        await Promise.resolve(trackQuestActivity(cleanId, { explorerDelta: 1, now })).catch(() => null);
+      }
 
       return {
         success: true,
@@ -2395,9 +2416,20 @@ export async function reviveInjuredUniquePet(userId) {
         `Cần 1 lọ ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ** (mua trong \`/shop\`) để hồi sinh **${targetPet.pet_name}**!`,
       );
     }
+    const { data: activeRows } = await supabase
+      .from('user_pets')
+      .select('pet_id')
+      .eq('user_id', cleanId)
+      .eq('is_active', true);
+    const hasOtherActivePet = (activeRows || []).some((p) => String(p.pet_id) !== String(targetPet.pet_id));
+    const revivePatch = {
+      status: 'ready',
+      last_shopping_settled_at: new Date().toISOString(),
+      ...(!hasOtherActivePet ? { is_active: true } : {}),
+    };
     const { error: revPetErr } = await supabase
       .from('user_pets')
-      .update({ status: 'ready', last_shopping_settled_at: new Date().toISOString() })
+      .update(revivePatch)
       .eq('pet_id', targetPet.pet_id);
     if (revPetErr) {
       await adjustInventoryQtyAtomic(cleanId, 'explorer_revive_elixir', 'consumable', 1, null, { client: supabase }).catch(() => {});
@@ -2411,6 +2443,7 @@ export async function reviveInjuredUniquePet(userId) {
       success: true,
       revived_pet_id: targetPet.pet_id,
       pet_name: targetPet.pet_name,
+      activated: !hasOtherActivePet,
       title: `${em('explorer_revive_elixir')} HỒI SINH LINH THÚ THÀNH CÔNG`,
       description: okMsg,
       message: okMsg,

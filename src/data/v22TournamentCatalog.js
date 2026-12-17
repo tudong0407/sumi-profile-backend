@@ -182,7 +182,18 @@ const LEGACY_EQUIP_TURN_HEAL = Object.freeze({
 });
 
 function getTournamentEntityHealProfile(kind, id, isEvolved = false) {
-  if (!id) return { turnHealPct: 0, spdToHealBonusPct: 0, turnShieldPct: 0, spdToTurnShieldPct: 0, startShieldPct: 0, absorbDmgAsShieldPct: 0 };
+  if (!id) {
+    return {
+      turnHealPct: 0,
+      spdToHealBonusPct: 0,
+      turnShieldPct: 0,
+      spdToTurnShieldPct: 0,
+      startShieldPct: 0,
+      absorbDmgAsShieldPct: 0,
+      lifestealPct: 0,
+      hasImmortal: false,
+    };
+  }
   if (kind === 'pet') {
     const v13 = V13_PET_HAX[id] || {};
     return {
@@ -192,12 +203,15 @@ function getTournamentEntityHealProfile(kind, id, isEvolved = false) {
       spdToTurnShieldPct: Number(v13.spdToTurnShieldPct || 0),
       startShieldPct: Number(v13.startShieldPct || 0),
       absorbDmgAsShieldPct: Number(v13.absorbDmgAsShieldPct || 0),
+      lifestealPct: Number(v13.lifestealPct || 0) + Number(v13.vampOnHitPct || 0),
+      hasImmortal: Boolean(v13.immortalTurns || v13.cheatDeath),
     };
   }
   const v13 = (isEvolved && ALL_EVOLVED_EQUIP_HAX[id])
     ? ALL_EVOLVED_EQUIP_HAX[id]
     : (V13_EQUIP_HAX[id] || {});
   const legacyStartShield = id === 'gem_mythic_3' ? 1.0 : (id === 'gem_mythic_5' ? 0.75 : 0);
+  const legacyImmortal = id === 'gem_mythic_1' || id === 'gem_unique_8';
   return {
     turnHealPct: Number(v13.turnHealPct || 0) + Number(LEGACY_EQUIP_TURN_HEAL[id] || 0),
     spdToHealBonusPct: Number(v13.spdToHealBonusPct || 0),
@@ -205,6 +219,8 @@ function getTournamentEntityHealProfile(kind, id, isEvolved = false) {
     spdToTurnShieldPct: Number(v13.spdToTurnShieldPct || 0),
     startShieldPct: Number(v13.startShieldPct || 0) + legacyStartShield,
     absorbDmgAsShieldPct: Number(v13.absorbDmgAsShieldPct || 0),
+    lifestealPct: Number(v13.lifestealPct || 0) + Number(v13.vampOnHitPct || 0),
+    hasImmortal: Boolean(v13.immortalTurns || v13.cheatDeath || legacyImmortal),
   };
 }
 
@@ -284,16 +300,48 @@ const EVOLVED_SOUL_POOL = Object.freeze(
 );
 
 const PUBLIC_DOMAINS = Object.freeze(
-  DOMAIN_CATALOG.filter((d) => !isFuyumiExclusiveEntity(d) && !d.is_hon_nguyen_only),
+  DOMAIN_CATALOG.filter((d) => !isFuyumiExclusiveEntity(d) && !d.is_hon_nguyen_only && !d.is_signature),
 );
 
 const PUBLIC_SENSES = Object.freeze(
-  DIVINE_SENSE_CATALOG.filter((s) => !isFuyumiExclusiveEntity(s) && !s.is_hon_nguyen_only),
+  DIVINE_SENSE_CATALOG.filter((s) => !isFuyumiExclusiveEntity(s) && !s.is_hon_nguyen_only && !s.is_signature),
 );
 
 const PUBLIC_REALMS = Object.freeze(
-  DIVINE_REALM_CATALOG.filter((r) => !isFuyumiExclusiveEntity(r) && !r.is_hon_nguyen_only),
+  DIVINE_REALM_CATALOG.filter((r) => !isFuyumiExclusiveEntity(r) && !r.is_hon_nguyen_only && !r.is_signature),
 );
+
+const PUBLIC_SIGNATURE_DOMAINS = Object.freeze([
+  ...DOMAIN_CATALOG.filter((d) => Boolean(d.is_signature) && !isFuyumiExclusiveEntity(d)).map((d) => ({
+    ...d,
+    _domSlot: 'domain',
+    _domId: d.domain_id,
+    _domLabel: 'Huyết Vực Cứu Cực',
+  })),
+  ...DIVINE_SENSE_CATALOG.filter((s) => Boolean(s.is_signature) && !isFuyumiExclusiveEntity(s)).map((s) => ({
+    ...s,
+    _domSlot: 'sense',
+    _domId: s.sense_id,
+    _domLabel: 'Huyết Thức Cứu Cực',
+  })),
+  ...DIVINE_REALM_CATALOG.filter((r) => Boolean(r.is_signature) && !isFuyumiExclusiveEntity(r)).map((r) => ({
+    ...r,
+    _domSlot: 'realm',
+    _domId: r.realm_id,
+    _domLabel: 'Huyết Cảnh Cứu Cực',
+  })),
+]);
+
+const DOMAIN_SIGNATURES_BY_OWNER = (() => {
+  const map = new Map();
+  for (const sig of PUBLIC_SIGNATURE_DOMAINS) {
+    const owner = String(sig.owner_pet_id || sig.signature_pet_type || '').trim();
+    if (!owner) continue;
+    if (!map.has(owner)) map.set(owner, []);
+    map.get(owner).push(sig);
+  }
+  return map;
+})();
 
 function filterEquipPool(slot, rarities = null, uniqueMode = 'non_unique') {
   const rSet = Array.isArray(rarities) && rarities.length > 0 ? new Set(rarities) : null;
@@ -440,20 +488,20 @@ function buildSingleStageEnemyUnitSpec(stage, unitIdx = 0, isBoss = false) {
     ? petHn.hon_nguyen_name
     : (isEvolvedPet && petEvo ? petEvo.evolved_name : petMeta.pet_name);
 
-  // Anti-double-heal & anti-shield-stall tracking across Pet + Weapon + Gem + Soul (prevents immortal heal/shield walls on Boss & regular stages)
+  // Anti-double-heal, anti-lifesteal/immortal & anti-shield-stall tracking across Pet + Weapon + Gem + Soul
   const petHealInfo = getTournamentEntityHealProfile('pet', petMeta.pet_type);
-  let unitHasHighHeal = petHealInfo.turnHealPct >= 0.06 || petHealInfo.spdToHealBonusPct > 0;
-  let unitHasHeavyShield = petHealInfo.spdToTurnShieldPct > 0 || petHealInfo.turnShieldPct > 0 || petHealInfo.startShieldPct >= 0.50 || petHealInfo.absorbDmgAsShieldPct > 0;
+  let unitHasHighHeal = petHealInfo.turnHealPct >= 0.06 || petHealInfo.spdToHealBonusPct > 0 || petHealInfo.lifestealPct >= 0.25;
+  let unitHasHeavyShield = petHealInfo.spdToTurnShieldPct > 0 || petHealInfo.turnShieldPct > 0 || petHealInfo.startShieldPct >= 0.50 || petHealInfo.absorbDmgAsShieldPct > 0 || petHealInfo.hasImmortal;
   const isExcessiveStackedSustainEquip = (eq, evolved = false) => {
     if (!eq?.item_id) return false;
     const h = getTournamentEntityHealProfile('equip', eq.item_id, evolved);
     if (unitHasHighHeal) {
-      if (eq.item_id === 'soul_unique_9' || h.turnHealPct >= 0.08 || h.spdToHealBonusPct > 0) return true;
+      if (eq.item_id === 'soul_unique_9' || h.turnHealPct >= 0.08 || h.spdToHealBonusPct > 0 || h.lifestealPct >= 0.25 || h.hasImmortal) return true;
       if (h.spdToTurnShieldPct > 0 || h.turnShieldPct > 0 || h.absorbDmgAsShieldPct > 0 || h.startShieldPct >= 0.50) return true;
     }
     if (unitHasHeavyShield) {
-      if (h.spdToTurnShieldPct > 0 || h.turnShieldPct > 0 || h.absorbDmgAsShieldPct > 0 || h.startShieldPct >= 0.50) return true;
-      if (eq.item_id === 'soul_unique_9' || h.turnHealPct >= 0.08 || h.spdToHealBonusPct > 0) return true;
+      if (h.spdToTurnShieldPct > 0 || h.turnShieldPct > 0 || h.absorbDmgAsShieldPct > 0 || h.startShieldPct >= 0.50 || h.hasImmortal) return true;
+      if (eq.item_id === 'soul_unique_9' || h.turnHealPct >= 0.08 || h.spdToHealBonusPct > 0 || h.lifestealPct >= 0.25) return true;
     }
     return false;
   };
@@ -484,8 +532,8 @@ function buildSingleStageEnemyUnitSpec(stage, unitIdx = 0, isBoss = false) {
   const weaponEvo = isWeaponEvolved ? (V20_WEAPON_EVOLUTIONS[weaponMeta.item_id] || null) : null;
   if (weaponMeta?.item_id) {
     const wHeal = getTournamentEntityHealProfile('equip', weaponMeta.item_id, Boolean(weaponEvo));
-    if (wHeal.turnHealPct >= 0.06 || wHeal.spdToHealBonusPct > 0) unitHasHighHeal = true;
-    if (wHeal.spdToTurnShieldPct > 0 || wHeal.turnShieldPct > 0 || wHeal.absorbDmgAsShieldPct > 0 || wHeal.startShieldPct >= 0.50) unitHasHeavyShield = true;
+    if (wHeal.turnHealPct >= 0.06 || wHeal.spdToHealBonusPct > 0 || wHeal.lifestealPct >= 0.25) unitHasHighHeal = true;
+    if (wHeal.spdToTurnShieldPct > 0 || wHeal.turnShieldPct > 0 || wHeal.absorbDmgAsShieldPct > 0 || wHeal.startShieldPct >= 0.50 || wHeal.hasImmortal) unitHasHeavyShield = true;
   }
 
   // 3. Gem & Soul selection
@@ -496,8 +544,8 @@ function buildSingleStageEnemyUnitSpec(stage, unitIdx = 0, isBoss = false) {
   const gemMeta = pickAntiDoubleHealEquip(gemPool, `enemy_g_${unitIdx}`, false);
   if (gemMeta?.item_id) {
     const gHeal = getTournamentEntityHealProfile('equip', gemMeta.item_id, false);
-    if (gHeal.turnHealPct >= 0.06 || gHeal.spdToHealBonusPct > 0) unitHasHighHeal = true;
-    if (gHeal.spdToTurnShieldPct > 0 || gHeal.turnShieldPct > 0 || gHeal.absorbDmgAsShieldPct > 0 || gHeal.startShieldPct >= 0.50) unitHasHeavyShield = true;
+    if (gHeal.turnHealPct >= 0.06 || gHeal.spdToHealBonusPct > 0 || gHeal.lifestealPct >= 0.25) unitHasHighHeal = true;
+    if (gHeal.spdToTurnShieldPct > 0 || gHeal.turnShieldPct > 0 || gHeal.absorbDmgAsShieldPct > 0 || gHeal.startShieldPct >= 0.50 || gHeal.hasImmortal) unitHasHeavyShield = true;
   }
   const soulMeta = pickAntiDoubleHealEquip(soulPool, `enemy_s_${unitIdx}`, false);
 
@@ -858,42 +906,115 @@ function buildWeaponOrDomainCard(tierBand, participantState, rng, usedCardIds, n
     };
   }
 
-  // Tier 2 & Tier 3 (Stages 11-30): Cứu Cực RNG (Chuyên Vũ + Thức Tỉnh D1->D3) + Unique Domains/Relics
+  // Tier 2 & Tier 3 (Stages 11-30): Cứu Cực RNG (Chuyên Vũ + Huyết Vực Vampire + Thức Tỉnh D1->D3) + Unique Domains/Relics
   const ownedSigSlots = ['weapon', 'gem', 'soul'].filter((sl) => {
     const piece = curEquip[sl];
     const cat = piece?.item_id ? EQUIPMENT_BY_ID[piece.item_id] : null;
     return Boolean(cat?.is_signature) && Number(piece?.signature_stage || 1) < 3;
   });
+  const ownedSigDomSlots = [
+    { slot: 'domain', idKey: 'domain_id', map: DOMAIN_BY_ID },
+    { slot: 'sense', idKey: 'sense_id', map: DIVINE_SENSE_BY_ID },
+    { slot: 'realm', idKey: 'realm_id', map: DIVINE_REALM_BY_ID },
+  ].filter(({ slot, idKey, map }) => {
+    const piece = curDom[slot];
+    const eid = piece?.[idKey];
+    const cat = eid ? map[eid] : null;
+    return Boolean(cat?.is_signature) && Number(piece?.signature_stage || 1) < 3;
+  });
 
-  if (ownedSigSlots.length > 0 && rng() < (tierBand === 'tier2' ? 0.26 : 0.36)) {
-    const slot = pickRngFrom(ownedSigSlots, rng) || ownedSigSlots[0];
-    const piece = curEquip[slot];
-    const sigCat = EQUIPMENT_BY_ID[piece.item_id];
-    const nextSigStage = Math.min(3, Math.max(2, Number(piece.signature_stage || 1) + 1));
-    const cardId = `${tierBand}_awaken_sig:${piece.item_id}:s${nextSigStage}`;
-    if (!usedCardIds.has(cardId)) {
-      return {
-        card_id: cardId,
-        tier_band: tierBand,
-        category: 'weapon',
-        icon_key: 'tourn_card_weapon',
-        icon_file: TOURNAMENT_CARD_ICONS.weapon,
-        title: `Thức Tỉnh Cứu Cực (${getSignatureStageDescLabel(nextSigStage)}): ${sigCat?.item_name || piece.item_name || 'Chuyên Vũ'}`,
-        subtitle: `Chuyên Vũ Cứu Cực • Mở Khóa ${getSignatureStageDescLabel(nextSigStage)} • +1 Tinh Luyện`,
-        description: `Thức tỉnh Chuyên Vũ lên ${getSignatureStageDescLabel(nextSigStage)}, khuếch đại HAX Chuyên Vũ & khai mở Tuyệt Kỹ / Thần Kỹ Sáng Thế.`,
-        effect: {
-          kind: 'awaken_signature',
-          slot,
-          item_id: piece.item_id,
-          next_stage: nextSigStage,
-          refine_delta: 1,
-        },
-      };
+  if ((ownedSigSlots.length > 0 || ownedSigDomSlots.length > 0) && rng() < (tierBand === 'tier2' ? 0.26 : 0.36)) {
+    if (ownedSigDomSlots.length > 0 && (ownedSigSlots.length === 0 || rng() < 0.65)) {
+      const target = pickRngFrom(ownedSigDomSlots, rng) || ownedSigDomSlots[0];
+      const piece = curDom[target.slot];
+      const entityId = piece[target.idKey];
+      const sigCat = target.map[entityId];
+      const nextSigStage = Math.min(3, Math.max(2, Number(piece.signature_stage || 1) + 1));
+      const cardId = `${tierBand}_awaken_sig_dom:${entityId}:s${nextSigStage}`;
+      if (!usedCardIds.has(cardId)) {
+        return {
+          card_id: cardId,
+          tier_band: tierBand,
+          category: 'weapon',
+          icon_key: 'tourn_card_weapon',
+          icon_file: TOURNAMENT_CARD_ICONS.weapon,
+          title: `Thức Tỉnh Huyết Vực (${getSignatureStageDescLabel(nextSigStage)}): ${sigCat?.name || piece.name || 'Huyết Vực'}`,
+          subtitle: `Huyết Vực Cứu Cực • Mở Khóa ${getSignatureStageDescLabel(nextSigStage)} • +1 Tinh Luyện`,
+          description: `Thức tỉnh Huyết Vực Cứu Cực lên ${getSignatureStageDescLabel(nextSigStage)}, khuếch đại HAX Huyết Vực & ấn ký Huyết Tộc.`,
+          effect: {
+            kind: 'awaken_signature_domain',
+            slot: target.slot,
+            entity_id: entityId,
+            next_stage: nextSigStage,
+            refine_delta: 1,
+          },
+        };
+      }
+    }
+    if (ownedSigSlots.length > 0) {
+      const slot = pickRngFrom(ownedSigSlots, rng) || ownedSigSlots[0];
+      const piece = curEquip[slot];
+      const sigCat = EQUIPMENT_BY_ID[piece.item_id];
+      const nextSigStage = Math.min(3, Math.max(2, Number(piece.signature_stage || 1) + 1));
+      const cardId = `${tierBand}_awaken_sig:${piece.item_id}:s${nextSigStage}`;
+      if (!usedCardIds.has(cardId)) {
+        return {
+          card_id: cardId,
+          tier_band: tierBand,
+          category: 'weapon',
+          icon_key: 'tourn_card_weapon',
+          icon_file: TOURNAMENT_CARD_ICONS.weapon,
+          title: `Thức Tỉnh Cứu Cực (${getSignatureStageDescLabel(nextSigStage)}): ${sigCat?.item_name || piece.item_name || 'Chuyên Vũ'}`,
+          subtitle: `Chuyên Vũ Cứu Cực • Mở Khóa ${getSignatureStageDescLabel(nextSigStage)} • +1 Tinh Luyện`,
+          description: `Thức tỉnh Chuyên Vũ lên ${getSignatureStageDescLabel(nextSigStage)}, khuếch đại HAX Chuyên Vũ & khai mở Tuyệt Kỹ / Thần Kỹ Sáng Thế.`,
+          effect: {
+            kind: 'awaken_signature',
+            slot,
+            item_id: piece.item_id,
+            next_stage: nextSigStage,
+            refine_delta: 1,
+          },
+        };
+      }
     }
   }
 
   const sigRollChance = tierBand === 'tier2' ? 0.18 : 0.30;
   if (rng() < sigRollChance) {
+    // Ver 3.0 Vampire pets own Huyết Vực Cứu Cực (Domain/Sense/Realm) instead of equipment signatures
+    const ownDomSigs = DOMAIN_SIGNATURES_BY_OWNER.get(pet.pet_type) || [];
+    if (ownDomSigs.length > 0) {
+      const missingOwnDomSigs = ownDomSigs.filter((d) => {
+        const idKey = d._domSlot === 'domain' ? 'domain_id' : (d._domSlot === 'sense' ? 'sense_id' : 'realm_id');
+        return curDom[d._domSlot]?.[idKey] !== d._domId;
+      });
+      const chosenDomSig = pickRngFrom(missingOwnDomSigs.length > 0 ? missingOwnDomSigs : ownDomSigs, rng);
+      if (chosenDomSig) {
+        const initRefine = tierBand === 'tier3' ? 2 : 1;
+        const cardId = `${tierBand}_sig_dom:${chosenDomSig._domId}`;
+        if (!usedCardIds.has(cardId)) {
+          return {
+            card_id: cardId,
+            tier_band: tierBand,
+            category: 'weapon',
+            icon_key: 'tourn_card_weapon',
+            icon_file: TOURNAMENT_CARD_ICONS.weapon,
+            title: `${chosenDomSig._domLabel} (Ảo): ${chosenDomSig.name}`,
+            subtitle: `Đúng Chủ Nhân Huyết Tộc • ${chosenDomSig._domSlot.toUpperCase()} • Dạng 1 (R${initRefine})`,
+            description: chosenDomSig.buff_desc || chosenDomSig.desc || `Trang bị ${chosenDomSig._domLabel} ${chosenDomSig.name} đồng bộ 100% HAX Huyết Tộc.`,
+            effect: {
+              kind: 'equip_signature_domain',
+              slot: chosenDomSig._domSlot,
+              entity_id: chosenDomSig._domId,
+              enchant_grade: 'S',
+              signature_stage: 1,
+              signature_refine: initRefine,
+            },
+          };
+        }
+      }
+    }
+
     const allowFuyumiSig = Boolean(pet.is_hon_nguyen && pet.pet_type === 'cuu_vi_hong_ho');
     const ownSigs = (SIGNATURES_BY_OWNER.get(pet.pet_type) || []).filter((s) => allowFuyumiSig || s.owner_pet_id !== 'cuu_vi_hong_ho');
     const missingOwnSigs = ownSigs.filter((s) => curEquip[s.item_type || s.slot]?.item_id !== s.item_id);
@@ -1627,37 +1748,81 @@ export function applyTournamentCardChoice(participantState, choice) {
       }
       break;
     }
+    case 'equip_signature_domain': {
+      const slot = eff.slot || 'domain';
+      const map = slot === 'domain' ? DOMAIN_BY_ID : (slot === 'sense' ? DIVINE_SENSE_BY_ID : DIVINE_REALM_BY_ID);
+      const idKey = slot === 'domain' ? 'domain_id' : (slot === 'sense' ? 'sense_id' : 'realm_id');
+      const cat = map[eff.entity_id];
+      if (cat?.is_signature && !isFuyumiExclusiveEntity(cat)) {
+        next.domain_loadout[slot] = {
+          [idKey]: cat[idKey],
+          name: cat.name,
+          element: cat.element,
+          rarity_key: 'cuu_cuc',
+          is_signature: true,
+          is_signature_domain: true,
+          owner_pet_id: cat.owner_pet_id,
+          enchant_grade: normalizeEnchantGrade(eff.enchant_grade || 'S'),
+          signature_stage: Math.max(1, Math.min(3, Number(eff.signature_stage || 1))),
+          signature_refine: Math.max(1, Math.min(5, Number(eff.signature_refine || 1))),
+        };
+      }
+      break;
+    }
+    case 'awaken_signature_domain': {
+      const slot = eff.slot || 'domain';
+      const map = slot === 'domain' ? DOMAIN_BY_ID : (slot === 'sense' ? DIVINE_SENSE_BY_ID : DIVINE_REALM_BY_ID);
+      const idKey = slot === 'domain' ? 'domain_id' : (slot === 'sense' ? 'sense_id' : 'realm_id');
+      const curPiece = next.domain_loadout[slot];
+      const cat = curPiece?.[idKey] ? map[curPiece[idKey]] : null;
+      if (cat?.is_signature) {
+        const nextStage = Math.max(1, Math.min(3, Number(eff.next_stage || (Number(curPiece.signature_stage || 1) + 1))));
+        const nextRef = Math.max(1, Math.min(5, Number(curPiece.signature_refine || 1) + Number(eff.refine_delta || 1)));
+        next.domain_loadout[slot] = {
+          ...curPiece,
+          is_signature: true,
+          is_signature_domain: true,
+          signature_stage: nextStage,
+          signature_refine: nextRef,
+          enchant_grade: 'S',
+        };
+      }
+      break;
+    }
     case 'equip_domain': {
+      if (DOMAIN_BY_ID[next.domain_loadout.domain?.domain_id]?.is_signature) break;
       const dom = DOMAIN_BY_ID[eff.domain_id];
-      if (dom && !isFuyumiExclusiveEntity(dom)) {
+      if (dom && !dom.is_signature && !isFuyumiExclusiveEntity(dom)) {
         next.domain_loadout.domain = { domain_id: dom.domain_id, name: dom.name, element: dom.element };
       }
       break;
     }
     case 'equip_sense': {
+      if (DIVINE_SENSE_BY_ID[next.domain_loadout.sense?.sense_id]?.is_signature) break;
       const sense = DIVINE_SENSE_BY_ID[eff.sense_id];
-      if (sense && !isFuyumiExclusiveEntity(sense)) {
+      if (sense && !sense.is_signature && !isFuyumiExclusiveEntity(sense)) {
         next.domain_loadout.sense = { sense_id: sense.sense_id, name: sense.name, element: sense.element };
       }
       break;
     }
     case 'equip_realm': {
+      if (DIVINE_REALM_BY_ID[next.domain_loadout.realm?.realm_id]?.is_signature) break;
       const realm = DIVINE_REALM_BY_ID[eff.realm_id];
-      if (realm && !isFuyumiExclusiveEntity(realm)) {
+      if (realm && !realm.is_signature && !isFuyumiExclusiveEntity(realm)) {
         next.domain_loadout.realm = { realm_id: realm.realm_id, name: realm.name, element: realm.element };
       }
       break;
     }
     case 'equip_domain_triad': {
-      if (eff.domain_id && DOMAIN_BY_ID[eff.domain_id] && !isFuyumiExclusiveEntity(DOMAIN_BY_ID[eff.domain_id])) {
+      if (!DOMAIN_BY_ID[next.domain_loadout.domain?.domain_id]?.is_signature && eff.domain_id && DOMAIN_BY_ID[eff.domain_id] && !DOMAIN_BY_ID[eff.domain_id].is_signature && !isFuyumiExclusiveEntity(DOMAIN_BY_ID[eff.domain_id])) {
         const dom = DOMAIN_BY_ID[eff.domain_id];
         next.domain_loadout.domain = { domain_id: dom.domain_id, name: dom.name, element: dom.element };
       }
-      if (eff.sense_id && DIVINE_SENSE_BY_ID[eff.sense_id] && !isFuyumiExclusiveEntity(DIVINE_SENSE_BY_ID[eff.sense_id])) {
+      if (!DIVINE_SENSE_BY_ID[next.domain_loadout.sense?.sense_id]?.is_signature && eff.sense_id && DIVINE_SENSE_BY_ID[eff.sense_id] && !DIVINE_SENSE_BY_ID[eff.sense_id].is_signature && !isFuyumiExclusiveEntity(DIVINE_SENSE_BY_ID[eff.sense_id])) {
         const sense = DIVINE_SENSE_BY_ID[eff.sense_id];
         next.domain_loadout.sense = { sense_id: sense.sense_id, name: sense.name, element: sense.element };
       }
-      if (eff.realm_id && DIVINE_REALM_BY_ID[eff.realm_id] && !isFuyumiExclusiveEntity(DIVINE_REALM_BY_ID[eff.realm_id])) {
+      if (!DIVINE_REALM_BY_ID[next.domain_loadout.realm?.realm_id]?.is_signature && eff.realm_id && DIVINE_REALM_BY_ID[eff.realm_id] && !DIVINE_REALM_BY_ID[eff.realm_id].is_signature && !isFuyumiExclusiveEntity(DIVINE_REALM_BY_ID[eff.realm_id])) {
         const realm = DIVINE_REALM_BY_ID[eff.realm_id];
         next.domain_loadout.realm = { realm_id: realm.realm_id, name: realm.name, element: realm.element };
       }

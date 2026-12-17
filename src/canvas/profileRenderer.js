@@ -30,6 +30,8 @@ import {
 import {
   normalizeEnchantGrade,
   normalizeRarityKey,
+  normalizeSignatureStage,
+  getSignatureRelicAssetPath,
   ENCHANT_GRADES,
   DOMAIN_BY_ID,
   DIVINE_SENSE_BY_ID,
@@ -224,9 +226,27 @@ export async function renderProfileCard(data, options = {}) {
     : (equipSoul?.image_url || soulFallback);
 
   const dl = profile.domainLoadout;
-  const domainAsset = dl.domain?.domain_id ? `domains/${dl.domain.domain_id}.png` : null;
-  const senseAsset = dl.sense?.sense_id ? `domains/${dl.sense.sense_id}.png` : null;
-  const realmAsset = dl.realm?.realm_id ? `domains/${dl.realm.realm_id}.png` : null;
+  const resolveProfileDomainAsset = (piece, idField) => {
+    if (!piece) return null;
+    const domId = piece[idField] || piece.entity_id || piece.id || '';
+    const stage = normalizeSignatureStage(piece.signature_stage || piece.stage || 1);
+    const candidates = [];
+    if (piece.file) {
+      candidates.push(String(piece.file).replace(/^\/?assets\//i, ''));
+    }
+    if (piece.is_signature_domain || piece.is_signature || piece.rarity_key === 'cuu_cuc' || String(domId).startsWith('sig_')) {
+      const sigPath = getSignatureRelicAssetPath(domId, stage);
+      if (sigPath) candidates.push(String(sigPath).replace(/^\/?assets\//i, ''));
+      candidates.push(`domains/${domId}_s${stage}.webp`, `domains/${domId}_s1.webp`);
+    }
+    if (domId) {
+      candidates.push(`domains/${domId}.webp`, `domains/${domId}.png`);
+    }
+    return candidates.find((rel) => Boolean(resolveAssetPath(rel))) || (domId ? `domains/${domId}.png` : null);
+  };
+  const domainAsset = resolveProfileDomainAsset(dl.domain, 'domain_id');
+  const senseAsset = resolveProfileDomainAsset(dl.sense, 'sense_id');
+  const realmAsset = resolveProfileDomainAsset(dl.realm, 'realm_id');
 
   const petIconCandidates = [];
   if (petType) {
@@ -834,9 +854,14 @@ export async function renderProfileCard(data, options = {}) {
     ctx.textAlign = 'left';
 
     const discPct = Number(profile.pet?.discontent || 0);
-    const discPenaltyPct = Number(profile.pet?.discontent_penalty_pct ?? (discPct >= 80 ? 0.25 : discPct >= 40 ? 0.10 : 0));
-    if (discPenaltyPct > 0) {
-      const discText = `-${Math.round(discPenaltyPct * 100)}% BM`;
+    const rawDiscPenalty = profile.pet?.discontent_penalty_pct !== undefined && profile.pet?.discontent_penalty_pct !== null
+      ? Number(profile.pet.discontent_penalty_pct)
+      : (discPct >= 100 ? 100 : discPct >= 90 ? 80 : discPct >= 80 ? 60 : discPct >= 60 ? 30 : discPct >= 40 ? 10 : 0);
+    const discPenaltyDisplayPct = Number.isFinite(rawDiscPenalty)
+      ? (rawDiscPenalty > 0 && rawDiscPenalty <= 1 ? Math.round(rawDiscPenalty * 100) : Math.round(rawDiscPenalty))
+      : 0;
+    if (discPenaltyDisplayPct > 0) {
+      const discText = `-${discPenaltyDisplayPct}% BM`;
       ctx.font = 'bold 9.5px "Segoe UI", Arial, sans-serif';
       const dw = ctx.measureText(discText).width + 10;
       drawRoundRect(ctx, petFrameX + petFrameW - dw, petFrameY + petFrameH - 16, dw, 16, 4);

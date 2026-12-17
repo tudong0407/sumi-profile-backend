@@ -46,6 +46,7 @@ import {
   getCachedTurnBuffer,
   setCachedTurnBuffer,
 } from './services/battleEngine/battleLogStore.js';
+import * as drawUtils from './canvas/drawUtils.js';
 import { getImageCacheStats, renderFramePreviewBuffer, withCanvasRenderSlot } from './canvas/drawUtils.js';
 import { createCanvas } from '@napi-rs/canvas';
 import { em, uiEm, tierEmoji } from './config/emojiHelper.js';
@@ -271,6 +272,7 @@ import {
   challengeSpiritVein,
   settleExpiredSpiritVeins,
 } from './services/spiritVeinService.js';
+import * as teamBattleService from './services/battleEngine/teamBattleService.js';
 import {
   getCachedTeamBattle,
   loadTeamBattleReport,
@@ -301,10 +303,6 @@ import {
 } from './services/domainService.js';
 import {
   playCoinflip,
-  playSlots,
-  startBlackjack,
-  blackjackAction,
-  crashGame,
 } from './services/minigameService.js';
 import {
   getFarmStatus,
@@ -404,6 +402,7 @@ import {
   refreshDbControlState,
   resolveNodeRole,
   startDbControlStatePoller,
+  stopDbControlStatePoller,
 } from './config/supabase.js';
 import {
   runInstantOrPeriodicSync,
@@ -417,6 +416,7 @@ import {
   getBootGitSha,
   performSelfUpdate,
   startAutoSyncPoller,
+  stopAutoSyncPoller,
   verifySyncToken,
 } from './services/autoSyncService.js';
 import {
@@ -689,6 +689,14 @@ function clearAllImageAndRenderCaches() {
   clearDungeonPreviewCache();
   clearBattleLogStoreMemory();
   clearBattleReportCache();
+  if (typeof drawUtils.clearAllDecodedImageCaches === 'function') {
+    drawUtils.clearAllDecodedImageCaches();
+  } else if (typeof drawUtils.clearAssetPathCache === 'function') {
+    drawUtils.clearAssetPathCache();
+  }
+  if (typeof teamBattleService.clearTeamBattleCache === 'function') {
+    teamBattleService.clearTeamBattleCache();
+  }
 }
 
 export function isBotGhostExpressApiPath(rawPath = '/') {
@@ -979,17 +987,65 @@ function getCleanParam(val, fallback) {
   return cleanScalarParam(val) ?? cleanScalarParam(fallback);
 }
 
-/**
- * Middleware xác thực x-api-key cho các endpoint ghi dữ liệu (/api/exp/*) khi BACKEND_API_KEY được cấu hình
- */
-function requireBackendApiKey(req, res, next) {
-  const configuredKey = process.env.BACKEND_API_KEY;
-  if (!configuredKey) return next();
+function escapeHtmlServer(raw) {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
-  const provided = String(req.headers['x-api-key'] || req.query.api_key || '');
+function shouldFailClosedWhenApiKeyUnset() {
+  const nodeEnv = String(process.env.NODE_ENV || '').trim().toLowerCase();
+  if (nodeEnv === 'test' || String(process.env.ALLOW_UNAUTH_LOCAL_TEST || '').trim() === '1') {
+    return false;
+  }
+  return (
+    nodeEnv === 'production'
+    || Boolean(process.env.RENDER)
+    || String(process.env.REQUIRE_BACKEND_API_KEY || '').trim() === '1'
+  );
+}
+
+function isSyntheticBattleAllowed() {
+  const nodeEnv = String(process.env.NODE_ENV || '').trim().toLowerCase();
+  if (nodeEnv === 'production' || Boolean(process.env.RENDER)) {
+    return false;
+  }
+  if (nodeEnv === 'test' || String(process.env.ALLOW_SYNTHETIC_BATTLE_PAYLOAD || '').trim() === '1') {
+    return true;
+  }
+  return Boolean(process.env.NODE_TEST_CONTEXT) || process.execArgv.includes('--test');
+}
+
+function hasValidBackendApiKey(req) {
+  const configuredKey = String(process.env.BACKEND_API_KEY || '').trim();
+  if (!configuredKey) return false;
+  const provided = String(req?.headers?.['x-api-key'] || req?.query?.api_key || '');
   const a = Buffer.from(configuredKey, 'utf8');
   const b = Buffer.from(provided, 'utf8');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Middleware xác thực x-api-key cho các endpoint ghi dữ liệu & nội bộ.
+ * Fail-closed (503) khi BACKEND_API_KEY chưa cấu hình ở production/Render/REQUIRE_BACKEND_API_KEY=1.
+ */
+function requireBackendApiKey(req, res, next) {
+  const configuredKey = String(process.env.BACKEND_API_KEY || '').trim();
+  if (!configuredKey) {
+    if (!shouldFailClosedWhenApiKeyUnset()) return next();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(503).json({
+      success: false,
+      error: 'BACKEND_API_KEY_NOT_CONFIGURED',
+      message: 'Máy chủ chưa cấu hình khóa xác thực BACKEND_API_KEY.',
+    });
+  }
+
+  if (!hasValidBackendApiKey(req)) {
+    res.setHeader('Cache-Control', 'no-store');
     return res.status(401).json({
       success: false,
       error: 'Unauthorized',
@@ -999,12 +1055,14 @@ function requireBackendApiKey(req, res, next) {
   return next();
 }
 
-function extractGateUserId(req) {
+export function extractGateUserId(req) {
   const body = req.body || {};
   const candidates = [
     req.params?.userId,
     body.userId,
     body.user_id,
+    body.guestUserId,
+    body.guest_user_id,
     body.attackerId,
     body.attacker_id,
     body.attacker,
@@ -1025,6 +1083,11 @@ function extractGateUserId(req) {
   return '';
 }
 
+let checkUpdateGateImpl = checkUpdateGate;
+export function __setCheckUpdateGateForTest(fn) {
+  checkUpdateGateImpl = typeof fn === 'function' ? fn : checkUpdateGate;
+}
+
 /**
  * Cổng xác nhận cập nhật v1.2 lần đầu cho 18 lệnh gameplay (không chặn EXP, /wiki, /info, /updates, /profile, /rank, /top).
  */
@@ -1032,7 +1095,7 @@ async function requireUpdateAck(req, res, next) {
   try {
     const uid = extractGateUserId(req);
     if (!uid) return next();
-    const gate = await checkUpdateGate(uid);
+    const gate = await checkUpdateGateImpl(uid);
     if (gate.blocked) {
       return res.status(200).json(gate.payload);
     }
@@ -1118,9 +1181,6 @@ app.get('/', (req, res) => {
       domain_unequip: 'POST /api/domain/unequip',
       domain_dismantle: 'POST /api/domain/dismantle',
       minigame_coinflip: 'POST /api/minigame/coinflip',
-      minigame_slots: 'POST /api/minigame/slots',
-      minigame_blackjack: 'POST /api/minigame/blackjack',
-      minigame_crash: 'POST /api/minigame/crash',
       farm_status: 'GET /api/farm/status/:userId',
       farm_plant: 'POST /api/farm/plant',
       farm_care: 'POST /api/farm/care',
@@ -1209,12 +1269,15 @@ app.get('/health', (req, res) => {
   const mem = process.memoryUsage();
   const toMb = (bytes) => Number((Number(bytes || 0) / (1024 * 1024)).toFixed(2));
   const prerender = getPrerenderStatus();
+  const bootGitSha = getBootGitSha(PROJECT_ROOT);
+  res.setHeader('X-Node-Version', `${LATEST_VERSION}-${bootGitSha}`);
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     status: 'healthy',
     service: 'sumi-profile-backend',
     version: '1.0.0',
     update_version: LATEST_VERSION,
-    git_sha: getBootGitSha(PROJECT_ROOT),
+    git_sha: bootGitSha,
     prerender,
     r2: {
       enabled: Boolean(ENABLE_R2_CDN),
@@ -1740,7 +1803,7 @@ app.get('/api/buff/:userId', handleExpBoostReq);
 // TRỤ CỘT 3: ĐẤU TRƯỜNG /BATTLE 1V1 & PvE TỰ DO
 // ============================================================================
 
-app.post('/api/battle/simulate', requireUpdateAck, async (req, res) => {
+app.post('/api/battle/simulate', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const { attackerId, defenderId, attacker, defender, options } = req.body || {};
 
@@ -1757,27 +1820,65 @@ app.post('/api/battle/simulate', requireUpdateAck, async (req, res) => {
       });
     }
 
-    const cleanAttackerId = typeof actId === 'string' ? sanitizeUserId(actId) : actId;
+    const allowSynthetic = isSyntheticBattleAllowed();
+    const isTrustedCaller = allowSynthetic || hasValidBackendApiKey(req);
+    const hasSyntheticObject =
+      (typeof actId !== 'string' && typeof actId !== 'number')
+      || (!isFreePve && typeof defId !== 'string' && typeof defId !== 'number');
+
+    if (hasSyntheticObject && !allowSynthetic) {
+      return res.status(400).json({
+        success: false,
+        error: 'INVALID_COMBATANT_ID',
+        message: 'attackerId và defenderId phải là ID người dùng hợp lệ.',
+      });
+    }
+
+    const cleanAttackerId = (typeof actId === 'string' || typeof actId === 'number')
+      ? sanitizeUserId(String(actId))
+      : actId;
     const cleanDefenderId = isFreePve
       ? 'pve_free'
-      : (typeof defId === 'string' ? sanitizeUserId(defId) : defId);
+      : ((typeof defId === 'string' || typeof defId === 'number') ? sanitizeUserId(String(defId)) : defId);
+
+    if (!cleanAttackerId || (!cleanDefenderId && !isFreePve)) {
+      return res.status(400).json({
+        success: false,
+        error: 'INVALID_COMBATANT_ID',
+        message: 'ID người tấn công hoặc phòng thủ không hợp lệ.',
+      });
+    }
+
     const channelId = getCleanParam(req.body?.channelId || req.body?.channel_id, null);
-    const resolvedMode = isFreePve ? 'pve_free' : (reqMode || 'pvp');
-    const applyRewards = req.body?.applyRewards !== undefined
+    const resolvedMode = isFreePve ? 'pve_free' : 'pvp';
+    const safeRawOptions = options && typeof options === 'object' && !Array.isArray(options) ? options : {};
+    const rawMaxTurns = Number(safeRawOptions.maxTurns);
+    const sanitizedOptions = {};
+    if (Number.isFinite(rawMaxTurns) && rawMaxTurns > 0) {
+      sanitizedOptions.maxTurns = Math.min(60, Math.floor(rawMaxTurns));
+    }
+    if (safeRawOptions.seed !== undefined && Number.isFinite(Number(safeRawOptions.seed))) {
+      sanitizedOptions.seed = Number(safeRawOptions.seed);
+    }
+    if (safeRawOptions.preRender !== undefined) {
+      sanitizedOptions.preRender = Boolean(safeRawOptions.preRender);
+    }
+
+    const applyRewards = isTrustedCaller && req.body?.applyRewards !== undefined
       ? Boolean(req.body.applyRewards)
       : (isFreePve || reqMode === 'pvp');
-    const rawEnforce = req.body?.enforceCooldown ?? options?.enforceCooldown;
+    const rawEnforce = req.body?.enforceCooldown ?? safeRawOptions.enforceCooldown;
+    const enforceCooldown = isTrustedCaller && rawEnforce !== undefined
+      ? Boolean(rawEnforce)
+      : true;
 
     const mergedOptions = {
-      ...(options && typeof options === 'object' ? options : {}),
+      ...sanitizedOptions,
       ...(channelId ? { channelId } : {}),
       mode: resolvedMode,
       applyRewards,
-      enforceCooldown: rawEnforce !== undefined ? Boolean(rawEnforce) : true,
+      enforceCooldown,
     };
-    if (/^bet_/i.test(String(mergedOptions.forcedBattleId || '').trim())) {
-      delete mergedOptions.forcedBattleId;
-    }
 
     const battleResult = await simulateBattle(cleanAttackerId, cleanDefenderId, mergedOptions);
 
@@ -1834,10 +1935,22 @@ app.get(['/api/battle/report.png', '/api/battle/report.webp'], async (req, res) 
         message: 'Cần truyền query attacker và defender để xuất ảnh chiến báo.',
       });
     }
-    const maxTurns = Number(req.query.maxTurns) || 20;
+    const rawMaxTurns = Number(req.query.maxTurns);
+    const maxTurns = Number.isFinite(rawMaxTurns) && rawMaxTurns > 0
+      ? Math.min(60, Math.floor(rawMaxTurns))
+      : 60;
     const seed = req.query.seed !== undefined ? Number(req.query.seed) : undefined;
     const isWebp = req.path.toLowerCase().endsWith('.webp') || req.query.format === 'webp';
-    const battleResult = await simulateBattle(actId, defId, { maxTurns, ...(Number.isFinite(seed) ? { seed } : {}), preRender: false });
+    const battleResult = await simulateBattle(actId, defId, {
+      maxTurns,
+      ...(Number.isFinite(seed) ? { seed } : {}),
+      preRender: false,
+      applyRewards: false,
+      skipQuestTracking: true,
+      skipClanWar: true,
+      saveBattleLog: false,
+      enforceCooldown: false,
+    });
     const imgBuffer = await renderBattleCard(battleResult, { format: isWebp ? 'webp' : 'png', explicitScale: 1.8 });
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/png');
     res.setHeader('Content-Length', imgBuffer.length);
@@ -1879,7 +1992,7 @@ function respondBetLocked(res, lockState) {
   });
 }
 
-app.post('/api/battle/logs', async (req, res) => {
+app.post('/api/battle/logs', requireBackendApiKey, async (req, res) => {
   try {
     const battleId = getCleanParam(req.body?.battleId || req.body?.battle_id, null);
     const lockState = getBetBattleLockState(battleId);
@@ -2147,6 +2260,7 @@ app.get('/api/profile/:userId', async (req, res) => {
       fallback_name: getCleanParam(req.query.fallback_name, null),
       fallback_avatar: getCleanParam(req.query.fallback_avatar, null),
       is_fallback_user: isFallbackUser,
+      allow_db_persist: hasValidBackendApiKey(req),
       custom_title: getCleanParam(req.query.title || req.query.custom_title, null),
       background_url: getCleanParam(req.query.bg || req.query.background_url, null),
     };
@@ -2261,6 +2375,7 @@ app.get('/api/rank/:userId', async (req, res) => {
       fallback_name: getCleanParam(req.query.fallback_name, null),
       fallback_avatar: getCleanParam(req.query.fallback_avatar, null),
       is_fallback_user: isFallbackUser,
+      allow_db_persist: hasValidBackendApiKey(req),
       custom_title: getCleanParam(req.query.title || req.query.custom_title, null),
       background_url: getCleanParam(req.query.bg || req.query.background_url, null),
     };
@@ -3391,59 +3506,33 @@ app.post('/api/minigame/coinflip', requireBackendApiKey, requireUpdateAck, async
   }
 });
 
-app.post('/api/minigame/slots', requireBackendApiKey, requireUpdateAck, async (req, res) => {
-  try {
-    const body = req.body || {};
-    const result = await playSlots(body.userId, body.bet ?? body.amount, {
-      username: getCleanParam(body.username),
-      fallbackUsername: getCleanParam(body.fallbackUsername),
-      avatarUrl: getCleanParam(body.avatarUrl),
+function handleRetiredMinigameRoute(gameName) {
+  return (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const isBg = String(req.query?.bg || '').trim() === '1';
+    const title = `${uiEm('ui_warn')} TÍNH NĂNG ĐÃ NGỪNG HOẠT ĐỘNG`;
+    const desc = `Trò chơi **${gameName}** đã chính thức ngừng hoạt động theo quy chuẩn kinh tế SuMi Family. Đạo hữu hãy trải nghiệm các chế độ mới tại **/truytinh**, **/batdiep**, **/thuongdoan**, **/tulong** hoặc **/coinflip** nhé!`;
+    return res.status(isBg ? 200 : 410).json({
+      ok: false,
+      success: false,
+      retired: true,
+      error: 'MINIGAME_RETIRED',
+      title,
+      description: desc,
+      message: desc,
+      color: '#ef4444',
+      footer: 'SuMi Family • Tính năng đã đóng',
+      thumbnail_url: SAFE_FALLBACK_THUMB,
+      image_url: SAFE_FALLBACK_THUMB,
+      update_required: 'false',
+      needs_update_ack: 'false',
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
-  } catch (err) {
-    console.error('[Server] /api/minigame/slots error:', err);
-    return res.status(500).json({ success: false, error: 'SLOTS_FAILED', message: err.message });
-  }
-});
+  };
+}
 
-app.post('/api/minigame/blackjack', requireBackendApiKey, requireUpdateAck, async (req, res) => {
-  try {
-    const body = req.body || {};
-    const act = String(getCleanParam(body.action) || '').toLowerCase();
-    const opts = {
-      username: getCleanParam(body.username),
-      fallbackUsername: getCleanParam(body.fallbackUsername),
-      avatarUrl: getCleanParam(body.avatarUrl),
-    };
-    const result = ['hit', 'stand', 'double'].includes(act)
-      ? await blackjackAction(body.userId, act, opts)
-      : await startBlackjack(body.userId, body.bet ?? body.amount, opts);
-    const httpStatus = Number.isInteger(result?.status) ? result.status : (result?.success ? 200 : 400);
-    return res.status(httpStatus).json(result);
-  } catch (err) {
-    console.error('[Server] /api/minigame/blackjack error:', err);
-    return res.status(500).json({ success: false, error: 'BLACKJACK_FAILED', message: err.message });
-  }
-});
-
-app.post('/api/minigame/crash', requireBackendApiKey, requireUpdateAck, async (req, res) => {
-  try {
-    const body = req.body || {};
-    const actionOrBet = getCleanParam(body.action) ?? body.bet ?? body.amount;
-    const autoCashout = body.autoCashout ?? body.multiplier ?? null;
-    const result = await crashGame(body.userId, actionOrBet, autoCashout, {
-      bet: body.bet ?? body.amount,
-      autoCashout,
-      username: getCleanParam(body.username),
-      fallbackUsername: getCleanParam(body.fallbackUsername),
-      avatarUrl: getCleanParam(body.avatarUrl),
-    });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
-  } catch (err) {
-    console.error('[Server] /api/minigame/crash error:', err);
-    return res.status(500).json({ success: false, error: 'CRASH_FAILED', message: err.message });
-  }
-});
+app.post('/api/minigame/slots', requireBackendApiKey, handleRetiredMinigameRoute('Vòng Quay Slots'));
+app.post('/api/minigame/blackjack', requireBackendApiKey, handleRetiredMinigameRoute('Xì Dách (Blackjack)'));
+app.post('/api/minigame/crash', requireBackendApiKey, handleRetiredMinigameRoute('Phi Thăng Crash'));
 
 app.get('/api/farm/status/:userId', requireUpdateAck, async (req, res) => {
   try {
@@ -3737,8 +3826,9 @@ app.post('/api/party/transfer', requireBackendApiKey, requireUpdateAck, async (r
 // Spirit Veins (/linhmach) & Team Battle Canvas
 app.get('/api/vein/overview', async (req, res) => {
   try {
+    const forceOpen = req.query.force === '1' && hasValidBackendApiKey(req);
     const result = await getSpiritVeinsOverview(req.query.userId || null, {
-      forceOpen: req.query.force === '1',
+      forceOpen,
     });
     return res.status(result.status || (result.success ? 200 : 400)).json(result);
   } catch (err) {
@@ -3809,7 +3899,9 @@ app.get('/api/vein/battle/:battleId/view', async (req, res) => {
     return res.status(found ? 200 : 404).send(html);
   } catch (err) {
     console.error('[Server] /api/vein/battle/:battleId/view error:', err);
-    return res.status(500).send(`<h1>Lỗi hiển thị Nhật Ký Chiến Báo Linh Mạch</h1><p>${err.message}</p>`);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    const safeErrText = escapeHtmlServer(sanitizePublicErrorMessage(err?.message || 'Lỗi máy chủ nội bộ.'));
+    return res.status(500).send(`<h1>Lỗi hiển thị Nhật Ký Chiến Báo Linh Mạch</h1><p>${safeErrText}</p>`);
   }
 });
 
@@ -4101,7 +4193,7 @@ app.get('/api/explorer/map-board', async (req, res) => {
 // VER 1.6 EXPANSION ROUTES (LUCK POTION, /gieoque & /dothach)
 // ==========================================
 
-app.get('/api/luck/status/:userId', async (req, res) => {
+app.get('/api/luck/status/:userId', requireUpdateAck, async (req, res) => {
   try {
     const cleanId = sanitizeUserId(req.params.userId);
     if (!cleanId) return res.status(400).json({ success: false, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' });
@@ -4155,7 +4247,7 @@ app.post('/api/tea/brew', requireBackendApiKey, requireUpdateAck, async (req, re
   }
 });
 
-app.post('/api/tea/join', requireBackendApiKey, async (req, res) => {
+app.post('/api/tea/join', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
     const result = await joinTeaPot(body.sessionId || body.sessionKey, body.userId || body.guestUserId, {
@@ -4266,7 +4358,7 @@ app.post('/api/fortune/reroll', requireBackendApiKey, requireUpdateAck, async (r
   }
 });
 
-app.get('/api/stones/stall/:userId', requireUpdateAck, async (req, res) => {
+app.get('/api/stones/stall/:userId', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const result = await getStoneStall(req.params.userId, req.query.tier, {
       username: getCleanParam(req.query.username),
@@ -4284,7 +4376,7 @@ app.get('/api/stones/stall/:userId', requireUpdateAck, async (req, res) => {
   }
 });
 
-app.post('/api/stones/preview', requireUpdateAck, async (req, res) => {
+app.post('/api/stones/preview', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
     const result = await previewStallStone(body.userId, body.tier, stripAutorollPlaceholder(body.slotIndex) ?? body.slotIndex, {
@@ -5760,12 +5852,268 @@ app.post('/api/pet/chat/prepare', requireBackendApiKey, requireUpdateAck, async 
   }
 });
 
+const PET_CHAT_GEMINI_MODELS = Object.freeze([
+  Object.freeze({ id: 'gemini-3.1-flash-lite', supportsThinking: false, maxTimeoutMs: 8500 }),
+  Object.freeze({ id: 'gemini-3-flash-preview', supportsThinking: true, maxTimeoutMs: 9000 }),
+]);
+const PET_CHAT_GENERATE_DEADLINE_MS = 15_000;
+
+function extractPetChatGenerateInputs(body = {}) {
+  const b = body && typeof body === 'object' ? body : {};
+  const sysFromGeminiObj = (obj) => {
+    if (!obj || typeof obj !== 'object') return '';
+    const parts = Array.isArray(obj.parts) ? obj.parts : [];
+    return parts
+      .map((p) => (p && typeof p === 'object' ? String(p.text || '') : String(p || '')))
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+  };
+
+  const systemPrompt = String(
+    getCleanParam(b.systemPrompt, b.system_prompt)
+    || sysFromGeminiObj(b.systemInstruction)
+    || sysFromGeminiObj(b.system_instruction)
+    || '',
+  ).trim();
+
+  let geminiContents = null;
+  let combinedUserPrompt = '';
+  if (Array.isArray(b.contents) && b.contents.length > 0) {
+    const normalizedContents = [];
+    const promptLines = [];
+    for (const turn of b.contents) {
+      if (!turn || typeof turn !== 'object') continue;
+      const role = turn.role === 'model' || turn.role === 'assistant' ? 'model' : 'user';
+      const rawParts = Array.isArray(turn.parts) ? turn.parts : [];
+      const textParts = rawParts
+        .map((p) => (p && typeof p === 'object' ? String(p.text || '') : String(p || '')))
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (textParts.length === 0) continue;
+      normalizedContents.push({ role, parts: textParts.map((t) => ({ text: t })) });
+      promptLines.push(textParts.join('\n'));
+    }
+    if (normalizedContents.length > 0) {
+      geminiContents = normalizedContents;
+      combinedUserPrompt = promptLines.join('\n\n');
+    }
+  }
+
+  if (!geminiContents) {
+    const historyText = getCleanParam(b.historyText, b.history_text) || '';
+    const userMsg = getCleanParam(b.userMessage, b.user_message)
+      || getCleanParam(b.message, '')
+      || 'Hôm nay thế nào rồi?';
+    combinedUserPrompt = historyText
+      ? `Lịch sử trò chuyện gần đây:\n${historyText}\n\nLời nhắn mới từ chủ nhân:\n${userMsg}`
+      : userMsg;
+    geminiContents = [{ role: 'user', parts: [{ text: combinedUserPrompt }] }];
+  }
+
+  const rawTemp = Number(b.temperature ?? b.generationConfig?.temperature ?? 0.85);
+  const temperature = Number.isFinite(rawTemp) ? Math.max(0, Math.min(1.5, rawTemp)) : 0.85;
+  const rawMaxOut = Number(
+    b.maxOutputTokens ?? b.max_output_tokens ?? b.generationConfig?.maxOutputTokens ?? 1024,
+  );
+  const maxOutputTokens = Number.isFinite(rawMaxOut) && rawMaxOut > 0
+    ? Math.max(256, Math.min(2048, Math.floor(rawMaxOut)))
+    : 1024;
+
+  return { systemPrompt, geminiContents, combinedUserPrompt, temperature, maxOutputTokens };
+}
+
+function extractOpenAiContentText(data) {
+  const msg = data?.choices?.[0]?.message;
+  if (!msg) return '';
+  if (typeof msg.content === 'string') return msg.content.trim();
+  if (Array.isArray(msg.content)) {
+    return msg.content
+      .map((item) => (typeof item === 'string' ? item : String(item?.text || '')))
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+  }
+  return '';
+}
+
+async function generatePetChatAiReply(body = {}) {
+  const {
+    systemPrompt,
+    geminiContents,
+    combinedUserPrompt,
+    temperature,
+    maxOutputTokens,
+  } = extractPetChatGenerateInputs(body);
+
+  const deadlineMs = Date.now() + PET_CHAT_GENERATE_DEADLINE_MS;
+  const geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
+  const openAiKey = String(process.env.AI_OPENAI_API_KEY || '').trim();
+  const openAiBase = String(process.env.AI_OPENAI_BASE_URL || 'https://api.shopdonk.com/v1').trim().replace(/\/+$/, '');
+  const openAiModel = String(process.env.AI_OPENAI_MODEL || 'gemini-4-hydrogen').trim() || 'gemini-4-hydrogen';
+
+  let lastError = null;
+
+  if (geminiKey) {
+    for (const spec of PET_CHAT_GEMINI_MODELS) {
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs < 1200) break;
+      const attemptTimeout = Math.min(spec.maxTimeoutMs, remainingMs);
+      const effectiveMaxTokens = spec.supportsThinking
+        ? Math.max(1024, maxOutputTokens)
+        : Math.max(512, maxOutputTokens);
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${spec.id}:generateContent`;
+      const payload = {
+        ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
+        contents: geminiContents,
+        generationConfig: {
+          temperature,
+          maxOutputTokens: effectiveMaxTokens,
+          ...(spec.supportsThinking ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
+        },
+      };
+
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiKey,
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(attemptTimeout),
+        });
+        const rawText = await resp.text();
+        let data = null;
+        try { data = JSON.parse(rawText); } catch { data = null; }
+        if (!resp.ok) {
+          lastError = `${spec.id}:${resp.status}`;
+          continue;
+        }
+        const candParts = Array.isArray(data?.candidates?.[0]?.content?.parts)
+          ? data.candidates[0].content.parts
+          : [];
+        const textSegments = candParts
+          .filter((p) => !p?.thought && typeof p?.text === 'string')
+          .map((p) => p.text.trim())
+          .filter(Boolean);
+        const fullText = textSegments.join(' ').replace(/[ \t]{2,}/g, ' ').trim();
+        if (!fullText) {
+          lastError = `${spec.id}:empty_parts`;
+          continue;
+        }
+        return {
+          ok: true,
+          success: true,
+          text: fullText,
+          parts: [fullText],
+          model_used: spec.id,
+          provider_used: 'google_gemini',
+          candidates: [{ content: { role: 'model', parts: [{ text: fullText }] } }],
+        };
+      } catch (err) {
+        const isTimeout = err?.name === 'AbortError' || err?.name === 'TimeoutError';
+        lastError = `${spec.id}:${isTimeout ? 'timeout' : (err?.message || 'network_error')}`;
+      }
+    }
+  } else {
+    lastError = 'MISSING_GEMINI_API_KEY';
+  }
+
+  // Fallback to ShopDonk OpenAI-compatible gateway if within deadline
+  const remainingForFallback = deadlineMs - Date.now();
+  if (openAiKey && remainingForFallback >= 1500) {
+    const endpoint = /\/chat\/completions$/i.test(openAiBase)
+      ? openAiBase
+      : `${openAiBase}/chat/completions`;
+    const messages = [];
+    if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
+    messages.push({ role: 'user', content: combinedUserPrompt });
+
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${openAiKey}`,
+        },
+        body: JSON.stringify({
+          model: openAiModel,
+          messages,
+          temperature,
+          max_tokens: Math.max(512, maxOutputTokens),
+        }),
+        signal: AbortSignal.timeout(remainingForFallback),
+      });
+      const rawText = await resp.text();
+      let data = null;
+      try { data = JSON.parse(rawText); } catch { data = null; }
+      if (resp.ok) {
+        const fullText = extractOpenAiContentText(data);
+        if (fullText) {
+          return {
+            ok: true,
+            success: true,
+            text: fullText,
+            parts: [fullText],
+            model_used: String(data?.model || openAiModel),
+            provider_used: 'openai_compat',
+            candidates: [{ content: { role: 'model', parts: [{ text: fullText }] } }],
+          };
+        }
+        lastError = `${openAiModel}:empty_choices`;
+      } else {
+        lastError = `${openAiModel}:${resp.status}`;
+      }
+    } catch (err) {
+      const isTimeout = err?.name === 'AbortError' || err?.name === 'TimeoutError';
+      lastError = `${openAiModel}:${isTimeout ? 'timeout' : (err?.message || 'network_error')}`;
+    }
+  }
+
+  console.warn('[Server] /api/pet/chat/generate fallback failed:', lastError || 'UNAVAILABLE');
+  return {
+    ok: false,
+    success: false,
+    text: '',
+    parts: [],
+    model_used: 'none',
+    provider_used: 'none',
+    error: lastError || 'PET_CHAT_AI_UNAVAILABLE',
+    candidates: [],
+  };
+}
+
+app.post('/api/pet/chat/generate', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const out = await generatePetChatAiReply(req.body || {});
+    return res.status(200).json(out);
+  } catch (err) {
+    console.error('[Server] /api/pet/chat/generate error:', err?.message || 'UNKNOWN');
+    return res.status(200).json({
+      ok: false,
+      success: false,
+      text: '',
+      parts: [],
+      model_used: 'none',
+      provider_used: 'none',
+      error: 'PET_CHAT_GENERATE_FAILED',
+      candidates: [],
+    });
+  }
+});
+
 app.post('/api/pet/chat/save', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
     const result = await savePetAiChatReply(body.userId, {
       userMessage: body.userMessage || body.user_message || '',
       petReply: body.petReply || body.pet_reply || '',
+      petParts: Array.isArray(body.petParts)
+        ? body.petParts
+        : (Array.isArray(body.pet_parts) ? body.pet_parts : undefined),
       usedAi: body.usedAi ?? body.used_ai,
       petId: body.petId || body.pet_id,
     }, {
@@ -6977,10 +7325,16 @@ function respondWave4Json(res, result, fallbackTitle = 'Tiên Hồ Thùy Điếu
   const desc = payload.description || payload.message || '';
   const rawImageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
   const rawBannerUrl = typeof payload.banner_image_url === 'string' ? payload.banner_image_url.trim() : '';
-  const effectiveImg = rawImageUrl || rawBannerUrl;
-  const imageUrl = effectiveImg ? appendRenderRevisionToUrl(effectiveImg) : '';
-  const bannerUrl = rawBannerUrl ? appendRenderRevisionToUrl(rawBannerUrl) : imageUrl;
   const rawThumb = typeof payload.thumbnail_url === 'string' ? payload.thumbnail_url.trim() : '';
+  const isErrorPayload = payload.success === false || Boolean(payload.error);
+  const effectiveImg = rawImageUrl || rawBannerUrl;
+  const fallbackImgUrl = /^https?:\/\//i.test(rawThumb) ? rawThumb : SAFE_FALLBACK_THUMB;
+  const imageUrl = effectiveImg
+    ? appendRenderRevisionToUrl(effectiveImg)
+    : (isErrorPayload ? fallbackImgUrl : '');
+  const bannerUrl = rawBannerUrl
+    ? appendRenderRevisionToUrl(rawBannerUrl)
+    : (imageUrl || (isErrorPayload ? fallbackImgUrl : ''));
   const thumbnailUrl = /^https?:\/\//i.test(rawThumb) ? rawThumb : (imageUrl || SAFE_FALLBACK_THUMB);
   const safeTitle = payload.title || fallbackTitle;
   const topText = payload.top_text || `## ${safeTitle}`;
@@ -7761,6 +8115,7 @@ app.post('/api/ai/mention', requireBackendApiKey, async (req, res) => {
       ...(result?.provider_used ? { provider_used: result.provider_used } : {}),
       ...(result?.context_tokens_est != null ? { context_tokens_est: result.context_tokens_est } : {}),
       used_search: Boolean(result?.used_search),
+      fallback_used: Boolean(result?.fallback_used),
       reset_performed: Boolean(result?.reset_performed),
       ...(result?.reason ? { reason: result.reason } : {}),
       ...(result?.rate_limited ? { rate_limited: true } : {}),
@@ -7780,6 +8135,7 @@ app.post('/api/ai/mention', requireBackendApiKey, async (req, res) => {
       model: 'error_fallback',
       model_used: 'error_fallback',
       used_search: false,
+      fallback_used: true,
       reset_performed: false,
       error: 'AI_MENTION_FAILED',
     });
@@ -7792,9 +8148,12 @@ app.post('/api/ai/reset-memory', requireBackendApiKey, async (req, res) => {
     const uid = getCleanParam(b.userId, b.user_id) || '';
     const result = await resetAiMemory(uid);
     const status = result?.status && Number.isInteger(result.status) ? result.status : 200;
+    const replyText = String(result?.reply_content ?? result?.reply ?? '');
     return res.status(status).json({
+      ok: Boolean(result?.ok ?? result?.success),
       success: Boolean(result?.success),
-      reply: String(result?.reply || ''),
+      reply_content: replyText,
+      reply: String(result?.reply ?? replyText),
       thinking_level: result?.thinking_level || 'none',
       model_used: result?.model_used || 'memory_reset',
       used_search: false,
@@ -7803,9 +8162,12 @@ app.post('/api/ai/reset-memory', requireBackendApiKey, async (req, res) => {
     });
   } catch (err) {
     console.error('[Server] /api/ai/reset-memory error:', err);
+    const errReply = 'Chưa thể xóa ký ức lúc này, thử lại sau một nhịp. <:fox_SilvervaleCool:1571059509642919966>';
     return res.status(200).json({
+      ok: false,
       success: false,
-      reply: 'Chưa thể xóa ký ức lúc này, thử lại sau một nhịp. <:fox_SilvervaleCool:1571059509642919966>',
+      reply_content: errReply,
+      reply: errReply,
       thinking_level: 'none',
       model_used: 'memory_reset_error',
       used_search: false,
@@ -7946,12 +8308,21 @@ async function ensureLocalV26SchemaAndBackfill() {
 
 const isMain = (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) || process.env.pm_id !== undefined;
 if (isMain) {
+  let cleanupBattleLogsTimer = null;
   const server = app.listen(PORT, () => {
     console.log(`====================================================`);
     console.log(`[SuMi] SuMi Family Profile Backend v${LATEST_VERSION} running on port ${PORT}`);
     console.log(`  -> Health check: http://localhost:${PORT}/health`);
     console.log(`  -> Fuyumi Profile Card (${CANVAS_RENDER_DEFAULTS.profile.width}x${CANVAS_RENDER_DEFAULTS.profile.height}): http://localhost:${PORT}/api/profile/757091869183311872`);
     console.log(`====================================================`);
+    if (!String(process.env.BACKEND_API_KEY || '').trim() && String(process.env.NODE_ENV || '').trim().toLowerCase() !== 'test') {
+      console.warn(
+        `[Security][WARN] BACKEND_API_KEY is NOT set (NODE_ENV=${process.env.NODE_ENV || 'unset'}). ` +
+        (shouldFailClosedWhenApiKeyUnset()
+          ? 'Protected endpoints will FAIL CLOSED (HTTP 503) until BACKEND_API_KEY is configured.'
+          : 'Configure BACKEND_API_KEY in .env to enable strict x-api-key authentication.'),
+      );
+    }
     setTimeout(async () => {
       warmRuntimeConfigCache().catch((err) => {
         console.warn('[RuntimeConfig] Boot warm error:', err.message);
@@ -7976,9 +8347,10 @@ if (isMain) {
         }
       }
     }, 250);
-    setInterval(() => {
+    cleanupBattleLogsTimer = setInterval(() => {
       cleanupExpiredBattleLogs().catch(() => null);
-    }, 60 * 60 * 1000).unref();
+    }, 60 * 60 * 1000);
+    cleanupBattleLogsTimer.unref();
   });
 
   let shuttingDown = false;
@@ -7986,6 +8358,9 @@ if (isMain) {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[Server] Received ${signal}, stopping background prewarmer & DB sync loops...`);
+    try { if (cleanupBattleLogsTimer) clearInterval(cleanupBattleLogsTimer); } catch {}
+    try { stopAutoSyncPoller(); } catch {}
+    try { stopDbControlStatePoller(); } catch {}
     try { stopBetEpochPrewarmer(); } catch {}
     try { stopDbSyncLoops(); } catch {}
     try { stopRealmLanSyncLoop(); } catch {}

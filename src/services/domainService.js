@@ -410,17 +410,41 @@ async function equipDomainEntityCore(userId, rawTarget, options = {}) {
     }
 
     const nowIso = new Date().toISOString();
-    await supabase
+    const { data: prevEqDomRows } = await supabase
+      .from('user_domains')
+      .select('id')
+      .eq('user_id', cleanId)
+      .eq('entity_kind', resolved.kind)
+      .eq('is_equipped', true);
+    const prevEqDomIds = (prevEqDomRows || []).map((r) => r?.id).filter((id) => id !== undefined && id !== null);
+
+    const { error: unequipPrevDomErr } = await supabase
       .from('user_domains')
       .update({ is_equipped: false, updated_at: nowIso })
       .eq('user_id', cleanId)
       .eq('entity_kind', resolved.kind)
       .eq('is_equipped', true);
+    if (unequipPrevDomErr) {
+      return { success: false, status: 500, error: 'EQUIP_DOMAIN_FAILED', message: 'Không thể thay đổi Lãnh Địa đang đeo lúc này. Vui lòng thử lại!' };
+    }
 
-    await supabase
+    const { error: equipNewDomErr } = await supabase
       .from('user_domains')
       .update({ is_equipped: true, updated_at: nowIso })
       .eq('id', owned.id);
+    if (equipNewDomErr) {
+      if (prevEqDomIds.length > 0) {
+        try {
+          await supabase
+            .from('user_domains')
+            .update({ is_equipped: true, updated_at: nowIso })
+            .in('id', prevEqDomIds);
+        } catch {
+          // best-effort rollback
+        }
+      }
+      return { success: false, status: 500, error: 'EQUIP_DOMAIN_FAILED', message: 'Không thể trang bị Lãnh Địa lúc này. Đã giữ nguyên trạng thái cũ!' };
+    }
 
     const syncedRow = await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => null);
     invalidateInventoryCache(cleanId);
@@ -498,10 +522,34 @@ async function unequipDomainEntityCore(userId, rawSlot = 'all') {
     if (loadoutLock.locked) {
       return { success: false, status: 400, error: loadoutLock.error, message: loadoutLock.message };
     }
+    const busyExp = await getUserBusyExplorationAssets(cleanId).catch(() => null);
     const nowIso = new Date().toISOString();
     const labelMap = { domain: 'Linh Vực', sense: 'Thần Thức', realm: 'Thần Cảnh', all: 'toàn bộ Linh Vực • Thần Thức • Thần Cảnh' };
 
     if (slotAlias) {
+      if (busyExp?.isExploring && busyExp.busyDomainIds?.size > 0) {
+        let checkQ = supabase
+          .from('user_domains')
+          .select('id, entity_kind, entity_id, quantity')
+          .eq('user_id', cleanId)
+          .eq('is_equipped', true);
+        if (['domain', 'sense', 'realm'].includes(slotAlias)) {
+          checkQ = checkQ.eq('entity_kind', slotAlias);
+        }
+        const { data: eqCheckRows } = await checkQ;
+        const busyRow = (eqCheckRows || []).find((r) => (
+          r && busyExp.busyDomainIds.has(r.entity_id) && Number(r.quantity ?? 1) <= 1
+        ));
+        if (busyRow) {
+          const busyMeta = getDomainEntityMeta(busyRow.entity_kind, busyRow.entity_id);
+          return {
+            success: false,
+            status: 400,
+            error: 'DOMAIN_BUSY_EXPLORING',
+            message: `${uiEm('ui_compass_dir')} **${busyMeta?.name || busyRow.entity_id}** hiện đang theo Linh Thú đi **Khám Phá Bản Đồ** (\`/explorer\`) nên tạm khóa không thể tháo!`,
+          };
+        }
+      }
       let q = supabase
         .from('user_domains')
         .update({ is_equipped: false, updated_at: nowIso })
@@ -547,6 +595,16 @@ async function unequipDomainEntityCore(userId, rawSlot = 'all') {
         title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY LÃNH ĐỊA ĐANG ĐEO`,
         color: '#ef4444',
         message: `Không tìm thấy Linh Vực, Thần Thức hay Thần Cảnh đang trang bị nào khớp \`${rawInputTrimmed}\` *(hãy nhập \`all\`, \`linh_vuc\`, \`than_thuc\`, \`than_canh\` hoặc đúng tên/mã ID món đang đeo)*!`,
+      };
+    }
+
+    if (busyExp?.isExploring && busyExp.busyDomainIds?.has(matchedRow.entity_id) && Number(matchedRow.quantity ?? 1) <= 1) {
+      const busyMeta = getDomainEntityMeta(matchedRow.entity_kind, matchedRow.entity_id);
+      return {
+        success: false,
+        status: 400,
+        error: 'DOMAIN_BUSY_EXPLORING',
+        message: `${uiEm('ui_compass_dir')} **${busyMeta?.name || matchedRow.entity_id}** hiện đang theo Linh Thú đi **Khám Phá Bản Đồ** (\`/explorer\`) nên tạm khóa không thể tháo!`,
       };
     }
 
@@ -655,7 +713,7 @@ async function dismantleDomainEntityCore(userId, rawTarget) {
 
       let totalUnits = 0;
       let totalRefund = 0;
-      const ops = [];
+      const opSpecs = [];
       const nowIso = new Date().toISOString();
       const labels = [];
       const deletedDomainIds = [];
@@ -681,7 +739,7 @@ async function dismantleDomainEntityCore(userId, rawTarget) {
           totalUnits += count;
           totalRefund += lt;
           labels.push(`${count}× ${meta.name}`);
-          ops.push(supabase.from('user_domains').update(keepOnePatch).eq('id', row.id));
+          opSpecs.push({ kind: 'update', row, patch: keepOnePatch });
           continue;
         }
 
@@ -697,9 +755,9 @@ async function dismantleDomainEntityCore(userId, rawTarget) {
         totalRefund += lt;
         labels.push(`${count}× ${meta.name}`);
         if (keepOne) {
-          ops.push(supabase.from('user_domains').update(keepOnePatch).eq('id', row.id));
+          opSpecs.push({ kind: 'update', row, patch: keepOnePatch });
         } else {
-          ops.push(supabase.from('user_domains').delete().eq('id', row.id));
+          opSpecs.push({ kind: 'delete', row });
           if (row.entity_kind === 'domain') deletedDomainIds.push(row.entity_id);
           else if (row.entity_kind === 'sense') deletedSenseIds.push(row.entity_id);
           else if (row.entity_kind === 'realm') deletedRealmIds.push(row.entity_id);
@@ -715,25 +773,56 @@ async function dismantleDomainEntityCore(userId, rawTarget) {
         };
       }
 
-      const domainResults = await Promise.all(ops);
+      const restoreBatchDomainSpecs = async (specsToRestore) => {
+        for (const spec of specsToRestore) {
+          try {
+            if (spec.kind === 'update') {
+              const restorePatch = {
+                quantity: spec.row.quantity,
+                ...(spec.row.non_gacha_qty !== undefined ? { non_gacha_qty: Number(spec.row.non_gacha_qty) } : {}),
+                updated_at: nowIso,
+              };
+              await supabase.from('user_domains').update(restorePatch).eq('id', spec.row.id);
+            } else {
+              const { id: _omitId, ...restoreRow } = spec.row;
+              await supabase.from('user_domains').insert(restoreRow);
+            }
+          } catch {
+            // best-effort rollback
+          }
+        }
+      };
+
+      const domainResults = await Promise.all(
+        opSpecs.map((spec) => (
+          spec.kind === 'update'
+            ? supabase.from('user_domains').update(spec.patch).eq('id', spec.row.id)
+            : supabase.from('user_domains').delete().eq('id', spec.row.id)
+        )),
+      );
       const domErr = domainResults.find((r) => r?.error)?.error;
       if (domErr) {
+        const succeededSpecs = opSpecs.filter((_, idx) => !domainResults[idx]?.error);
+        if (succeededSpecs.length > 0) {
+          await restoreBatchDomainSpecs(succeededSpecs);
+        }
         return {
           success: false,
           status: 500,
           error: 'DISMANTLE_DOMAIN_FAILED',
-          message: 'Lỗi cập nhật kho Linh Vực khi phân giải.',
+          message: 'Lỗi cập nhật kho Linh Vực khi phân giải, đã hoàn tác các mục đã xử lý.',
         };
       }
       const ltRes = totalRefund > 0
-        ? await adjustUserLinhThachAtomic(cleanId, totalRefund)
+        ? await adjustUserLinhThachAtomic(cleanId, totalRefund, { client: supabase })
         : { ok: true, newBalance: Number(user?.linh_thach || 0) };
       if (!ltRes.ok) {
+        await restoreBatchDomainSpecs(opSpecs);
         return {
           success: false,
           status: 500,
           error: ltRes.error || 'DISMANTLE_LT_FAILED',
-          message: 'Lỗi cộng Linh Thạch khi phân giải Linh Vực.',
+          message: 'Lỗi cộng Linh Thạch khi phân giải Linh Vực, đã hoàn tác kho Lãnh Địa.',
         };
       }
       const nextBal = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (Number(user?.linh_thach || 0) + totalRefund);
@@ -825,19 +914,23 @@ async function dismantleDomainEntityCore(userId, rawTarget) {
     }
 
     const ltRes = refundLt > 0
-      ? await adjustUserLinhThachAtomic(cleanId, refundLt)
+      ? await adjustUserLinhThachAtomic(cleanId, refundLt, { client: supabase })
       : { ok: true, newBalance: Number(user?.linh_thach || 0) };
     if (!ltRes.ok) {
-      if (keepOne) {
-        const restorePatch = {
-          quantity: row.quantity,
-          ...(Number(row.non_gacha_qty || 0) > 1 ? { non_gacha_qty: Number(row.non_gacha_qty) } : {}),
-          updated_at: nowIso,
-        };
-        await supabase.from('user_domains').update(restorePatch).eq('id', row.id).catch(() => {});
-      } else {
-        const { id, ...restoreRow } = row;
-        await supabase.from('user_domains').insert(restoreRow).catch(() => {});
+      try {
+        if (keepOne) {
+          const restorePatch = {
+            quantity: row.quantity,
+            ...(Number(row.non_gacha_qty || 0) > 1 ? { non_gacha_qty: Number(row.non_gacha_qty) } : {}),
+            updated_at: nowIso,
+          };
+          await supabase.from('user_domains').update(restorePatch).eq('id', row.id);
+        } else {
+          const { id, ...restoreRow } = row;
+          await supabase.from('user_domains').insert(restoreRow);
+        }
+      } catch {
+        // best-effort rollback
       }
       return { success: false, status: 500, error: ltRes.error || 'DISMANTLE_LT_FAILED', message: 'Lỗi cộng Linh Thạch khi phân giải Linh Vực.' };
     }

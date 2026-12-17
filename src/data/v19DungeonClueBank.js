@@ -54,7 +54,7 @@ const MINIBOSS_SUFFIXES = [
   'tiếng gầm ấy không thể nhầm lẫn với cạm bẫy tầm thường.',
   'một cường địch đang chờ người khiêu chiến.',
   'hãy chuẩn bị kỹ sinh lực trước khi đối đầu trực diện.',
-  'chiến thắng nơi đây là chìa khóa chạm mốc 4.000 LT.',
+  'chiến thắng nơi đây là chìa khóa chạm mốc 3.000 LT.',
   'đối thủ tuy mạnh nhưng kho báu mang theo vô cùng hậu hĩnh.',
   'linh thú cũng cảm nhận được chiến ý từ đối thủ phía trước.',
   'đây đích thị là sào huyệt của Tinh Anh Bí Cảnh.',

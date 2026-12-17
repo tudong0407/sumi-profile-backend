@@ -2284,6 +2284,16 @@ export async function configureOutpostAutoConvoy(tx, userId, outpostId, config =
     Math.min(90, Math.floor(Number(config.safetyFloorPct ?? OUTPOST_CONSTANTS.AUTO_CONVOY_SAFETY_FLOOR_PCT))),
   );
 
+  const existingAc = outpost.auto_convoy_json && typeof outpost.auto_convoy_json === 'object'
+    ? outpost.auto_convoy_json
+    : {};
+  const preservedItems = existingAc.items && typeof existingAc.items === 'object' && !Array.isArray(existingAc.items)
+    ? { ...existingAc.items }
+    : {};
+  const preservedEscortUnits = existingAc.escortUnits && typeof existingAc.escortUnits === 'object' && !Array.isArray(existingAc.escortUnits)
+    ? { ...existingAc.escortUnits }
+    : {};
+
   const nextAutoConvoy = {
     enabled,
     intervalHours,
@@ -2291,12 +2301,20 @@ export async function configureOutpostAutoConvoy(tx, userId, outpostId, config =
     direction: String(config.direction || 'to_citadel'),
     foodQty: Math.max(0, Math.floor(Number(config.foodQty ?? config.food ?? 0))),
     waterQty: Math.max(0, Math.floor(Number(config.waterQty ?? config.water ?? 0))),
-    items: config.items && typeof config.items === 'object' ? { ...config.items } : {},
+    items: config.items !== undefined
+      ? (config.items && typeof config.items === 'object' && !Array.isArray(config.items) ? { ...config.items } : {})
+      : preservedItems,
     workersCount: Math.max(0, Math.floor(Number(config.workersCount ?? 5))),
-    escortUnits: config.escortUnits && typeof config.escortUnits === 'object' ? { ...config.escortUnits } : {},
-    wagonsCount: Math.max(0, Math.min(3, Math.floor(Number(config.wagonsCount ?? 0)))),
-    useLinhChu: Boolean(config.useLinhChu),
-    lastRunAt: outpost.auto_convoy_json?.lastRunAt || null,
+    escortUnits: config.escortUnits !== undefined
+      ? (config.escortUnits && typeof config.escortUnits === 'object' && !Array.isArray(config.escortUnits) ? { ...config.escortUnits } : {})
+      : preservedEscortUnits,
+    wagonsCount: config.wagonsCount !== undefined
+      ? Math.max(0, Math.min(3, Math.floor(Number(config.wagonsCount || 0))))
+      : Math.max(0, Math.min(3, Math.floor(Number(existingAc.wagonsCount ?? 0)))),
+    useLinhChu: config.useLinhChu !== undefined
+      ? Boolean(config.useLinhChu)
+      : Boolean(existingAc.useLinhChu),
+    lastRunAt: existingAc.lastRunAt || null,
     updatedAt: nowIso,
   };
 

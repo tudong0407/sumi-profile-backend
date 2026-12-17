@@ -34,6 +34,7 @@ import {
   fetchUserAndActivePet,
   buildHubResponsePayload,
   maybeUnlockBondFrameForPet,
+  persistPetPatch,
 } from './petBondService.js';
 import { getSettledActivePetDiscontentState, __isQuanliTestMode } from './quanliService.js';
 
@@ -290,6 +291,9 @@ async function maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }) {
         curPet = pet;
       }
     }
+    if (!curPet || curPet.status === 'injured') {
+      return { gainedPoints: 0, note: '' };
+    }
     const todayVn = getVnDateKey(now);
     const bond = computeBondTierState(curPet);
     const usedToday = curPet.daily_interact_date === todayVn ? Number(curPet.daily_interact_count || 0) : 0;
@@ -302,6 +306,8 @@ async function maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }) {
     const nextPts = Math.min(bond.maxPoints, bond.points + PET_BOND_INTERACT_POINTS);
     const gainedPoints = nextPts - bond.points;
     const nextState = computeBondTierState(curPet, nextPts);
+    // KHÔNG đặt `daily_companion_reward_date` tại đây — Quà Đồng Hành ngày (Tier 4+)
+    // được kiểm tra độc lập theo `daily_companion_reward_date !== todayVn` bên `interactWithPet`.
     const patch = {
       affection_points: nextPts,
       affection_tier: nextState.tier,
@@ -310,14 +316,13 @@ async function maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }) {
       last_interacted_at: now.toISOString(),
     };
 
-    if (!db) {
-      Object.assign(curPet, patch);
-    } else {
-      const { error: updErr } = await db.from('user_pets').update(patch).eq('pet_id', curPet.pet_id);
-      if (updErr) throw new Error(`Update user_pets interact failed: ${updErr.message}`);
-      Object.assign(curPet, patch);
-    }
-    await maybeUnlockBondFrameForPet({ userId: cleanId, user, pet: curPet });
+    const savedChat = await persistPetPatch(curPet, patch, {
+      delta: gainedPoints,
+      maxPoints: bond.maxPoints,
+      client: db,
+    });
+    Object.assign(curPet, savedChat || patch);
+    await maybeUnlockBondFrameForPet({ userId: cleanId, user, pet: curPet, client: db });
     return {
       gainedPoints,
       note: gainedPoints > 0 ? `*Tâm tình tương thông: **+${gainedPoints} Thiện Cảm** (${usedToday + 1}/${PET_BOND_INTERACT_DAILY_MAX})*` : '',
@@ -364,6 +369,14 @@ export async function savePetAiChatReply(userId, payload = {}, opts = {}) {
 
     if (!user || !pet) {
       return { success: false, status: 200, error: 'NO_ACTIVE_PET', message: 'Không tìm thấy Linh Thú đang xuất trận.' };
+    }
+    if (pet.status === 'injured') {
+      return {
+        success: false,
+        status: 200,
+        error: 'PET_INJURED',
+        message: `${pet.pet_name} đang bị Trọng Thương, cần hồi sinh bằng Cửu Chuyển Hoàn Hồn Lộ trong /explorer trước!`,
+      };
     }
 
     const now = opts.now instanceof Date ? opts.now : new Date();

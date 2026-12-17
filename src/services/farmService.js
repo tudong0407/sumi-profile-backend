@@ -14,7 +14,11 @@ export function __setRoleBuffLoaderForFarm(loader) {
 }
 import { tryGrantResetCardDrop, RESET_CARD_NAMES } from '../data/v23ResetDropCatalog.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
-import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import {
+  adjustUserLinhThachAtomic,
+  adjustUserFarmEssenceAtomic,
+  adjustInventoryQtyAtomic,
+} from '../utils/atomicLedger.js';
 import {
   FARM_SEEDS,
   FARM_SEED_BY_ID,
@@ -614,14 +618,12 @@ async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, now
   }
 
   let nextBal = Number(userRow?.linh_thach || 0) + gainLt;
-  const nextEssence = Number(userRow?.farm_essence || 0) + gainEssence;
+  let nextEssence = Number(userRow?.farm_essence || 0) + gainEssence;
 
   const ops = [
-    db.from('users').update({
-      farm_essence: nextEssence,
-      ...(starchActive ? { farm_yield_starch_active: false } : {}),
-      updated_at: nowIso,
-    }).eq('user_id', userId),
+    ...(starchActive
+      ? [db.from('users').update({ farm_yield_starch_active: false, updated_at: nowIso }).eq('user_id', userId)]
+      : []),
     ...readyPlots.map((p) =>
       db.from('user_farm_plots').update({
         seed_id: null,
@@ -642,9 +644,21 @@ async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, now
   if (opErr) {
     throw new Error(`Farm harvest update failed: ${opErr.message}`);
   }
+  let creditedEssence = false;
+  if (gainEssence > 0) {
+    const essRes = await adjustUserFarmEssenceAtomic(userId, gainEssence, { client: db });
+    if (!essRes.ok) {
+      throw new Error(`Farm harvest essence credit failed: ${essRes.error || 'UNKNOWN'}`);
+    }
+    creditedEssence = true;
+    if (essRes.newBalance !== null) nextEssence = essRes.newBalance;
+  }
   if (gainLt > 0) {
     const ltRes = await adjustUserLinhThachAtomic(userId, gainLt, { client: db });
     if (!ltRes.ok) {
+      if (creditedEssence && gainEssence > 0) {
+        await adjustUserFarmEssenceAtomic(userId, -gainEssence, { client: db }).catch(() => {});
+      }
       throw new Error(`Farm harvest LT credit failed: ${ltRes.error || 'UNKNOWN'}`);
     }
     if (ltRes.newBalance !== null) nextBal = ltRes.newBalance;
@@ -931,36 +945,58 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
           message: `Bạn đang mở **${curSlots}/${maxSlots}** ô canh tác (tối đa ${maxSlots} ô)!`,
         };
       }
+      const essRes = await adjustUserFarmEssenceAtomic(cleanId, -totalCost, { client: db });
+      if (!essRes.ok) {
+        if (essRes.error === 'INSUFFICIENT_FARM_ESSENCE') {
+          return {
+            success: false,
+            status: 400,
+            error: 'INSUFFICIENT_FARM_ESSENCE',
+            message: `Cần **${totalCost.toLocaleString('vi-VN')}** ${farmEmoji('farm_essence')} **Linh Quả Tiên Giới** để đổi **${qty}× ${item.name}** (hiện có **${Number(essRes.newBalance ?? curEssence).toLocaleString('vi-VN')}**).`,
+          };
+        }
+        throw new Error(`Exchange essence deduction failed: ${essRes.error || 'UNKNOWN'}`);
+      }
+      const finalEssence = Number(essRes.newBalance ?? nextEssence);
       const nextSlots = curSlots + qty;
-      await db.from('users').update({
-        farm_essence: nextEssence,
+      const { error: slotErr } = await db.from('users').update({
         farm_slots_unlocked: nextSlots,
         updated_at: nowIso,
       }).eq('user_id', cleanId);
+      if (slotErr) {
+        await adjustUserFarmEssenceAtomic(cleanId, totalCost, { client: db }).catch(() => {});
+        throw new Error(`Exchange farm slot unlock failed: ${slotErr.message}`);
+      }
       await loadAndSyncPlots(cleanId, nextSlots, now, db);
       invalidateInventoryCache(cleanId);
       return {
         success: true,
         exchange_id: item.exchange_id,
         quantity: qty,
-        farm_essence: nextEssence,
+        farm_essence: finalEssence,
         slots_unlocked: nextSlots,
-        message: `${item.icon} Đã mở khóa thêm **${qty} Ô Canh Tác** (Tổng: \`${nextSlots}/${maxSlots}\` ô) • Linh Quả còn lại: **${nextEssence.toLocaleString('vi-VN')}**!`,
+        message: `${item.icon} Đã mở khóa thêm **${qty} Ô Canh Tác** (Tổng: \`${nextSlots}/${maxSlots}\` ô) • Linh Quả còn lại: **${finalEssence.toLocaleString('vi-VN')}**!`,
       };
     }
 
     if (item.reward_kind === 'linh_thach') {
       const gainLt = item.reward_amount * qty;
-      const { error: essErr } = await db.from('users').update({
-        farm_essence: nextEssence,
-        updated_at: nowIso,
-      }).eq('user_id', cleanId);
-      if (essErr) {
-        throw new Error(`Exchange essence deduction failed: ${essErr.message}`);
+      const essRes = await adjustUserFarmEssenceAtomic(cleanId, -totalCost, { client: db });
+      if (!essRes.ok) {
+        if (essRes.error === 'INSUFFICIENT_FARM_ESSENCE') {
+          return {
+            success: false,
+            status: 400,
+            error: 'INSUFFICIENT_FARM_ESSENCE',
+            message: `Cần **${totalCost.toLocaleString('vi-VN')}** ${farmEmoji('farm_essence')} **Linh Quả Tiên Giới** để đổi **${qty}× ${item.name}** (hiện có **${Number(essRes.newBalance ?? curEssence).toLocaleString('vi-VN')}**).`,
+          };
+        }
+        throw new Error(`Exchange essence deduction failed: ${essRes.error || 'UNKNOWN'}`);
       }
+      const finalEssence = Number(essRes.newBalance ?? nextEssence);
       const ltRes = await adjustUserLinhThachAtomic(cleanId, gainLt, { client: db });
       if (!ltRes.ok) {
-        await db.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
+        await adjustUserFarmEssenceAtomic(cleanId, totalCost, { client: db }).catch(() => {});
         throw new Error(`Exchange LT credit failed: ${ltRes.error || 'UNKNOWN'}`);
       }
       const nextBal = Number(ltRes.newBalance ?? (Number(user.linh_thach || 0) + gainLt));
@@ -972,8 +1008,8 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
         role_farm_lt_pct: 0,
         reward_linh_thach: gainLt,
         linh_thach: nextBal,
-        farm_essence: nextEssence,
-        message: `${em('su_linhthach')} Quy đổi thành công **+${gainLt.toLocaleString('vi-VN')} Linh Thạch**! (Ví: **${nextBal.toLocaleString('vi-VN')} LT** • Linh Quả còn: **${nextEssence.toLocaleString('vi-VN')}**)`,
+        farm_essence: finalEssence,
+        message: `${em('su_linhthach')} Quy đổi thành công **+${gainLt.toLocaleString('vi-VN')} Linh Thạch**! (Ví: **${nextBal.toLocaleString('vi-VN')} LT** • Linh Quả còn: **${finalEssence.toLocaleString('vi-VN')}**)`,
       };
     }
 
@@ -1012,10 +1048,19 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
       };
     }
 
-    const { error: essErr } = await db.from('users').update({ farm_essence: nextEssence, updated_at: nowIso }).eq('user_id', cleanId);
-    if (essErr) {
-      throw new Error(`Exchange essence deduction failed: ${essErr.message}`);
+    const essRes = await adjustUserFarmEssenceAtomic(cleanId, -totalCost, { client: db });
+    if (!essRes.ok) {
+      if (essRes.error === 'INSUFFICIENT_FARM_ESSENCE') {
+        return {
+          success: false,
+          status: 400,
+          error: 'INSUFFICIENT_FARM_ESSENCE',
+          message: `Cần **${totalCost.toLocaleString('vi-VN')}** ${farmEmoji('farm_essence')} **Linh Quả Tiên Giới** để đổi **${qty}× ${item.name}** (hiện có **${Number(essRes.newBalance ?? curEssence).toLocaleString('vi-VN')}**).`,
+        };
+      }
+      throw new Error(`Exchange essence deduction failed: ${essRes.error || 'UNKNOWN'}`);
     }
+    const finalEssence = Number(essRes.newBalance ?? nextEssence);
 
     if (sharedDailyBaitCheck) {
       const { fishProf, todayKey, sameDay, nextBoughtToday } = sharedDailyBaitCheck;
@@ -1062,7 +1107,7 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
         fishWriteErr = upsErr;
       }
       if (fishWriteErr) {
-        await db.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
+        await adjustUserFarmEssenceAtomic(cleanId, totalCost, { client: db }).catch(() => {});
         throw new Error(`Exchange fishing profile daily cap update failed: ${fishWriteErr.message}`);
       }
     }
@@ -1076,7 +1121,7 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
       { client: db },
     );
     if (!invRes.ok) {
-      await db.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
+      await adjustUserFarmEssenceAtomic(cleanId, totalCost, { client: db }).catch(() => {});
       if (sharedDailyBaitCheck) {
         try {
           const rollbackPatch = sharedDailyBaitCheck.fishProf
@@ -1121,9 +1166,9 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
       item_id: item.item_id,
       quantity: totalGain,
       inventory_quantity: nextQty,
-      farm_essence: nextEssence,
+      farm_essence: finalEssence,
       ...(sharedDailyBaitCheck ? { huyet_long_bought_today: sharedDailyBaitCheck.nextBoughtToday } : {}),
-      message: `${item.icon} Quy đổi thành công **+${totalGain} ${item.name}**! (Trong túi: \`${nextQty}\` • Linh Quả còn: **${nextEssence.toLocaleString('vi-VN')}**)`,
+      message: `${item.icon} Quy đổi thành công **+${totalGain} ${item.name}**! (Trong túi: \`${nextQty}\` • Linh Quả còn: **${finalEssence.toLocaleString('vi-VN')}**)`,
     };
   });
 }
@@ -1294,10 +1339,14 @@ export function evaluateFarmAutoProtect(row, protectQty, now = new Date()) {
   const nowMs = now.getTime();
   const { matureMs, wiltDeadlineMs } = computePlotTimings(row, seed, now);
   if (nowMs >= matureMs) return { shouldProtect: false };
+  // Không tốn bùa nếu ô chắc chắn chín trước hạn héo (`wiltDeadlineMs >= matureMs`) hoặc ĐÃ héo (`remWiltMs <= 0`)
+  if (!(wiltDeadlineMs < matureMs)) return { shouldProtect: false };
   const remWiltMs = wiltDeadlineMs - nowMs;
-  if (remWiltMs > FARM_PROTECT_TRIGGER_WINDOW_MS) return { shouldProtect: false };
+  if (remWiltMs <= 0 || remWiltMs > FARM_PROTECT_TRIGGER_WINDOW_MS) return { shouldProtect: false };
   const protectExtHours = Number(getRuntimeConfig('farm_bond').protectExtHours ?? 2);
-  const newLastCaredIso = new Date(new Date(row.last_cared_at || row.planted_at || now).getTime() + protectExtHours * 3600000).toISOString();
+  const extMs = protectExtHours * 3600000;
+  if (wiltDeadlineMs + extMs <= nowMs) return { shouldProtect: false };
+  const newLastCaredIso = new Date(new Date(row.last_cared_at || row.planted_at || now).getTime() + extMs).toISOString();
   return {
     shouldProtect: true,
     seed,
@@ -1355,15 +1404,34 @@ export async function activateFarmAutoCard(userId, options = {}) {
 export async function useFarmGrowthMed(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
+  const db = options.supabase !== undefined ? options.supabase : supabase;
+  if (!db) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
 
   return withFarmLock(cleanId, async () => {
     const now = options.now instanceof Date ? options.now : new Date();
     const nowIso = now.toISOString();
-    const { user } = await ensureUserInitialized(cleanId, { username: options.username });
+    let user = null;
+    if (db !== _supabase) {
+      const { data: uRow } = await db.from('users').select('*').eq('user_id', cleanId).maybeSingle();
+      user = uRow || null;
+    } else {
+      const initRes = await ensureUserInitialized(cleanId, { username: options.username });
+      user = initRes?.user || null;
+    }
+    const { plots } = await loadAndSyncPlots(cleanId, user?.farm_slots_unlocked, now, db);
+    const growing = plots.filter((p) => p.computed_status === 'growing' && p.seed);
+    if (growing.length === 0 && user?.farm_growth_med_active) {
+      return {
+        success: false,
+        status: 409,
+        error: 'ALREADY_ACTIVE',
+        message: `${em('farm_growth_med')} Bạn đã chuẩn bị sẵn **Thuốc Kích Thích Tăng Trưởng (-25% thời gian chín)** cho vụ trồng/ấp trứng kế tiếp rồi!`,
+      };
+    }
+
     let deductedGrowthMed = false;
     if (!options.skipInventoryCheck) {
-      const invRes = await adjustInventoryQtyAtomic(cleanId, 'farm_growth_med', 'consumable', -1, null, { client: supabase });
+      const invRes = await adjustInventoryQtyAtomic(cleanId, 'farm_growth_med', 'consumable', -1, null, { client: db });
       if (!invRes.ok) {
         if (invRes.error === 'INSUFFICIENT_QTY') {
           return { success: false, status: 400, error: 'NO_ITEM', message: `Bạn không có ${em('farm_growth_med')} **Thuốc Kích Thích Tăng Trưởng**!` };
@@ -1377,15 +1445,13 @@ export async function useFarmGrowthMed(userId, options = {}) {
       const fbCfg = getRuntimeConfig('farm_bond');
       const growthMedReduceRate = Number(fbCfg.growthMedReducePct ?? FARM_GROWTH_MED_REDUCTION_RATE);
       const careSpeedupMs = Number(fbCfg.careSpeedupMin ?? 30) * 60000;
-      const { plots } = await loadAndSyncPlots(cleanId, user?.farm_slots_unlocked, now);
-      const growing = plots.filter((p) => p.computed_status === 'growing' && p.seed);
       if (growing.length > 0) {
         const pResults = await Promise.all(growing.map((p) => {
           const shiftMs = Math.round(p.seed.growth_hours * 3600000 * growthMedReduceRate);
           const newPlantedMs = new Date(p.planted_at || nowIso).getTime() - shiftMs;
           const { careCount } = computePlotTimings(p, p.seed, now);
           const nextMatureMs = newPlantedMs + p.seed.growth_hours * 3600000 - careCount * careSpeedupMs;
-          return supabase.from('user_farm_plots').update({
+          return db.from('user_farm_plots').update({
             planted_at: new Date(newPlantedMs).toISOString(),
             status: now.getTime() >= nextMatureMs ? 'ready' : 'growing',
             updated_at: nowIso,
@@ -1402,12 +1468,12 @@ export async function useFarmGrowthMed(userId, options = {}) {
         };
       }
 
-      const { error: uErr } = await supabase.from('users').update({ farm_growth_med_active: true, updated_at: nowIso }).eq('user_id', cleanId);
+      const { error: uErr } = await db.from('users').update({ farm_growth_med_active: true, updated_at: nowIso }).eq('user_id', cleanId);
       if (uErr) throw new Error(uErr.message);
       if (deductedGrowthMed) invalidateInventoryCache(cleanId);
     } catch (err) {
       if (deductedGrowthMed) {
-        await adjustInventoryQtyAtomic(cleanId, 'farm_growth_med', 'consumable', 1, null, { client: supabase }).catch(() => {});
+        await adjustInventoryQtyAtomic(cleanId, 'farm_growth_med', 'consumable', 1, null, { client: db }).catch(() => {});
       }
       throw err;
     }
@@ -1696,10 +1762,17 @@ export async function runFarmAutoProtectAndAutomation(options = {}) {
         .select('user_id, linh_thach, farm_essence, farm_slots_unlocked, farm_auto_until, farm_yield_starch_active')
         .eq('user_id', uid)
         .maybeSingle();
-      if (!uRow || (uRow.farm_auto_until && uRow.farm_auto_until > nowIso)) return null;
+      const autoUntilMs = uRow?.farm_auto_until ? new Date(uRow.farm_auto_until).getTime() : 0;
+      if (!uRow || (Number.isFinite(autoUntilMs) && autoUntilMs > now.getTime())) return null;
 
-      const bondInfo = await getActivePetBondBuffs(uid).catch(() => null);
-      if (!bondInfo?.hasPet || Number(bondInfo?.buffs?.autoFarmChancePct || 0) <= 0) return null;
+      // Chặn Pet đang Trọng Thương (`injured`) hoặc đang đi Khám Phá (`exploring`) tự chăm/thu hoạch nông trại
+      const bondInfo = await getActivePetBondBuffs(uid, { excludeExploring: true, client: db }).catch(() => null);
+      if (
+        !bondInfo?.hasPet
+        || bondInfo.petStatus === 'exploring'
+        || bondInfo.petStatus === 'injured'
+        || Number(bondInfo?.buffs?.autoFarmChancePct || 0) <= 0
+      ) return null;
 
       const { plots } = await loadAndSyncPlots(uid, uRow.farm_slots_unlocked, now, db);
       const dueUnrolled = plots.filter((p) => p.needs_care && p.pet_auto_rolled_cycle !== getPetCareCycleKey(p));

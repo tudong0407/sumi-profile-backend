@@ -38,6 +38,7 @@ import {
   SIGNATURE_STAGE_CONFIG,
   SIGNATURE_OFF_OWNER_LABEL,
   normalizeSignatureStage,
+  getSignatureRelicAssetPath,
   getSignatureRelicStageStats,
   getSignatureRelicUltimateForStage,
   getSignatureRelicGenesisForStage,
@@ -128,12 +129,13 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
 
   // 1. Exact ID matches first
   const visiblePets = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi || isFuyumi);
+  const visibleItems = EQUIPMENT_CATALOG.filter((i) => !i.is_exclusive_fuyumi || isFuyumi);
   const visibleDomains = DOMAIN_CATALOG.filter((d) => !d.is_exclusive_fuyumi || isFuyumi);
   const visibleSenses = DIVINE_SENSE_CATALOG.filter((s) => !s.is_exclusive_fuyumi || isFuyumi);
   const visibleRealms = DIVINE_REALM_CATALOG.filter((r) => !r.is_exclusive_fuyumi || isFuyumi);
 
   let matchedPet = visiblePets.find((p) => p.pet_type.toLowerCase() === qLower);
-  let matchedItem = EQUIPMENT_CATALOG.find((i) => i.item_id.toLowerCase() === qLower);
+  let matchedItem = visibleItems.find((i) => i.item_id.toLowerCase() === qLower);
   let matchedDomain = visibleDomains.find((d) => d.domain_id.toLowerCase() === qLower);
   let matchedSense = visibleSenses.find((s) => s.sense_id.toLowerCase() === qLower);
   let matchedRealm = visibleRealms.find((r) => r.realm_id.toLowerCase() === qLower);
@@ -203,20 +205,22 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   if (!hasExactMatch()) {
     if (qLower.endsWith('_evo')) {
       const baseItemId = qLower.slice(0, -4);
-      if (ALL_EQUIP_EVOLUTIONS[baseItemId] && EQUIPMENT_BY_ID[baseItemId]) {
-        matchedItem = EQUIPMENT_BY_ID[baseItemId];
+      const baseItem = EQUIPMENT_BY_ID[baseItemId];
+      if (ALL_EQUIP_EVOLUTIONS[baseItemId] && baseItem && (!baseItem.is_exclusive_fuyumi || isFuyumi)) {
+        matchedItem = baseItem;
         matchedByEvolvedItemName = true;
       }
     }
     if (!matchedItem) {
-      matchedItem = EQUIPMENT_CATALOG.find((i) => normText(i.item_name) === qNorm)
-        || EQUIPMENT_CATALOG.find((i) => normText(i.item_name).includes(qNorm) || i.item_id.toLowerCase().includes(qLower));
+      matchedItem = visibleItems.find((i) => normText(i.item_name) === qNorm)
+        || visibleItems.find((i) => normText(i.item_name).includes(qNorm) || i.item_id.toLowerCase().includes(qLower));
     }
     if (!matchedItem) {
       const hitItemEvo = Object.entries(ALL_EQUIP_EVOLUTIONS).find(([, ev]) => normText(ev.evolved_name) === qNorm)
         || Object.entries(ALL_EQUIP_EVOLUTIONS).find(([, ev]) => normText(ev.evolved_name).includes(qNorm));
       if (hitItemEvo) {
-        matchedItem = EQUIPMENT_BY_ID[hitItemEvo[0]] || null;
+        const candItem = EQUIPMENT_BY_ID[hitItemEvo[0]] || null;
+        matchedItem = (candItem && (!candItem.is_exclusive_fuyumi || isFuyumi)) ? candItem : null;
         if (matchedItem) matchedByEvolvedItemName = true;
       }
     }
@@ -678,11 +682,20 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     if (Number(c.weekly_limit || 0) > 0) limitParts.push(`Mua tối đa **${c.weekly_limit}/tuần**`);
     if (Number(c.daily_limit || 0) > 0) limitParts.push(`Mua tối đa **${c.daily_limit}/ngày**`);
     if (Number(c.max_stack || 0) > 0) limitParts.push(`Tích trữ tối đa **${c.max_stack}** trong túi`);
+    const CONSUMABLE_ASSET_OVERRIDES = {
+      pill_ess_1: 'assets/alchemy/pill_ess_1.webp',
+      pill_ess_2: 'assets/alchemy/pill_ess_2.webp',
+      gacha_ticket_domain: 'assets/shop/gacha_ticket_equip.webp',
+      unique_selector_card: 'assets/shop/mythic_selector_card.webp',
+      pet_bond_card: 'assets/badges/bond_tier_max.png',
+    };
     const consImageUrl = c.file
       ? publicAssetUrl(c.file)
-      : c.image_file
-        ? `${PUBLIC_BASE_URL}/assets/${c.image_file}?v=1.6`
-        : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`shop/${c.item_id}.png`)}`;
+      : CONSUMABLE_ASSET_OVERRIDES[c.item_id]
+        ? publicAssetUrl(CONSUMABLE_ASSET_OVERRIDES[c.item_id])
+        : c.image_file
+          ? `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(c.image_file)}`
+          : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`shop/${c.item_id}.png`)}`;
 
     if (dpPotion) {
       return {
@@ -798,22 +811,50 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   if (matchedDomain) {
     const d = matchedDomain;
     const isInf = d.is_exclusive_fuyumi || d.base_energy >= 999;
+    const isSigDom = Boolean(d.is_signature_domain || d.rarity_key === 'cuu_cuc');
+    const reqFormLower = String(form || '').trim().toLowerCase();
+    const sigStage = isSigDom
+      ? normalizeSignatureStage(reqFormLower === 's3' || reqFormLower === 'hn' ? 3 : reqFormLower === 's2' || reqFormLower === 'evo' ? 2 : 1)
+      : 0;
     const dismantleVal = { common: 6, rare: 15, epic: 36, mythic: 85 }[d.rarity_key] || 6;
+    const ownerPetMeta = isSigDom && d.signature_pet_type ? PET_BY_TYPE[d.signature_pet_type] : null;
     const sourceText = d.is_exclusive_fuyumi
       ? 'Tối Thượng Thần Thoại • **ĐỘC NHẤT TOÀN SERVER (1 bản)**'
-      : `Gacha \`/roll loai:domain\` (**${d.drop_rate}%** bậc ${d.rarity})${d.is_unique ? ' • **ĐỘC NHẤT TOÀN SERVER**' : ''}`;
+      : isSigDom
+        ? `Đài Quay Trấn \`/quaytran\` (**0.0065%** bậc Cứu Cực • Chuyên Dụng Huyết Tộc **${d.owner_pet_name || ownerPetMeta?.pet_name || d.signature_pet_type}**)`
+        : `Gacha \`/roll loai:domain\` (**${d.drop_rate}%** bậc ${d.rarity})${d.is_unique ? ' • **ĐỘC NHẤT TOÀN SERVER**' : ''}`;
+    const sigStageStats = isSigDom ? getSignatureRelicStageStats(d, sigStage, false) : null;
+    const sigStatParts = sigStageStats
+      ? [
+          sigStageStats.bonus_atk ? `ATK +${sigStageStats.bonus_atk}` : null,
+          sigStageStats.bonus_def ? `DEF +${sigStageStats.bonus_def}` : null,
+          sigStageStats.bonus_spd ? `SPD +${sigStageStats.bonus_spd}` : null,
+          sigStageStats.bonus_hp ? `HP +${sigStageStats.bonus_hp}` : null,
+          sigStageStats.bonus_crit ? `Crit +${sigStageStats.bonus_crit}%` : null,
+        ].filter(Boolean)
+      : [];
     const lines = [
       `• **Mã UID:** \`${d.domain_id}\` • **Hệ Vực:** ${domainElementEmoji(d.element)} **${d.element}**`,
-      `• **Phẩm chất:** ${tierEmoji(d.rarity_key)} **${d.rarity}** • **Linh Mạch Gốc:** \`${isInf ? '∞' : d.base_energy}\` (Kích hoạt từ Hiệp 2)`,
+      `• **Phẩm chất:** ${tierEmoji(d.rarity_key)} **${d.rarity}**${isSigDom ? ` *(Dạng ${sigStage}/3 • Tinh Luyện R1–R5 • Khắc Ấn D–S)*` : ''} • **Linh Mạch Gốc:** \`${isInf ? '∞' : d.base_energy}\` (Kích hoạt từ Hiệp 2)`,
+      sigStatParts.length > 0 ? `• **Chỉ Số Cộng Thêm (Dạng ${sigStage}):** ${sigStatParts.join(' • ')}` : null,
       `• ${em('su_sparkle')} **Buff phe mình:** ${d.buff_desc}`,
       `• ${em('su_thunder_hax')} **Debuff phe địch:** ${d.debuff_desc}`,
       d.enemy_active_debuff_pierce > 0 ? `• **Xuyên Kháng Vực:** Gây \`${Math.round(d.enemy_active_debuff_pierce * 100)}%\` Debuff xuyên qua Lãnh Vực địch` : null,
       d.enemy_buff_suppression > 0 ? `• **Áp Chế Buff Vực Địch:** Giảm \`${Math.round(d.enemy_buff_suppression * 100)}%\` Buff của Lãnh Vực đối phương` : null,
       d.dao_ap ? `• ${em('dao_ap_crest')} **Debuff Cấp 2 « Đạo Áp » (${d.dao_ap.durationTurns} hiệp):** Kích hoạt ở hiệp kế tiếp sau khi đánh vỡ Linh Vực địch — ${d.dao_ap.label}` : null,
+      isSigDom && d.signature_genesis?.name ? `• ${tierEmoji('cuu_cuc')} **Thần Kỹ Sáng Thế (Dạng 3):** **${d.signature_genesis.name}** — *${d.signature_genesis.desc}*` : null,
       `• **Nguồn sở hữu:** ${sourceText}`,
-      d.is_exclusive_fuyumi ? null : `• **Thu hồi (\`/linhvuc hanh_dong:dismantle\`):** **${dismantleVal}** ${lt}`,
+      d.is_exclusive_fuyumi
+        ? null
+        : isSigDom
+          ? '• **Bảo vệ:** Không thể phân giải *(khóa bảo vệ 2 chiều Cứu Cực • nâng cấp Dạng 1→3 tại `/quaytran` & Khắc Ấn tại `/enchant loai:domain`)*'
+          : `• **Thu hồi (\`/linhvuc hanh_dong:dismantle\`):** **${dismantleVal}** ${lt}`,
       `• *Dùng \`/linhvuc hanh_dong:equip ma_id:${d.domain_id}\` để kích hoạt.*`,
     ].filter(Boolean);
+
+    const domImageUrl = isSigDom
+      ? publicAssetUrl(getSignatureRelicAssetPath(d.domain_id, sigStage) || d.file || `assets/domains/${d.domain_id}_s1.webp`)
+      : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`domains/${d.domain_id}.png`)}`;
 
     return {
       success: true,
@@ -822,8 +863,8 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       name: d.name,
       title: `${domainEmoji(d.domain_id, em('su_arena'))} LINH VỰC: ${d.name}`,
       description: lines.join('\n'),
-      color: d.rarity_key === 'supreme' ? '#ec4899' : d.rarity_key === 'mythic' ? '#f59e0b' : d.rarity_key === 'epic' ? '#a855f7' : d.rarity_key === 'rare' ? '#3b82f6' : '#94a3b8',
-      image_url: `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`domains/${d.domain_id}.png`)}`,
+      color: isSigDom ? '#f43f5e' : d.rarity_key === 'supreme' ? '#ec4899' : d.rarity_key === 'mythic' ? '#f59e0b' : d.rarity_key === 'epic' ? '#a855f7' : d.rarity_key === 'rare' ? '#3b82f6' : '#94a3b8',
+      image_url: domImageUrl,
       footer: '',
     };
   }
@@ -831,10 +872,31 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   if (matchedSense) {
     const s = matchedSense;
     const isInf = s.is_exclusive_fuyumi || s.bonus_energy >= 999;
+    const isSigDom = Boolean(s.is_signature_domain || s.rarity_key === 'cuu_cuc');
+    const reqFormLower = String(form || '').trim().toLowerCase();
+    const sigStage = isSigDom
+      ? normalizeSignatureStage(reqFormLower === 's3' || reqFormLower === 'hn' ? 3 : reqFormLower === 's2' || reqFormLower === 'evo' ? 2 : 1)
+      : 0;
     const dismantleVal = { common: 6, rare: 15, epic: 36, mythic: 85 }[s.rarity_key] || 6;
+    const ownerPetMeta = isSigDom && s.signature_pet_type ? PET_BY_TYPE[s.signature_pet_type] : null;
     const sourceText = s.is_exclusive_fuyumi
       ? 'Tối Thượng Thần Thoại • **ĐỘC NHẤT TOÀN SERVER (1 bản)**'
-      : `Gacha \`/roll loai:domain\` (**${s.drop_rate}%** bậc ${s.rarity})${s.is_unique ? ' • **ĐỘC NHẤT TOÀN SERVER**' : ''}`;
+      : isSigDom
+        ? `Đài Quay Trấn \`/quaytran\` (**0.0065%** bậc Cứu Cực • Chuyên Dụng Huyết Tộc **${s.owner_pet_name || ownerPetMeta?.pet_name || s.signature_pet_type}**)`
+        : `Gacha \`/roll loai:domain\` (**${s.drop_rate}%** bậc ${s.rarity})${s.is_unique ? ' • **ĐỘC NHẤT TOÀN SERVER**' : ''}`;
+    const sigStageStats = isSigDom ? getSignatureRelicStageStats(s, sigStage, false) : null;
+    const sigStatParts = sigStageStats
+      ? [
+          sigStageStats.bonus_atk ? `ATK +${sigStageStats.bonus_atk}` : null,
+          sigStageStats.bonus_def ? `DEF +${sigStageStats.bonus_def}` : null,
+          sigStageStats.bonus_spd ? `SPD +${sigStageStats.bonus_spd}` : null,
+          sigStageStats.bonus_hp ? `HP +${sigStageStats.bonus_hp}` : null,
+          sigStageStats.bonus_crit ? `Crit +${sigStageStats.bonus_crit}%` : null,
+        ].filter(Boolean)
+      : [];
+    const senseImageUrl = isSigDom
+      ? publicAssetUrl(getSignatureRelicAssetPath(s.sense_id, sigStage) || s.file || `assets/domains/${s.sense_id}_s1.webp`)
+      : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`domains/${s.sense_id}.png`)}`;
     return {
       success: true,
       category: 'sense',
@@ -842,26 +904,53 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       name: s.name,
       title: `${senseEmoji(s.sense_id, em('su_sparkle'))} THẦN THỨC: ${s.name}`,
       description: [
-        `• **Mã UID:** \`${s.sense_id}\` • ${tierEmoji(s.rarity_key)} **${s.rarity}**`,
+        `• **Mã UID:** \`${s.sense_id}\` • ${tierEmoji(s.rarity_key)} **${s.rarity}**${isSigDom ? ` *(Dạng ${sigStage}/3 • Tinh Luyện R1–R5 • Khắc Ấn D–S)*` : ''}`,
+        sigStatParts.length > 0 ? `• **Chỉ Số Cộng Thêm (Dạng ${sigStage}):** ${sigStatParts.join(' • ')}` : null,
         `• **Gia tăng Linh Mạch:** \`+${isInf ? '∞' : s.bonus_energy}\` • **Cường Hóa Buff Vực:** \`+${Math.round((s.buff_boost_pct || 0) * 100)}%\``,
         s.clash_resist_chance > 0 ? `• **Kháng Trừ Linh Mạch Khắc Vực:** \`${Math.round(s.clash_resist_chance * 100)}%\`` : null,
         `• **Hiệu ứng:** ${s.desc}`,
+        isSigDom && s.signature_genesis?.name ? `• ${tierEmoji('cuu_cuc')} **Thần Kỹ Sáng Thế (Dạng 3):** **${s.signature_genesis.name}** — *${s.signature_genesis.desc}*` : null,
         `• **Nguồn sở hữu:** ${sourceText}`,
-        s.is_exclusive_fuyumi ? null : `• **Thu hồi (\`/linhvuc hanh_dong:dismantle\`):** **${dismantleVal}** ${lt}`,
+        s.is_exclusive_fuyumi
+          ? null
+          : isSigDom
+            ? '• **Bảo vệ:** Không thể phân giải *(khóa bảo vệ 2 chiều Cứu Cực • nâng cấp Dạng 1→3 tại `/quaytran` & Khắc Ấn tại `/enchant loai:domain`)*'
+            : `• **Thu hồi (\`/linhvuc hanh_dong:dismantle\`):** **${dismantleVal}** ${lt}`,
         `• *Dùng \`/linhvuc hanh_dong:equip ma_id:${s.sense_id}\` để gắn vào Linh Vực.*`,
       ].filter(Boolean).join('\n'),
-      color: s.rarity_key === 'supreme' ? '#ec4899' : '#38bdf8',
-      image_url: `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`domains/${s.sense_id}.png`)}`,
+      color: isSigDom ? '#f43f5e' : s.rarity_key === 'supreme' ? '#ec4899' : '#38bdf8',
+      image_url: senseImageUrl,
       footer: '',
     };
   }
 
   if (matchedRealm) {
     const r = matchedRealm;
+    const isSigDom = Boolean(r.is_signature_domain || r.rarity_key === 'cuu_cuc');
+    const reqFormLower = String(form || '').trim().toLowerCase();
+    const sigStage = isSigDom
+      ? normalizeSignatureStage(reqFormLower === 's3' || reqFormLower === 'hn' ? 3 : reqFormLower === 's2' || reqFormLower === 'evo' ? 2 : 1)
+      : 0;
     const dismantleVal = { common: 6, rare: 15, epic: 36, mythic: 85 }[r.rarity_key] || 6;
+    const ownerPetMeta = isSigDom && r.signature_pet_type ? PET_BY_TYPE[r.signature_pet_type] : null;
     const sourceText = r.is_exclusive_fuyumi
       ? 'Tối Thượng Thần Thoại • **ĐỘC NHẤT TOÀN SERVER (1 bản)**'
-      : `Gacha \`/roll loai:domain\` (**${r.drop_rate}%** bậc ${r.rarity})${r.is_unique ? ' • **ĐỘC NHẤT TOÀN SERVER**' : ''}`;
+      : isSigDom
+        ? `Đài Quay Trấn \`/quaytran\` (**0.0065%** bậc Cứu Cực • Chuyên Dụng Huyết Tộc **${r.owner_pet_name || ownerPetMeta?.pet_name || r.signature_pet_type}**)`
+        : `Gacha \`/roll loai:domain\` (**${r.drop_rate}%** bậc ${r.rarity})${r.is_unique ? ' • **ĐỘC NHẤT TOÀN SERVER**' : ''}`;
+    const sigStageStats = isSigDom ? getSignatureRelicStageStats(r, sigStage, false) : null;
+    const sigStatParts = sigStageStats
+      ? [
+          sigStageStats.bonus_atk ? `ATK +${sigStageStats.bonus_atk}` : null,
+          sigStageStats.bonus_def ? `DEF +${sigStageStats.bonus_def}` : null,
+          sigStageStats.bonus_spd ? `SPD +${sigStageStats.bonus_spd}` : null,
+          sigStageStats.bonus_hp ? `HP +${sigStageStats.bonus_hp}` : null,
+          sigStageStats.bonus_crit ? `Crit +${sigStageStats.bonus_crit}%` : null,
+        ].filter(Boolean)
+      : [];
+    const realmImageUrl = isSigDom
+      ? publicAssetUrl(getSignatureRelicAssetPath(r.realm_id, sigStage) || r.file || `assets/domains/${r.realm_id}_s1.webp`)
+      : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`domains/${r.realm_id}.png`)}`;
     return {
       success: true,
       category: 'realm',
@@ -869,15 +958,21 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       name: r.name,
       title: `${realmEmojiById(r.realm_id, em('su_arena'))} THẦN CẢNH: ${r.name}`,
       description: [
-        `• **Mã UID:** \`${r.realm_id}\` • ${tierEmoji(r.rarity_key)} **${r.rarity}**`,
+        `• **Mã UID:** \`${r.realm_id}\` • ${tierEmoji(r.rarity_key)} **${r.rarity}**${isSigDom ? ` *(Dạng ${sigStage}/3 • Tinh Luyện R1–R5 • Khắc Ấn D–S)*` : ''}`,
+        sigStatParts.length > 0 ? `• **Chỉ Số Cộng Thêm (Dạng ${sigStage}):** ${sigStatParts.join(' • ')}` : null,
         `• **Cường Hóa Debuff Vực:** \`+${Math.round((r.debuff_boost_pct || 0) * 100)}%\``,
         `• **Hiệu ứng:** ${r.desc}`,
+        isSigDom && r.signature_genesis?.name ? `• ${tierEmoji('cuu_cuc')} **Thần Kỹ Sáng Thế (Dạng 3):** **${r.signature_genesis.name}** — *${r.signature_genesis.desc}*` : null,
         `• **Nguồn sở hữu:** ${sourceText}`,
-        r.is_exclusive_fuyumi ? null : `• **Thu hồi (\`/linhvuc hanh_dong:dismantle\`):** **${dismantleVal}** ${lt}`,
+        r.is_exclusive_fuyumi
+          ? null
+          : isSigDom
+            ? '• **Bảo vệ:** Không thể phân giải *(khóa bảo vệ 2 chiều Cứu Cực • nâng cấp Dạng 1→3 tại `/quaytran` & Khắc Ấn tại `/enchant loai:domain`)*'
+            : `• **Thu hồi (\`/linhvuc hanh_dong:dismantle\`):** **${dismantleVal}** ${lt}`,
         `• *Dùng \`/linhvuc hanh_dong:equip ma_id:${r.realm_id}\` để gắn vào Linh Vực.*`,
       ].filter(Boolean).join('\n'),
-      color: r.rarity_key === 'supreme' ? '#ec4899' : '#f43f5e',
-      image_url: `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`domains/${r.realm_id}.png`)}`,
+      color: isSigDom ? '#f43f5e' : r.rarity_key === 'supreme' ? '#ec4899' : '#f43f5e',
+      image_url: realmImageUrl,
       footer: '',
     };
   }
@@ -951,7 +1046,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         `• **Cách dùng:** \`/equip loai:background ma_id:${b.bg_id}\``,
       ].join('\n'),
       color: '#ec4899',
-      image_url: `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(b.file)}`,
+      image_url: b.available === false ? '' : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(b.file)}`,
       footer: '',
     };
   }
@@ -994,7 +1089,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       ].join('\n'),
       color: (isHn || f.rarity_key === 'hon_nguyen') ? '#ec4899' : isBond ? '#f43f5e' : isMerchant ? '#f59e0b' : '#a855f7',
       image_url: isMerchant
-        ? `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(f.image_path || `frames/${f.frame_id}.png`)}`
+        ? `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(f.image_path || `quanli/frames/${f.frame_id}.png`)}`
         : (isHn || isBond || isPaidFrame || hasCustomBonus) ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png?v=1.8c` : '',
       footer: '',
     };
@@ -1011,7 +1106,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       title: `${tierEmoji(st.tier_key === 'supreme' ? 'mythic' : st.tier_key)} NGUYÊN THẠCH: ${st.name}`,
       description: [
         `• **Mã UID:** \`${st.stone_id}\` • **Phân khúc:** ${tier?.name || st.tier_key}`,
-        `• **Giá cắt (\`/dothach\`):** **${(tier?.price || 0).toLocaleString('vi-VN')}** ${lt} • **Phí đổi sạp:** **${(tier?.reroll_cost || 0).toLocaleString('vi-VN')}** ${lt}`,
+        `• **Giá cắt (tính năng cũ đã ngừng hoạt động):** **${(tier?.price || 0).toLocaleString('vi-VN')}** ${lt} • **Phí đổi sạp:** **${(tier?.reroll_cost || 0).toLocaleString('vi-VN')}** ${lt}`,
         `• **Tỉ lệ nổ Cực Phẩm:** \`${((tier?.supreme_rate || 0) * 100).toFixed(2)}%\``,
         `• **Bí văn mô tả:** *${st.lore}*`,
       ].join('\n'),
@@ -1077,7 +1172,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       title: `${em('su_sparkle')} QUẺ KHÍ VẬN: ${ft.label}`,
       description: [
         `• **Mã Quẻ:** \`${ft.tier_key}\` • **Tỉ lệ rút (\`/gieoque\`):** **${ft.weight}%**`,
-        `• **Hiệu ứng:** **${ft.exp_pct >= 0 ? `+${ft.exp_pct}%` : `${ft.exp_pct}%`} EXP** • **${ft.lt_pct >= 0 ? `+${ft.lt_pct}%` : `${ft.lt_pct}%`} LT** • **${ft.luck_pct >= 0 ? `+${ft.luck_pct}%` : `${ft.luck_pct}%`} Luck** *(áp dụng cho \`/roll\` & \`/dothach\` trong ngày, cộng dồn với Luck Potion)*`,
+        `• **Hiệu ứng:** **${ft.exp_pct >= 0 ? `+${ft.exp_pct}%` : `${ft.exp_pct}%`} EXP** • **${ft.lt_pct >= 0 ? `+${ft.lt_pct}%` : `${ft.lt_pct}%`} LT** • **${ft.luck_pct >= 0 ? `+${ft.luck_pct}%` : `${ft.luck_pct}%`} Luck** *(áp dụng cho \`/roll\` trong ngày, cộng dồn với Luck Potion)*`,
       ].join('\n'),
       color: ft.color || '#38bdf8',
       image_url: '',

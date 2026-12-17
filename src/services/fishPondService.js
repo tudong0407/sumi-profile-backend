@@ -1179,14 +1179,14 @@ export async function feedFishPondSlots(userId, { feedId, slotIndex = null, bags
           message: desc,
         };
       }
-      if (target.feed_hours_remaining >= POND_MAX_FEED_HOURS_PER_SLOT) {
-        const desc = `• **Ô #${parsedSlot}** đã trữ đủ tối đa **${POND_MAX_FEED_HOURS_PER_SLOT}h/${POND_MAX_FEED_HOURS_PER_SLOT}h** thức ăn!`;
+      if (POND_MAX_FEED_HOURS_PER_SLOT - target.feed_hours_remaining < POND_FEED_HOURS_PER_BAG - 1e-6) {
+        const desc = `• **Ô #${parsedSlot}** hiện còn **${target.feed_hours_remaining.toFixed(1)}h/${POND_MAX_FEED_HOURS_PER_SLOT}h** thức ăn *(mỗi túi cộng ${POND_FEED_HOURS_PER_BAG}h — chỉ cho ăn thêm khi ô còn dưới hoặc bằng **${POND_MAX_FEED_HOURS_PER_SLOT - POND_FEED_HOURS_PER_BAG}h** để tránh lãng phí túi)*!`;
         return {
           success: false,
           status: 200,
           error: 'POND_SLOT_FEED_FULL',
           bags_consumed: 0,
-          title: `${uiEm('ui_warn')} THỨC ĂN ĐÃ ĐẦY 72H`,
+          title: `${uiEm('ui_warn')} THỨC ĂN ĐÃ GẦN ĐẦY 72H`,
           description: desc,
           message: desc,
         };
@@ -1248,15 +1248,17 @@ export async function feedFishPondSlots(userId, { feedId, slotIndex = null, bags
           message: desc,
         };
       }
-      candidateSlots = nonMixed.filter((s) => s.feed_hours_remaining < POND_MAX_FEED_HOURS_PER_SLOT);
+      candidateSlots = nonMixed.filter(
+        (s) => POND_MAX_FEED_HOURS_PER_SLOT - s.feed_hours_remaining >= POND_FEED_HOURS_PER_BAG - 1e-6,
+      );
       if (candidateSlots.length === 0) {
-        const desc = `• Tất cả các ô tương thích đều đã trữ đầy **${POND_MAX_FEED_HOURS_PER_SLOT}h/${POND_MAX_FEED_HOURS_PER_SLOT}h**!`;
+        const desc = `• Tất cả các ô tương thích đều đã trữ trên **${POND_MAX_FEED_HOURS_PER_SLOT - POND_FEED_HOURS_PER_BAG}h/${POND_MAX_FEED_HOURS_PER_SLOT}h** *(chưa đủ trống ${POND_FEED_HOURS_PER_BAG}h cho 1 túi mới — không tiêu hao thức ăn)*!`;
         return {
           success: false,
           status: 200,
           error: 'POND_SLOT_FEED_FULL',
           bags_consumed: 0,
-          title: `${uiEm('ui_warn')} THỨC ĂN ĐÃ ĐẦY 72H`,
+          title: `${uiEm('ui_warn')} THỨC ĂN ĐÃ GẦN ĐẦY 72H`,
           description: desc,
           message: desc,
         };
@@ -1278,7 +1280,7 @@ export async function feedFishPondSlots(userId, { feedId, slotIndex = null, bags
 
     if (!targetAll && candidateSlots.length === 1) {
       const roomHours = Math.max(0, POND_MAX_FEED_HOURS_PER_SLOT - candidateSlots[0].feed_hours_remaining);
-      const neededBags = Math.min(reqBags, Math.ceil(roomHours / POND_FEED_HOURS_PER_BAG));
+      const neededBags = Math.min(reqBags, Math.floor((roomHours + 1e-6) / POND_FEED_HOURS_PER_BAG));
       if (neededBags > ownedBags) {
         const desc = `• Cần **${neededBags}× ${feedMeta.name}** để cho **Ô #${candidateSlots[0].slot_index}** ăn *(trong túi hiện có: ${ownedBags})*.`;
         return {
@@ -1302,7 +1304,7 @@ export async function feedFishPondSlots(userId, { feedId, slotIndex = null, bags
     for (const slot of candidateSlots) {
       if (remainingOwned <= 0) break;
       const roomHours = Math.max(0, POND_MAX_FEED_HOURS_PER_SLOT - slot.feed_hours_remaining);
-      const maxUsableBags = Math.ceil(roomHours / POND_FEED_HOURS_PER_BAG);
+      const maxUsableBags = Math.floor((roomHours + 1e-6) / POND_FEED_HOURS_PER_BAG);
       const takeBags = Math.min(reqBags, maxUsableBags, remainingOwned);
       if (takeBags <= 0) continue;
       remainingOwned -= takeBags;
@@ -1919,9 +1921,13 @@ export async function sellExchangeFish(userId, { fishId = null, currency = 'lt',
         const useShimmer = normalAvail <= 0;
         if (useShimmer && shimmerAvail <= 0) break;
         const unitVal = useShimmer ? unitShimmer : unitNormal;
-        const addAmt = Math.min(remainingCap - gainedAmount, unitVal);
-        gainedAmount += addAmt;
-        earnedForSpecies += addAmt;
+        const capRoom = remainingCap - gainedAmount;
+        if (unitVal > capRoom) {
+          // Bảo vệ cá giá trị cao: không đốt trọn 1 con cá khi hạn mức ngày còn lại < giá trị 1 con
+          break;
+        }
+        gainedAmount += unitVal;
+        earnedForSpecies += unitVal;
         soldForSpecies += 1;
         if (useShimmer) {
           shimmerAvail -= 1;
@@ -1944,6 +1950,31 @@ export async function sellExchangeFish(userId, { fishId = null, currency = 'lt',
           earned: earnedForSpecies,
         });
       }
+    }
+
+    if (totalSoldCount <= 0 || gainedAmount <= 0) {
+      const label = normCurrency === 'lt' ? 'Linh Thạch' : 'Ngư Phù';
+      const desc = `• Hạn mức đổi **${label}** còn lại hôm nay chỉ còn **${remainingCap.toLocaleString('vi-VN')} ${label}**, nhỏ hơn giá trị 1 con cá bạn chọn — đã giữ nguyên cá trong giỏ để tránh lỗ giá trị!`;
+      return {
+        success: false,
+        status: 200,
+        error: 'DAILY_EXCHANGE_CAP_TOO_LOW',
+        sold_count: 0,
+        gained_amount: 0,
+        remaining_cap: remainingCap,
+        exchange_daily: {
+          date: todayKey,
+          lt_today: dailyEx.ltToday,
+          lt_cap: POND_EXCHANGE_DAILY_LT_HARD_CAP,
+          lt_remaining: Math.max(0, POND_EXCHANGE_DAILY_LT_HARD_CAP - dailyEx.ltToday),
+          np_today: dailyEx.npToday,
+          np_cap: POND_EXCHANGE_DAILY_NP_HARD_CAP,
+          np_remaining: Math.max(0, POND_EXCHANGE_DAILY_NP_HARD_CAP - dailyEx.npToday),
+        },
+        title: `${uiEm('ui_warn')} HẠN MỨC CÒN LẠI NHỎ HƠN GIÁ 1 CON CÁ`,
+        description: desc,
+        message: desc,
+      };
     }
 
     const nextHarvestSerialized = serializePondHarvest(harvestMap);

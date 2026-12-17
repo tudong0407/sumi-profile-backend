@@ -480,13 +480,33 @@ export async function getInventory(userId, options = {}) {
     }
   };
 
+  const fetchEquippedDomains = async () => {
+    try {
+      const res = await supabase
+        .from('user_domains')
+        .select('entity_kind, entity_id, is_equipped, enchant_grade, signature_stage, signature_refine, is_signature_domain')
+        .eq('user_id', cleanId)
+        .eq('is_equipped', true);
+      if (res?.error && /column .* does not exist|schema cache/i.test(String(res.error.message || ''))) {
+        return await supabase
+          .from('user_domains')
+          .select('entity_kind, entity_id, is_equipped')
+          .eq('user_id', cleanId)
+          .eq('is_equipped', true);
+      }
+      return res;
+    } catch {
+      return { data: [], error: null };
+    }
+  };
+
   const [userRes, petsRes, itemsRes, evoItemsRes, invRes, domainsRes, luckInfo] = await Promise.all([
     supabase.from('users').select('user_id, username, level, linh_thach, farm_essence, red_gold_crystals, active_loadout_slot').eq('user_id', cleanId).maybeSingle(),
     supabase.from('user_pets').select('pet_id, pet_type, pet_name, pet_rarity, element, level, star, power_score, enchant_grade, is_active, is_evolved, is_hon_nguyen, status, quantity').eq('user_id', cleanId).order('is_active', { ascending: false }).order('power_score', { ascending: false }),
     supabase.from('v_user_equipped_items').select('item_id, item_type, enchant_grade, equipped_to_pet, slot, quantity').eq('user_id', cleanId),
     fetchUserItemMetaRows(),
     supabase.from('user_inventory').select('item_id, item_category, quantity').eq('user_id', cleanId).gt('quantity', 0),
-    supabase.from('user_domains').select('entity_kind, entity_id, is_equipped').eq('user_id', cleanId).eq('is_equipped', true),
+    fetchEquippedDomains(),
     getEffectiveLuckAndFortune(cleanId).catch(() => null),
   ]);
 
@@ -670,6 +690,19 @@ export async function getInventory(userId, options = {}) {
   const domIcon = equippedDomain ? domainEmoji(equippedDomain.entity_id, em('su_arena')) : '*Trống*';
   const senseIcon = equippedSense ? senseEmoji(equippedSense.entity_id, em('su_sparkle')) : '*Trống*';
   const realmIcon = equippedRealm ? realmEmojiById(equippedRealm.entity_id, em('su_arena')) : '*Trống*';
+  const formatDomainGradeTag = (row) => {
+    if (!row) return '';
+    const isSigDom = Boolean(
+      row.is_signature_domain
+      || V30_VAMPIRE_SIG_DOMAIN_BY_ID[row.entity_id]
+      || DOMAIN_BY_ID[row.entity_id]?.is_signature_domain
+      || DIVINE_SENSE_BY_ID[row.entity_id]?.is_signature_domain
+      || DIVINE_REALM_BY_ID[row.entity_id]?.is_signature_domain,
+    );
+    if (!isSigDom) return '';
+    const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
+    return ` | ${gradeEmoji(grade)}`;
+  };
 
   const f1Name = `${em('su_pet_paw')} Linh Thú`;
   const mainPetLoadoutTag = mainPet ? formatSlotsInline(mainPet.loadout_slots) : '';
@@ -691,9 +724,9 @@ export async function getInventory(userId, options = {}) {
 
   const f3Name = `${em('su_realm_star')} Lãnh Địa`;
   const f3Value = [
-    `**Linh Vực:** ${domIcon}${equippedDomain ? formatSlotsInline(getDomSlots(equippedDomain)) : ''}`,
-    `\u00A0\u00A0↳ **Thần Thức:** ${senseIcon}${equippedSense ? formatSlotsInline(getDomSlots(equippedSense)) : ''}`,
-    `\u00A0\u00A0↳ **Thần Cảnh:** ${realmIcon}${equippedRealm ? formatSlotsInline(getDomSlots(equippedRealm)) : ''}`,
+    `**Linh Vực:** ${domIcon}${formatDomainGradeTag(equippedDomain)}${equippedDomain ? formatSlotsInline(getDomSlots(equippedDomain)) : ''}`,
+    `\u00A0\u00A0↳ **Thần Thức:** ${senseIcon}${formatDomainGradeTag(equippedSense)}${equippedSense ? formatSlotsInline(getDomSlots(equippedSense)) : ''}`,
+    `\u00A0\u00A0↳ **Thần Cảnh:** ${realmIcon}${formatDomainGradeTag(equippedRealm)}${equippedRealm ? formatSlotsInline(getDomSlots(equippedRealm)) : ''}`,
   ].join('\n');
 
   const colPad = '\u2800\u2800\u2800';
@@ -1669,16 +1702,39 @@ export async function equipTarget(userId, payload = {}) {
         .filter((x) => x.item_type === itemMeta.item_type)
         .map((x) => x.item_id);
 
-      await supabase
+      const { data: prevSlotItems } = await supabase
+        .from('user_pet_items')
+        .select('id, equipped_to_pet, slot')
+        .eq('user_id', cleanId)
+        .in('item_id', sameTypeIds);
+      const prevEquippedRows = (prevSlotItems || []).filter((r) => r && (r.equipped_to_pet || r.slot));
+
+      const { error: unequipPrevErr } = await supabase
         .from('user_pet_items')
         .update({ equipped_to_pet: null, slot: null })
         .eq('user_id', cleanId)
         .in('item_id', sameTypeIds);
+      if (unequipPrevErr) {
+        return { success: false, status: 500, error: 'EQUIP_ITEM_FAILED', message: 'Không thể tháo Pháp Bảo cũ cùng ô lúc này. Vui lòng thử lại!' };
+      }
 
-      await supabase
+      const { error: equipNewErr } = await supabase
         .from('user_pet_items')
         .update({ equipped_to_pet: targetPetType, slot: itemMeta.item_type })
         .eq('id', own.id);
+      if (equipNewErr) {
+        for (const prev of prevEquippedRows) {
+          try {
+            await supabase
+              .from('user_pet_items')
+              .update({ equipped_to_pet: prev.equipped_to_pet || targetPetType, slot: prev.slot || itemMeta.item_type })
+              .eq('id', prev.id);
+          } catch {
+            // best-effort rollback
+          }
+        }
+        return { success: false, status: 500, error: 'EQUIP_ITEM_FAILED', message: 'Không thể trang bị Pháp Bảo lúc này. Đã giữ nguyên trạng thái cũ!' };
+      }
 
       const syncedRow = await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => null);
       invalidateInventoryCache(cleanId);
@@ -1990,12 +2046,38 @@ async function unequipTargetCore(userId, payload = {}) {
           const byName = Object.values(EQUIPMENT_BY_ID).find((x) => x.item_id.toLowerCase() === normIn || normalizeTargetText(x.item_name) === normIn);
           if (byName) itemMatchId = byName.item_id;
         }
+        const isSlotTarget = ['weapon', 'gem', 'soul'].includes(itemMatchId.toLowerCase());
+        const busyExp = await getUserBusyExplorationAssets(cleanId).catch(() => null);
+        if (busyExp?.isExploring && busyExp.busyEquipIds?.size > 0) {
+          const checkQ = supabase
+            .from('user_pet_items')
+            .select('id, item_id, slot, equipped_to_pet, quantity')
+            .eq('user_id', cleanId);
+          const { data: targetItemRows } = isSlotTarget
+            ? await checkQ.eq('slot', itemMatchId.toLowerCase())
+            : await checkQ.eq('item_id', itemMatchId);
+          const busyRow = (targetItemRows || []).find((r) => (
+            r
+            && (r.equipped_to_pet || r.slot)
+            && busyExp.busyEquipIds.has(r.item_id)
+            && Number(r.quantity ?? 1) <= 1
+          ));
+          if (busyRow) {
+            const busyMeta = EQUIPMENT_BY_ID[busyRow.item_id];
+            return {
+              success: false,
+              status: 400,
+              error: 'ITEM_BUSY_EXPLORING',
+              message: `${uiEm('ui_compass_dir')} Pháp bảo **${busyMeta?.item_name || busyRow.item_id}** hiện đang theo Linh Thú đi **Khám Phá Bản Đồ** (\`/explorer\`) nên tạm khóa không thể tháo!`,
+            };
+          }
+        }
         const query = supabase
           .from('user_pet_items')
           .update({ equipped_to_pet: null, slot: null })
           .eq('user_id', cleanId);
 
-        const { error: itemErr } = ['weapon', 'gem', 'soul'].includes(itemMatchId.toLowerCase())
+        const { error: itemErr } = isSlotTarget
           ? await query.eq('slot', itemMatchId.toLowerCase())
           : await query.eq('item_id', itemMatchId);
 
@@ -2391,7 +2473,7 @@ async function dismantleTargetCore(userId, payload = {}) {
           }
           const ltRes = totalRefund > 0 ? await adjustUserLinhThachAtomic(cleanId, totalRefund, { client: supabase }) : { ok: true, newBalance: Number(user.linh_thach || 0) };
           if (!ltRes.ok) {
-            await supabase.from('user_roles').insert(unequippedRoles.map(({ id, ...rest }) => rest)).catch(() => {});
+            try { await supabase.from('user_roles').insert(unequippedRoles.map(({ id, ...rest }) => rest)); } catch {}
             return { success: false, status: 500, error: ltRes.error || 'DISMANTLE_LT_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cộng Linh Thạch khi phân rã Role.' };
           }
           const newBalance = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (Number(user.linh_thach || 0) + totalRefund);
@@ -2480,7 +2562,7 @@ async function dismantleTargetCore(userId, payload = {}) {
         const ltRes = refundLinhThach > 0 ? await adjustUserLinhThachAtomic(cleanId, refundLinhThach, { client: supabase }) : { ok: true, newBalance: Number(user.linh_thach || 0) };
         if (!ltRes.ok) {
           const { id, ...restoreRow } = targetRole;
-          await supabase.from('user_roles').insert(restoreRow).catch(() => {});
+          try { await supabase.from('user_roles').insert(restoreRow); } catch {}
           return { success: false, status: 500, error: ltRes.error || 'DISMANTLE_LT_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cộng Linh Thạch khi phân rã Role.' };
         }
         const newBalance = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (Number(user.linh_thach || 0) + refundLinhThach);
@@ -2800,18 +2882,69 @@ async function dismantleTargetCore(userId, payload = {}) {
     }
 
     if (category === 'pet' || category === '') {
-      const [{ data: userPets }, { data: userSigCheckItems }, lockedThuTrieuPetId] = await Promise.all([
+      const fetchUserSigDomains = async () => {
+        try {
+          const res = await supabase
+            .from('user_domains')
+            .select('entity_id, entity_kind, quantity, is_signature_domain')
+            .eq('user_id', cleanId);
+          if (res?.error && /column .* does not exist|schema cache/i.test(String(res.error.message || ''))) {
+            return await supabase
+              .from('user_domains')
+              .select('entity_id, entity_kind, quantity')
+              .eq('user_id', cleanId);
+          }
+          return res;
+        } catch (err) {
+          return { data: null, error: err };
+        }
+      };
+
+      const [
+        { data: userPets },
+        { data: userSigCheckItems, error: sigItemsErr },
+        userSigDomainsRes,
+        lockedThuTrieuPetId,
+      ] = await Promise.all([
         supabase.from('user_pets').select('*').eq('user_id', cleanId),
-        supabase.from('user_pet_items').select('item_id').eq('user_id', cleanId),
+        supabase.from('user_pet_items').select('item_id, quantity').eq('user_id', cleanId),
+        fetchUserSigDomains(),
         getLockedThuTrieuPetId(cleanId, { supabase, failClosed: true }),
       ]);
+
+      const isMissingTableErr = (err) => {
+        if (!err) return false;
+        const code = String(err.code || '').trim().toUpperCase();
+        const msg = String(err.message || '');
+        return code === '42P01' || code === 'PGRST205' || /relation .* does not exist|could not find the table|missing .* table|unknown .* table/i.test(msg);
+      };
+      if (sigItemsErr && !isMissingTableErr(sigItemsErr)) {
+        return { success: false, status: 500, error: 'SIG_CHECK_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Không thể kiểm tra khóa Trấn Bảo Cứu Cực lúc này, tạm khóa phân rã Linh Thú.' };
+      }
+      if (userSigDomainsRes?.error && !isMissingTableErr(userSigDomainsRes.error)) {
+        return { success: false, status: 500, error: 'SIG_DOMAIN_CHECK_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Không thể kiểm tra khóa Huyết Vực Cứu Cực lúc này, tạm khóa phân rã Linh Thú.' };
+      }
 
       const allUserPets = userPets || [];
       const ownedSignaturePetTypes = new Set(
         (userSigCheckItems || [])
+          .filter((it) => Number(it?.quantity ?? 1) > 0)
           .map((it) => EQUIPMENT_BY_ID[it.item_id]?.signature_pet_type)
           .filter(Boolean),
       );
+      for (const dm of userSigDomainsRes?.data || []) {
+        if (!dm || Number(dm.quantity ?? 1) <= 0) continue;
+        const domId = dm.entity_id || dm.domain_id;
+        if (!domId) continue;
+        const sigDomMeta = V30_VAMPIRE_SIG_DOMAIN_BY_ID[domId]
+          || DOMAIN_BY_ID[domId]
+          || DIVINE_SENSE_BY_ID[domId]
+          || DIVINE_REALM_BY_ID[domId]
+          || null;
+        if ((sigDomMeta?.is_signature_domain || dm.is_signature_domain) && sigDomMeta?.signature_pet_type) {
+          ownedSignaturePetTypes.add(sigDomMeta.signature_pet_type);
+        }
+      }
 
       if (isBatchMode) {
         let matchedPets = [];
@@ -2864,17 +2997,63 @@ async function dismantleTargetCore(userId, payload = {}) {
         let skippedProtectedCount = 0;
         let remainingPetRows = allUserPets.length;
 
+        const checkPetStaffBeforeDismantleSafe = async (petId) => {
+          const cleanPetId = Number(petId || 0);
+          if (!cleanPetId) return { blocked: false };
+          if (supabase) {
+            try {
+              const { data: staffRow, error: staffDbErr } = await supabase
+                .from('user_shop_staff')
+                .select('shop_id, slot_pos')
+                .eq('pet_id', cleanPetId)
+                .maybeSingle();
+              if (staffDbErr) {
+                const errMsg = String(staffDbErr.message || '');
+                const isMissingTable = staffDbErr.code === '42P01'
+                  || staffDbErr.code === 'PGRST205'
+                  || /does not exist|schema cache|could not find the table/i.test(errMsg);
+                if (!isMissingTable) {
+                  return {
+                    blocked: true,
+                    error: 'STAFF_CHECK_FAILED',
+                    message: `${uiEm('ui_warn')} Không thể xác minh trạng thái nhân viên \`/quanli\` lúc này — tạm khóa phân rã để bảo vệ Linh Thú!`,
+                  };
+                }
+              } else if (staffRow) {
+                return {
+                  blocked: true,
+                  shop_id: Number(staffRow.shop_id),
+                  slot_pos: Number(staffRow.slot_pos),
+                  message: `Linh Thú \`#${cleanPetId}\` đang làm Nhân Viên trong quán \`/quanli\`! Hãy tháo khỏi quầy (\`/quanli\`) trước khi phân rã hoặc hiến tế.`,
+                };
+              }
+            } catch {
+              return {
+                blocked: true,
+                error: 'STAFF_CHECK_FAILED',
+                message: `${uiEm('ui_warn')} Không thể xác minh trạng thái nhân viên \`/quanli\` lúc này — tạm khóa phân rã để bảo vệ Linh Thú!`,
+              };
+            }
+          }
+          return assertPetNotStaffBeforeDismantle(cleanId, cleanPetId).catch(() => ({
+            blocked: true,
+            error: 'STAFF_CHECK_FAILED',
+            message: `${uiEm('ui_warn')} Không thể xác minh trạng thái nhân viên \`/quanli\` lúc này — tạm khóa phân rã để bảo vệ Linh Thú!`,
+          }));
+        };
+
         for (const p of matchedPets) {
           if (ownedSignaturePetTypes.has(p.pet_type)) {
             skippedProtectedCount += 1;
             continue;
           }
           const qty = Math.max(1, Number(p.quantity) || 1);
-          const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, p.pet_id).catch(() => ({ blocked: false }));
+          const staffCheck = await checkPetStaffBeforeDismantleSafe(p.pet_id);
+          const isStaffBlocked = Boolean(!staffCheck || staffCheck.blocked || staffCheck.error);
           const isPetBusyExp = Boolean(busyExp?.isExploring && busyExp.busyPetId != null && String(p.pet_id) === String(busyExp.busyPetId));
           const isPetBusyThuTrieu = Boolean(lockedThuTrieuPetId !== null && String(p.pet_id) === String(lockedThuTrieuPetId));
           const isTowerPet = towerPetIds.has(String(p.pet_id));
-          const isBaseProtected = Boolean(p.is_active || p.status === 'exploring' || isPetBusyExp || isPetBusyThuTrieu || p.status === 'injured' || p.pet_type === 'hoa_thach_nham_nham' || p.pet_type === 'cuu_vi_hong_ho' || staffCheck.blocked || isTowerPet);
+          const isBaseProtected = Boolean(p.is_active || p.status === 'exploring' || isPetBusyExp || isPetBusyThuTrieu || p.status === 'injured' || p.pet_type === 'hoa_thach_nham_nham' || p.pet_type === 'cuu_vi_hong_ho' || isStaffBlocked || isTowerPet);
           if (isAllDup || isBaseProtected || remainingPetRows <= 1) {
             const extraCopies = Math.max(0, qty - 1);
             if (extraCopies > 0) {
@@ -3017,13 +3196,57 @@ async function dismantleTargetCore(userId, payload = {}) {
             error: 'PET_LOCKED_BY_SIGNATURE_RELIC',
             remove_role_id: '',
             remove_role_csv: '',
-            message: `${uiEm('ui_lock')} Không thể phân rã **${matchedPet.pet_name}** vì bạn đang sở hữu **Trấn Bảo Cứu Cực** chuyên dụng của Linh Thú này (khóa bảo vệ 2 chiều)!`,
+            message: `${uiEm('ui_lock')} Không thể phân rã **${matchedPet.pet_name}** vì bạn đang sở hữu **Trấn Bảo / Huyết Vực Cứu Cực** chuyên dụng của Linh Thú này (khóa bảo vệ 2 chiều)!`,
           };
         }
         const qty = Math.max(1, Number(matchedPet.quantity) || 1);
         const isPetBusyExp = Boolean(busyExp?.isExploring && busyExp.busyPetId != null && String(matchedPet.pet_id) === String(busyExp.busyPetId));
         const isPetBusyThuTrieu = Boolean(lockedThuTrieuPetId !== null && String(matchedPet.pet_id) === String(lockedThuTrieuPetId));
-        const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, matchedPet.pet_id).catch(() => ({ blocked: false }));
+        const staffCheck = await (async () => {
+          const cleanPetId = Number(matchedPet.pet_id || 0);
+          if (!cleanPetId) return { blocked: false };
+          if (supabase) {
+            try {
+              const { data: staffRow, error: staffDbErr } = await supabase
+                .from('user_shop_staff')
+                .select('shop_id, slot_pos')
+                .eq('pet_id', cleanPetId)
+                .maybeSingle();
+              if (staffDbErr) {
+                const errMsg = String(staffDbErr.message || '');
+                const isMissingTable = staffDbErr.code === '42P01'
+                  || staffDbErr.code === 'PGRST205'
+                  || /does not exist|schema cache|could not find the table/i.test(errMsg);
+                if (!isMissingTable) {
+                  return {
+                    blocked: true,
+                    error: 'STAFF_CHECK_FAILED',
+                    message: `${uiEm('ui_warn')} Không thể xác minh trạng thái nhân viên \`/quanli\` lúc này — tạm khóa phân rã để bảo vệ Linh Thú!`,
+                  };
+                }
+              } else if (staffRow) {
+                return {
+                  blocked: true,
+                  shop_id: Number(staffRow.shop_id),
+                  slot_pos: Number(staffRow.slot_pos),
+                  message: `Linh Thú \`#${cleanPetId}\` đang làm Nhân Viên trong quán \`/quanli\`! Hãy tháo khỏi quầy (\`/quanli\`) trước khi phân rã hoặc hiến tế.`,
+                };
+              }
+            } catch {
+              return {
+                blocked: true,
+                error: 'STAFF_CHECK_FAILED',
+                message: `${uiEm('ui_warn')} Không thể xác minh trạng thái nhân viên \`/quanli\` lúc này — tạm khóa phân rã để bảo vệ Linh Thú!`,
+              };
+            }
+          }
+          return assertPetNotStaffBeforeDismantle(cleanId, cleanPetId).catch(() => ({
+            blocked: true,
+            error: 'STAFF_CHECK_FAILED',
+            message: `${uiEm('ui_warn')} Không thể xác minh trạng thái nhân viên \`/quanli\` lúc này — tạm khóa phân rã để bảo vệ Linh Thú!`,
+          }));
+        })();
+        const isStaffBlocked = Boolean(!staffCheck || staffCheck.blocked || staffCheck.error);
         const isTowerPet = towerPetIds.has(String(matchedPet.pet_id));
         const isBaseProtected = Boolean(
           matchedPet.pet_type === 'hoa_thach_nham_nham'
@@ -3033,7 +3256,7 @@ async function dismantleTargetCore(userId, payload = {}) {
           || isPetBusyExp
           || isPetBusyThuTrieu
           || matchedPet.status === 'injured'
-          || staffCheck.blocked
+          || isStaffBlocked
           || isTowerPet
           || allUserPets.length <= 1
         );
@@ -3063,8 +3286,8 @@ async function dismantleTargetCore(userId, payload = {}) {
           if (isTowerPet) {
             return { success: false, status: 400, error: 'PET_LOCKED_TEAM_TOWER', remove_role_id: '', remove_role_csv: '', message: `${uiEm('ui_lock')} Không thể phân rã **${matchedPet.pet_name}** khi đang khóa trong đội hình **Tam Thú Thần Tháp** (\`/nhiemvu\`)! Hãy tháo khỏi đội hình Tháp trước.` };
           }
-          if (staffCheck.blocked) {
-            return { success: false, status: 400, error: 'PET_STAFF_PROTECTED', remove_role_id: '', remove_role_csv: '', message: staffCheck.message };
+          if (isStaffBlocked) {
+            return { success: false, status: 400, error: staffCheck?.error || 'PET_STAFF_PROTECTED', remove_role_id: '', remove_role_csv: '', message: staffCheck?.message || `${uiEm('ui_warn')} Không thể phân rã Linh Thú đang làm Nhân Viên trong \`/quanli\`.` };
           }
         }
 
@@ -3330,7 +3553,7 @@ export async function setActivePet(userId, petIdentifier) {
     const { error: actErr } = await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', target.pet_id);
     if (actErr) {
       if (prevActivePet?.pet_id) {
-        await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', prevActivePet.pet_id).catch(() => {});
+        try { await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', prevActivePet.pet_id); } catch {}
       }
       return { success: false, status: 500, error: 'SET_ACTIVE_PET_FAILED', message: 'Không thể xuất trận Linh Thú này, đã giữ nguyên Linh Thú cũ.' };
     }
@@ -5153,7 +5376,7 @@ export async function previewPetBondFrame(rawQuery, options = {}) {
       status: 200,
       error: 'NO_BOND_FRAME_FOR_PET',
       pet_type: matchedPet.pet_type,
-      message: `${pEmInitial} **${matchedPet.pet_name}** *(${matchedPet.rarity})* chưa có Viền Chân Thần Bậc 10!\n• Chỉ **90 Linh Thú Độc Nhất (Tiến Hóa Chân Thần)** *(+ Cửu Vĩ Hồng Hồ)* mới sở hữu Khung Avatar Bậc 10/10 riêng.`,
+      message: `${pEmInitial} **${matchedPet.pet_name}** *(${matchedPet.rarity})* chưa có Viền Chân Thần Bậc 10!\n• Chỉ **${Object.keys(ALL_PET_EVOLUTIONS).length} Linh Thú Độc Nhất (Tiến Hóa Chân Thần)** *(+ Cửu Vĩ Hồng Hồ)* mới sở hữu Khung Avatar Bậc 10/10 riêng.`,
     };
   }
 

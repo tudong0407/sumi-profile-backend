@@ -18,6 +18,7 @@ import { invalidateInventoryCache } from './inventoryService.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import {
   adjustUserLinhThachAtomic,
+  adjustUserFarmEssenceAtomic,
   adjustUserRedGoldCrystalsAtomic,
   adjustInventoryQtyAtomic,
 } from '../utils/atomicLedger.js';
@@ -93,6 +94,10 @@ const memBondStore = {
 
 export function __setSupabaseMockForPetBond(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
+}
+
+export function __getSupabaseClientForPetBond() {
+  return supabase;
 }
 
 export function __resetPetBondTestStore(seedUsers = null) {
@@ -194,8 +199,9 @@ export async function fetchUserAndActivePet(userId, displayOpts = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { user: null, pet: null, pets: [], inventory: {}, ownedFrames: [] };
 
+  const db = displayOpts.client !== undefined ? displayOpts.client : supabase;
   const includeInventory = displayOpts.includeInventory !== false;
-  if (!supabase) {
+  if (!db) {
     const user = memBondStore.users.get(cleanId) || null;
     const pets = memBondStore.pets.get(cleanId) || [];
     const activePet = pets.find((p) => p.is_active) || pets[0] || null;
@@ -206,39 +212,39 @@ export async function fetchUserAndActivePet(userId, displayOpts = {}) {
 
   // Chạy toàn bộ truy vấn song song trong 1 round-trip thay vì nối đuôi nhau
   const [{ data: userRow }, { data: pets }, invRes, { data: frameRows }] = await Promise.all([
-    supabase
+    db
       .from('users')
       .select('user_id, username, avatar_url, linh_thach, red_gold_crystals, farm_essence, avatar_frame')
       .eq('user_id', cleanId)
       .maybeSingle(),
-    supabase
+    db
       .from('user_pets')
       .select('*')
       .eq('user_id', cleanId)
       .order('is_active', { ascending: false })
       .order('pet_id', { ascending: true }),
     includeInventory
-      ? supabase
+      ? db
           .from('user_inventory')
           .select('item_id, quantity')
           .eq('user_id', cleanId)
           .in('item_id', ['pill_ess_1', 'pill_ess_2', 'pet_bond_card', 'chaos_essence_shard', 'evo_crystal'])
       : Promise.resolve({ data: [] }),
-    supabase
+    db
       .from('user_frames')
       .select('frame_id')
       .eq('user_id', cleanId),
   ]);
 
   let user = userRow || null;
-  if (!user) {
+  if (!user && db === _supabase) {
     const initRes = await ensureUserInitialized(cleanId, {
       username: pickCleanDisplayValue(displayOpts.username, displayOpts.fallbackUsername),
       avatarUrl: pickCleanDisplayValue(displayOpts.avatarUrl),
     });
     user = initRes?.user || null;
     if (user && pets?.length === 0) {
-      const { data: freshPets } = await supabase
+      const { data: freshPets } = await db
         .from('user_pets')
         .select('*')
         .eq('user_id', cleanId)
@@ -250,7 +256,7 @@ export async function fetchUserAndActivePet(userId, displayOpts = {}) {
       user.owned_frames = ownedFrames;
       return { user, pet: activePet, pets: list, inventory: {}, ownedFrames };
     }
-  } else {
+  } else if (user) {
     const nextName = pickCleanDisplayValue(displayOpts.username, displayOpts.fallbackUsername);
     const nextAva = pickCleanDisplayValue(displayOpts.avatarUrl);
     const patch = {};
@@ -258,7 +264,7 @@ export async function fetchUserAndActivePet(userId, displayOpts = {}) {
     if (nextAva && nextAva !== user.avatar_url) patch.avatar_url = nextAva;
     if (Object.keys(patch).length > 0) {
       Object.assign(user, patch);
-      supabase.from('users').update({ ...patch, updated_at: new Date().toISOString() }).eq('user_id', cleanId).then(() => {}, () => {});
+      db.from('users').update({ ...patch, updated_at: new Date().toISOString() }).eq('user_id', cleanId).then(() => {}, () => {});
     }
   }
 
@@ -270,30 +276,43 @@ export async function fetchUserAndActivePet(userId, displayOpts = {}) {
   return { user, pet: activePet, pets: list, inventory, ownedFrames };
 }
 
-async function persistPetPatch(pet, patch, atomicBondOpts = null) {
+export async function persistPetPatch(pet, patch, atomicBondOpts = null) {
   if (!pet) return null;
-  if (!supabase) {
+  const db = atomicBondOpts?.client !== undefined ? atomicBondOpts.client : supabase;
+  if (!db) {
     Object.assign(pet, patch);
     return pet;
   }
   const safePatch = { ...patch };
-  if (atomicBondOpts && Number(atomicBondOpts.delta || 0) > 0) {
-    const { data: rpcPts, error: rpcErr } = await supabase.rpc('rpc_quanli_atomic_bond_add', {
+  if (atomicBondOpts && Number(atomicBondOpts.delta || 0) > 0 && typeof db.rpc === 'function') {
+    const { data: rpcPts, error: rpcErr } = await db.rpc('rpc_quanli_atomic_bond_add', {
       p_pet_id: Number(pet.pet_id),
       p_delta: Math.floor(Number(atomicBondOpts.delta)),
       p_max_pts: Math.floor(Number(atomicBondOpts.maxPoints || 12000)),
     });
-    if (rpcErr) throw new Error(`Atomic bond add failed: ${rpcErr.message}`);
-    const nextPts = Number(rpcPts ?? safePatch.affection_points ?? pet.affection_points ?? 0);
-    delete safePatch.affection_points;
-    safePatch.affection_tier = computeBondTierState(pet, nextPts).tier;
-    if (Object.keys(safePatch).length > 0) {
-      const { error } = await supabase.from('user_pets').update(safePatch).eq('pet_id', pet.pet_id);
-      if (error) throw new Error(`Update user_pets affection failed: ${error.message}`);
+    if (!rpcErr) {
+      const nextPts = Number(rpcPts ?? safePatch.affection_points ?? pet.affection_points ?? 0);
+      delete safePatch.affection_points;
+      safePatch.affection_tier = computeBondTierState(pet, nextPts).tier;
+      if (Object.keys(safePatch).length > 0) {
+        const { error } = await db.from('user_pets').update(safePatch).eq('pet_id', pet.pet_id);
+        if (error) throw new Error(`Update user_pets affection failed: ${error.message}`);
+      }
+      return { ...pet, ...safePatch, affection_points: nextPts };
     }
-    return { ...pet, ...safePatch, affection_points: nextPts };
+    const errMsg = String(rpcErr.message || '').toLowerCase();
+    const errCode = String(rpcErr.code || '');
+    const isMissingRpc = errCode === 'PGRST202'
+      || errCode === '42883'
+      || errMsg.includes('could not find the function')
+      || errMsg.includes('does not exist')
+      || errMsg.includes('unknown rpc')
+      || errMsg.includes('not implemented');
+    if (!isMissingRpc) {
+      throw new Error(`Atomic bond add failed: ${rpcErr.message}`);
+    }
   }
-  const { error } = await supabase
+  const { error } = await db
     .from('user_pets')
     .update(safePatch)
     .eq('pet_id', pet.pet_id);
@@ -339,8 +358,9 @@ async function grantInventoryItem(userId, itemId, qtyDelta, itemCategory = 'mate
 /**
  * Tự động mở khóa Avatar Frame Chân Thần độc quyền khi Pet Độc Nhất đã Tiến Hóa (hoặc Cửu Vĩ Hồng Hồ) đạt Bậc 10/10.
  */
-export async function maybeUnlockBondFrameForPet({ userId, user, pet }) {
+export async function maybeUnlockBondFrameForPet({ userId, user, pet, client }) {
   if (!userId || !pet) return { unlockedNow: false, frameId: null, frameMeta: null };
+  const db = client !== undefined ? client : supabase;
   const frameId = getBondFrameIdForPet(pet.pet_type);
   if (!frameId) return { unlockedNow: false, frameId: null, frameMeta: null };
 
@@ -358,9 +378,9 @@ export async function maybeUnlockBondFrameForPet({ userId, user, pet }) {
   if (user) user.owned_frames = ownedFrames;
 
   const tasks = [];
-  if (supabase) {
+  if (db) {
     tasks.push(
-      supabase.from('user_frames').upsert(
+      db.from('user_frames').upsert(
         { user_id: userId, frame_id: frameId, purchased_at: new Date().toISOString() },
         { onConflict: 'user_id,frame_id' },
       ).then(({ error }) => {
@@ -369,7 +389,7 @@ export async function maybeUnlockBondFrameForPet({ userId, user, pet }) {
     );
   }
   if (!pet.bond_frame_unlocked) {
-    tasks.push(persistPetPatch(pet, { bond_frame_unlocked: true }));
+    tasks.push(persistPetPatch(pet, { bond_frame_unlocked: true }, { client: db }));
   }
   await Promise.all(tasks);
   pet.bond_frame_unlocked = true;
@@ -819,6 +839,19 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
     if (onCooldown) {
       bannerText = `${actIcon} **${actionDef.label}** • ${uiEm('ui_clock_timer')} Hồi chiêu cộng điểm còn **${cdSec} giây**.`;
     } else if (dailyCapReached) {
+      // Kể cả khi người chơi đã Trò Chuyện đủ 8 lượt trước đó, vẫn mở khóa Quà Đồng Hành ngày 1 lần nếu chưa nhận
+      const anyPetClaimedCompanionToday = (pets || []).some((p) => p?.daily_companion_reward_date === todayVn);
+      if (!anyPetClaimedCompanionToday && pet.daily_companion_reward_date !== todayVn && beforeBond.tier >= 4) {
+        const savedFlag = await persistPetPatch(pet, { daily_companion_reward_date: todayVn });
+        Object.assign(pet, savedFlag || { daily_companion_reward_date: todayVn });
+        companionGift = await rollPetCompanionReward({
+          userId: cleanId,
+          user,
+          pet,
+          context: 'interact',
+          rng,
+        });
+      }
       bannerText = `${actIcon} **${actionDef.label}** • Đã nhận đủ **${PET_BOND_INTERACT_DAILY_MAX}/${PET_BOND_INTERACT_DAILY_MAX}** lượt hôm nay.`;
     } else {
       const nextPoints = Math.min(beforeBond.maxPoints, beforeBond.points + PET_BOND_INTERACT_POINTS);
@@ -834,9 +867,10 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
         last_interacted_at: now.toISOString(),
       };
 
-      // Quà đồng hành lượt đầu ngày (Tier 4+): tối đa 1 lần/ngày toàn tài khoản (chống đổi pet farm lặp)
+      // Quà đồng hành lượt đầu ngày (Tier 4+): tối đa 1 lần/ngày toàn tài khoản (chống đổi pet farm lặp),
+      // kiểm tra độc lập theo `daily_companion_reward_date !== todayVn` để Trò Chuyện trước KHÔNG làm mất quà.
       const anyPetClaimedCompanionToday = (pets || []).some((p) => p?.daily_companion_reward_date === todayVn);
-      if (usedToday === 0 && !anyPetClaimedCompanionToday && pet.daily_companion_reward_date !== todayVn && nextState.tier >= 4) {
+      if (!anyPetClaimedCompanionToday && pet.daily_companion_reward_date !== todayVn && nextState.tier >= 4) {
         patch.daily_companion_reward_date = todayVn;
       }
 
@@ -932,6 +966,14 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
     const { user, pet, inventory } = await fetchUserAndActivePet(cleanId, opts);
     if (!user) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
     if (!pet) return { success: false, status: 200, error: 'NO_ACTIVE_PET', message: 'Bạn chưa có Linh Thú nào!' };
+    if (pet.status === 'injured') {
+      return {
+        success: false,
+        status: 200,
+        error: 'PET_INJURED',
+        message: `${uiEm('ui_heal_band')} **${pet.pet_name}** đang bị **Trọng Thương**! Hãy hồi sinh bằng **Cửu Chuyển Hoàn Hồn Lộ** trong \`/explorer\` trước khi tặng quà nhé.`,
+      };
+    }
 
     const beforeBond = computeBondTierState(pet);
     if (beforeBond.isMaxTier) {
@@ -994,9 +1036,28 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
 
     const giftInvCat = (gift.item_id.startsWith('pill_') || gift.item_id === 'pet_bond_card') ? 'consumable' : 'material';
     let ttDeducted = false;
+    let essenceDeducted = false;
     // Trừ vật phẩm/tiền tệ tương ứng; nếu ghi Thiện Cảm thất bại sẽ hoàn lại ngay lập tức
     if (gift.storage === 'user_farm_essence') {
-      await persistUserPatch(cleanId, user, { farm_essence: Math.max(0, ownedQty - actualQty) });
+      if (supabase) {
+        const essRes = await adjustUserFarmEssenceAtomic(cleanId, -actualQty, { client: supabase });
+        if (!essRes.ok) {
+          if (essRes.error === 'INSUFFICIENT_FARM_ESSENCE') {
+            return {
+              success: false,
+              status: 200,
+              error: 'INSUFFICIENT_ITEM',
+              message: `${uiEm('ui_cross')} Bạn hiện có **${Number(essRes.newBalance ?? 0).toLocaleString('vi-VN')}× ${gift.name}**, không đủ **${actualQty}×** để tặng!`,
+            };
+          }
+          throw new Error(`Adjust user farm_essence failed: ${essRes.error || 'UNKNOWN'}`);
+        }
+        essenceDeducted = true;
+        if (essRes.newBalance !== null) user.farm_essence = essRes.newBalance;
+      } else {
+        user.farm_essence = Math.max(0, ownedQty - actualQty);
+        essenceDeducted = true;
+      }
     } else if (gift.storage === 'user_tt') {
       if (supabase) {
         const ttRes = await adjustUserRedGoldCrystalsAtomic(cleanId, -actualQty, { client: supabase });
@@ -1027,7 +1088,13 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
       savedGift = await persistPetPatch(pet, patch, { delta: gainedPoints, maxPoints: beforeBond.maxPoints });
     } catch (petUpdateErr) {
       if (gift.storage === 'user_farm_essence') {
-        await persistUserPatch(cleanId, user, { farm_essence: ownedQty }).catch(() => {});
+        if (essenceDeducted) {
+          if (supabase) {
+            await adjustUserFarmEssenceAtomic(cleanId, actualQty, { client: supabase }).catch(() => {});
+          } else {
+            user.farm_essence = ownedQty;
+          }
+        }
       } else if (gift.storage === 'user_tt') {
         if (ttDeducted) {
           if (supabase) {
@@ -1105,12 +1172,13 @@ export async function grantCombatBondPoints(userId, sourceType = 'battle', rawAm
   return withGlobalUserLock(cleanId, async () => {
     const now = opts.now instanceof Date ? opts.now : new Date();
     const todayVn = getVnDateKey(now);
-    const { user, pet: activePet, pets } = await fetchUserAndActivePet(cleanId, { includeInventory: false });
+    const db = opts?.client !== undefined ? opts.client : supabase;
+    const { user, pet: activePet, pets } = await fetchUserAndActivePet(cleanId, { includeInventory: false, client: db });
     const hasTargetPetId = opts?.petId !== undefined && opts?.petId !== null && opts?.petId !== '';
     const pet = hasTargetPetId
       ? ((pets || []).find((p) => String(p.pet_id) === String(opts.petId)) || null)
       : activePet;
-    if (!user || !pet) return { gainedPoints: 0, frameUnlocked: null };
+    if (!user || !pet || pet.status === 'injured') return { gainedPoints: 0, frameUnlocked: null };
 
     const bond = computeBondTierState(pet);
     if (bond.isMaxTier) return { gainedPoints: 0, tier: bond.tier, frameUnlocked: null };
@@ -1141,10 +1209,10 @@ export async function grantCombatBondPoints(userId, sourceType = 'battle', rawAm
       daily_battle_bond_pts: battleUsed,
       daily_tower_vein_bond_pts: towerVeinUsed,
     };
-    const savedCombat = await persistPetPatch(pet, patch, { delta: gainedPoints, maxPoints: bond.maxPoints });
+    const savedCombat = await persistPetPatch(pet, patch, { delta: gainedPoints, maxPoints: bond.maxPoints, client: db });
     Object.assign(pet, savedCombat || patch);
 
-    const frameUnlocked = await maybeUnlockBondFrameForPet({ userId: cleanId, user, pet });
+    const frameUnlocked = await maybeUnlockBondFrameForPet({ userId: cleanId, user, pet, client: db });
     return {
       gainedPoints,
       points: nextPoints,
@@ -1157,14 +1225,18 @@ export async function grantCombatBondPoints(userId, sourceType = 'battle', rawAm
 }
 
 /**
- * Helper nhanh đọc toàn bộ Buff Thiện Cảm của Pet Chính hiện tại cho các service khác.
+ * Helper nhanh đọc toàn bộ Buff Thiện Cảm của Pet Chính (hoặc `opts.petId` cụ thể, ví dụ `exp.pet_id` của `/explorer`).
+ * - Pet đang `injured` (trọng thương hôn mê) luôn trả rỗng (0 buff), trừ khi `opts.allowInjured === true`.
+ * - Pet đang `exploring` mặc định vẫn giữ buff (để `/explorer` & All-Source LT hoạt động bình thường);
+ *   truyền `opts.excludeExploring: true` khi cần chặn hành động tại chỗ (như tự chăm/thu hoạch `/farm`).
  */
-export async function getActivePetBondBuffs(userId) {
+export async function getActivePetBondBuffs(userId, opts = {}) {
   const cleanId = sanitizeUserId(userId);
   const empty = {
     hasPet: false,
     petId: null,
     petType: null,
+    petStatus: null,
     isEvolved: false,
     tier: 0,
     maxTier: 3,
@@ -1175,14 +1247,26 @@ export async function getActivePetBondBuffs(userId) {
   };
   if (!cleanId) return empty;
 
+  const db = opts?.client !== undefined ? opts.client : supabase;
+  const hasTargetPetId = opts?.petId !== undefined && opts?.petId !== null && opts?.petId !== '';
   let pet = null;
-  if (!supabase) {
+  if (!db) {
     const pets = memBondStore.pets.get(cleanId) || [];
-    pet = pets.find((p) => p.is_active) || pets[0] || null;
-  } else {
-    const { data } = await supabase
+    pet = hasTargetPetId
+      ? (pets.find((p) => String(p.pet_id) === String(opts.petId)) || null)
+      : (pets.find((p) => p.is_active) || pets[0] || null);
+  } else if (hasTargetPetId) {
+    const { data } = await db
       .from('user_pets')
-      .select('pet_id, pet_type, pet_name, is_evolved, is_hon_nguyen, hon_nguyen_at, affection_points, affection_tier, is_active')
+      .select('pet_id, pet_type, pet_name, status, is_evolved, is_hon_nguyen, hon_nguyen_at, affection_points, affection_tier, is_active')
+      .eq('user_id', cleanId)
+      .eq('pet_id', opts.petId)
+      .maybeSingle();
+    pet = data || null;
+  } else {
+    const { data } = await db
+      .from('user_pets')
+      .select('pet_id, pet_type, pet_name, status, is_evolved, is_hon_nguyen, hon_nguyen_at, affection_points, affection_tier, is_active')
       .eq('user_id', cleanId)
       .order('is_active', { ascending: false })
       .order('pet_id', { ascending: true })
@@ -1192,6 +1276,9 @@ export async function getActivePetBondBuffs(userId) {
   }
 
   if (!pet) return empty;
+  if (!opts.allowInjured && pet.status === 'injured') return empty;
+  if (opts.excludeExploring && pet.status === 'exploring') return empty;
+
   const bond = computeBondTierState(pet);
   const buffs = computeRuntimeBondBuffs(bond.tier, pet);
   return {
@@ -1199,6 +1286,7 @@ export async function getActivePetBondBuffs(userId) {
     petId: pet.pet_id,
     petType: pet.pet_type,
     petName: pet.pet_name,
+    petStatus: pet.status || 'ready',
     isEvolved: Boolean(pet.is_evolved),
     tier: bond.tier,
     maxTier: bond.maxTier,

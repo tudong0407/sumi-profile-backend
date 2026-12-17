@@ -96,10 +96,15 @@ function resolveFirstExistingAsset(candidates = [], fallback = 'assets/cdn_webp/
   return toProjectRelAsset(fallback) || fallback;
 }
 
-function resolveDomainLikeAsset(id, fallback = 'assets/domains/domain_common_1.webp') {
+function resolveDomainLikeAsset(id, fallback = 'assets/domains/domain_common_1.webp', signatureStage = null) {
   const clean = String(id || '').trim();
   if (!clean) return resolveFirstExistingAsset([fallback]);
+  const sigStage = signatureStage !== null && signatureStage !== undefined
+    ? Math.max(1, Math.min(3, Number(signatureStage || 1)))
+    : null;
   return resolveFirstExistingAsset([
+    sigStage ? `assets/domains/${clean}_s${sigStage}.webp` : null,
+    clean.startsWith('sig_') ? `assets/domains/${clean}_s1.webp` : null,
     `assets/domains/${clean}.webp`,
     `assets/domains/${clean}.png`,
     fallback,
@@ -159,6 +164,10 @@ export function resolveTournamentCardVisual(card) {
       return resolveEquipVisualPath(eff.item_id, false, eff.signature_stage || 1);
     case 'awaken_signature':
       return resolveEquipVisualPath(eff.item_id, false, eff.next_stage || eff.signature_stage || 2);
+    case 'equip_signature_domain':
+      return resolveDomainLikeAsset(eff.entity_id, 'assets/domains/domain_unique_1.webp', eff.signature_stage || 1);
+    case 'awaken_signature_domain':
+      return resolveDomainLikeAsset(eff.entity_id, 'assets/domains/domain_unique_1.webp', eff.next_stage || eff.signature_stage || 2);
     case 'equip_domain':
       return resolveDomainLikeAsset(eff.domain_id);
     case 'equip_sense':
@@ -268,6 +277,27 @@ function resolveCardVisualMeta(card, contextPet = null) {
       return {
         rarityKey: nextS >= 3 ? 'cuu_cuc' : 'cuu_cuc_s2',
         categoryLabel: 'THỨC TỈNH CỨU CỰC',
+        element: cat.element || '',
+        enchantGrade: 'S',
+      };
+    }
+    case 'equip_signature_domain': {
+      const slot = eff.slot || 'domain';
+      const cat = (slot === 'domain' ? DOMAIN_BY_ID[eff.entity_id] : (slot === 'sense' ? DIVINE_SENSE_BY_ID[eff.entity_id] : DIVINE_REALM_BY_ID[eff.entity_id])) || {};
+      return {
+        rarityKey: 'cuu_cuc_s1',
+        categoryLabel: 'HUYẾT VỰC CỨU CỰC',
+        element: cat.element || '',
+        enchantGrade: eff.enchant_grade || 'S',
+      };
+    }
+    case 'awaken_signature_domain': {
+      const slot = eff.slot || 'domain';
+      const cat = (slot === 'domain' ? DOMAIN_BY_ID[eff.entity_id] : (slot === 'sense' ? DIVINE_SENSE_BY_ID[eff.entity_id] : DIVINE_REALM_BY_ID[eff.entity_id])) || {};
+      const nextS = Number(eff.next_stage || 2);
+      return {
+        rarityKey: nextS >= 3 ? 'cuu_cuc' : 'cuu_cuc_s2',
+        categoryLabel: 'THỨC TỈNH HUYẾT VỰC',
         element: cat.element || '',
         enchantGrade: 'S',
       };
@@ -600,8 +630,8 @@ export async function renderTournamentDeckCard(deckPayload = {}, options = {}) {
 
     const displayUser = sanitizeText(deckPayload.username || `Tu Sĩ #${String(deckPayload.user_id || '').slice(-4) || '0000'}`);
     const petSummary = contextPet?.pet_name
-      ? `${contextPet.pet_name} • Lv.${contextPet.level || 50} • ${contextPet.star || 5} Sao • Ấn ${contextPet.enchant_grade || 'C'}`
-      : 'Khởi Tạo Đội Hình Ảo (Lv.50 • 5 Sao)';
+      ? `${contextPet.pet_name} • Lv.${contextPet.level || 60} • ${contextPet.star || 6} Sao • Ấn ${contextPet.enchant_grade || 'B'}`
+      : 'Khởi Tạo Đội Hình Ảo (Lv.60 • 6 Sao)';
     drawAutoFitSingleLineText(ctx, `${displayUser}  |  ${petSummary}`, LOGICAL_W - 20, HEADER_H / 2, 470, {
       maxFont: 12.5,
       minFont: 9.0,

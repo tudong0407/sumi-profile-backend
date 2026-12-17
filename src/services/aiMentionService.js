@@ -33,6 +33,10 @@ export const AI_MAX_CONTEXT_TOKENS = 30000;
 export const DEFAULT_OPENAI_BASE_URL = 'https://api.shopdonk.com/v1';
 export const DEFAULT_OPENAI_MODEL = 'gemini-4-hydrogen';
 export const DEFAULT_OPENAI_TIMEOUT_MS = 18000;
+export const LIVE_OPENAI_TIMEOUT_FLOOR_MS = 22000;
+export const AI_E2E_DEADLINE_MS = 38000;
+export const EXPANDED_RAG_MAX_CHARS = 2900;
+export const EXPANDED_RAG_MAX_SLICES = 3;
 export const DEFAULT_OPENAI_REASONING_EFFORT = 'high';
 export const EXPANDED_TIER1_CHANNEL_LIMIT = 24;
 export const EXPANDED_TIER2_USER_EXCHANGE_LIMIT = 16;
@@ -41,17 +45,47 @@ export const EXPANDED_MAX_USER_FACTS_DEFAULT = 20;
 export const EXPANDED_MAX_USER_FACTS_FUYUMI = 36;
 
 export const VERIFIED_GEMINI_MODELS = Object.freeze([
-  Object.freeze({ id: 'gemini-3.6-flash', supportsThinking: true, timeoutMs: 15000 }),
-  Object.freeze({ id: 'gemini-3.5-flash', supportsThinking: true, timeoutMs: 13000 }),
-  Object.freeze({ id: 'gemini-3.5-flash-lite', supportsThinking: false, timeoutMs: 11000 }),
+  Object.freeze({ id: 'gemini-3-flash-preview', supportsThinking: true, thinkingLevel: 'low', maxOutputTokens: 4096, timeoutMs: 10000 }),
+  Object.freeze({ id: 'gemini-3.1-flash-lite', supportsThinking: false, maxOutputTokens: 2048, timeoutMs: 8000 }),
+  Object.freeze({ id: 'gemini-4-hydrogen', supportsThinking: true, thinkingLevel: 'low', maxOutputTokens: 4096, timeoutMs: 10000 }),
 ]);
 
 const CUSTOM_EMOTE_TOKEN_RE = /<a?:[a-zA-Z0-9_]+:[0-9]+>/g;
-const UNICODE_PICTOGRAPH_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F1E6}-\u{1F1FF}\uFE0F\u20E3]|\p{Extended_Pictographic}/gu;
+const BACKTICKED_CUSTOM_EMOTE_RE = /(?<!`)`{1,2}[ \t]*(<a?:[a-zA-Z0-9_]+:[0-9]+>)[ \t]*`{1,2}(?!`)/g;
+// Preserve ★ (U+2605) so star ratings like Lv.100 10★ are never stripped
+const UNICODE_PICTOGRAPH_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{2604}\u{2606}-\u{27BF}\u{1F1E6}-\u{1F1FF}\uFE0F\u20E3]|\p{Extended_Pictographic}/gu;
 const RAW_SHORTCODE_RE = /(?<!<a?)(?<![a-zA-Z0-9/]):[a-zA-Z_][a-zA-Z0-9_]{1,31}:(?![0-9]*>)/g;
+const PROTECTED_TRUNCATE_TOKEN_RE = /<a?:[a-zA-Z0-9_]+:[0-9]+>|<(?:@!?|@&|#)[0-9]+>|<t:[0-9]+(?::[a-zA-Z])?>|\[[^\]\n]{1,64}\]/g;
 
+const COOLDOWN_TTL_MS = 5 * 60 * 1000;
+const COOLDOWN_MAX_ENTRIES = 2000;
 const userCooldownMap = new Map();
+let lastCooldownPruneMs = 0;
 let memAiStore = null;
+
+function pruneCooldownMap(nowMs) {
+  if (
+    userCooldownMap.size === 0
+    || (userCooldownMap.size <= COOLDOWN_MAX_ENTRIES && Math.abs(nowMs - lastCooldownPruneMs) < 60_000)
+  ) {
+    return;
+  }
+  lastCooldownPruneMs = nowMs;
+  for (const [uid, ts] of userCooldownMap.entries()) {
+    if (nowMs - ts > COOLDOWN_TTL_MS || ts > nowMs + 60_000) {
+      userCooldownMap.delete(uid);
+    }
+  }
+  while (userCooldownMap.size > COOLDOWN_MAX_ENTRIES) {
+    const oldestKey = userCooldownMap.keys().next().value;
+    if (oldestKey === undefined) break;
+    userCooldownMap.delete(oldestKey);
+  }
+}
+
+export function __getCooldownMapSizeForTest() {
+  return userCooldownMap.size;
+}
 
 export function __setSupabaseMockForAiMention(mockClient) {
   supabaseOverride = mockClient;
@@ -59,6 +93,7 @@ export function __setSupabaseMockForAiMention(mockClient) {
 
 export function __resetAiMentionTestStore(seed = null) {
   userCooldownMap.clear();
+  lastCooldownPruneMs = 0;
   if (seed === null) {
     memAiStore = null;
     supabaseOverride = undefined;
@@ -133,16 +168,19 @@ export function stripBotMention(rawMessage) {
 }
 
 /**
- * Xoá toàn bộ Unicode emoji, giữ nguyên hoàn toàn `[...]` và kẹp số emote custom Discord trong khoảng [min, max].
+ * Xoá toàn bộ Unicode emoji (bảo toàn ★), gỡ backtick bọc emote custom, giữ nguyên `[...]` & indentation trong code fence,
+ * và kẹp số emote custom Discord trong khoảng [min, max].
  */
 export function clampDiscordEmotes(text, { min = 0, max = 2 } = {}) {
   const safeMin = Math.max(0, Math.floor(Number(min) || 0));
   const safeMax = Math.max(safeMin, Math.floor(Number(max) || 2));
   let str = String(text ?? '');
   if (!str) return '';
+  const hadNonEmptyInput = str.trim().length > 0;
 
-  // Xoá Unicode pictograph & ZWJ kề emoji nhưng bảo toàn chữ cái tiếng Việt, ký hiệu • → × và mọi [...]
+  // Gỡ inline backticks bọc quanh custom emote (lỗi hay gặp ở model fallback), rồi xoá Unicode pictograph & ZWJ (giữ nguyên ★, •, →, × và [...])
   str = str
+    .replace(BACKTICKED_CUSTOM_EMOTE_RE, '$1')
     .replace(UNICODE_PICTOGRAPH_RE, '')
     .replace(/\u200D+/g, '')
     .replace(RAW_SHORTCODE_RE, '');
@@ -156,21 +194,32 @@ export function clampDiscordEmotes(text, { min = 0, max = 2 } = {}) {
     return '';
   });
 
-  // Dọn khoảng trắng dư trên từng dòng, giữ nguyên xuống dòng & dấu ngoặc vuông [...]
+  // Dọn khoảng trắng dư ngoài code fence, bảo toàn indentation bên trong block ```...```
+  let inCodeFence = false;
   str = str
     .split('\n')
-    .map((line) => line.replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,!?;:])/g, '$1').trim())
+    .map((line) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('```')) {
+        inCodeFence = !inCodeFence;
+        return trimmed;
+      }
+      if (inCodeFence) {
+        return line.replace(/[ \t]+$/, '');
+      }
+      return line.replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,!?;:])/g, '$1').trim();
+    })
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-  if (str && kept < safeMin) {
+  if ((str || hadNonEmptyInput) && kept < safeMin) {
     const existingSet = new Set(str.match(CUSTOM_EMOTE_TOKEN_RE) || []);
     const pool = COLD_SLAY_EMOTES.map((e) => e.tag).filter((t) => !existingSet.has(t));
     const fallbackPool = pool.length > 0 ? pool : COLD_SLAY_EMOTES.map((e) => e.tag);
     let idx = 0;
     while (kept < safeMin && idx < fallbackPool.length) {
-      str = `${str} ${fallbackPool[idx]}`;
+      str = str ? `${str} ${fallbackPool[idx]}` : fallbackPool[idx];
       kept += 1;
       idx += 1;
     }
@@ -180,52 +229,54 @@ export function clampDiscordEmotes(text, { min = 0, max = 2 } = {}) {
 }
 
 /**
- * Cắt ngắn văn bản an toàn cho Discord (< 1.900 ký tự), tuyệt đối không cắt ngang token `<a?:name:id>`.
+ * Cắt ngắn văn bản an toàn cho Discord (< 1.900 ký tự), tuyệt đối không cắt ngang `<a?:name:id>`, `<@id>` hoặc `[...]`.
  */
 export function truncateDiscordSafe(text, maxLen = AI_MAX_DISCORD_REPLY_LEN) {
   const raw = String(text ?? '').trim();
   const limit = Math.max(80, Math.min(1899, Math.floor(Number(maxLen) || AI_MAX_DISCORD_REPLY_LEN)));
   if (raw.length <= limit) return raw;
 
-  // Tìm danh sách vị trí mọi custom emote để không cắt đứt giữa chừng
+  // Tìm danh sách vị trí mọi custom emote, mention `<@id>` và nhãn `[...]` để không cắt đứt giữa chừng
   const tokenRanges = [];
   let m;
-  const rx = new RegExp(CUSTOM_EMOTE_TOKEN_RE.source, 'g');
+  const rx = new RegExp(PROTECTED_TRUNCATE_TOKEN_RE.source, 'g');
   while ((m = rx.exec(raw)) !== null) {
     tokenRanges.push({ start: m.index, end: m.index + m[0].length });
   }
 
-  let cut = limit;
-  // Nếu điểm cắt rơi vào giữa token `<...:...>`, lùi ra trước `<`
-  for (const r of tokenRanges) {
-    if (cut > r.start && cut < r.end) {
-      cut = r.start;
-      break;
+  const backOffFromProtected = (pos) => {
+    let adjusted = pos;
+    for (const r of tokenRanges) {
+      if (adjusted > r.start && adjusted < r.end) {
+        adjusted = r.start;
+        break;
+      }
     }
-  }
+    return adjusted;
+  };
 
-  // Ưu tiên lùi về ranh giới xuống dòng / dấu câu / khoảng trắng trong 120 ký tự cuối
+  let cut = backOffFromProtected(limit);
+
+  // Ưu tiên lùi về ranh giới xuống dòng / khoảng trắng trong 120 ký tự cuối (không cắt ngang token được bảo vệ)
   const slice = raw.slice(0, cut);
   const lastNewline = slice.lastIndexOf('\n');
   const lastSpace = slice.lastIndexOf(' ');
   const bestBreak = Math.max(lastNewline, lastSpace);
   if (bestBreak > cut - 120 && bestBreak > 40) {
-    cut = bestBreak;
-  }
-
-  // Kiểm tra lại không rơi vào giữa token sau khi lùi
-  for (const r of tokenRanges) {
-    if (cut > r.start && cut < r.end) {
-      cut = r.start;
-      break;
-    }
+    cut = backOffFromProtected(bestBreak);
   }
 
   let result = raw.slice(0, cut).trimEnd();
   // Đóng code fence nếu bị cắt ngang block code
   const fenceCount = (result.match(/```/g) || []).length;
-  if (fenceCount % 2 === 1 && result.length + 4 <= limit) {
-    result += '\n```';
+  if (fenceCount % 2 === 1) {
+    if (result.length + 4 > limit) {
+      const shrinkCut = backOffFromProtected(Math.max(1, limit - 4));
+      result = raw.slice(0, shrinkCut).trimEnd();
+    }
+    if ((result.match(/```/g) || []).length % 2 === 1 && result.length + 4 <= limit) {
+      result += '\n```';
+    }
   }
   return result;
 }
@@ -335,7 +386,7 @@ export function buildAiSystemPrompt({
     '• Nếu người hỏi hỏi chi tiết rất hẹp không có trong tài liệu hoặc ngữ cảnh trò chuyện, hãy nói thẳng điều chưa chắc và gợi ý tra cứu `/wiki` hoặc `https://wiki.thodong.com/` thay vì bịa.',
     '• Chủ động kết nối [KÝ ỨC DÀI HẠN], [Tin nhắn được reply] và [Ngữ cảnh riêng gần đây] để nhớ tên, pet/build đang chơi, mục tiêu và câu hỏi liền trước — không hỏi lại điều người đó vừa nói.',
     '\n[QUY TẮC TRẢ LỜI & EMOTE DISCORD]:',
-    '1. Chỉ sử dụng tối đa **1–2** custom emote trong danh sách sau, chép NGUYÊN VĂN thẻ `<a?:tên:id>`:',
+    '1. Chỉ sử dụng tối đa **1–2** custom emote trong danh sách sau, chép NGUYÊN VĂN thẻ `<a?:tên:id>` (TUYỆT ĐỐI không bọc thẻ emote trong dấu backtick):',
     emoteLines,
     '2. TUYỆT ĐỐI KHÔNG dùng emoji Unicode (✨, 😭, 🔥, ❤️, 💀, 👍...) và không tự bịa `:shortcode:` lạ.',
     '3. Giữ nguyên dấu ngoặc vuông `[...]` khi nói tên nút lệnh (ví dụ `[Sang Ải Tiếp]`, `[Chép Từ Bộ 1•2•3]`) hoặc biểu thức toán `[a, b]`.',
@@ -395,12 +446,23 @@ export function resolveMaxContextTokens(rawOverride, env = process.env) {
 }
 
 /**
- * Conservative Unicode/Vietnamese-safe token estimator (`Math.ceil(chars / 3)`).
+ * Conservative Unicode/Vietnamese-safe token estimator:
+ * - Plain ASCII (`<= 0x7F`): `Math.ceil(chars / 3)`
+ * - Accented Vietnamese / non-ASCII: tighter `Math.max(chars / 2.2, ascii / 3 + nonAscii / 1.5)`
+ *   so saturated Vietnamese prompts never overrun the real 30k token ceiling.
  */
 export function estimateTokens(text) {
   const str = String(text ?? '');
   if (!str) return 0;
-  return Math.ceil(str.length / 3);
+  let nonAscii = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    if (str.charCodeAt(i) > 0x7f) nonAscii += 1;
+  }
+  if (nonAscii === 0) {
+    return Math.ceil(str.length / 3);
+  }
+  const ascii = str.length - nonAscii;
+  return Math.ceil(Math.max(str.length / 2.2, ascii / 3 + nonAscii / 1.5));
 }
 
 /**
@@ -434,16 +496,25 @@ export function fitPromptWithinTokenBudget({
     return block ? `${block}\n\n${safeCurrent}` : safeCurrent;
   };
   const measurePromptTokens = (sys, usr) => estimateTokens(sys) + estimateTokens(usr);
+  const sliceToTokenBudget = (text, budget) => {
+    const s = String(text ?? '');
+    if (budget <= 0 || !s) return '';
+    if (estimateTokens(s) <= budget) return s;
+    let end = Math.min(s.length, Math.max(1, Math.floor(budget * 2.2)));
+    while (end > 0 && estimateTokens(s.slice(0, end)) > budget) {
+      end = Math.floor(end * 0.85);
+    }
+    return s.slice(0, end);
+  };
 
   if (measurePromptTokens(safeSystem, safeCurrent) > promptTokenBudget) {
     const curBudget = Math.max(24, Math.floor(promptTokenBudget * 0.35));
-    const maxCurChars = curBudget * 3;
     if (estimateTokens(safeCurrent) > curBudget) {
-      safeCurrent = safeCurrent.slice(0, maxCurChars);
+      safeCurrent = sliceToTokenBudget(safeCurrent, curBudget);
     }
     const sysBudget = Math.max(24, promptTokenBudget - estimateTokens(safeCurrent));
     if (estimateTokens(safeSystem) > sysBudget) {
-      safeSystem = safeSystem.slice(0, sysBudget * 3);
+      safeSystem = sliceToTokenBudget(safeSystem, sysBudget);
     }
   }
 
@@ -455,7 +526,7 @@ export function fitPromptWithinTokenBudget({
     if (availForReply <= 12) {
       keptReply = null;
     } else if (keptReply.content) {
-      keptReply.content = String(keptReply.content).slice(0, availForReply * 3);
+      keptReply.content = sliceToTokenBudget(keptReply.content, availForReply);
       if (measurePromptTokens(safeSystem, assembleUserPrompt([], [], keptReply)) > promptTokenBudget) {
         keptReply = null;
       }
@@ -818,9 +889,12 @@ async function persistAiMentionMemory(db, {
   const maxFacts = expandedMemory
     ? (isFuyumi ? EXPANDED_MAX_USER_FACTS_FUYUMI : EXPANDED_MAX_USER_FACTS_DEFAULT)
     : (isFuyumi ? MAX_USER_FACTS_FUYUMI : MAX_USER_FACTS_DEFAULT);
+  const prevSummary = String(prevMemory?.summary || '').trim();
   const prevFacts = Array.isArray(prevMemory?.facts_json) ? prevMemory.facts_json : [];
-  const { facts, changed } = extractHeuristicUserFacts(userMessage, prevFacts, maxFacts);
-  const nextSummary = buildUpdatedSummary(prevMemory?.summary, userMessage, { isFuyumi });
+  const { facts, changed: factsChanged } = extractHeuristicUserFacts(userMessage, prevFacts, maxFacts);
+  const nextSummary = buildUpdatedSummary(prevSummary, userMessage, { isFuyumi });
+  const summaryChanged = nextSummary !== prevSummary;
+  const memoryChanged = factsChanged || summaryChanged;
 
   const chatRows = [
     {
@@ -849,7 +923,7 @@ async function persistAiMentionMemory(db, {
     for (const row of chatRows) {
       memAiStore.messages.push({ id: memAiStore.nextId++, ...row });
     }
-    if (changed || nextSummary) {
+    if (memoryChanged) {
       memAiStore.memories.set(String(userId), {
         user_id: String(userId),
         facts_json: facts,
@@ -871,7 +945,7 @@ async function persistAiMentionMemory(db, {
     console.warn('[AiMention] Failed saving ai_chat_messages:', err.message);
   }
 
-  if (changed || nextSummary) {
+  if (memoryChanged) {
     try {
       const upsertRes = await db.from('ai_user_memory').upsert(
         {
@@ -918,19 +992,21 @@ export async function callOpenAiCompatibleChat({
   model = process.env.AI_OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
   reasoningEffort,
   timeoutMs = process.env.AI_OPENAI_TIMEOUT_MS || DEFAULT_OPENAI_TIMEOUT_MS,
+  deadlineAtMs = null,
   maxTokens = 1536,
   systemPrompt,
   userPrompt,
   thinkingLevel = 'high',
   fetchImpl = globalThis.fetch,
 } = {}) {
+  const startedAt = Date.now();
   const cleanKey = String(apiKey || '').trim();
   const cleanModel = String(model || DEFAULT_OPENAI_MODEL).trim() || DEFAULT_OPENAI_MODEL;
   if (!cleanKey) {
-    return { ok: false, error: 'MISSING_OPENAI_API_KEY', modelUsed: cleanModel, providerUsed: 'openai_compat', usedSearch: false };
+    return { ok: false, error: 'MISSING_OPENAI_API_KEY', modelUsed: cleanModel, providerUsed: 'openai_compat', usedSearch: false, elapsedMs: 0 };
   }
   if (typeof fetchImpl !== 'function') {
-    return { ok: false, error: 'FETCH_UNAVAILABLE', modelUsed: cleanModel, providerUsed: 'openai_compat', usedSearch: false };
+    return { ok: false, error: 'FETCH_UNAVAILABLE', modelUsed: cleanModel, providerUsed: 'openai_compat', usedSearch: false, elapsedMs: 0 };
   }
 
   const trimmedBase = String(baseUrl ?? '').trim();
@@ -940,16 +1016,29 @@ export async function callOpenAiCompatibleChat({
     : `${normalizedBase}/chat/completions`;
   const timeout = Math.max(1000, Math.floor(Number(timeoutMs) || DEFAULT_OPENAI_TIMEOUT_MS));
   const safeMaxTokens = Math.max(64, Math.min(2048, Math.floor(Number(maxTokens) || 1536)));
-  const envEffort = String(process.env.AI_OPENAI_REASONING_EFFORT || '').trim();
+  const envEffortRaw = String(process.env.AI_OPENAI_REASONING_EFFORT || '').trim();
+  const isEffortDisabled = (val) => val === false || val === null || ['off', 'none', 'false', '0'].includes(String(val || '').trim().toLowerCase());
   const rawEffort = reasoningEffort === undefined
-    ? (thinkingLevel === 'high' ? (envEffort || DEFAULT_OPENAI_REASONING_EFFORT) : 'medium')
+    ? (isEffortDisabled(envEffortRaw)
+      ? false
+      : (thinkingLevel === 'high' ? (envEffortRaw || DEFAULT_OPENAI_REASONING_EFFORT) : 'medium'))
     : reasoningEffort;
-  const cleanEffort = rawEffort === false || rawEffort === null ? '' : String(rawEffort).trim();
+  const cleanEffort = isEffortDisabled(rawEffort) ? '' : String(rawEffort).trim();
 
   const attemptModes = cleanEffort ? [true, false] : [false];
   let lastError = null;
 
   for (const includeEffort of attemptModes) {
+    let attemptTimeout = timeout;
+    if (Number.isFinite(deadlineAtMs)) {
+      const remaining = Math.floor(deadlineAtMs - Date.now());
+      if (remaining < 500) {
+        lastError = `${cleanModel}:deadline_exceeded`;
+        break;
+      }
+      attemptTimeout = Math.min(timeout, remaining);
+    }
+
     const body = {
       model: cleanModel,
       messages: [
@@ -969,7 +1058,7 @@ export async function callOpenAiCompatibleChat({
           Authorization: `Bearer ${cleanKey}`,
         },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeout),
+        signal: AbortSignal.timeout(attemptTimeout),
       });
 
       const rawText = await res.text();
@@ -1000,6 +1089,7 @@ export async function callOpenAiCompatibleChat({
         modelUsed: String(data?.model || cleanModel),
         providerUsed: 'openai_compat',
         usedSearch: false,
+        elapsedMs: Date.now() - startedAt,
       };
     } catch (err) {
       const isTimeout = err?.name === 'AbortError' || err?.name === 'TimeoutError';
@@ -1014,6 +1104,7 @@ export async function callOpenAiCompatibleChat({
     modelUsed: cleanModel,
     providerUsed: 'openai_compat',
     usedSearch: false,
+    elapsedMs: Date.now() - startedAt,
   };
 }
 
@@ -1022,11 +1113,19 @@ function getModelChainFromEnv() {
   if (!rawEnv) return VERIFIED_GEMINI_MODELS;
   const ids = rawEnv.split(',').map((s) => s.trim()).filter(Boolean);
   if (ids.length === 0) return VERIFIED_GEMINI_MODELS;
-  return ids.map((id) => ({
-    id,
-    supportsThinking: !id.includes('lite'),
-    timeoutMs: 13000,
-  }));
+  const knownById = new Map(VERIFIED_GEMINI_MODELS.map((m) => [m.id, m]));
+  return ids.map((id) => {
+    const known = knownById.get(id);
+    if (known) return known;
+    const supportsThinking = !id.includes('lite');
+    return {
+      id,
+      supportsThinking,
+      ...(supportsThinking ? { thinkingLevel: 'low' } : {}),
+      maxOutputTokens: supportsThinking ? 4096 : 2048,
+      timeoutMs: supportsThinking ? 10000 : 8000,
+    };
+  });
 }
 
 async function callGeminiWithFallback({
@@ -1035,23 +1134,42 @@ async function callGeminiWithFallback({
   userPrompt,
   thinkingLevel,
   useSearch,
+  deadlineAtMs = null,
   fetchImpl = globalThis.fetch,
 }) {
+  const startedAt = Date.now();
   const models = getModelChainFromEnv();
   let lastError = null;
+  let deadlineExceeded = false;
 
   for (const modelSpec of models) {
+    if (deadlineExceeded) break;
     const attemptConfigs = useSearch
       ? [{ withSearch: true }, { withSearch: false }]
       : [{ withSearch: false }];
 
     for (const cfg of attemptConfigs) {
+      let attemptTimeout = modelSpec.timeoutMs;
+      if (Number.isFinite(deadlineAtMs)) {
+        const remaining = Math.floor(deadlineAtMs - Date.now());
+        if (remaining < 500) {
+          lastError = `${modelSpec.id}:deadline_exceeded`;
+          deadlineExceeded = true;
+          break;
+        }
+        attemptTimeout = Math.min(modelSpec.timeoutMs, remaining);
+      }
+
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelSpec.id}:generateContent`;
+      const maxOutputTokens = modelSpec.maxOutputTokens || (modelSpec.supportsThinking ? 4096 : 2048);
+      const effectiveThinkingLevel = modelSpec.supportsThinking
+        ? (modelSpec.thinkingLevel || 'low')
+        : null;
       const generationConfig = {
-        maxOutputTokens: 1536,
+        maxOutputTokens,
         temperature: thinkingLevel === 'high' ? 0.35 : 0.7,
-        ...(modelSpec.supportsThinking
-          ? { thinkingConfig: { thinkingLevel } }
+        ...(effectiveThinkingLevel
+          ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } }
           : {}),
       };
       const body = {
@@ -1069,7 +1187,7 @@ async function callGeminiWithFallback({
             'x-goog-api-key': apiKey,
           },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(modelSpec.timeoutMs),
+          signal: AbortSignal.timeout(attemptTimeout),
         });
 
         const rawText = await res.text();
@@ -1113,6 +1231,7 @@ async function callGeminiWithFallback({
           modelUsed: modelSpec.id,
           providerUsed: 'gemini',
           usedSearch,
+          elapsedMs: Date.now() - startedAt,
         };
       } catch (err) {
         const isTimeout = err?.name === 'AbortError' || err?.name === 'TimeoutError';
@@ -1122,7 +1241,14 @@ async function callGeminiWithFallback({
     }
   }
 
-  return { ok: false, error: lastError || 'GEMINI_UNAVAILABLE', modelUsed: 'fallback', providerUsed: 'gemini', usedSearch: false };
+  return {
+    ok: false,
+    error: lastError || 'GEMINI_UNAVAILABLE',
+    modelUsed: 'fallback',
+    providerUsed: 'gemini',
+    usedSearch: false,
+    elapsedMs: Date.now() - startedAt,
+  };
 }
 
 /**
@@ -1242,16 +1368,15 @@ export async function handleAiMention(payload = {}, opts = {}) {
   });
   const replyAuthor = pickCleanDisplayValue(payload.replyAuthor || payload.reply_author || '');
 
-  // Kiểm tra yêu cầu reset bộ nhớ cá nhân (tuyệt đối không đánh nhầm "reset bí cảnh", "reset tháp"...)
-  if (isResetMemoryCommand(rawMessage)) {
-    return resetAiMemory(userId, opts);
-  }
-
-  // Soft cooldown cho user thường (3,000 ms), miễn trừ hoàn toàn cho Tiểu thư Fuyumi
+  // Soft cooldown cho user thường (3,000 ms), áp dụng trước cả reset memory để chống spam DB; miễn trừ hoàn toàn cho Tiểu thư Fuyumi
+  let hadPrevCooldown = false;
+  let prevCooldownTs = 0;
   if (!isFuyumi) {
-    const lastTs = userCooldownMap.get(userId) || 0;
-    const elapsed = nowMs - lastTs;
-    if (lastTs > 0 && elapsed < AI_MENTION_COOLDOWN_MS) {
+    pruneCooldownMap(nowMs);
+    hadPrevCooldown = userCooldownMap.has(userId);
+    prevCooldownTs = userCooldownMap.get(userId) || 0;
+    const elapsed = nowMs - prevCooldownTs;
+    if (prevCooldownTs > 0 && elapsed >= 0 && elapsed < AI_MENTION_COOLDOWN_MS) {
       const cdReply = clampDiscordEmotes('Bình tĩnh, đừng vội vã gọi liên tiếp như vậy. Chờ một nhịp rồi nói tiếp. <a:fox_SilvervaleAnimeGlasses:1571059663842185227>', { min: 1, max: 2 });
       return {
         ok: true,
@@ -1271,6 +1396,20 @@ export async function handleAiMention(payload = {}, opts = {}) {
     }
     userCooldownMap.set(userId, nowMs);
   }
+
+  // Kiểm tra yêu cầu reset bộ nhớ cá nhân (tuyệt đối không đánh nhầm "reset bí cảnh", "reset tháp"...)
+  if (isResetMemoryCommand(rawMessage)) {
+    return resetAiMemory(userId, opts);
+  }
+
+  const restoreUserCooldownOnFailure = () => {
+    if (isFuyumi) return;
+    if (hadPrevCooldown) {
+      userCooldownMap.set(userId, prevCooldownTs);
+    } else {
+      userCooldownMap.delete(userId);
+    }
+  };
 
   const hasExplicitGoogleKey = Object.hasOwn(opts, 'apiKey') && String(opts.apiKey || '').trim() !== '';
   const hasExplicitOpenAiKey = Object.hasOwn(opts, 'openaiApiKey');
@@ -1314,7 +1453,7 @@ export async function handleAiMention(payload = {}, opts = {}) {
   const rag = selectRelevantKnowledgeSlices(
     ragQuery,
     useExpandedMemory
-      ? { maxChars: 6200, maxSlices: 5, alwaysIncludeCore: true }
+      ? { maxChars: EXPANDED_RAG_MAX_CHARS, maxSlices: EXPANDED_RAG_MAX_SLICES, alwaysIncludeCore: true }
       : { maxChars: 1800, maxSlices: 3 },
   );
 
@@ -1337,6 +1476,7 @@ export async function handleAiMention(payload = {}, opts = {}) {
   });
 
   if (!openaiApiKey && !googleApiKey) {
+    restoreUserCooldownOnFailure();
     const missingReply = isFuyumi
       ? 'Tiểu thư ơi, khóa trí tuệ backend hiện chưa được nạp nên em tạm chưa kết nối được. <:ui_crown_king:1574471981275811850> <:fox_SilvervaleLove:1571059627968172054>'
       : 'Hệ thống tư duy tạm thời ngoại tuyến, lát nữa quay lại sau. <:fox_SilvervaleCool:1571059509642919966>';
@@ -1360,12 +1500,51 @@ export async function handleAiMention(payload = {}, opts = {}) {
   }
 
   const fetchImpl = opts.fetchImpl || globalThis.fetch;
+  const resolvedOpenAiBaseUrl = opts.openaiBaseUrl || process.env.AI_OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL;
+  const resolvedOpenAiModel = opts.openaiModel || process.env.AI_OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
+  const isShopDonkHydrogen = /shopdonk\.com/i.test(resolvedOpenAiBaseUrl) && /gemini-4-hydrogen/i.test(resolvedOpenAiModel);
+  const envEffortNorm = String(process.env.AI_OPENAI_REASONING_EFFORT || '').trim().toLowerCase();
+  const effectiveReasoningEffort = opts.reasoningEffort !== undefined
+    ? opts.reasoningEffort
+    : (isShopDonkHydrogen || ['off', 'none', 'false', '0'].includes(envEffortNorm) ? false : undefined);
+  const rawEnvOpenAiTimeout = Number(process.env.AI_OPENAI_TIMEOUT_MS);
+  const effectiveOpenAiTimeoutMs = opts.openaiTimeoutMs !== undefined
+    ? opts.openaiTimeoutMs
+    : Math.max(
+        LIVE_OPENAI_TIMEOUT_FLOOR_MS,
+        Number.isFinite(rawEnvOpenAiTimeout) && rawEnvOpenAiTimeout > 0
+          ? rawEnvOpenAiTimeout
+          : DEFAULT_OPENAI_TIMEOUT_MS,
+      );
+
+  const e2eBudgetMs = Math.max(
+    2000,
+    Math.min(AI_E2E_DEADLINE_MS, Math.floor(Number(opts.e2eDeadlineMs) || AI_E2E_DEADLINE_MS)),
+  );
+  const e2eStartedAt = Date.now();
+  const deadlineAtMs = e2eStartedAt + e2eBudgetMs;
+
+  const logProviderFailure = (stage, res) => {
+    console.warn('[AiMention] provider failure', {
+      stage,
+      provider: res?.providerUsed || 'unknown',
+      model: res?.modelUsed || 'unknown',
+      error: res?.error || 'unknown',
+      elapsedMs: res?.elapsedMs ?? (Date.now() - e2eStartedAt),
+      totalElapsedMs: Date.now() - e2eStartedAt,
+      useSearch,
+      thinkingLevel,
+      channelId,
+    });
+  };
+
   const tryOpenAiPrimary = () => callOpenAiCompatibleChat({
     apiKey: openaiApiKey,
-    baseUrl: opts.openaiBaseUrl || process.env.AI_OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL,
-    model: opts.openaiModel || process.env.AI_OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
-    reasoningEffort: opts.reasoningEffort,
-    timeoutMs: opts.openaiTimeoutMs || process.env.AI_OPENAI_TIMEOUT_MS || DEFAULT_OPENAI_TIMEOUT_MS,
+    baseUrl: resolvedOpenAiBaseUrl,
+    model: resolvedOpenAiModel,
+    reasoningEffort: effectiveReasoningEffort,
+    timeoutMs: effectiveOpenAiTimeoutMs,
+    deadlineAtMs,
     maxTokens: fitted.reserveOutputTokens || 1536,
     systemPrompt: fitted.systemPrompt,
     userPrompt: fitted.userPrompt,
@@ -1378,6 +1557,7 @@ export async function handleAiMention(payload = {}, opts = {}) {
     userPrompt: fitted.userPrompt,
     thinkingLevel,
     useSearch: withSearchFlag,
+    deadlineAtMs,
     fetchImpl,
   });
 
@@ -1385,20 +1565,25 @@ export async function handleAiMention(payload = {}, opts = {}) {
   if (useSearch) {
     if (googleApiKey) {
       aiRes = await tryGeminiFallback({ withSearchFlag: true });
+      if (!aiRes.ok) logProviderFailure('primary_search', aiRes);
     }
     if (!aiRes.ok && openaiApiKey) {
       aiRes = await tryOpenAiPrimary();
+      if (!aiRes.ok) logProviderFailure('fallback_openai', aiRes);
     }
   } else {
     if (openaiApiKey) {
       aiRes = await tryOpenAiPrimary();
+      if (!aiRes.ok) logProviderFailure('primary_openai', aiRes);
     }
     if (!aiRes.ok && googleApiKey) {
       aiRes = await tryGeminiFallback({ withSearchFlag: false });
+      if (!aiRes.ok) logProviderFailure('fallback_gemini', aiRes);
     }
   }
 
   if (!aiRes.ok) {
+    restoreUserCooldownOnFailure();
     const errReply = isFuyumi
       ? 'Tiểu thư thứ lỗi, luồng suy luận vừa chập chờn một nhịp. Người nhắc lại giúp em nhé. <a:su_sakura:1573411580366815302> <:fox_SilvervaleLove:1571059627968172054>'
       : 'Mạng linh thức vừa gián đoạn, thử hỏi lại sau một nhịp. <:fox_SilvervaleCool:1571059509642919966>';
@@ -1421,8 +1606,13 @@ export async function handleAiMention(payload = {}, opts = {}) {
     };
   }
 
-  // Làm sạch emoji trước khi cắt để bảo toàn [...] và đếm chính xác độ dài
+  // Làm sạch emoji trước khi cắt để bảo toàn [...] và đếm chính xác độ dài; chặn trường hợp LLM chỉ trả emoji Unicode gây chuỗi rỗng
   let cleanReply = clampDiscordEmotes(aiRes.text, { min: 0, max: 2 });
+  if (!cleanReply) {
+    cleanReply = isFuyumi
+      ? 'Dạ Tiểu thư, em đã rõ. Người cần em giải thích thêm chi tiết nào không? <:fox_SilvervaleLove:1571059627968172054>'
+      : 'Nói rõ ý ngươi hơn đi, ta không đoán qua biểu tượng. <:fox_SilvervaleCool:1571059509642919966>';
+  }
   if (cleanReply.length > AI_MAX_DISCORD_REPLY_LEN - 45) {
     cleanReply = truncateDiscordSafe(cleanReply, AI_MAX_DISCORD_REPLY_LEN - 45);
   }
@@ -1446,8 +1636,19 @@ export async function handleAiMention(payload = {}, opts = {}) {
     console.warn('[AiMention] Memory post-hook error:', err.message);
   });
 
-  if (opts.awaitMemoryHook) {
+  if (opts.awaitMemoryHook === true) {
     await hookPromise;
+  } else if (opts.awaitMemoryHook !== false) {
+    let timerId = null;
+    await Promise.race([
+      hookPromise,
+      new Promise((resolve) => {
+        timerId = setTimeout(resolve, 1500);
+        timerId.unref?.();
+      }),
+    ]).finally(() => {
+      if (timerId) clearTimeout(timerId);
+    });
   }
 
   return {

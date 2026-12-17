@@ -468,6 +468,7 @@ export function createPostgrestProxyServer({
   onStateRefreshRequested = null,
   now = () => Date.now(),
   stateRefreshThrottleMs = 500,
+  activeStateStaleMs = Number(process.env.POSTGREST_ACTIVE_STATE_STALE_MS || 15_000),
 } = {}) {
   const cleanRole = String(nodeRole || 'legacy').trim().toLowerCase();
   const nowFn = typeof now === 'function' ? now : () => Date.now();
@@ -475,19 +476,31 @@ export function createPostgrestProxyServer({
     Number.isFinite(Number(stateRefreshThrottleMs)) && Number(stateRefreshThrottleMs) >= 0
       ? Number(stateRefreshThrottleMs)
       : 500;
+  const activeStaleMs =
+    Number.isFinite(Number(activeStateStaleMs)) && Number(activeStateStaleMs) >= 0
+      ? Number(activeStateStaleMs)
+      : 15_000;
   const runtimeState = cloneRuntimeState(
     initialState && typeof initialState === 'object' ? initialState : defaultRuntimeState,
   );
   let inFlightStateRefresh = null;
   let lastStateRefreshAt = -Infinity;
 
-  const refreshRuntimeStateLive = async ({ bypassThrottle = false, throwOnError = false } = {}) => {
+  const refreshRuntimeStateLive = async ({
+    bypassThrottle = false,
+    throwOnError = false,
+    throttleMs = refreshThrottleMs,
+  } = {}) => {
     if (typeof onStateRefreshRequested !== 'function') return null;
     if (inFlightStateRefresh && !bypassThrottle) {
       return inFlightStateRefresh;
     }
     const nowMs = nowFn();
-    if (!bypassThrottle && nowMs - lastStateRefreshAt < refreshThrottleMs) {
+    const effectiveThrottleMs =
+      Number.isFinite(Number(throttleMs)) && Number(throttleMs) >= 0
+        ? Number(throttleMs)
+        : refreshThrottleMs;
+    if (!bypassThrottle && nowMs - lastStateRefreshAt < effectiveThrottleMs) {
       return null;
     }
     lastStateRefreshAt = nowMs;
@@ -517,6 +530,12 @@ export function createPostgrestProxyServer({
     const upperMethod = String(req.method || 'GET').trim().toUpperCase();
 
     if (upperMethod === 'GET' && (reqUrl === '/health' || reqUrl === '/_health')) {
+      if (
+        typeof onStateRefreshRequested === 'function' &&
+        nowFn() - lastStateRefreshAt >= activeStaleMs
+      ) {
+        void refreshRuntimeStateLive({ throttleMs: activeStaleMs });
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -547,7 +566,9 @@ export function createPostgrestProxyServer({
           runtimeState.maintenanceSyncing = body.maintenanceSyncing;
         }
         if (body.state && typeof body.state === 'object') {
-          applyControlStatePatch(runtimeState, body.state);
+          if (applyControlStatePatch(runtimeState, body.state)) {
+            lastStateRefreshAt = nowFn();
+          }
         }
         if (body.refreshDbState || body.reloadDbState) {
           const refreshed = onStateRefreshRequested
@@ -573,14 +594,22 @@ export function createPostgrestProxyServer({
       return;
     }
 
+    const isInternalSync = isInternalSyncHeaderPresent(req.headers);
+    const isWriteRequest = WRITE_METHODS.has(upperMethod);
     let fenceReason = getWriteFenceBlockReason(upperMethod, req.headers, runtimeState, cleanRole);
-    if (
-      fenceReason?.code === 'NOT_ACTIVE_WRITER' &&
+    const canRefreshLive =
       !runtimeState.maintenanceSyncing &&
       !isLockActiveForNode(runtimeState.syncLock, cleanRole) &&
-      typeof onStateRefreshRequested === 'function'
-    ) {
-      await refreshRuntimeStateLive();
+      typeof onStateRefreshRequested === 'function';
+    const isStaleActiveWrite =
+      !fenceReason &&
+      isWriteRequest &&
+      !isInternalSync &&
+      nowFn() - lastStateRefreshAt >= activeStaleMs;
+    if (canRefreshLive && (fenceReason?.code === 'NOT_ACTIVE_WRITER' || isStaleActiveWrite)) {
+      await refreshRuntimeStateLive({
+        throttleMs: isStaleActiveWrite ? activeStaleMs : refreshThrottleMs,
+      });
       fenceReason = getWriteFenceBlockReason(upperMethod, req.headers, runtimeState, cleanRole);
     }
     if (fenceReason) {
@@ -601,8 +630,6 @@ export function createPostgrestProxyServer({
       return;
     }
 
-    const isInternalSync = isInternalSyncHeaderPresent(req.headers);
-    const isWriteRequest = WRITE_METHODS.has(upperMethod);
     const upstreamPath = rewriteSupabaseRestPath(reqUrl);
     const headers = { ...req.headers, host: `${upstreamHost}:${upstreamPort}` };
     // Strip cloud Supabase JWT / internal / hop-by-hop headers before forwarding to PostgREST
@@ -647,7 +674,9 @@ export function createPostgrestProxyServer({
     return cloneRuntimeState(runtimeState);
   };
   server.setControlState = (nextState) => {
-    applyControlStatePatch(runtimeState, nextState);
+    if (applyControlStatePatch(runtimeState, nextState)) {
+      lastStateRefreshAt = nowFn();
+    }
     return cloneRuntimeState(runtimeState);
   };
   server.getRuntimeState = () => cloneRuntimeState(runtimeState);

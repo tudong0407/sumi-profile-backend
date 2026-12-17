@@ -257,9 +257,14 @@ export function mountSepayQrRoutes(app, { requireBackendApiKey, verifySyncToken,
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const rawOk = b.ok;
       const ok = rawOk === true || String(rawOk ?? '').trim().toLowerCase() === 'true';
+      const rawAcctRetry = b.accounting_only_retry ?? b.accountingOnlyRetry;
+      const accountingOnlyRetry = rawAcctRetry === true
+        || String(rawAcctRetry ?? '').trim().toLowerCase() === 'true';
       const result = await ackDiscordOutboxJob(req.params.jobId, {
         ok,
         error: b.error,
+        accountingOnlyRetry,
+        accounting_only_retry: accountingOnlyRetry,
       });
 
       if (result?.ok) {

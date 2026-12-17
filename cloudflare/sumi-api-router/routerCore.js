@@ -100,7 +100,7 @@ export const AI_HOP_TIMEOUT_MS = 45_000;
 
 export function resolveHopTimeoutMs(pathname = '', { isIdempotent = true, isLast = false } = {}) {
   const lower = String(pathname || '').toLowerCase();
-  if (lower === '/api/ai' || lower.startsWith('/api/ai/')) {
+  if (lower === '/api/ai' || lower.startsWith('/api/ai/') || lower === '/api/pet/chat/generate') {
     return AI_HOP_TIMEOUT_MS;
   }
   if (!isIdempotent) return 18000;
@@ -824,6 +824,52 @@ async function verifyBearerSecret(request, expectedSecret) {
   const provided = match[1].trim();
   if (!provided) return false;
   return constantTimeSha256Equal(provided, cleanExpected);
+}
+
+const ADMIN_INVALIDATE_MAX_BYTES = 64 * 1024;
+const SPLIT_BRAIN_FENCE_MODES = new Set([
+  'LEGACY',
+  'TUF',
+  'AUTO',
+  'HYBRID',
+  'GAMING_MODE',
+  'LEGACY_ONLY',
+]);
+
+async function verifyInvalidateCacheRequestAuth(request, env) {
+  const adminSecret = String(env?.ROUTER_ADMIN_SECRET || '').trim();
+  const backendKey = String(env?.BACKEND_API_KEY || '').trim();
+  const syncKeys = [
+    String(env?.SYNC_API_KEY || '').trim(),
+    String(env?.ADMIN_SYNC_SECRET || '').trim(),
+    backendKey,
+  ].filter(Boolean);
+
+  // Fail closed when no Worker auth secret is configured
+  if (!adminSecret && !backendKey && syncKeys.length === 0) {
+    return false;
+  }
+
+  const authHeader = String(request?.headers?.get?.('Authorization') || '').trim();
+  if (authHeader) {
+    return verifyBearerSecret(request, adminSecret);
+  }
+
+  const providedApiKey = String(request?.headers?.get?.('x-api-key') || '').trim();
+  if (providedApiKey && backendKey && await constantTimeSha256Equal(providedApiKey, backendKey)) {
+    return true;
+  }
+
+  const providedSyncKey = String(request?.headers?.get?.('x-sync-key') || '').trim();
+  if (providedSyncKey && syncKeys.length > 0) {
+    for (const expected of syncKeys) {
+      if (await constantTimeSha256Equal(providedSyncKey, expected)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 export async function verifyBackendApiKeyHeader(request, expectedKey) {
@@ -2218,7 +2264,11 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     );
     const nodes = Object.fromEntries(checks);
     const activeNodeResolved = chain.find((nodeKey) => nodes[nodeKey]?.ok) || null;
-    return jsonResponse({ ok: true, mode, activeNodeResolved, chain, nodes });
+    return jsonResponse(
+      { ok: true, mode, activeNodeResolved, chain, nodes },
+      200,
+      { 'Cache-Control': 'no-store' },
+    );
   }
 
   if (normPath.lower === '/_router/mode' && request.method === 'POST') {
@@ -2245,7 +2295,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   if (normPath.lower === '/_router/db-state' && request.method === 'GET') {
     const control = getControlClient(env);
     const state = await control.getDbState();
-    return jsonResponse(state);
+    return jsonResponse(state, 200, { 'Cache-Control': 'no-store' });
   }
 
   if (normPath.lower === '/_router/db-health' && request.method === 'GET') {
@@ -2256,11 +2306,15 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
       probeDbSource('tuf', env),
       probeDbSource('supa', env),
     ]);
-    return jsonResponse({
-      ok: true,
-      state,
-      sources: { legacy, tuf, supa },
-    });
+    return jsonResponse(
+      {
+        ok: true,
+        state,
+        sources: { legacy, tuf, supa },
+      },
+      200,
+      { 'Cache-Control': 'no-store' },
+    );
   }
 
   if (
@@ -2346,24 +2400,25 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     return jsonResponse(hubJson, hubRes.status || 200);
   }
 
-  // Cache invalidation fan-out across all 3 nodes (with Bearer/API-key pre-fanout gate + fail-closed 401/502 + edge purgeUrls)
+  // Cache invalidation fan-out across all 3 nodes (with strict Worker secret verification + bounded body cap + fail-closed 401/413/502 + edge purgeUrls)
   if (normPath.lower === '/api/admin/invalidate-cache' && request.method === 'POST') {
-    const authHeader = String(request.headers.get('Authorization') || '').trim();
-    const hasNodeKeyHeader = Boolean(
-      String(request.headers.get('x-api-key') || '').trim() ||
-      String(request.headers.get('x-sync-key') || '').trim() ||
-      String(request.headers.get('api_key') || '').trim(),
-    );
-    if (env?.ROUTER_ADMIN_SECRET) {
-      if (authHeader) {
-        if (!(await verifyBearerSecret(request, env.ROUTER_ADMIN_SECRET))) {
-          return jsonResponse({ ok: false, error: 'UNAUTHORIZED' }, 401);
-        }
-      } else if (!hasNodeKeyHeader) {
-        return jsonResponse({ ok: false, error: 'UNAUTHORIZED' }, 401);
-      }
+    const noStoreHeaders = { 'Cache-Control': 'no-store' };
+    if (!(await verifyInvalidateCacheRequestAuth(request, env))) {
+      return jsonResponse({ ok: false, error: 'UNAUTHORIZED' }, 401, noStoreHeaders);
     }
-    const bodyText = await request.text();
+    if (parseContentLengthExceeds(request, ADMIN_INVALIDATE_MAX_BYTES)) {
+      return jsonResponse({ ok: false, error: 'PAYLOAD_TOO_LARGE' }, 413, noStoreHeaders);
+    }
+    let bodyRead;
+    try {
+      bodyRead = await readBoundedRequestBytes(request, ADMIN_INVALIDATE_MAX_BYTES);
+    } catch {
+      return jsonResponse({ ok: false, error: 'INVALID_BODY' }, 400, noStoreHeaders);
+    }
+    if (!bodyRead.ok) {
+      return jsonResponse({ ok: false, error: 'PAYLOAD_TOO_LARGE' }, 413, noStoreHeaders);
+    }
+    const bodyText = new TextDecoder().decode(bodyRead.bytes);
     let parsedBody = null;
     if (bodyText && bodyText.trim()) {
       try {
@@ -2395,10 +2450,10 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     );
     const unauthorizedResult = results.find((r) => r.status === 401 || r.status === 403);
     if (unauthorizedResult) {
-      return jsonResponse({ ok: false, error: 'UNAUTHORIZED', fanOut: results }, unauthorizedResult.status);
+      return jsonResponse({ ok: false, error: 'UNAUTHORIZED', fanOut: results }, unauthorizedResult.status, noStoreHeaders);
     }
     if (!results.some((r) => r.ok)) {
-      return jsonResponse({ ok: false, error: 'INVALIDATE_FANOUT_FAILED', fanOut: results }, 502);
+      return jsonResponse({ ok: false, error: 'INVALIDATE_FANOUT_FAILED', fanOut: results }, 502, noStoreHeaders);
     }
     const edgeCacheForPurge = env?.__EDGE_CACHE || (typeof caches !== 'undefined' ? caches.default : null);
     let purgedCount = 0;
@@ -2427,11 +2482,15 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         purgedCount = purgeRes.filter((r) => r.status === 'fulfilled' && r.value).length;
       }
     }
-    return jsonResponse({
-      ok: true,
-      fanOut: results,
-      ...(Array.isArray(parsedBody?.purgeUrls) ? { purgedCount } : {}),
-    });
+    return jsonResponse(
+      {
+        ok: true,
+        fanOut: results,
+        ...(Array.isArray(parsedBody?.purgeUrls) ? { purgedCount } : {}),
+      },
+      200,
+      noStoreHeaders,
+    );
   }
 
   // Cloudflare Edge Image Cache for renderable GET card/report/preview routes
@@ -2489,7 +2548,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     const isLast = i === chain.length - 1;
     // Prevent split-brain mutations on Render when local home nodes (legacy/tuf) failed over
     // while activeWriter is still a home DB ('legacy' or 'tuf').
-    if (!isIdempotent && nodeKey === 'render' && i > 0 && (mode === 'LEGACY' || mode === 'TUF')) {
+    if (!isIdempotent && nodeKey === 'render' && i > 0 && SPLIT_BRAIN_FENCE_MODES.has(mode)) {
       const dbState = await control.getDbState().catch(() => null);
       const activeWriter = String(dbState?.activeWriter || 'legacy').toLowerCase();
       if (activeWriter !== 'supa') {

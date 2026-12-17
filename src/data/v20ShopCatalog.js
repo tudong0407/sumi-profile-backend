@@ -1070,6 +1070,20 @@ export const KEMO_TASTE_OVERRIDES = {
   tu_nguc_phan_quyet_elf: { top3: ['night_bazaar', 'bbq_meat', 'nail_salon'], staple: 'night_bazaar', hated: ['flower_tea'] },
   thai_thuc_doa_quang_elf: { top3: ['spa_fashion', 'flower_tea', 'hot_spring'], staple: 'spa_fashion', hated: ['bbq_meat'] },
   hoang_tuyen_bi_ngan_elf: { top3: ['hot_spring', 'hotpot_herbal', 'flower_tea'], staple: 'flower_tea', hated: ['ice_cream'] },
+  // Ver 2.7 — 5 Thú Nhân + 3 Tinh Linh Elf + 5 Thiên Thần Angel
+  ngoc_ho_tien_co: { top3: ['hot_spring', 'milk_tea', 'fur_grooming'], staple: 'milk_tea', hated: ['bbq_meat'] },
+  huyen_ung_nu_de: { top3: ['bbq_meat', 'night_bazaar', 'fur_grooming'], staple: 'night_bazaar', hated: ['hot_spring'] },
+  bich_loc_thanh_nu: { top3: ['flower_tea', 'fruit_market', 'spa_fashion'], staple: 'flower_tea', hated: ['bbq_meat'] },
+  xich_long_nu_vuong: { top3: ['bbq_meat', 'hotpot_herbal', 'spa_fashion'], staple: 'bbq_meat', hated: ['ice_cream'] },
+  ngan_lang_vuong_co: { top3: ['bbq_meat', 'fur_grooming', 'night_bazaar'], staple: 'bbq_meat', hated: ['flower_tea'] },
+  han_suong_elf: { top3: ['ice_cream', 'hot_spring', 'spa_fashion'], staple: 'ice_cream', hated: ['hotpot_herbal'] },
+  tram_nguyet_elf: { top3: ['night_bazaar', 'flower_tea', 'nail_salon'], staple: 'night_bazaar', hated: ['bbq_meat'] },
+  tinh_hai_elf: { top3: ['seafood_sushi', 'night_bazaar', 'spa_fashion'], staple: 'seafood_sushi', hated: ['hotpot_herbal'] },
+  thanh_linh_angel: { top3: ['flower_tea', 'spa_fashion', 'fruit_market'], staple: 'flower_tea', hated: ['bbq_meat'] },
+  loi_phat_angel: { top3: ['night_bazaar', 'spa_fashion', 'nail_salon'], staple: 'spa_fashion', hated: ['hotpot_herbal'] },
+  doa_lac_angel: { top3: ['night_bazaar', 'bbq_meat', 'nail_salon'], staple: 'night_bazaar', hated: ['fruit_market'] },
+  thanh_thu_angel: { top3: ['hotpot_herbal', 'hot_spring', 'fruit_market'], staple: 'hotpot_herbal', hated: ['ice_cream'] },
+  tinh_khong_angel: { top3: ['ice_cream', 'night_bazaar', 'spa_fashion'], staple: 'spa_fashion', hated: ['bbq_meat'] },
   // Ver 3.0 — 15 Linh Thú Nhân Hình Gen-2 (5 Angel + 5 Elf + 5 Thú Nhân)
   ...V30_GEN2_TASTE_PROFILES,
   // Ver 3.0 — 5 Linh Thú Tộc Vampire Mắt Đỏ Phát Quang

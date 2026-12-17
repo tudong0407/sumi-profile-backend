@@ -376,14 +376,17 @@ test('5. infoService & wikiService expose Thần Kỹ Sáng Thế + genesis meta
   }
 });
 
-test('6. UpdateGate >= version guard allows userVer >= LATEST_VERSION (2.6) cleanly without re-granting rewards', async () => {
-  assert.equal(LATEST_VERSION, '2.6');
+test('6. UpdateGate >= version guard allows userVer >= LATEST_VERSION (3.0) cleanly without re-granting rewards', async () => {
+  assert.equal(LATEST_VERSION, '3.0');
   assert.equal(compareVersionTuple('2.7', '2.6'), 1);
   assert.equal(compareVersionTuple('2.6', '2.6'), 0);
   assert.equal(compareVersionTuple('2.5', '2.6'), -1);
   assert.equal(compareVersionTuple('2.10', '2.6'), 1);
   assert.equal(compareVersionTuple('2.6.1', '2.6'), 1);
   assert.equal(compareVersionTuple('', '2.6'), -1);
+  assert.equal(compareVersionTuple('3.1', '3.0'), 1);
+  assert.equal(compareVersionTuple('3.0', '3.0'), 0);
+  assert.equal(compareVersionTuple('2.8', '3.0'), -1);
 
   const makeMockSupabase = (versionByUser) => ({
     from() {
@@ -408,37 +411,37 @@ test('6. UpdateGate >= version guard allows userVer >= LATEST_VERSION (2.6) clea
 
   clearUpdateGateCache();
   const mockDb = makeMockSupabase({
-    '900000000000002501': '2.7',
-    '900000000000002502': '2.6',
-    '900000000000002503': '2.5',
+    '900000000000002501': '3.1',
+    '900000000000002502': '3.0',
+    '900000000000002503': '2.8',
   });
 
-  const gateV27 = await checkUpdateGate('900000000000002501', { supabase: mockDb });
-  assert.equal(gateV27.blocked, false, 'User at 2.7 must NOT be blocked when live is at 2.6');
-  assert.equal(gateV27.version, '2.7');
-  const gateV27Cached = await checkUpdateGate('900000000000002501', { supabase: mockDb });
-  assert.equal(gateV27Cached.blocked, false);
-  assert.equal(gateV27Cached.version, '2.7');
+  const gateV31 = await checkUpdateGate('900000000000002501', { supabase: mockDb });
+  assert.equal(gateV31.blocked, false, 'User at 3.1 must NOT be blocked when live is at 3.0');
+  assert.equal(gateV31.version, '3.1');
+  const gateV31Cached = await checkUpdateGate('900000000000002501', { supabase: mockDb });
+  assert.equal(gateV31Cached.blocked, false);
+  assert.equal(gateV31Cached.version, '3.1');
 
-  const gateV26 = await checkUpdateGate('900000000000002502', { supabase: mockDb });
-  assert.equal(gateV26.blocked, false);
-  assert.equal(gateV26.version, '2.6');
+  const gateV30 = await checkUpdateGate('900000000000002502', { supabase: mockDb });
+  assert.equal(gateV30.blocked, false);
+  assert.equal(gateV30.version, '3.0');
 
-  const gateV25 = await checkUpdateGate('900000000000002503', { supabase: mockDb });
-  assert.equal(gateV25.blocked, true, 'User at 2.5 must be prompted to acknowledge 2.6');
+  const gateV28 = await checkUpdateGate('900000000000002503', { supabase: mockDb });
+  assert.equal(gateV28.blocked, true, 'User at 2.8 must be prompted to acknowledge 3.0');
 
   __resetUpdateGateTestStore({
-    '900000000000002501': { linh_thach: 5000, last_seen_update_version: '2.7' },
+    '900000000000002501': { linh_thach: 5000, last_seen_update_version: '3.1' },
   });
   try {
     const ackRes = await acknowledgeUpdate('900000000000002501');
     assert.equal(ackRes.success, true);
     assert.equal(ackRes.already_acknowledged, true);
     assert.equal(ackRes.granted_lt, 0);
-    assert.equal(ackRes.acknowledged_version, '2.7');
+    assert.equal(ackRes.acknowledged_version, '3.1');
     const st = __getUpdateGateTestState('900000000000002501');
     assert.equal(st.user.linh_thach, 5000);
-    assert.equal(st.user.last_seen_update_version, '2.7');
+    assert.equal(st.user.last_seen_update_version, '3.1');
   } finally {
     __resetUpdateGateTestStore(null);
     clearUpdateGateCache();

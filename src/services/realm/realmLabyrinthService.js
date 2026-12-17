@@ -1,6 +1,6 @@
 /**
  * src/services/realm/realmLabyrinthService.js
- * Tempest Slime Labyrinth (Stage 2+ Day 5 unlock):
+ * Cổ Tháp Mê Cung (Stage 2+ Ngày 4 unlock):
  * - Mandatory Vong Tay Hoi Sinh (`reviveBraceletActive = true`, `permanentLossCount = 0`).
  * - PvE Dungeon raid with 7-day big chest cooldown awarding pure Tri Linh (`tri_linh`).
  * - Gate Town passive attraction allowing idle non-exploring Pets to guard floors and
@@ -81,7 +81,7 @@ async function assertLabyrinthUnlocked(tx, opts = {}, nowMs = Date.now()) {
     return 2;
   }
   if (opts.labyrinthUnlocked === false || tx?.labyrinthUnlocked === false) {
-    throw makeRealmError('STAGE_LOCKED_FOR_LABYRINTH', 'Tempest Labyrinth unlocks in Stage 2 (Day 5+)');
+    throw makeRealmError('STAGE_LOCKED_FOR_LABYRINTH', 'Cổ Tháp Mê Cung mở khóa ở Stage 2 (Ngày 4+)');
   }
 
   let stage = null;
@@ -113,7 +113,7 @@ async function assertLabyrinthUnlocked(tx, opts = {}, nowMs = Date.now()) {
   if (stage === null || stage < LABYRINTH_UNLOCK_STAGE) {
     throw makeRealmError(
       'STAGE_LOCKED_FOR_LABYRINTH',
-      `Tempest Labyrinth requires Stage ${LABYRINTH_UNLOCK_STAGE} (current Stage ${stage ?? 1})`,
+      `Cổ Tháp Mê Cung yêu cầu Stage ${LABYRINTH_UNLOCK_STAGE} (Ngày 4+, hiện tại Stage ${stage ?? 1})`,
     );
   }
   return stage;
@@ -264,7 +264,7 @@ async function assertPetIdleForGateTown(tx, uid, petId, seasonId, opts = {}) {
 }
 
 /**
- * Raids the Tempest Slime Labyrinth (Stage 2+ unlock).
+ * Raids the Cổ Tháp Mê Cung (Stage 2+ Ngày 4 unlock).
  * Vong Tay Hoi Sinh guarantees `permanentLossCount === 0` even upon defeat.
  * Enforces the 7-day big chest cooldown and credits pure Tri Linh (`tri_linh`).
  */
@@ -502,7 +502,7 @@ async function settleOpenLabyrinthInternal(tx, cleanUid, player, labyrinth, seas
 }
 
 /**
- * Configures a Gate Town Tempest Labyrinth boss using an idle Pet (not in `/explorer` or field)
+ * Configures a Gate Town Cổ Tháp Mê Cung boss using an idle Pet (not in `/explorer` or field)
  * with mandatory Vong Tay Hoi Sinh (`revive_bracelet_active = TRUE`).
  * If an open labyrinth already exists with accrued revenue, settles it at the OLD fee/preset first.
  */

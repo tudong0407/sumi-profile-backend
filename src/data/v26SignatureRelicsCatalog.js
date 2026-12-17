@@ -1087,8 +1087,27 @@ export function normalizeSignatureRefine(raw) {
 
 export function isSignatureRelicItem(itemOrId) {
   if (!itemOrId) return false;
-  if (typeof itemOrId === 'string') return Boolean(V26_SIGNATURE_BY_ID[itemOrId]);
-  return Boolean(itemOrId.is_signature || V26_SIGNATURE_BY_ID[itemOrId.item_id]);
+  if (typeof itemOrId === 'string') {
+    const key = itemOrId.trim();
+    if (!key) return false;
+    return Boolean(
+      V26_SIGNATURE_BY_ID[key]
+      || V30_VAMPIRE_SIG_DOMAIN_BY_ID[key]
+      || V30_VAMPIRE_SIG_DOMAIN_BY_ID[key.toLowerCase()],
+    );
+  }
+  const id = String(
+    itemOrId.item_id ?? itemOrId.entity_id ?? itemOrId.domain_id ?? itemOrId.sense_id ?? itemOrId.realm_id ?? '',
+  ).trim();
+  return Boolean(
+    itemOrId.is_signature
+    || itemOrId.is_signature_domain
+    || (id && (
+      V26_SIGNATURE_BY_ID[id]
+      || V30_VAMPIRE_SIG_DOMAIN_BY_ID[id]
+      || V30_VAMPIRE_SIG_DOMAIN_BY_ID[id.toLowerCase()]
+    )),
+  );
 }
 
 export function isSignatureRelicOffOwner(itemOrId, petType) {

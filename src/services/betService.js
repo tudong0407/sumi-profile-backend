@@ -1,5 +1,17 @@
 import crypto from 'node:crypto';
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForBet(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
+
+async function runQuerySafely(queryOrPromise) {
+  try {
+    return await queryOrPromise;
+  } catch {
+    return { data: null, error: null };
+  }
+}
 import {
   BET_EPOCH_MS,
   BET_RESULT_COOLDOWN_SECONDS,
@@ -24,6 +36,7 @@ import {
   DIVINE_SENSE_CATALOG,
   DIVINE_REALM_CATALOG,
   ALL_V20_HON_NGUYEN_BY_PET,
+  resolveItemMaxStack,
 } from '../data/catalog.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { trackQuestActivity } from './questService.js';
@@ -176,34 +189,6 @@ export function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
       : (p.rarity_key === 'mythic' && !p.is_unique)));
   const petPool = petTierPool.length ? petTierPool : petsPublic;
 
-  const pickEquip = (slot, exId) => {
-    const allSlot = EQUIPMENT_CATALOG.filter((e) => e.item_type === slot && !e.is_exclusive_fuyumi);
-    const hnPool = isGenesisTier ? allSlot.filter((e) => isGenesisPet(e) || e.rarity_key === 'hon_nguyen') : [];
-    const base = hnPool.length ? hnPool : allSlot.filter((e) => !e.is_hon_nguyen_only && !isGenesisPet(e));
-    const tierPool = isGenesisTier
-      ? base
-      : base.filter((e) => (isUniqueTier
-        ? (e.rarity_key === 'mythic' && Boolean(e.is_unique) && !isGenesisPet(e))
-        : (e.rarity_key === 'mythic' && !e.is_unique)));
-    const pool = tierPool.length ? tierPool : base;
-    const filtered = exId ? pool.filter((e) => e.item_id !== exId) : pool;
-    return pickByRng(filtered.length ? filtered : pool, rng);
-  };
-
-  const pickDom = (list, idKey, exId) => {
-    const allItems = list.filter((d) => !d.is_exclusive_fuyumi);
-    const hnPool = isGenesisTier ? allItems.filter((d) => isGenesisPet(d) || d.rarity_key === 'hon_nguyen') : [];
-    const base = hnPool.length ? hnPool : allItems.filter((d) => !d.is_hon_nguyen_only && !isGenesisPet(d));
-    const tierPool = isGenesisTier
-      ? base
-      : base.filter((d) => (isUniqueTier
-        ? (d.rarity_key === 'mythic' && Boolean(d.is_unique) && !isGenesisPet(d))
-        : (d.rarity_key === 'mythic' && !d.is_unique)));
-    const pool = tierPool.length ? tierPool : base;
-    const filtered = exId ? pool.filter((d) => d[idKey] !== exId) : pool;
-    return pickByRng(filtered.length ? filtered : pool, rng);
-  };
-
   const level = Number.isFinite(opts.level) ? opts.level : (isGenesisTier ? 100 : (82 + Math.floor(rng() * 7)));
   const star = Number.isFinite(opts.star) ? opts.star : (isGenesisTier ? 10 : (7 + Math.floor(rng() * 2)));
   const grade = opts.grade || (rng() < 0.5 ? 'A' : 'S');
@@ -218,10 +203,74 @@ export function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
     pet = pickByRng(filteredPets.length ? filteredPets : petPool, rng);
   }
 
+  const sigStageForGenesis = grade === 'S' ? 3 : 2;
+  const sigRefineForGenesis = grade === 'S' ? 5 : 3;
+
+  const pickEquip = (slot, exId) => {
+    const allSlot = EQUIPMENT_CATALOG.filter((e) => e.item_type === slot && !e.is_exclusive_fuyumi);
+    if (isGenesisTier) {
+      const ownSigPool = allSlot.filter(
+        (e) => Boolean(e.is_signature) && String(e.owner_pet_id || e.signature_pet_type || '') === pet.pet_type,
+      );
+      const mythicUniquePool = allSlot.filter(
+        (e) => !e.is_signature && !e.is_hon_nguyen_only && !isGenesisPet(e) && e.rarity_key === 'mythic' && Boolean(e.is_unique),
+      );
+      const mythicFallback = allSlot.filter(
+        (e) => !e.is_signature && !e.is_hon_nguyen_only && !isGenesisPet(e) && e.rarity_key === 'mythic',
+      );
+      const pool = ownSigPool.length ? ownSigPool : (mythicUniquePool.length ? mythicUniquePool : mythicFallback);
+      const filtered = exId ? pool.filter((e) => e.item_id !== exId) : pool;
+      const picked = pickByRng(filtered.length ? filtered : pool, rng);
+      if (!picked) return null;
+      return picked.is_signature
+        ? { ...picked, enchant_grade: grade, signature_stage: sigStageForGenesis, signature_refine: sigRefineForGenesis }
+        : { ...picked, enchant_grade: grade };
+    }
+    const nonSigBase = allSlot.filter((e) => !e.is_signature && !e.is_hon_nguyen_only && !isGenesisPet(e));
+    const tierPool = nonSigBase.filter((e) => (isUniqueTier
+      ? (e.rarity_key === 'mythic' && Boolean(e.is_unique))
+      : (e.rarity_key === 'mythic' && !e.is_unique)));
+    const mythicFallback = nonSigBase.filter((e) => e.rarity_key === 'mythic');
+    const pool = tierPool.length ? tierPool : (mythicFallback.length ? mythicFallback : nonSigBase);
+    const filtered = exId ? pool.filter((e) => e.item_id !== exId) : pool;
+    const picked = pickByRng(filtered.length ? filtered : pool, rng);
+    return picked ? { ...picked, enchant_grade: grade } : null;
+  };
+
+  const pickDom = (list, idKey, exId) => {
+    const allItems = list.filter((d) => !d.is_exclusive_fuyumi);
+    if (isGenesisTier) {
+      const ownSigPool = allItems.filter(
+        (d) => Boolean(d.is_signature) && String(d.owner_pet_id || d.signature_pet_type || '') === pet.pet_type,
+      );
+      const mythicUniquePool = allItems.filter(
+        (d) => !d.is_signature && !d.is_hon_nguyen_only && !isGenesisPet(d) && d.rarity_key === 'mythic' && Boolean(d.is_unique),
+      );
+      const mythicFallback = allItems.filter(
+        (d) => !d.is_signature && !d.is_hon_nguyen_only && !isGenesisPet(d) && d.rarity_key === 'mythic',
+      );
+      const pool = ownSigPool.length ? ownSigPool : (mythicUniquePool.length ? mythicUniquePool : mythicFallback);
+      const filtered = exId ? pool.filter((d) => d[idKey] !== exId) : pool;
+      const picked = pickByRng(filtered.length ? filtered : pool, rng);
+      if (!picked) return null;
+      return picked.is_signature
+        ? { ...picked, is_signature_domain: true, enchant_grade: grade, signature_stage: sigStageForGenesis, signature_refine: sigRefineForGenesis }
+        : picked;
+    }
+    const nonSigBase = allItems.filter((d) => !d.is_signature && !d.is_hon_nguyen_only && !isGenesisPet(d));
+    const tierPool = nonSigBase.filter((d) => (isUniqueTier
+      ? (d.rarity_key === 'mythic' && Boolean(d.is_unique))
+      : (d.rarity_key === 'mythic' && !d.is_unique)));
+    const mythicFallback = nonSigBase.filter((d) => d.rarity_key === 'mythic');
+    const pool = tierPool.length ? tierPool : (mythicFallback.length ? mythicFallback : nonSigBase);
+    const filtered = exId ? pool.filter((d) => d[idKey] !== exId) : pool;
+    return pickByRng(filtered.length ? filtered : pool, rng);
+  };
+
   const hnDef = isGenesisTier ? ALL_V20_HON_NGUYEN_BY_PET[pet.pet_type] : null;
-  const weapon = { ...pickEquip('weapon', exclude.weaponId), enchant_grade: grade };
-  const gem = { ...pickEquip('gem', exclude.gemId), enchant_grade: grade };
-  const soul = { ...pickEquip('soul', exclude.soulId), enchant_grade: grade };
+  const weapon = pickEquip('weapon', exclude.weaponId);
+  const gem = pickEquip('gem', exclude.gemId);
+  const soul = pickEquip('soul', exclude.soulId);
   const domain = pickDom(DOMAIN_CATALOG, 'domain_id', exclude.domainId);
   const sense = pickDom(DIVINE_SENSE_CATALOG, 'sense_id', exclude.senseId);
   const realm = pickDom(DIVINE_REALM_CATALOG, 'realm_id', exclude.realmId);
@@ -902,7 +951,7 @@ async function fetchUserAndWagers(uid, currentEpoch, settleCurrent = false) {
     resetPatch.bet_daily_won_date = today;
   }
   if (uData && Object.keys(resetPatch).length > 0) {
-    supabase.from('users').update(resetPatch).eq('user_id', uid).then(() => {}).catch(() => {});
+    void runQuerySafely(supabase.from('users').update(resetPatch).eq('user_id', uid));
   }
   const allRows = wRows || [];
   const pending = allRows.filter((w) => w.status === 'open' && Number(w.round_id) <= maxSettleRound);
@@ -968,94 +1017,157 @@ async function settlePreloadedWagers(uid, user, pending) {
     return { user: nextUser, settledLogs };
   }
 
-  const planned = [];
+  const resolvedByRound = new Map();
   for (const w of pending) {
-    const resolved = await resolveBetBattle(w.round_id);
+    const roundKey = Number(w.round_id);
+    if (!resolvedByRound.has(roundKey)) {
+      resolvedByRound.set(roundKey, await resolveBetBattle(roundKey));
+    }
+  }
+
+  // ATOMIC CLAIM-FIRST: claim bet_wagers (status: 'open' -> 'won'/'lost') BEFORE mutating users.bet_chips!
+  // Prevents dual-node settlement races from overwriting or subtracting winning payouts.
+  const markedWagers = [];
+  let claimedChipsDelta = 0;
+  let claimedDailyDelta = 0;
+  let claimedWeeklyDelta = 0;
+  let runningStreak = streak;
+  let runningDailyWon = dailyWonChips;
+
+  for (const w of pending) {
+    const resolved = resolvedByRound.get(Number(w.round_id));
     const won = w.side === resolved.winnerSide;
     let payout = 0;
     let allowedProfit = 0;
+    let nextStreak = 0;
+    let nextDailyWon = runningDailyWon;
     if (won) {
-      streak += 1;
-      const streakBonusRate = streak >= 3 ? Math.min(streakCapPct, (streak - 2) * streakStepPct) : 0;
+      nextStreak = runningStreak + 1;
+      const streakBonusRate = nextStreak >= 3 ? Math.min(streakCapPct, (nextStreak - 2) * streakStepPct) : 0;
       const rawPayout = Math.floor(w.amount * payoutMult * (1 + streakBonusRate));
       const rawProfit = Math.max(0, rawPayout - w.amount);
-      const capLeft = Math.max(0, dailyWinChipCap - dailyWonChips);
+      const capLeft = Math.max(0, dailyWinChipCap - runningDailyWon);
       allowedProfit = Math.min(rawProfit, capLeft);
       payout = w.amount + allowedProfit;
-      dailyWonChips += allowedProfit;
-      chips += payout;
-      weeklyProfit += allowedProfit;
-    } else {
-      streak = 0;
-      weeklyProfit -= w.amount;
+      nextDailyWon = runningDailyWon + allowedProfit;
     }
-    planned.push({
-      wager: w,
-      won,
-      payout,
-      allowedProfit,
-      log: { epoch: w.round_id, side: w.side, winnerSide: resolved.winnerSide, amount: w.amount, won, payout },
-    });
-  }
 
-  const nextPatch = {
-    bet_chips: chips,
-    bet_win_streak: streak,
-    bet_weekly_profit: weeklyProfit,
-    bet_weekly_key: wk,
-    bet_daily_won_chips: dailyWonChips,
-    bet_daily_won_date: today,
-  };
-  const { error: uUpdErr } = await supabase.from('users').update(nextPatch).eq('user_id', uid);
-  if (uUpdErr) throw uUpdErr;
-
-  const markedWagers = [];
-  let uncreditedExtraChips = 0;
-  let uncreditedExtraDaily = 0;
-  let uncreditedProfitAdj = 0;
-  for (const item of planned) {
     const { data: claimed, error: updErr } = await supabase
       .from('bet_wagers')
-      .update({ status: item.won ? 'won' : 'lost', payout: item.payout })
-      .eq('id', item.wager.id)
+      .update({ status: won ? 'won' : 'lost', payout })
+      .eq('id', w.id)
       .eq('status', 'open')
       .select('id');
     if (updErr) {
       for (const m of markedWagers) {
-        await supabase.from('bet_wagers').update({ status: 'open', payout: 0 }).eq('id', m.id).catch(() => {});
+        await runQuerySafely(
+          supabase.from('bet_wagers').update({ status: 'open', payout: 0 }).eq('id', m.id),
+        );
       }
-      await supabase.from('users').update(prevPatch).eq('user_id', uid).catch(() => {});
       throw updErr;
     }
     if (!Array.isArray(claimed) || claimed.length === 0) {
-      if (item.won) {
-        uncreditedExtraChips += item.payout;
-        uncreditedExtraDaily += item.allowedProfit;
-        uncreditedProfitAdj += item.allowedProfit;
-      } else {
-        uncreditedProfitAdj -= item.wager.amount;
-      }
+      // Already claimed by a peer node; do NOT credit or subtract from users.bet_chips
       continue;
     }
-    markedWagers.push(item.wager);
-    settledLogs.push(item.log);
+
+    markedWagers.push(w);
+    runningStreak = nextStreak;
+    runningDailyWon = nextDailyWon;
+    if (won) {
+      claimedChipsDelta += payout;
+      claimedDailyDelta += allowedProfit;
+      claimedWeeklyDelta += allowedProfit;
+    } else {
+      claimedWeeklyDelta -= w.amount;
+    }
+    settledLogs.push({
+      epoch: w.round_id,
+      side: w.side,
+      winnerSide: resolved.winnerSide,
+      amount: w.amount,
+      won,
+      payout,
+    });
   }
 
-  if (uncreditedExtraChips > 0 || uncreditedExtraDaily > 0 || uncreditedProfitAdj !== 0) {
-    nextPatch.bet_chips = Math.max(0, nextPatch.bet_chips - uncreditedExtraChips);
-    nextPatch.bet_daily_won_chips = Math.max(0, nextPatch.bet_daily_won_chips - uncreditedExtraDaily);
-    nextPatch.bet_weekly_profit -= uncreditedProfitAdj;
-    await supabase.from('users').update({
-      bet_chips: nextPatch.bet_chips,
-      bet_daily_won_chips: nextPatch.bet_daily_won_chips,
-      bet_weekly_profit: nextPatch.bet_weekly_profit,
-    }).eq('user_id', uid).catch(() => {});
+  if (markedWagers.length === 0) {
+    const { data: freshUser } = await runQuerySafely(
+      supabase
+        .from('users')
+        .select('user_id, linh_thach, bet_chips, bet_win_streak, bet_weekly_profit, bet_weekly_key, bet_daily_won_chips, bet_daily_won_date')
+        .eq('user_id', uid)
+        .maybeSingle(),
+    );
+    return { user: freshUser ? { ...user, ...freshUser } : user, settledLogs: [] };
   }
 
-  if (settledLogs.length === 0) {
-    return { user, settledLogs: [] };
+  let appliedPatch = null;
+  let lastUserErr = null;
+  const MAX_CAS_ATTEMPTS = 4;
+  for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+    const { data: freshRow, error: readErr } = await supabase
+      .from('users')
+      .select('bet_chips, bet_win_streak, bet_weekly_profit, bet_weekly_key, bet_daily_won_chips, bet_daily_won_date')
+      .eq('user_id', uid)
+      .maybeSingle();
+    if (readErr) {
+      lastUserErr = readErr;
+      break;
+    }
+    const rawCurChips = freshRow ? freshRow.bet_chips : prevPatch.bet_chips;
+    const curChips = Number(rawCurChips || 0);
+    const curDailyWon = freshRow?.bet_daily_won_date === today ? Number(freshRow.bet_daily_won_chips || 0) : 0;
+    const curWeeklyProfit = freshRow?.bet_weekly_key === wk ? Number(freshRow.bet_weekly_profit || 0) : 0;
+    const nextPatch = {
+      bet_chips: Math.max(0, curChips + claimedChipsDelta),
+      bet_win_streak: runningStreak,
+      bet_weekly_profit: curWeeklyProfit + claimedWeeklyDelta,
+      bet_weekly_key: wk,
+      bet_daily_won_chips: Math.min(dailyWinChipCap, Math.max(0, curDailyWon + claimedDailyDelta)),
+      bet_daily_won_date: today,
+    };
+
+    let updQuery = supabase.from('users').update(nextPatch).eq('user_id', uid);
+    let usedCas = false;
+    if (rawCurChips === null || rawCurChips === undefined) {
+      if (updQuery && typeof updQuery.is === 'function') {
+        updQuery = updQuery.is('bet_chips', null);
+        usedCas = true;
+      }
+    } else if (updQuery && typeof updQuery.eq === 'function') {
+      updQuery = updQuery.eq('bet_chips', curChips);
+      usedCas = true;
+    }
+    let usedSelect = false;
+    if (updQuery && typeof updQuery.select === 'function') {
+      updQuery = updQuery.select('bet_chips');
+      usedSelect = true;
+    }
+    const { data: updatedRows, error: uUpdErr } = await updQuery;
+    if (uUpdErr) {
+      lastUserErr = uUpdErr;
+      break;
+    }
+    if (usedCas && usedSelect && Array.isArray(updatedRows) && updatedRows.length === 0) {
+      lastUserErr = new Error('CONCURRENT_BET_CHIPS_MODIFICATION');
+      continue;
+    }
+    appliedPatch = nextPatch;
+    lastUserErr = null;
+    break;
   }
-  return { user: { ...user, ...nextPatch }, settledLogs };
+
+  if (!appliedPatch) {
+    for (const m of markedWagers) {
+      await runQuerySafely(
+        supabase.from('bet_wagers').update({ status: 'open', payout: 0 }).eq('id', m.id),
+      );
+    }
+    throw lastUserErr || new Error('BET_SETTLEMENT_USER_UPDATE_FAILED');
+  }
+
+  return { user: { ...user, ...appliedPatch }, settledLogs };
 }
 
 async function settlePastWagers(userId) {
@@ -1516,6 +1628,42 @@ export async function buyBetShopItem(userId, itemId, rawQty = 1) {
     };
   }
 
+  const maxStack = resolveItemMaxStack(item.item_id);
+  if (_memStore) {
+    const invKey = `${uid}:${item.item_id}`;
+    const curInvQty = Number(_memStore.inventory.get(invKey) || 0);
+    if (maxStack !== null && curInvQty + qty > maxStack) {
+      return {
+        success: false,
+        status: 400,
+        error: 'EXCEEDS_MAX_STACK',
+        max_stack: maxStack,
+        current_qty: curInvQty,
+        title: 'Túi đồ đã đầy vật phẩm này',
+        description: `${item.icon} **${item.name}** chỉ được giữ tối đa \`${maxStack}\` cái trong túi *(hiện có \`${curInvQty}/${maxStack}\`, không thể mua thêm \`+${qty}\`)*.`,
+      };
+    }
+  } else if (maxStack !== null) {
+    const { data: invRow } = await supabase
+      .from('user_inventory')
+      .select('quantity')
+      .eq('user_id', uid)
+      .eq('item_id', item.item_id)
+      .maybeSingle();
+    const curInvQty = Number(invRow?.quantity || 0);
+    if (curInvQty + qty > maxStack) {
+      return {
+        success: false,
+        status: 400,
+        error: 'EXCEEDS_MAX_STACK',
+        max_stack: maxStack,
+        current_qty: curInvQty,
+        title: 'Túi đồ đã đầy vật phẩm này',
+        description: `${item.icon} **${item.name}** chỉ được giữ tối đa \`${maxStack}\` cái trong túi *(hiện có \`${curInvQty}/${maxStack}\`, không thể mua thêm \`+${qty}\`)*.`,
+      };
+    }
+  }
+
   const nextChips = chips - totalCost;
   await updateUserRow(uid, { bet_chips: nextChips });
 
@@ -1524,25 +1672,38 @@ export async function buyBetShopItem(userId, itemId, rawQty = 1) {
     const invKey = `${uid}:${item.item_id}`;
     _memStore.inventory.set(invKey, (_memStore.inventory.get(invKey) || 0) + qty);
   } else {
-    const nowIso = new Date().toISOString();
     const { error: purErr } = await supabase.from('bet_shop_purchases').upsert(
       { user_id: uid, date_key: today, item_id: item.item_id, qty: boughtToday + qty },
-      { onConflict: 'user_id,date_key,item_id' }
+      { onConflict: 'user_id,date_key,item_id' },
     );
     if (purErr) {
-      await updateUserRow(uid, { bet_chips: chips }).catch(() => {});
+      await runQuerySafely(updateUserRow(uid, { bet_chips: chips }));
       throw new Error(`Không thể ghi lịch sử Quầy Đổi Chip: ${purErr.message}`);
     }
-    const invRes = await adjustInventoryQtyAtomic(uid, item.item_id, 'consumable', qty);
+    const invRes = await adjustInventoryQtyAtomic(uid, item.item_id, 'consumable', qty, maxStack, { client: supabase });
     if (!invRes.ok) {
-      await updateUserRow(uid, { bet_chips: chips }).catch(() => {});
+      await runQuerySafely(updateUserRow(uid, { bet_chips: chips }));
       if (boughtToday > 0) {
-        await supabase.from('bet_shop_purchases').upsert(
-          { user_id: uid, date_key: today, item_id: item.item_id, qty: boughtToday },
-          { onConflict: 'user_id,date_key,item_id' }
-        ).catch(() => {});
+        await runQuerySafely(
+          supabase.from('bet_shop_purchases').upsert(
+            { user_id: uid, date_key: today, item_id: item.item_id, qty: boughtToday },
+            { onConflict: 'user_id,date_key,item_id' },
+          ),
+        );
       } else {
-        await supabase.from('bet_shop_purchases').delete().eq('user_id', uid).eq('date_key', today).eq('item_id', item.item_id).catch(() => {});
+        await runQuerySafely(
+          supabase.from('bet_shop_purchases').delete().eq('user_id', uid).eq('date_key', today).eq('item_id', item.item_id),
+        );
+      }
+      if (invRes.error === 'EXCEEDS_MAX_STACK') {
+        return {
+          success: false,
+          status: 400,
+          error: 'EXCEEDS_MAX_STACK',
+          max_stack: maxStack,
+          title: 'Túi đồ đã đầy vật phẩm này',
+          description: `${item.icon} **${item.name}** chỉ được giữ tối đa \`${maxStack}\` cái trong túi *(đã hoàn lại Chip)*.`,
+        };
       }
       throw new Error(`Không thể cộng vật phẩm vào túi đồ: ${invRes.error}`);
     }

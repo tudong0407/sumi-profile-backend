@@ -432,76 +432,98 @@ export async function previewSameTierRoleConversion(userId, { sourceRoleId, targ
   const { srcId, tgtId, sourceMeta, targetMeta, sourceRow, targetRow, remMs } = check;
   const targetActiveMs = targetRow ? parseActiveRemainingMs(targetRow, nowMs) : 0;
   const minKeepMs = MIN_KEEP_DAYS * DAY_MS;
-
-  const can30 = remMs - 30 * DAY_MS >= minKeepMs;
-  const can60 = remMs - 60 * DAY_MS >= minKeepMs;
-  const can90 = remMs - 90 * DAY_MS >= minKeepMs;
-  const canHalf = remMs >= MIN_CONVERT_SOURCE_DAYS * DAY_MS;
-  const canAll = remMs >= MIN_CONVERT_SOURCE_DAYS * DAY_MS;
+  const maxRoleCapMs = MAX_ROLE_ACCUMULATED_DAYS * DAY_MS;
+  const targetHeadroomMs = Math.max(0, maxRoleCapMs - targetActiveMs);
+  const fitsCap = (grantMs) => Boolean(targetRow?.is_permanent)
+    || (targetActiveMs < maxRoleCapMs && (targetActiveMs + grantMs) <= maxRoleCapMs);
 
   const halfCutMs = Math.floor(remMs / 2);
   const halfGrantMs = Math.floor(halfCutMs / 2);
   const allCutMs = remMs;
   const allGrantMs = Math.floor(remMs / 2);
 
+  const hasDays30 = remMs - 30 * DAY_MS >= minKeepMs;
+  const hasDays60 = remMs - 60 * DAY_MS >= minKeepMs;
+  const hasDays90 = remMs - 90 * DAY_MS >= minKeepMs;
+  const hasDaysHalf = remMs >= MIN_CONVERT_SOURCE_DAYS * DAY_MS;
+  const hasDaysAll = remMs >= MIN_CONVERT_SOURCE_DAYS * DAY_MS;
+
+  const cap30 = fitsCap(15 * DAY_MS);
+  const cap60 = fitsCap(30 * DAY_MS);
+  const cap90 = fitsCap(45 * DAY_MS);
+  const capHalf = fitsCap(halfGrantMs);
+  const capAll = fitsCap(allGrantMs);
+
+  const can30 = hasDays30 && cap30;
+  const can60 = hasDays60 && cap60;
+  const can90 = hasDays90 && cap90;
+  const canHalf = hasDaysHalf && capHalf;
+  const canAll = hasDaysAll && capAll;
+
   const targetActivelyEquipped = Boolean(targetRow?.is_equipped && targetActiveMs > 0);
   const willAutoHandoff = Boolean(sourceRow.is_equipped) && !targetActivelyEquipped;
   const previews = {
     '30d': {
       enabled: can30,
+      exceeds_cap_365d: !cap30,
       cut_ms: 30 * DAY_MS,
       grant_ms: 15 * DAY_MS,
       label: 'Cắt 30 ngày -> Nhận +15 ngày',
       source_after_label: can30 ? formatDurationDaysHours(remMs - 30 * DAY_MS) : null,
-      target_after_label: formatDurationDaysHours(targetActiveMs + 15 * DAY_MS),
+      target_after_label: formatDurationDaysHours(Math.min(maxRoleCapMs, targetActiveMs + 15 * DAY_MS)),
     },
     '60d': {
       enabled: can60,
+      exceeds_cap_365d: !cap60,
       cut_ms: 60 * DAY_MS,
       grant_ms: 30 * DAY_MS,
       label: 'Cắt 60 ngày -> Nhận +30 ngày',
       source_after_label: can60 ? formatDurationDaysHours(remMs - 60 * DAY_MS) : null,
-      target_after_label: formatDurationDaysHours(targetActiveMs + 30 * DAY_MS),
+      target_after_label: formatDurationDaysHours(Math.min(maxRoleCapMs, targetActiveMs + 30 * DAY_MS)),
     },
     '90d': {
       enabled: can90,
+      exceeds_cap_365d: !cap90,
       cut_ms: 90 * DAY_MS,
       grant_ms: 45 * DAY_MS,
       label: 'Cắt 90 ngày -> Nhận +45 ngày',
       source_after_label: can90 ? formatDurationDaysHours(remMs - 90 * DAY_MS) : null,
-      target_after_label: formatDurationDaysHours(targetActiveMs + 45 * DAY_MS),
+      target_after_label: formatDurationDaysHours(Math.min(maxRoleCapMs, targetActiveMs + 45 * DAY_MS)),
     },
     half: {
       enabled: canHalf,
+      exceeds_cap_365d: !capHalf,
       cut_ms: halfCutMs,
       grant_ms: halfGrantMs,
       label: `Cắt 50% (${formatDurationDaysHours(halfCutMs)}) -> Nhận +${formatDurationDaysHours(halfGrantMs)}`,
       source_after_label: formatDurationDaysHours(remMs - halfCutMs),
-      target_after_label: formatDurationDaysHours(targetActiveMs + halfGrantMs),
+      target_after_label: formatDurationDaysHours(Math.min(maxRoleCapMs, targetActiveMs + halfGrantMs)),
     },
     all: {
       enabled: canAll,
+      exceeds_cap_365d: !capAll,
       cut_ms: allCutMs,
       grant_ms: allGrantMs,
       label: `Chuyển 100% (${formatDurationDaysHours(allCutMs)}) -> Nhận +${formatDurationDaysHours(allGrantMs)}`,
       source_after_label: 'Gỡ Role Nguồn (0 giờ)',
-      target_after_label: formatDurationDaysHours(targetActiveMs + allGrantMs),
+      target_after_label: formatDurationDaysHours(Math.min(maxRoleCapMs, targetActiveMs + allGrantMs)),
       auto_slot_handoff: willAutoHandoff,
     },
   };
 
+  const capLimitText = `Vượt trần tích lũy ${MAX_ROLE_ACCUMULATED_DAYS} ngày (đích chỉ còn trống **${formatDurationDaysHours(targetHeadroomMs)}**)`;
   const lines = [
     `• **Role Nguồn:** ${roleIconEmoji(srcId)} **${sourceMeta.name}** (${sourceMeta.rarity})`,
     `\u00A0\u00A0↳ Hiện còn: **${formatDurationDaysHours(remMs)}**${sourceRow.is_equipped ? ` • Đang đeo tại **Slot #${sourceRow.equipped_slot}**` : ''}`,
     `• **Role Đích:** ${roleIconEmoji(tgtId)} **${targetMeta.name}** (${targetMeta.rarity})`,
-    `\u00A0\u00A0↳ Trạng thái hiện tại: **${targetActiveMs > 0 ? formatDurationDaysHours(targetActiveMs) : 'Chưa sở hữu'}**`,
+    `\u00A0\u00A0↳ Trạng thái hiện tại: **${targetActiveMs > 0 ? formatDurationDaysHours(targetActiveMs) : 'Chưa sở hữu'}** *(trần tích lũy tối đa **${MAX_ROLE_ACCUMULATED_DAYS} ngày** — còn trống **${formatDurationDaysHours(targetHeadroomMs)}**)*`,
     `• **Các mức chiết hạn 2:1 khả dụng:**`,
-    `\u00A0\u00A0↳ **30 Ngày -> +15 Ngày:** ${can30 ? `Khả dụng (Nguồn còn **${previews['30d'].source_after_label}**)` : 'Không đủ hạn (cần >= 31 ngày)'}`,
-    `\u00A0\u00A0↳ **60 Ngày -> +30 Ngày:** ${can60 ? `Khả dụng (Nguồn còn **${previews['60d'].source_after_label}**)` : 'Không đủ hạn (cần >= 61 ngày)'}`,
-    `\u00A0\u00A0↳ **90 Ngày -> +45 Ngày:** ${can90 ? `Khả dụng (Nguồn còn **${previews['90d'].source_after_label}**)` : 'Không đủ hạn (cần >= 91 ngày)'}`,
-    `\u00A0\u00A0↳ **Cắt 50%:** Cắt **${formatDurationDaysHours(halfCutMs)}** -> Nhận **+${formatDurationDaysHours(halfGrantMs)}** (Nguồn còn **${previews.half.source_after_label}**)`,
-    `\u00A0\u00A0↳ **Chuyển Hẳn 100%:** Gỡ Role Nguồn -> Nhận **+${formatDurationDaysHours(allGrantMs)}**${willAutoHandoff ? ` • Tự động chuyển giao vào **Slot #${sourceRow.equipped_slot}**!` : ''}`,
-    `• **Tùy chỉnh:** Hỗ trợ nhập số ngày tùy ý (**>= ${MIN_CONVERT_SOURCE_DAYS} ngày**, giữ lại ít nhất **${MIN_KEEP_DAYS} ngày**).`,
+    `\u00A0\u00A0↳ **30 Ngày -> +15 Ngày:** ${can30 ? `Khả dụng (Nguồn còn **${previews['30d'].source_after_label}**)` : (!hasDays30 ? 'Không đủ hạn (cần >= 31 ngày)' : capLimitText)}`,
+    `\u00A0\u00A0↳ **60 Ngày -> +30 Ngày:** ${can60 ? `Khả dụng (Nguồn còn **${previews['60d'].source_after_label}**)` : (!hasDays60 ? 'Không đủ hạn (cần >= 61 ngày)' : capLimitText)}`,
+    `\u00A0\u00A0↳ **90 Ngày -> +45 Ngày:** ${can90 ? `Khả dụng (Nguồn còn **${previews['90d'].source_after_label}**)` : (!hasDays90 ? 'Không đủ hạn (cần >= 91 ngày)' : capLimitText)}`,
+    `\u00A0\u00A0↳ **Cắt 50%:** ${canHalf ? `Cắt **${formatDurationDaysHours(halfCutMs)}** -> Nhận **+${formatDurationDaysHours(halfGrantMs)}** (Nguồn còn **${previews.half.source_after_label}**)` : capLimitText}`,
+    `\u00A0\u00A0↳ **Chuyển Hẳn 100%:** ${canAll ? `Gỡ Role Nguồn -> Nhận **+${formatDurationDaysHours(allGrantMs)}**${willAutoHandoff ? ` • Tự động chuyển giao vào **Slot #${sourceRow.equipped_slot}**!` : ''}` : capLimitText}`,
+    `• **Tùy chỉnh:** Hỗ trợ nhập số ngày tùy ý (**>= ${MIN_CONVERT_SOURCE_DAYS} ngày**, giữ lại ít nhất **${MIN_KEEP_DAYS} ngày**, tổng Role đích **<= ${MAX_ROLE_ACCUMULATED_DAYS} ngày**).`,
   ];
 
   return {
@@ -518,6 +540,8 @@ export async function previewSameTierRoleConversion(userId, { sourceRoleId, targ
     source_remaining_label: formatDurationDaysHours(remMs),
     target_current_ms: targetActiveMs,
     target_current_label: targetActiveMs > 0 ? formatDurationDaysHours(targetActiveMs) : 'Chưa sở hữu',
+    target_remaining_cap_ms: targetHeadroomMs,
+    max_accumulated_days: MAX_ROLE_ACCUMULATED_DAYS,
     source_is_equipped: Boolean(sourceRow.is_equipped),
     source_equipped_slot: sourceRow.equipped_slot ?? null,
     auto_slot_handoff: willAutoHandoff ? 'true' : 'false',

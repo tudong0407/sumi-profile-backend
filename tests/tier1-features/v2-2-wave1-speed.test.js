@@ -795,9 +795,9 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
 
     const profileHighRaw = {
       ...profileShapedLikeGetProfileData,
-      pet: { ...profileShapedLikeGetProfileData.pet, discontent: 90 },
+      pet: { ...profileShapedLikeGetProfileData.pet, discontent: 90, status: 'ready' },
     };
-    const overriddenFrozen = await compileCombatant(profileHighRaw, 'attacker', {
+    const overriddenVacation = await compileCombatant(profileHighRaw, 'attacker', {
       skipExplorerCheck: true,
       preloadedDiscontentState: {
         hasPet: true,
@@ -807,7 +807,20 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
         vacationMode: true,
       },
     });
-    assert.equal(overriddenFrozen.discontent_penalty_pct, 0, 'preloadedDiscontentState.isFrozen/vacationMode must suppress discontent penalty even when quanli_profile.vacation_mode is false');
+    assert.ok(overriddenVacation.discontent_penalty_pct > 0, 'vacationMode=true must NOT zero out active Discontent combat penalty for a ready pet');
+
+    const overriddenExploringFrozen = await compileCombatant(profileHighRaw, 'attacker', {
+      skipExplorerCheck: true,
+      preloadedDiscontentState: {
+        hasPet: true,
+        rawDiscontent: 90,
+        discontent: 90,
+        isFrozen: true,
+        vacationMode: false,
+        pet: { status: 'exploring' },
+      },
+    });
+    assert.equal(overriddenExploringFrozen.discontent_penalty_pct, 0, 'preloadedDiscontentState exploring/injured freeze must suppress discontent penalty even when quanli_profile.vacation_mode is false');
   });
 
   it('13. 2-account /bet hedging EV is strictly < 0 at 50 & 5000 Chips (p=0.50 & p=0.60), shop prices >= 100% LT parity, and getBetLockSeconds reads runtimeConfig', async () => {

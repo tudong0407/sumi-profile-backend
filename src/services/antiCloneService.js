@@ -506,6 +506,36 @@ export function evaluateCloneClusters({
       };
     }
 
+    // Star-farm calibration: multiple distinct one-way drain feeders funneling into the same recipient
+    // (1 feeder -> +0 preserving 2-account pair = 60 flagged; 2 feeders -> +20; 3+ feeders -> +40..+45)
+    const drainRule = rulesByCode.get('ONE_WAY_DRAIN_60PCT');
+    if (drainRule && drainRule.evidences.length >= 2) {
+      const feedersByRecipient = new Map();
+      for (const ev of drainRule.evidences) {
+        if (!ev?.receiver_id || !ev?.sender_id) continue;
+        if (!feedersByRecipient.has(ev.receiver_id)) feedersByRecipient.set(ev.receiver_id, new Set());
+        feedersByRecipient.get(ev.receiver_id).add(ev.sender_id);
+      }
+      let maxFeeders = 0;
+      let starRecipient = null;
+      for (const [recId, sendersSet] of feedersByRecipient.entries()) {
+        if (sendersSet.size > maxFeeders) {
+          maxFeeders = sendersSet.size;
+          starRecipient = recId;
+        }
+      }
+      if (maxFeeders >= 2) {
+        const starBonus = Math.min(45, (maxFeeders - 1) * 20);
+        riskScore += starBonus;
+        reasons.push(`STAR_FARM_FUNNEL_${maxFeeders}_FEEDERS (+${starBonus})`);
+        details.rules.STAR_FARM_FUNNEL = {
+          points: starBonus,
+          recipient_id: starRecipient,
+          distinct_feeders: maxFeeders,
+        };
+      }
+    }
+
     let anchorUserId = sortedMembers[0];
     let bestInflow = -1;
     for (const m of sortedMembers) {
@@ -574,22 +604,36 @@ export async function isUserTangquaFrozen(userId, options = {}) {
   }
 
   try {
-    const tbl = db.from('anti_clone_flags');
-    if (!tbl) return { frozen: false, flag: null };
-    const { data, error } = await tbl
-      .select('cluster_key, anchor_user_id, member_user_ids, risk_score, reasons, status, is_frozen, updated_at')
-      .eq('is_frozen', true);
-    if (error) {
-      if (isMissingTableError(error)) return { frozen: false, flag: null };
-      console.warn('[AntiClone] isUserTangquaFrozen query warning:', error.message);
-      return { frozen: false, flag: null };
+    const pageSize = 1000;
+    for (let offset = 0; offset < 50000; offset += pageSize) {
+      const tbl = db.from('anti_clone_flags');
+      if (!tbl) return { frozen: false, flag: null };
+      let q = tbl
+        .select('cluster_key, anchor_user_id, member_user_ids, risk_score, reasons, status, is_frozen, updated_at')
+        .eq('is_frozen', true);
+      let usedRange = false;
+      if (typeof q?.range === 'function') {
+        q = q.range(offset, offset + pageSize - 1);
+        usedRange = true;
+      }
+      const { data, error } = await q;
+      if (error) {
+        if (isMissingTableError(error)) return { frozen: false, flag: null };
+        console.error('[AntiClone] isUserTangquaFrozen DB error (failing closed):', error.message);
+        return { frozen: true, flag: null, error: 'ANTI_CLONE_CHECK_FAILED', failClosed: true };
+      }
+      const rows = Array.isArray(data) ? data : [];
+      const hit = rows.find((row) => row.is_frozen === true && rowContainsUser(row, cleanId)) || null;
+      if (hit) {
+        return { frozen: true, flag: hit };
+      }
+      if (!usedRange || rows.length < pageSize) break;
     }
-    const hit = (Array.isArray(data) ? data : []).find((row) => row.is_frozen === true && rowContainsUser(row, cleanId)) || null;
-    return { frozen: Boolean(hit), flag: hit };
+    return { frozen: false, flag: null };
   } catch (err) {
     if (isMissingTableError(err)) return { frozen: false, flag: null };
-    console.warn('[AntiClone] isUserTangquaFrozen error:', err?.message || err);
-    return { frozen: false, flag: null };
+    console.error('[AntiClone] isUserTangquaFrozen exception (failing closed):', err?.message || err);
+    return { frozen: true, flag: null, error: 'ANTI_CLONE_CHECK_FAILED', failClosed: true };
   }
 }
 
@@ -626,12 +670,39 @@ export async function scanCloneClusters(options = {}) {
       }
     };
 
+    const fetchPaginated = async (buildQuery, maxRows = 50000) => {
+      const allRows = [];
+      const pageSize = 1000;
+      for (let offset = 0; offset < maxRows; offset += pageSize) {
+        let usedRange = false;
+        const rows = await safeFetch(() => {
+          let q = buildQuery();
+          if (q && typeof q.range === 'function') {
+            usedRange = true;
+            q = q.range(offset, offset + pageSize - 1);
+          }
+          return q;
+        });
+        for (const r of rows) allRows.push(r);
+        if (!usedRange || rows.length < pageSize) break;
+      }
+      return allRows;
+    };
+
     const [fetchedGifts, fetchedBets] = await Promise.all([
       giftLogs === null
-        ? safeFetch(() => db.from('gift_logs').select('sender_id, receiver_id, gift_type, amount, gift_date, created_at').gte('gift_date', sinceDateKey))
+        ? fetchPaginated(() => {
+            let q = db.from('gift_logs').select('sender_id, receiver_id, gift_type, amount, gift_date, created_at').gte('gift_date', sinceDateKey);
+            if (q && typeof q.order === 'function') q = q.order('created_at', { ascending: true });
+            return q;
+          })
         : Promise.resolve(giftLogs),
       betWagers === null
-        ? safeFetch(() => db.from('bet_wagers').select('user_id, round_id, side, amount, created_at').gte('created_at', sinceIso))
+        ? fetchPaginated(() => {
+            let q = db.from('bet_wagers').select('user_id, round_id, side, amount, created_at').gte('created_at', sinceIso);
+            if (q && typeof q.order === 'function') q = q.order('created_at', { ascending: true });
+            return q;
+          })
         : Promise.resolve(betWagers),
     ]);
 

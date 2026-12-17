@@ -28,6 +28,7 @@ import {
   ALL_SOUL_EVOLUTIONS,
   ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
+  BACKGROUND_BY_ID,
   FUYUMI_SUPREME_EVOLUTION,
   upgradeHonNguyenUltimateDef,
   getHonNguyenPortraitUrl,
@@ -705,7 +706,7 @@ export async function getEvolutionHub(userId, options = {}) {
             : `*(Cần Lv.${minL} • ${minS}★ • Thiện Cảm Bậc ${minB}+ — hiện Lv.${p.level || 1} • ${p.star || 1}★ • Bậc ${bondTier})*`;
       return `• ${petEmoji(p.pet_type, '', Boolean(p.is_evolved), Boolean(p.is_hon_nguyen))} \`#${p.pet_id}\` \`${p.pet_type}\` **${p.pet_name}**: ${stBadge}`;
     })
-    : [`• Bạn chưa sở hữu linh thú nào trong 54 Thú Nhân, Tinh Linh & Thiên Thần mở cảnh giới Hồn Nguyên.`];
+    : [`• Bạn chưa sở hữu linh thú nào trong ${Object.keys(ALL_V20_HON_NGUYEN_BY_PET).length} Thú Nhân, Tinh Linh, Thiên Thần & Huyết Tộc Vampire mở cảnh giới Hồn Nguyên.`];
 
   const totalSacrificeCount = sacrificePetPool.length + sacrificeItemPool.length + sacrificeDomainPool.length;
   const readySummary = totalSacrificeCount > 0
@@ -747,10 +748,10 @@ export async function getEvolutionHub(userId, options = {}) {
       ...headerLines,
       '',
       `• **Công thức (${Math.round(HON_NGUYEN_DEFAULT_CHANCE * 100)}% Thành Công — Xịt GIỮ 100% nguyên liệu):**`,
-      `${indent} 54 Thú Nhân, Tinh Linh & Thiên Thần **Đã Chân Thần** (` + '`Lv.100 • 10★ • Thiện Cảm Bậc 9+`' + `) + **\`${HON_NGUYEN_DAO_TINH_COST}\` Hồn Nguyên Đạo Tinh** + **\`${HON_NGUYEN_EVO_CRYSTAL_COST}\` Hồng Mông Tinh** + **\`${HON_NGUYEN_LT_COST.toLocaleString('vi-VN')} LT\`**`,
+      `${indent} ${Object.keys(ALL_V20_HON_NGUYEN_BY_PET).length} Thú Nhân, Tinh Linh, Thiên Thần & Huyết Tộc Vampire **Đã Chân Thần** (` + '`Lv.100 • 10★ • Thiện Cảm Bậc 9+`' + `) + **\`${HON_NGUYEN_DAO_TINH_COST}\` Hồn Nguyên Đạo Tinh** + **\`${HON_NGUYEN_EVO_CRYSTAL_COST}\` Hồng Mông Tinh** + **\`${HON_NGUYEN_LT_COST.toLocaleString('vi-VN')} LT\`**`,
       `• **Phần thưởng:** Mở khóa Kỹ Năng Sáng Thế (Genesis Law 1 & 2) + Khung Avatar (\`+55%\`) & Ảnh Nền (\`+12%\`) Hồn Nguyên độc quyền.`,
       '',
-      `**Linh Thú mở Hồn Nguyên của bạn (${honNguyenCandidates.length}/54 Thú Nhân, Tinh Linh & Thiên Thần):**`,
+      `**Linh Thú mở Hồn Nguyên của bạn (${honNguyenCandidates.length}/${Object.keys(ALL_V20_HON_NGUYEN_BY_PET).length} Thú Nhân, Tinh Linh, Thiên Thần & Huyết Tộc Vampire):**`,
       ...hnLines,
     ];
   } else if (tab === 'craft') {
@@ -836,7 +837,7 @@ export async function evolveUniquePet(userId, options = {}) {
   const errTitle = `${uiEm('ui_warn')} KHÔNG THỂ TIẾN HÓA CHÂN THẦN`;
 
   return withEvoLock(cleanId, async () => {
-    const { user, pets, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
+    const { user, pets, inv, busyAssets, lockedThuTrieuPetId } = await loadEvolutionContext(cleanId, options);
     const target = resolveOwnedPetQuery(
       pets,
       [options.petId, options.pet_id, options.petRef, options.pet_ref, options.petType, options.pet_type],
@@ -860,7 +861,7 @@ export async function evolveUniquePet(userId, options = {}) {
         success: false,
         status: 200,
         error: 'PET_NOT_EVOLVABLE',
-        message: `${petEmoji(target.pet_type)} **${target.pet_name}** không nằm trong 90 Linh Thú Độc Nhất có thể Tiến Hóa Chân Thần!`,
+        message: `${petEmoji(target.pet_type)} **${target.pet_name}** không nằm trong ${Object.keys(ALL_PET_EVOLUTIONS).length} Linh Thú Độc Nhất có thể Tiến Hóa Chân Thần!`,
       }, { defaultTitle: errTitle });
     }
 
@@ -874,6 +875,15 @@ export async function evolveUniquePet(userId, options = {}) {
     }
 
     const isBusyExp = Boolean(busyAssets?.isExploring && busyAssets.busyPetId != null && String(target.pet_id) === String(busyAssets.busyPetId));
+    const isBusyThuTrieu = Boolean(lockedThuTrieuPetId != null && String(target.pet_id) === String(lockedThuTrieuPetId));
+    if (isBusyThuTrieu) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'PET_BUSY_THUTRIEU',
+        message: `${em('thutrieu_wave', uiEm('ui_lock'))} Linh Thú **${target.pet_name}** đang khóa trong phiên \`/thutrieu\`, không thể tiến hóa lúc này!`,
+      }, { defaultTitle: errTitle });
+    }
     if (target.status === 'exploring' || target.status === 'injured' || isBusyExp) {
       return withEvolutionBotGhostContract({
         success: false,
@@ -1526,30 +1536,35 @@ export async function craftEvoCrystal(userId, options = {}) {
       nextShards = Number(shardRes.newQty ?? nextShards);
 
       const restoreConsumedSacrifice = async () => {
-        if (matched.kind === 'pet') {
-          if (prevQty > 1) {
-            await supabase.from('user_pets').update({ quantity: prevQty, ...restoreNonGachaPatch }).eq('pet_id', targetRow.pet_id).catch(() => {});
-          } else {
-            const { pet_id: _pid, ...petCopy } = targetRow;
-            await supabase.from('user_pets').insert(petCopy).catch(() => {});
+        try {
+          if (matched.kind === 'pet') {
+            if (prevQty > 1) {
+              await supabase.from('user_pets').update({ quantity: prevQty, ...restoreNonGachaPatch }).eq('pet_id', targetRow.pet_id);
+            } else {
+              const { pet_id: _pid, ...petCopy } = targetRow;
+              await supabase.from('user_pets').insert(petCopy);
+            }
+          } else if (matched.kind === 'item') {
+            if (prevQty > 1) {
+              await supabase.from('user_pet_items').update({ quantity: prevQty, ...restoreNonGachaPatch }).eq('id', targetRow.id);
+            } else {
+              const { id: _id, ...itemCopy } = targetRow;
+              await supabase.from('user_pet_items').insert(itemCopy);
+            }
+          } else if (matched.kind === 'domain') {
+            if (prevQty > 1) {
+              await supabase.from('user_domains').update({ quantity: prevQty, ...restoreNonGachaPatch, updated_at: nowIso }).eq('id', targetRow.id);
+            } else {
+              const { id: _id, ...domCopy } = targetRow;
+              await supabase.from('user_domains').insert(domCopy);
+            }
           }
-        } else if (matched.kind === 'item') {
-          if (prevQty > 1) {
-            await supabase.from('user_pet_items').update({ quantity: prevQty, ...restoreNonGachaPatch }).eq('id', targetRow.id).catch(() => {});
-          } else {
-            const { id: _id, ...itemCopy } = targetRow;
-            await supabase.from('user_pet_items').insert(itemCopy).catch(() => {});
-          }
-        } else if (matched.kind === 'domain') {
-          if (prevQty > 1) {
-            await supabase.from('user_domains').update({ quantity: prevQty, ...restoreNonGachaPatch, updated_at: nowIso }).eq('id', targetRow.id).catch(() => {});
-          } else {
-            const { id: _id, ...domCopy } = targetRow;
-            await supabase.from('user_domains').insert(domCopy).catch(() => {});
-          }
+        } catch {
+          // best-effort rollback
         }
       };
 
+      let sacrificeConsumed = false;
       try {
         if (matched.kind === 'pet') {
           if (prevQty > 1) {
@@ -1557,11 +1572,13 @@ export async function craftEvoCrystal(userId, options = {}) {
               await supabase.from('user_pets').update({ quantity: prevQty - 1, ...clampNonGachaPatch }).eq('pet_id', targetRow.pet_id),
               'craftEvoCrystal:pet:update',
             );
+            sacrificeConsumed = true;
           } else {
             assertEvoDbOk(
               await supabase.from('user_pets').delete().eq('pet_id', targetRow.pet_id),
               'craftEvoCrystal:pet:delete',
             );
+            sacrificeConsumed = true;
             assertEvoDbOk(
               await supabase
                 .from('user_loadouts')
@@ -1577,11 +1594,13 @@ export async function craftEvoCrystal(userId, options = {}) {
               await supabase.from('user_pet_items').update({ quantity: prevQty - 1, ...clampNonGachaPatch }).eq('id', targetRow.id),
               'craftEvoCrystal:item:update',
             );
+            sacrificeConsumed = true;
           } else {
             assertEvoDbOk(
               await supabase.from('user_pet_items').delete().eq('id', targetRow.id),
               'craftEvoCrystal:item:delete',
             );
+            sacrificeConsumed = true;
             const slotCol = matched.subKind === 'gem' ? 'gem_id' : matched.subKind === 'soul' ? 'soul_id' : 'weapon_id';
             assertEvoDbOk(
               await supabase
@@ -1598,11 +1617,13 @@ export async function craftEvoCrystal(userId, options = {}) {
               await supabase.from('user_domains').update({ quantity: prevQty - 1, ...clampNonGachaPatch, updated_at: nowIso }).eq('id', targetRow.id),
               'craftEvoCrystal:domain:update',
             );
+            sacrificeConsumed = true;
           } else {
             assertEvoDbOk(
               await supabase.from('user_domains').delete().eq('id', targetRow.id),
               'craftEvoCrystal:domain:delete',
             );
+            sacrificeConsumed = true;
             const domCol = matched.subKind === 'sense' ? 'sense_id' : matched.subKind === 'realm' ? 'realm_id' : 'domain_id';
             assertEvoDbOk(
               await supabase
@@ -1616,23 +1637,37 @@ export async function craftEvoCrystal(userId, options = {}) {
         }
       } catch (err) {
         await Promise.all([
+          sacrificeConsumed ? restoreConsumedSacrifice() : Promise.resolve(),
           adjustInventoryQtyAtomic(cleanId, 'chaos_essence_shard', 'consumable', craftShards, null, { client: supabase }).catch(() => {}),
           adjustUserLinhThachAtomic(cleanId, craftLt, { client: supabase }).catch(() => {}),
         ]);
         throw err;
       }
 
+      let walletRefundApplied = 0;
       if (sacrificedPetWalletRefund > 0) {
         const refRes = await adjustUserLinhThachAtomic(cleanId, sacrificedPetWalletRefund, { client: supabase });
-        if (refRes.ok && refRes.newBalance !== null) nextBal = Number(refRes.newBalance);
+        if (!refRes.ok) {
+          await Promise.all([
+            restoreConsumedSacrifice(),
+            adjustInventoryQtyAtomic(cleanId, 'chaos_essence_shard', 'consumable', craftShards, null, { client: supabase }).catch(() => {}),
+            adjustUserLinhThachAtomic(cleanId, craftLt, { client: supabase }).catch(() => {}),
+          ]);
+          throw new Error(`[EvolutionService:craftEvoCrystal:pet_wallet_refund] ${refRes.error || 'WALLET_REFUND_FAILED'}`);
+        }
+        walletRefundApplied = sacrificedPetWalletRefund;
+        if (refRes.newBalance !== null) nextBal = Number(refRes.newBalance);
       }
 
       const crRes = await adjustInventoryQtyAtomic(cleanId, 'evo_crystal', 'consumable', 1, null, { client: supabase });
       if (!crRes.ok) {
+        const netLtRollback = craftLt - walletRefundApplied;
         await Promise.all([
           restoreConsumedSacrifice(),
           adjustInventoryQtyAtomic(cleanId, 'chaos_essence_shard', 'consumable', craftShards, null, { client: supabase }).catch(() => {}),
-          adjustUserLinhThachAtomic(cleanId, craftLt - sacrificedPetWalletRefund, { client: supabase }).catch(() => {}),
+          netLtRollback !== 0
+            ? adjustUserLinhThachAtomic(cleanId, netLtRollback, { client: supabase }).catch(() => {})
+            : Promise.resolve(),
         ]);
         throw new Error(`[EvolutionService:craftEvoCrystal:evo_crystal] ${crRes.error || 'GRANT_FAILED'}`);
       }
@@ -1908,10 +1943,10 @@ export async function craftChanThanBinhTinh(userId, options = {}) {
             quantity: sacPrevQty,
             ...(sacPrevNonGachaQty > (sacPrevQty - 1) ? { non_gacha_qty: sacPrevNonGachaQty } : {}),
           };
-          await supabase.from('user_pet_items').update(restorePatch).eq('id', sacrifice.id).catch(() => {});
+          try { await supabase.from('user_pet_items').update(restorePatch).eq('id', sacrifice.id); } catch {}
         } else {
           const { id: _id, ...sacCopy } = sacrifice;
-          await supabase.from('user_pet_items').insert(sacCopy).catch(() => {});
+          try { await supabase.from('user_pet_items').insert(sacCopy); } catch {}
         }
         await Promise.all([
           adjustInventoryQtyAtomic(cleanId, 'chan_than_binh_manh', 'consumable', CRAFT_BINH_TINH_SHARDS, null, { client: supabase }).catch(() => {}),
@@ -2124,10 +2159,10 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
             quantity: sacPrevQty,
             ...(sacPrevNonGachaQty > (sacPrevQty - 1) ? { non_gacha_qty: sacPrevNonGachaQty } : {}),
           };
-          await supabase.from('user_pet_items').update(restorePatch).eq('id', sacrifice.id).catch(() => {});
+          try { await supabase.from('user_pet_items').update(restorePatch).eq('id', sacrifice.id); } catch {}
         } else {
           const { id: _id, ...sacCopy } = sacrifice;
-          await supabase.from('user_pet_items').insert(sacCopy).catch(() => {});
+          try { await supabase.from('user_pet_items').insert(sacCopy); } catch {}
         }
         await Promise.all([
           adjustInventoryQtyAtomic(cleanId, 'chan_than_binh_tinh', 'consumable', WEAPON_EVO_STONE_COST, null, { client: supabase }).catch(() => {}),
@@ -2218,7 +2253,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
   const nowIso = now.toISOString();
 
   return withEvoLock(cleanId, async () => {
-    const { user, pets, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
+    const { user, pets, inv, busyAssets, lockedThuTrieuPetId } = await loadEvolutionContext(cleanId, options);
     const target = resolveOwnedPetQuery(
       pets,
       [options.petId, options.pet_id, options.petRef, options.pet_ref, options.petType, options.pet_type],
@@ -2249,7 +2284,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
         success: false,
         status: 200,
         error: 'NOT_ELIGIBLE_HON_NGUYEN',
-        message: `${petEmoji(target.pet_type)} **${target.pet_name}** chưa mở cảnh giới **Tối Thượng Hồn Nguyên** *(áp dụng cho 54 Thú Nhân, Tinh Linh & Thiên Thần)*!`,
+        message: `${petEmoji(target.pet_type)} **${target.pet_name}** chưa mở cảnh giới **Tối Thượng Hồn Nguyên** *(áp dụng cho ${Object.keys(ALL_V20_HON_NGUYEN_BY_PET).length} Thú Nhân, Tinh Linh, Thiên Thần & Huyết Tộc Vampire)*!`,
       }, { defaultTitle: errTitle });
     }
 
@@ -2272,6 +2307,15 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
     }
 
     const isBusyExp = Boolean(busyAssets?.isExploring && busyAssets.busyPetId != null && String(target.pet_id) === String(busyAssets.busyPetId));
+    const isBusyThuTrieu = Boolean(lockedThuTrieuPetId != null && String(target.pet_id) === String(lockedThuTrieuPetId));
+    if (isBusyThuTrieu) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'PET_BUSY_THUTRIEU',
+        message: `${em('thutrieu_wave', uiEm('ui_lock'))} Thú Nhân **${target.pet_name}** đang khóa trong phiên \`/thutrieu\`, không thể đột phá lúc này!`,
+      }, { defaultTitle: errTitle });
+    }
     if (target.status === 'exploring' || target.status === 'injured' || isBusyExp) {
       return withEvolutionBotGhostContract({
         success: false,
@@ -2385,6 +2429,8 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
 
     const hnFrameId = `frame_hon_nguyen_${target.pet_type}`;
     const hnBgId = `bg_hon_nguyen_${target.pet_type}.webp`;
+    const hnBgMeta = BACKGROUND_BY_ID[hnBgId] || null;
+    const hasHnBg = Boolean(hnBgMeta && hnBgMeta.available !== false);
     let nextDaoTinh;
     let nextEvoCrystal;
 
@@ -2415,7 +2461,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
         throw err;
       }
       try {
-        const [petRes, frameRes, bgRes] = await Promise.all([
+        const writePromises = [
           supabase.from('user_pets').update({
             is_hon_nguyen: true,
             hon_nguyen_at: nowIso,
@@ -2431,14 +2477,19 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
             { user_id: cleanId, frame_id: hnFrameId, purchased_at: nowIso },
             { onConflict: 'user_id,frame_id' },
           ),
-          supabase.from('user_inventory').upsert(
-            { user_id: cleanId, item_id: hnBgId, item_category: 'background', quantity: 1, updated_at: nowIso },
-            { onConflict: 'user_id,item_id' },
-          ),
-        ]);
+        ];
+        if (hasHnBg) {
+          writePromises.push(
+            supabase.from('user_inventory').upsert(
+              { user_id: cleanId, item_id: hnBgId, item_category: 'background', quantity: 1, updated_at: nowIso },
+              { onConflict: 'user_id,item_id' },
+            ),
+          );
+        }
+        const [petRes, frameRes, bgRes] = await Promise.all(writePromises);
         assertEvoDbOk(petRes, 'evolveHonNguyen:pet');
         assertEvoDbOk(frameRes, 'evolveHonNguyen:frame');
-        assertEvoDbOk(bgRes, 'evolveHonNguyen:bg');
+        if (hasHnBg) assertEvoDbOk(bgRes, 'evolveHonNguyen:bg');
       } catch (err) {
         await Promise.all([
           adjustInventoryQtyAtomic(cleanId, 'evo_crystal', 'consumable', HON_NGUYEN_EVO_CRYSTAL_COST, null, { client: supabase }).catch(() => {}),
@@ -2464,7 +2515,9 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       target.power_score = nextPowerScore;
       user.owned_frames = Array.isArray(user.owned_frames) ? user.owned_frames : [];
       if (!user.owned_frames.includes(hnFrameId)) user.owned_frames.push(hnFrameId);
-      inv[hnBgId] = Math.max(1, Number(inv[hnBgId] || 0));
+      if (hasHnBg) {
+        inv[hnBgId] = Math.max(1, Number(inv[hnBgId] || 0));
+      }
     }
     if (target.is_active && supabase) {
       await onActivePetOrPowerChanged(cleanId, { now });
@@ -2475,11 +2528,14 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(target.pet_type)}.webp?form=hn`,
       { owner: { user_id: cleanId, is_evolved: true, is_hon_nguyen: true }, kind: 'pet', id: target.pet_type },
     );
+    const rewardLine = hasHnBg
+      ? `• **Quà Độc Quyền Hồn Nguyên:** Mở khóa **\`${hnFrameId}\`** *(Khung Avatar +55%)* & **\`${hnBgId}\`** *(Ảnh Nền +12%)* — trang bị ngay tại \`/frames\`!`
+      : `• **Quà Độc Quyền Hồn Nguyên:** Mở khóa **\`${hnFrameId}\`** *(Khung Avatar +55%)* — trang bị ngay tại \`/frames\`!`;
     const msg = [
       `${petEmoji(target.pet_type, '', { isEvolved: true, isHonNguyen: true })} **${hnEntry.hon_nguyen_name}** chính thức chứng đạo **TỐI THƯỢNG HỒN NGUYÊN**!`,
       `• **Chỉ số mới:** ATK **${scaled.atk.toLocaleString('vi-VN')}** • DEF **${scaled.def.toLocaleString('vi-VN')}** • SPD **${scaled.spd.toLocaleString('vi-VN')}** • +28% Trần MaxHP`,
       upgradedUlt ? `• **Ultimate Hồn Nguyên:** **${upgradedUlt.name}** — *${upgradedUlt.desc}*` : '',
-      `• **Quà Độc Quyền Hồn Nguyên:** Mở khóa **\`${hnFrameId}\`** *(Khung Avatar +55%)* & **\`${hnBgId}\`** *(Ảnh Nền +12%)* — trang bị ngay tại \`/frames\`!`,
+      rewardLine,
     ].filter(Boolean).join('\n');
 
     return withEvolutionBotGhostContract({
@@ -2494,7 +2550,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       new_stats: scaled,
       ultimate: upgradedUlt,
       unlocked_frame_id: hnFrameId,
-      unlocked_bg_id: hnBgId,
+      unlocked_bg_id: hasHnBg ? hnBgId : null,
       lt_spent: ltCost,
       linh_thach: nextBal,
       hon_nguyen_dao_tinh_remaining: nextDaoTinh,

@@ -12,7 +12,11 @@
 
 import { supabase as _supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
-import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import {
+  adjustUserLinhThachAtomic,
+  adjustUserFarmEssenceAtomic,
+  adjustInventoryQtyAtomic,
+} from '../utils/atomicLedger.js';
 let supabase = _supabase;
 export function __setSupabaseMockForAlchemy(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
@@ -417,21 +421,37 @@ async function saveProfile(userId, patch) {
   return data;
 }
 
-async function saveFurnaceSlot(userId, slotIndex, patch) {
+async function saveFurnaceSlot(userId, slotIndex, patch, casOpts = null) {
   const nowIso = new Date().toISOString();
+  const expectedStatus = casOpts?.expectedStatus || null;
+  const expectedRecipeId = casOpts?.expectedRecipeId || null;
+
   if (!supabase) {
     const list = memFurnaces.get(userId) || [];
+    const curSlot = list.find((s) => Number(s.slot_index) === Number(slotIndex));
+    if (expectedStatus && curSlot?.status !== expectedStatus) return null;
+    if (expectedRecipeId && curSlot?.recipe_id !== expectedRecipeId) return null;
     const next = list.map((s) => (Number(s.slot_index) === Number(slotIndex) ? { ...s, ...patch, updated_at: nowIso } : s));
     memFurnaces.set(userId, next);
-    return next.find((s) => Number(s.slot_index) === Number(slotIndex));
+    return next.find((s) => Number(s.slot_index) === Number(slotIndex)) || null;
   }
-  const { data, error } = await supabase
+
+  let q = supabase
     .from('user_alchemy_furnaces')
     .update({ ...patch, updated_at: nowIso })
     .eq('user_id', userId)
-    .eq('slot_index', slotIndex)
-    .select('*')
-    .single();
+    .eq('slot_index', slotIndex);
+
+  if (expectedStatus) {
+    q = q.eq('status', expectedStatus);
+    if (expectedRecipeId) q = q.eq('recipe_id', expectedRecipeId);
+    const { data, error } = await q.select('*');
+    if (error) throw new Error(error.message);
+    if (!Array.isArray(data) || data.length === 0) return null;
+    return data[0];
+  }
+
+  const { data, error } = await q.select('*').single();
   if (error) throw new Error(error.message);
   return data;
 }
@@ -829,35 +849,39 @@ export async function startBrew(userId, recipeId, opts = {}) {
         } else {
           nextUser = { ...user };
         }
-        const postChargeOps = [
-          saveProfile(cleanId, {
-            batches_today: prevBatchesToday + 1,
-          }),
-        ];
         if (recipe.costEssence > 0) {
-          postChargeOps.push(
-            updateUserRow(cleanId, {
-              farm_essence: essence - recipe.costEssence,
-            }),
-          );
-        }
-        const settled = await Promise.allSettled(postChargeOps);
-        const profOutcome = settled[0];
-        const essOutcome = recipe.costEssence > 0 ? settled[1] : null;
-        if (profOutcome?.status === 'fulfilled') {
-          profileBatchIncremented = true;
-          nextProfile = profOutcome.value;
-        }
-        if (essOutcome?.status === 'fulfilled') {
-          essenceDeducted = true;
-          if (essOutcome.value) {
-            nextUser = { ...essOutcome.value, linh_thach: nextUser.linh_thach };
+          const essRes = await adjustUserFarmEssenceAtomic(cleanId, -recipe.costEssence, { client: supabase });
+          if (!essRes.ok) {
+            if (ltDeducted) {
+              await adjustUserLinhThachAtomic(cleanId, recipe.costLt, { client: supabase }).catch(() => {});
+              ltDeducted = false;
+            }
+            await saveFurnaceSlot(cleanId, availableSlot.slot_index, {
+              status: 'idle',
+              recipe_id: null,
+              started_at: null,
+              ready_at: null,
+              burn_at: null,
+              repair_until: null,
+              dm_ready_sent: false,
+              dm_warn10_sent: false,
+            }).catch(() => {});
+            if (essRes.error === 'INSUFFICIENT_FARM_ESSENCE') {
+              return buildFriendlyRejection(
+                `Không đủ **${recipe.costEssence} Linh Quả** từ \`/farm\` để luyện **${recipe.name}** *(hiện có: \`${Number(essRes.newBalance ?? essence)} Linh Quả\`)*!`,
+                { user, profile, slots },
+                now,
+              );
+            }
+            throw new Error(`Alchemy startBrew essence failed: ${essRes.error || 'UNKNOWN'}`);
           }
+          essenceDeducted = true;
+          nextUser = { ...nextUser, farm_essence: Number(essRes.newBalance ?? (essence - recipe.costEssence)) };
         }
-        const firstRejected = settled.find((r) => r.status === 'rejected');
-        if (firstRejected) {
-          throw firstRejected.reason || new Error('Alchemy post-charge update failed');
-        }
+        nextProfile = await saveProfile(cleanId, {
+          batches_today: prevBatchesToday + 1,
+        });
+        profileBatchIncremented = true;
       } else {
         nextUser = await updateUserRow(cleanId, {
           linh_thach: coins - recipe.costLt,
@@ -875,7 +899,7 @@ export async function startBrew(userId, recipeId, opts = {}) {
         await saveProfile(cleanId, { batches_today: prevBatchesToday }).catch(() => {});
       }
       if (essenceDeducted && supabase && recipe.costEssence > 0) {
-        await updateUserRow(cleanId, { farm_essence: essence }).catch(() => {});
+        await adjustUserFarmEssenceAtomic(cleanId, recipe.costEssence, { client: supabase }).catch(() => {});
       }
       await saveFurnaceSlot(cleanId, availableSlot.slot_index, {
         status: 'idle',
@@ -993,33 +1017,41 @@ export async function harvestBatch(userId, opts = {}) {
       const burnMs = new Date(slot.burn_at).getTime();
 
       if (nowMs >= burnMs) {
-        burnedCount += 1;
-        totalGainLt += burnPayoutLt;
         const lockUntilMs = burnMs + explodeLockHours * 3600000;
         const stillLocked = lockUntilMs > nowMs;
-        if (stillLocked) anyExplodedNow = true;
 
-        const patched = await saveFurnaceSlot(cleanId, idx, stillLocked
-          ? {
-            status: 'exploded',
-            recipe_id: null,
-            started_at: null,
-            ready_at: null,
-            burn_at: null,
-            repair_until: new Date(lockUntilMs).toISOString(),
-            dm_ready_sent: false,
-            dm_warn10_sent: false,
-          }
-          : {
-            status: 'idle',
-            recipe_id: null,
-            started_at: null,
-            ready_at: null,
-            burn_at: null,
-            repair_until: null,
-            dm_ready_sent: false,
-            dm_warn10_sent: false,
-          });
+        // Atomic CAS `.eq('status', 'brewing')` TRƯỚC khi cộng LT phế đan để chống thu trùng chéo node
+        const patched = await saveFurnaceSlot(
+          cleanId,
+          idx,
+          stillLocked
+            ? {
+              status: 'exploded',
+              recipe_id: null,
+              started_at: null,
+              ready_at: null,
+              burn_at: null,
+              repair_until: new Date(lockUntilMs).toISOString(),
+              dm_ready_sent: false,
+              dm_warn10_sent: false,
+            }
+            : {
+              status: 'idle',
+              recipe_id: null,
+              started_at: null,
+              ready_at: null,
+              burn_at: null,
+              repair_until: null,
+              dm_ready_sent: false,
+              dm_warn10_sent: false,
+            },
+          { expectedStatus: 'brewing', expectedRecipeId: slot.recipe_id },
+        );
+        if (!patched) continue;
+
+        burnedCount += 1;
+        totalGainLt += burnPayoutLt;
+        if (stillLocked) anyExplodedNow = true;
         const pos = nextSlots.findIndex((s) => Number(s.slot_index) === idx);
         if (pos >= 0) nextSlots[pos] = patched;
 
@@ -1028,6 +1060,27 @@ export async function harvestBatch(userId, opts = {}) {
           : `Đã dọn sạch tro Lò #${idx}`;
         resultLines.push(`${uiEm('ui_warn') || ''} **Lò #${idx} CHÁY ĐAN (${recipe.name}):** Thu **+${burnPayoutLt} LT** phế đan • ${lockNote}`);
       } else {
+        // Atomic CAS `.eq('status', 'brewing')` TRƯỚC khi phát thưởng LT/EXP/đan dược/thẻ Reset!
+        const patched = await saveFurnaceSlot(
+          cleanId,
+          idx,
+          {
+            status: 'idle',
+            recipe_id: null,
+            started_at: null,
+            ready_at: null,
+            burn_at: null,
+            repair_until: null,
+            dm_ready_sent: false,
+            dm_warn10_sent: false,
+          },
+          { expectedStatus: 'brewing', expectedRecipeId: slot.recipe_id },
+        );
+        if (!patched) continue;
+
+        const pos = nextSlots.findIndex((s) => Number(s.slot_index) === idx);
+        if (pos >= 0) nextSlots[pos] = patched;
+
         completedCount += 1;
         const usePearlNow = hadFishPearl && !consumedFishPearl;
         if (usePearlNow) {
@@ -1057,19 +1110,6 @@ export async function harvestBatch(userId, opts = {}) {
         totalGainLt += ltEarned;
         totalGainExp += expEarned;
         lastPillImage = recipe.image;
-
-        const patched = await saveFurnaceSlot(cleanId, idx, {
-          status: 'idle',
-          recipe_id: null,
-          started_at: null,
-          ready_at: null,
-          burn_at: null,
-          repair_until: null,
-          dm_ready_sent: false,
-          dm_warn10_sent: false,
-        });
-        const pos = nextSlots.findIndex((s) => Number(s.slot_index) === idx);
-        if (pos >= 0) nextSlots[pos] = patched;
 
         const pearlTag = usePearlNow ? ` *(Ngư Linh Châu +${ALCHEMY_FISH_PEARL_BONUS_PCT}%)*` : '';
         resultLines.push(`${alchemyIcon(recipe.iconKey || 'su_level_up')} **Lò #${idx} — ${recipe.name} [${quality.label} ×${quality.multiplier}]${pearlTag}:** Thu **+${ltEarned.toLocaleString('vi-VN')} LT** & **+${expEarned} EXP**${pillDropNote}!`);
@@ -1101,6 +1141,14 @@ export async function harvestBatch(userId, opts = {}) {
           }
         }
       }
+    }
+
+    if (completedCount === 0 && burnedCount === 0) {
+      return buildFriendlyRejection(
+        'Mẻ đan vừa được thu hoạch trước đó rồi!',
+        { user, profile, slots: nextSlots },
+        now,
+      );
     }
 
     const curLvl = Math.max(1, Number(user.level || 1));
@@ -1443,6 +1491,12 @@ export async function repairFurnace(userId, opts = {}) {
       ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now));
     }
 
+    const cfg = getRuntimeConfig('alchemy');
+    const burnPayoutLt = Number(cfg.burnPayoutLt ?? ALCHEMY_BURN_PAYOUT_LT);
+    const explodeLockHours = Number(cfg.explodeLockHours ?? ALCHEMY_EXPLODE_LOCK_HOURS);
+    const explodeLockMs = explodeLockHours * 3600000;
+    const instantRepairCost = Number(cfg.instantRepairCost ?? ALCHEMY_INSTANT_REPAIR_COST);
+
     const brokenSlots = slots.filter((s) => (
       s.status === 'exploded'
       || (s.status === 'brewing' && s.burn_at && new Date(s.burn_at).getTime() <= nowMs)
@@ -1452,17 +1506,27 @@ export async function repairFurnace(userId, opts = {}) {
       return buildFriendlyRejection('Hiện không có lò nào bị nổ hay cần sửa chữa!', { user, profile, slots }, now);
     }
 
-    const cfg = getRuntimeConfig('alchemy');
-    const burnPayoutLt = Number(cfg.burnPayoutLt ?? ALCHEMY_BURN_PAYOUT_LT);
-    const instantRepairCost = Number(cfg.instantRepairCost ?? ALCHEMY_INSTANT_REPAIR_COST);
+    // Chỉ thu phí sửa nhanh (300 LT/lò) cho các lò CÒN TRONG THỜI HẠN KHÓA 4H;
+    // lò cháy đã quá 4h khóa (`burnMs + 4h <= nowMs`) được dọn miễn phí (0 LT) & vẫn thu phế đan!
+    const isSlotStillLocked = (s) => {
+      if (s.status === 'exploded') {
+        return !s.repair_until || new Date(s.repair_until).getTime() > nowMs;
+      }
+      if (s.status === 'brewing' && s.burn_at) {
+        const burnMs = new Date(s.burn_at).getTime();
+        return Number.isFinite(burnMs) && (burnMs + explodeLockMs) > nowMs;
+      }
+      return false;
+    };
+    const lockedSlots = brokenSlots.filter(isSlotStillLocked);
     const overdueAshCount = brokenSlots.filter((s) => s.status === 'brewing').length;
     const ashGainLt = overdueAshCount * burnPayoutLt;
-    const repairCostLt = brokenSlots.length * instantRepairCost;
+    const repairCostLt = lockedSlots.length * instantRepairCost;
     const coins = Number(user.linh_thach ?? user.coins ?? 0);
 
     if (coins + ashGainLt < repairCostLt) {
       return buildFriendlyRejection(
-        `Cần **${repairCostLt.toLocaleString('vi-VN')} LT** để sửa **${brokenSlots.length} lò** *(hiện có: \`${coins.toLocaleString('vi-VN')} LT\`)*!`,
+        `Cần **${repairCostLt.toLocaleString('vi-VN')} LT** để sửa **${lockedSlots.length} lò** *(hiện có: \`${coins.toLocaleString('vi-VN')} LT\`)*!`,
         { user, profile, slots },
         now,
       );
@@ -1475,7 +1539,7 @@ export async function repairFurnace(userId, opts = {}) {
       if (!ltRes.ok) {
         if (ltRes.error === 'INSUFFICIENT_LT') {
           return buildFriendlyRejection(
-            `Cần **${repairCostLt.toLocaleString('vi-VN')} LT** để sửa **${brokenSlots.length} lò** *(hiện có: \`${Number(ltRes.newBalance ?? coins).toLocaleString('vi-VN')} LT\`)*!`,
+            `Cần **${repairCostLt.toLocaleString('vi-VN')} LT** để sửa **${lockedSlots.length} lò** *(hiện có: \`${Number(ltRes.newBalance ?? coins).toLocaleString('vi-VN')} LT\`)*!`,
             { user, profile, slots },
             now,
           );
@@ -1486,19 +1550,31 @@ export async function repairFurnace(userId, opts = {}) {
     }
 
     const nextSlots = [...slots];
+    let repairedCount = 0;
+    let actualRepairCostLt = 0;
+    let actualAshGainLt = 0;
     try {
       for (const s of brokenSlots) {
         const idx = Number(s.slot_index);
-        const patched = await saveFurnaceSlot(cleanId, idx, {
-          status: 'idle',
-          recipe_id: null,
-          started_at: null,
-          ready_at: null,
-          burn_at: null,
-          repair_until: null,
-          dm_ready_sent: false,
-          dm_warn10_sent: false,
-        });
+        const patched = await saveFurnaceSlot(
+          cleanId,
+          idx,
+          {
+            status: 'idle',
+            recipe_id: null,
+            started_at: null,
+            ready_at: null,
+            burn_at: null,
+            repair_until: null,
+            dm_ready_sent: false,
+            dm_warn10_sent: false,
+          },
+          { expectedStatus: s.status },
+        );
+        if (!patched) continue;
+        repairedCount += 1;
+        if (isSlotStillLocked(s)) actualRepairCostLt += instantRepairCost;
+        if (s.status === 'brewing') actualAshGainLt += burnPayoutLt;
         const pos = nextSlots.findIndex((item) => Number(item.slot_index) === idx);
         if (pos >= 0) nextSlots[pos] = patched;
       }
@@ -1509,20 +1585,36 @@ export async function repairFurnace(userId, opts = {}) {
       throw err;
     }
 
+    const actualNetLtDelta = actualAshGainLt - actualRepairCostLt;
+    if (supabase && actualNetLtDelta !== netLtDelta) {
+      const diff = actualNetLtDelta - netLtDelta;
+      const fixRes = await adjustUserLinhThachAtomic(cleanId, diff, { client: supabase }).catch(() => null);
+      if (fixRes?.ok && fixRes.newBalance !== null) {
+        nextUser = { ...nextUser, linh_thach: Number(fixRes.newBalance) };
+      }
+    }
+    if (repairedCount === 0) {
+      return buildFriendlyRejection('Lò đan đã được xử lý trước đó rồi!', { user: nextUser, profile, slots: nextSlots }, now);
+    }
+
     if (!supabase) {
       nextUser = await updateUserRow(cleanId, {
-        linh_thach: coins + ashGainLt - repairCostLt,
+        linh_thach: coins + actualAshGainLt - actualRepairCostLt,
       });
     }
     invalidateInventoryCache(cleanId);
     const tier = getRuntimeFurnaceTier(profile.furnace_level);
+
+    const repairBanner = actualRepairCostLt > 0
+      ? `${em('su_level_up')} **Đã sửa xong ${repairedCount} lò!** Tiêu tốn \`${actualRepairCostLt.toLocaleString('vi-VN')} LT\`${actualAshGainLt > 0 ? ` *(đã tự thu +${actualAshGainLt} LT phế đan)*` : ''} — Sẵn sàng khai lò tiếp!`
+      : `${em('su_level_up')} **Đã dọn sạch ${repairedCount} lò đã hết hạn khóa (Miễn phí \`0 LT\`)!**${actualAshGainLt > 0 ? ` *(đã tự thu +${actualAshGainLt} LT phế đan)*` : ''} — Sẵn sàng khai lò tiếp!`;
 
     return buildAlchemyEmbed({
       user: nextUser,
       profile,
       slots: nextSlots,
       now,
-      bannerText: `${em('su_level_up')} **Đã sửa xong ${brokenSlots.length} lò!** Tiêu tốn \`${repairCostLt.toLocaleString('vi-VN')} LT\`${ashGainLt > 0 ? ` *(đã tự thu +${ashGainLt} LT phế đan)*` : ''} — Sẵn sàng khai lò tiếp!`,
+      bannerText: repairBanner,
       overrideImage: tier.image,
       overrideColor: '#10b981',
     });
@@ -1613,12 +1705,15 @@ export function evaluateAlchemyAutoProtect(slot, protectQty, now = new Date()) {
   if (Number(protectQty || 0) <= 0) return { shouldProtect: false };
   const burnMs = new Date(slot.burn_at).getTime();
   const nowMs = now.getTime();
-  if (burnMs - nowMs > ALCHEMY_PROTECT_TRIGGER_WINDOW_MS) {
+  // Chặn đốt Bùa Bảo Vệ trên lò ĐÃ cháy nổ (`burnMs <= nowMs`) hoặc chưa vào cửa sổ <= 5 phút
+  if (!Number.isFinite(burnMs) || burnMs <= nowMs || burnMs - nowMs > ALCHEMY_PROTECT_TRIGGER_WINDOW_MS) {
     return { shouldProtect: false };
   }
   const recipe = ALCHEMY_RECIPE_BY_ID[slot.recipe_id] || { name: slot.recipe_id };
   const protectHours = Number(getRuntimeConfig('alchemy').protectExtensionHours ?? 2);
-  const nextBurnIso = new Date(burnMs + protectHours * 3600000).toISOString();
+  const nextBurnMs = burnMs + protectHours * 3600000;
+  if (nextBurnMs <= nowMs) return { shouldProtect: false };
+  const nextBurnIso = new Date(nextBurnMs).toISOString();
   return {
     shouldProtect: true,
     recipeName: recipe.name,

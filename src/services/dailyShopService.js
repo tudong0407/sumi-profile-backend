@@ -419,13 +419,21 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
     if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
 
     // Kiểm tra hạn mức mua trong ngày
-    const { data: buyRow } = await supabase
+    const { data: buyRow, error: buyReadErr } = await supabase
       .from('daily_shop_purchases')
       .select('bought_count')
       .eq('date_key', dateKey)
       .eq('user_id', cleanId)
       .eq('slot_index', slotIndex)
       .maybeSingle();
+    if (buyReadErr) {
+      return {
+        success: false,
+        status: 500,
+        error: 'DAILY_SHOP_LIMIT_CHECK_FAILED',
+        message: 'Không thể kiểm tra hạn mức mua hôm nay. Vui lòng thử lại sau giây lát!',
+      };
+    }
 
     const boughtCount = Number(buyRow?.bought_count || 0);
     const dailyLimit = Number(slot.daily_limit || 1);

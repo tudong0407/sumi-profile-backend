@@ -278,9 +278,9 @@ test('2. Fix 1B & 1C: 2p/3p bossHpFactor=1.12, Boss maxTurns=45 + Turn 36 Sudden
   }
   for (const normStage of [1, 14, 16, 21, 24]) {
     const opt = resolveTournamentStageBattleOptions(normStage);
-    assert.equal(opt.maxTurns, 30);
-    assert.equal(opt.suddenDeathStartTurn, undefined);
-    assert.equal(opt.symmetricSuddenDeath, false);
+    assert.equal(opt.maxTurns, 60);
+    assert.equal(opt.suddenDeathStartTurn, 51);
+    assert.equal(opt.symmetricSuddenDeath, true);
   }
 
   // 2b. Verify 2p/3p Boss HP scaling uses fair bossHpFactor=1.12 (at Stage 20 where soloEarlyMult=1.0: 2p ~2.07x, 3p ~2.97x)

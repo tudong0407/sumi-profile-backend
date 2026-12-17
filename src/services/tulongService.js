@@ -102,6 +102,21 @@ const SAFE_LEDGER_ERROR_CODES = new Set([
   'DB_UNAVAILABLE',
 ]);
 
+const SAFE_PRECOMMIT_LEDGER_ERRORS = new Set([
+  'INSUFFICIENT_LT',
+  'USER_NOT_FOUND',
+  'INVALID_INPUT',
+  'DB_UNAVAILABLE',
+  'CONCURRENT_BALANCE_MODIFICATION',
+]);
+
+function isAmbiguousNetworkError(errOrMsg) {
+  const raw = typeof errOrMsg === 'string'
+    ? errOrMsg
+    : `${errOrMsg?.code || ''} ${errOrMsg?.message || ''} ${errOrMsg?.details || ''}`;
+  return /timeout|timed out|etimedout|econnreset|econnrefused|epipe|08006|08001|57p01|524|504|502|503|fetch failed|network|socket hang up|aborted/i.test(raw);
+}
+
 function normalizeLedgerSettlementError(res, uid, actionLabel) {
   const rawErr = String(res?.error || '').trim();
   const isInsuff = rawErr === 'INSUFFICIENT_LT';
@@ -113,13 +128,72 @@ function normalizeLedgerSettlementError(res, uid, actionLabel) {
 }
 
 async function rollbackLinhThachSafe(db, uid, delta, reason, actionLabel) {
-  try {
-    const rbRes = await adjustUserLinhThachAtomic(uid, delta, { client: db, reason });
-    if (!rbRes?.ok) {
-      console.error(`[TuLong] CRITICAL rollback failed (${actionLabel}):`, uid, delta, rbRes?.error || 'UNKNOWN');
+  let lastErr = 'UNKNOWN';
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const rbRes = await adjustUserLinhThachAtomic(uid, delta, { client: db, reason });
+      if (rbRes?.ok) {
+        return { ok: true, error: null, newBalance: rbRes.newBalance ?? null };
+      }
+      lastErr = rbRes?.error || 'UNKNOWN';
+      console.error(`[TuLong] CRITICAL rollback attempt ${attempt} failed (${actionLabel}):`, uid, delta, lastErr);
+    } catch (rbErr) {
+      lastErr = rbErr?.message || String(rbErr);
+      console.error(`[TuLong] CRITICAL rollback attempt ${attempt} threw (${actionLabel}):`, uid, delta, lastErr);
     }
-  } catch (rbErr) {
-    console.error(`[TuLong] CRITICAL rollback threw (${actionLabel}):`, uid, delta, rbErr?.message || rbErr);
+  }
+  console.error(`[TuLong] CRITICAL REFUND EXHAUSTED — manual reconciliation needed (${actionLabel}):`, uid, delta, lastErr);
+  return { ok: false, error: lastErr };
+}
+
+async function verifyTulongNotCommitted(db, uid, { isNew = false, prevUpdatedAt = null, expectedNextUpdatedAt = null } = {}) {
+  try {
+    const { data: row, error } = await db
+      .from('user_tulong_state')
+      .select('updated_at')
+      .eq('user_id', uid)
+      .maybeSingle();
+    if (error) return { confirmedNotCommitted: false, confirmedCommitted: false };
+    if (isNew) {
+      if (!row) return { confirmedNotCommitted: true, confirmedCommitted: false };
+      if (expectedNextUpdatedAt && row.updated_at === expectedNextUpdatedAt) {
+        return { confirmedNotCommitted: false, confirmedCommitted: true };
+      }
+      return { confirmedNotCommitted: false, confirmedCommitted: false };
+    }
+    if (row && expectedNextUpdatedAt && row.updated_at === expectedNextUpdatedAt) {
+      return { confirmedNotCommitted: false, confirmedCommitted: true };
+    }
+    if (row && row.updated_at === prevUpdatedAt) {
+      return { confirmedNotCommitted: true, confirmedCommitted: false };
+    }
+    return { confirmedNotCommitted: false, confirmedCommitted: false };
+  } catch {
+    return { confirmedNotCommitted: false, confirmedCommitted: false };
+  }
+}
+
+async function shouldRestoreTulongAfterPayoutFailure(db, uid, prevBalance, payoutDelta, creditRes) {
+  const rawErr = String(creditRes?.error || '').trim();
+  if (isAmbiguousNetworkError(rawErr)) {
+    return false;
+  }
+  if (SAFE_PRECOMMIT_LEDGER_ERRORS.has(rawErr)) {
+    return true;
+  }
+  try {
+    const { data: row, error } = await db
+      .from('users')
+      .select('linh_thach')
+      .eq('user_id', uid)
+      .maybeSingle();
+    if (error || !row) return false;
+    const liveBal = Number(row.linh_thach);
+    if (!Number.isFinite(liveBal)) return false;
+    if (liveBal >= prevBalance + payoutDelta) return false;
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -491,11 +565,16 @@ async function fetchUserProfile(db, uid, opts = {}) {
   }
   if (!user) return null;
 
+  const rawLevel = Number(user.level);
+  const safeLevel = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.floor(rawLevel) : 1;
+  const rawLt = Number(user.linh_thach);
+  const safeLt = Number.isFinite(rawLt) && rawLt >= 0 ? Math.floor(rawLt) : 0;
+
   return {
     user_id: uid,
     username: String(user.username || `Tu Sĩ ${uid.slice(-4)}`),
-    level: Math.max(1, Math.floor(Number(user.level || 1))),
-    linh_thach: Math.max(0, Math.floor(Number(user.linh_thach || 0))),
+    level: safeLevel,
+    linh_thach: safeLt,
   };
 }
 
@@ -548,13 +627,15 @@ async function commitTulongStateCas(db, state, { isNew = false, prevUpdatedAt = 
   } else {
     updQuery = updQuery.eq('updated_at', prevUpdatedAt);
   }
+  let attachedSelect = false;
   if (typeof updQuery.select === 'function') {
     updQuery = updQuery.select('user_id');
+    attachedSelect = true;
   }
 
   const { data: rows, error } = await updQuery;
   if (error) throw new Error(error.message || 'TULONG_STATE_UPDATE_FAILED');
-  if (Array.isArray(rows) && rows.length === 0) {
+  if (attachedSelect && (!Array.isArray(rows) || rows.length === 0)) {
     return { ok: false, conflict: true, payload: null };
   }
   return { ok: true, conflict: false, payload };
@@ -640,8 +721,8 @@ export async function getTulongHub(userId, opts = {}) {
         color: '#ef4444',
       });
     }
-    if (user.level < TULONG_UNLOCK_LEVEL) {
-      return buildLevelLockedErr(user.level);
+    if (!Number.isFinite(Number(user.level)) || Number(user.level) < TULONG_UNLOCK_LEVEL) {
+      return buildLevelLockedErr(Number.isFinite(Number(user.level)) ? Number(user.level) : 1);
     }
 
     let { state, isNew, prevUpdatedAt, needsPersist } = await fetchTulongState(db, uid, nowIso);
@@ -764,8 +845,8 @@ export async function upgradeTulongArray(userId, opts = {}) {
         color: '#ef4444',
       });
     }
-    if (user.level < TULONG_UNLOCK_LEVEL) {
-      return buildLevelLockedErr(user.level);
+    if (!Number.isFinite(Number(user.level)) || Number(user.level) < TULONG_UNLOCK_LEVEL) {
+      return buildLevelLockedErr(Number.isFinite(Number(user.level)) ? Number(user.level) : 1);
     }
 
     const { state, isNew, prevUpdatedAt } = await fetchTulongState(db, uid, nowIso);
@@ -830,15 +911,41 @@ export async function upgradeTulongArray(userId, opts = {}) {
       updated_at: nowIso,
     };
 
+    const expectedNextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowIso);
     let casRes;
     try {
       casRes = await commitTulongStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
     } catch (persistErr) {
-      await rollbackLinhThachSafe(db, uid, charge, 'tulong_capex_rollback', 'upgrade');
+      if (isAmbiguousNetworkError(persistErr)) {
+        const verification = await verifyTulongNotCommitted(db, uid, { isNew, prevUpdatedAt, expectedNextUpdatedAt });
+        if (verification.confirmedNotCommitted) {
+          await rollbackLinhThachSafe(db, uid, charge, 'tulong_capex_rollback', 'upgrade_verified_uncommitted');
+        } else {
+          console.error(
+            '[TuLong] CRITICAL ambiguous post-debit CAS error — skipping blind LT refund to prevent free CapEx:',
+            uid,
+            charge,
+            verification.confirmedCommitted ? 'CONFIRMED_COMMITTED' : 'AMBIGUOUS',
+            persistErr?.message || persistErr,
+          );
+        }
+      } else {
+        await rollbackLinhThachSafe(db, uid, charge, 'tulong_capex_rollback', 'upgrade');
+      }
       throw persistErr;
     }
     if (casRes.conflict) {
-      await rollbackLinhThachSafe(db, uid, charge, 'tulong_capex_conflict_rollback', 'upgrade_conflict');
+      const rb = await rollbackLinhThachSafe(db, uid, charge, 'tulong_capex_conflict_rollback', 'upgrade_conflict');
+      if (!rb.ok) {
+        return buildDiscordResult({
+          success: false,
+          status: 500,
+          error: 'LT_ROLLBACK_FAILED',
+          title: `${uiEm('ui_warn')} LỖI HOÀN TRẢ LINH THẠCH`,
+          description: '• Xảy ra xung đột nâng cấp Đại Trận và hệ thống chưa thể tự hoàn Linh Thạch. Vui lòng liên hệ BQT để đối soát.',
+          color: '#ef4444',
+        });
+      }
       return buildConcurrentConflictResult();
     }
     nextState.updated_at = casRes.payload.updated_at;
@@ -922,8 +1029,8 @@ export async function activateTulongArray(userId, payload = {}, opts = {}) {
         color: '#ef4444',
       });
     }
-    if (user.level < TULONG_UNLOCK_LEVEL) {
-      return buildLevelLockedErr(user.level);
+    if (!Number.isFinite(Number(user.level)) || Number(user.level) < TULONG_UNLOCK_LEVEL) {
+      return buildLevelLockedErr(Number.isFinite(Number(user.level)) ? Number(user.level) : 1);
     }
 
     const { state, isNew, prevUpdatedAt } = await fetchTulongState(db, uid, nowIso);
@@ -1028,15 +1135,41 @@ export async function activateTulongArray(userId, payload = {}, opts = {}) {
       updated_at: nowIso,
     };
 
+    const expectedNextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowIso);
     let casRes;
     try {
       casRes = await commitTulongStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
     } catch (persistErr) {
-      await rollbackLinhThachSafe(db, uid, opex, 'tulong_opex_rollback', 'activate');
+      if (isAmbiguousNetworkError(persistErr)) {
+        const verification = await verifyTulongNotCommitted(db, uid, { isNew, prevUpdatedAt, expectedNextUpdatedAt });
+        if (verification.confirmedNotCommitted) {
+          await rollbackLinhThachSafe(db, uid, opex, 'tulong_opex_rollback', 'activate_verified_uncommitted');
+        } else {
+          console.error(
+            '[TuLong] CRITICAL ambiguous post-debit CAS error — skipping blind OpEx refund to prevent free cycle:',
+            uid,
+            opex,
+            verification.confirmedCommitted ? 'CONFIRMED_COMMITTED' : 'AMBIGUOUS',
+            persistErr?.message || persistErr,
+          );
+        }
+      } else {
+        await rollbackLinhThachSafe(db, uid, opex, 'tulong_opex_rollback', 'activate');
+      }
       throw persistErr;
     }
     if (casRes.conflict) {
-      await rollbackLinhThachSafe(db, uid, opex, 'tulong_opex_conflict_rollback', 'activate_conflict');
+      const rb = await rollbackLinhThachSafe(db, uid, opex, 'tulong_opex_conflict_rollback', 'activate_conflict');
+      if (!rb.ok) {
+        return buildDiscordResult({
+          success: false,
+          status: 500,
+          error: 'LT_ROLLBACK_FAILED',
+          title: `${uiEm('ui_warn')} LỖI HOÀN TRẢ LINH THẠCH MỒI`,
+          description: '• Xảy ra xung đột khai mạch và hệ thống chưa thể tự hoàn Linh Thạch mồi. Vui lòng liên hệ BQT để đối soát.',
+          color: '#ef4444',
+        });
+      }
       return buildConcurrentConflictResult();
     }
     nextState.updated_at = casRes.payload.updated_at;
@@ -1106,8 +1239,8 @@ export async function stabilizeTulongArray(userId, payload = {}, opts = {}) {
         color: '#ef4444',
       });
     }
-    if (user.level < TULONG_UNLOCK_LEVEL) {
-      return buildLevelLockedErr(user.level);
+    if (!Number.isFinite(Number(user.level)) || Number(user.level) < TULONG_UNLOCK_LEVEL) {
+      return buildLevelLockedErr(Number.isFinite(Number(user.level)) ? Number(user.level) : 1);
     }
 
     const { state, isNew, prevUpdatedAt } = await fetchTulongState(db, uid, nowIso);
@@ -1262,8 +1395,8 @@ export async function harvestTulongArray(userId, opts = {}) {
         color: '#ef4444',
       });
     }
-    if (user.level < TULONG_UNLOCK_LEVEL) {
-      return buildLevelLockedErr(user.level);
+    if (!Number.isFinite(Number(user.level)) || Number(user.level) < TULONG_UNLOCK_LEVEL) {
+      return buildLevelLockedErr(Number.isFinite(Number(user.level)) ? Number(user.level) : 1);
     }
 
     const { state, isNew, prevUpdatedAt, prevRow } = await fetchTulongState(db, uid, nowIso);
@@ -1339,19 +1472,37 @@ export async function harvestTulongArray(userId, opts = {}) {
       creditRes = { ok: false, error: creditErr?.message || 'LT_SETTLEMENT_FAILED' };
     }
     if (!creditRes?.ok) {
-      await restoreTulongStateSafe(
+      const safeToRestore = await shouldRestoreTulongAfterPayoutFailure(
         db,
         uid,
-        { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
-        'harvest',
+        user.linh_thach,
+        settlement.grossPayout,
+        creditRes,
       );
+      if (safeToRestore) {
+        await restoreTulongStateSafe(
+          db,
+          uid,
+          { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
+          'harvest',
+        );
+      } else {
+        console.error(
+          '[TuLong] CRITICAL ambiguous payout timeout/error after CAS commit — NOT restoring active_cycle to prevent double-mint:',
+          uid,
+          settlement.grossPayout,
+          creditRes?.error || 'UNKNOWN',
+        );
+      }
       const { safeCode } = normalizeLedgerSettlementError(creditRes, uid, 'harvest');
       return buildDiscordResult({
         success: false,
         status: 500,
         error: safeCode,
         title: `${uiEm('ui_warn')} LỖI THU HOẠCH LINH THẠCH`,
-        description: '• Không thể cộng Linh Thạch thu hoạch lúc này. Mẻ tinh thể của bạn vẫn được giữ nguyên để thu lại.',
+        description: safeToRestore
+          ? '• Không thể cộng Linh Thạch thu hoạch lúc này. Mẻ tinh thể của bạn vẫn được giữ nguyên để thu lại.'
+          : '• Kết nối thu hoạch bị gián đoạn sau khi chốt mẻ. Vui lòng kiểm tra số dư Linh Thạch trước khi thao tác tiếp.',
         color: '#ef4444',
       });
     }

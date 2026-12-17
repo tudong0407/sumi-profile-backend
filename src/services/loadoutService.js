@@ -252,7 +252,8 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
     const ownedDomains = domainsRes?.data || [];
 
     const nowIso = new Date().toISOString();
-    const curActivePet = pets.find((p) => p.is_active) || null;
+    const validPets = pets.filter((p) => Number(p?.quantity ?? 1) > 0);
+    const curActivePet = validPets.find((p) => p.is_active) || null;
     const isPetBusy = (p) => Boolean(
       p && (
         p.status === 'exploring'
@@ -260,9 +261,30 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
         || (busyExp?.busyPetId && String(p.pet_id) === String(busyExp.busyPetId))
       ),
     );
-    const pickStrongestFreePet = () => pets
+    const GRADE_ORDER = { S: 5, A: 4, B: 3, C: 2, D: 1 };
+    const gradeScore = (g) => GRADE_ORDER[String(g || 'D').toUpperCase()] || 1;
+    const pickStrongestFreePet = () => validPets
       .filter((p) => !isPetBusy(p))
       .sort((a, b) => (Number(b.power_score || 0) - Number(a.power_score || 0)) || (Number(b.level || 0) - Number(a.level || 0)))[0] || null;
+    const pickBestOwnedItem = (itemId) => ownedItems
+      .filter((it) => it && it.item_id === itemId && Number(it.quantity ?? 1) > 0)
+      .sort((a, b) => (
+        (Number(Boolean(b.is_evolved)) - Number(Boolean(a.is_evolved)))
+        || (Number(b.signature_stage || 0) - Number(a.signature_stage || 0))
+        || (Number(b.signature_refine || 0) - Number(a.signature_refine || 0))
+        || (gradeScore(b.enchant_grade) - gradeScore(a.enchant_grade))
+        || (Number(b.quantity || 1) - Number(a.quantity || 1))
+        || (Number(Boolean(b.equipped_to_pet || b.slot)) - Number(Boolean(a.equipped_to_pet || a.slot)))
+      ))[0] || null;
+    const pickBestOwnedDomain = (kind, entId) => ownedDomains
+      .filter((d) => d && d.entity_kind === kind && d.entity_id === entId && Number(d.quantity ?? 1) > 0)
+      .sort((a, b) => (
+        (Number(b.signature_stage || 0) - Number(a.signature_stage || 0))
+        || (Number(b.signature_refine || 0) - Number(a.signature_refine || 0))
+        || (gradeScore(b.enchant_grade) - gradeScore(a.enchant_grade))
+        || (Number(b.quantity || 1) - Number(a.quantity || 1))
+        || (Number(Boolean(b.is_equipped)) - Number(Boolean(a.is_equipped)))
+      ))[0] || null;
 
     // 1. Tính snapshot bộ cũ từ state hiện có (không cần query lại 6 bảng)
     const currentSnap = buildLoadoutSnapshotPayload({
@@ -280,7 +302,7 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
     let shouldUpdateGear = false;
     let shouldChangePet = false;
     let nextActivePet = curActivePet;
-    let activePetType = curActivePet?.pet_type || 'hoa_thach_nham_nham';
+    let activePetType = curActivePet?.pet_type || null;
     const equipItemEntries = [];
     const equipDomainRows = [];
     let targetSnap = null;
@@ -296,6 +318,7 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
           activePetType = freePet.pet_type;
           petNote = `tự chọn Linh Thú rảnh **${freePet.pet_name}**`;
         } else {
+          activePetType = null;
           petNote = 'tạm trống Linh Thú (Pet đang đi `/explorer`)';
         }
       }
@@ -316,10 +339,20 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
       let matchedValidPet = null;
 
       if (targetRow.pet_id || targetRow.pet_type) {
-        const matchedPet = pets.find((p) => (
-          (targetRow.pet_id && String(p.pet_id) === String(targetRow.pet_id))
-          || p.pet_type === targetRow.pet_type
-        ));
+        const matchedById = targetRow.pet_id
+          ? validPets.find((p) => String(p.pet_id) === String(targetRow.pet_id))
+          : null;
+        const matchedPet = matchedById || (
+          targetRow.pet_type
+            ? validPets
+              .filter((p) => p.pet_type === targetRow.pet_type)
+              .sort((a, b) => (
+                (Number(!isPetBusy(b)) - Number(!isPetBusy(a)))
+                || (Number(b.power_score || 0) - Number(a.power_score || 0))
+                || (Number(b.level || 0) - Number(a.level || 0))
+              ))[0] || null
+            : null
+        );
         if (matchedPet && !isPetBusy(matchedPet)) {
           matchedValidPet = matchedPet;
           nextActivePet = matchedPet;
@@ -327,7 +360,7 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
           if (!curActivePet || String(curActivePet.pet_id) !== String(matchedPet.pet_id)) {
             shouldChangePet = true;
           }
-        } else if (targetRow.pet_type) {
+        } else if (targetRow.pet_id || targetRow.pet_type) {
           notes.push('Linh Thú cũ đang bận/không còn');
         }
       }
@@ -336,9 +369,7 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
         shouldChangePet = true;
         const freePet = pickStrongestFreePet();
         nextActivePet = freePet || null;
-        if (freePet) {
-          activePetType = freePet.pet_type;
-        }
+        activePetType = freePet ? freePet.pet_type : null;
       }
 
       for (const [slotName, itemId] of [
@@ -347,7 +378,7 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
         ['soul', targetRow.soul_id],
       ]) {
         if (!itemId) continue;
-        const own = ownedItems.find((it) => it.item_id === itemId);
+        const own = pickBestOwnedItem(itemId);
         const busy = busyExp?.isExploring && busyExp.busyEquipIds?.has(itemId) && Number(own?.quantity || 1) <= 1;
         if (own && !busy) {
           equipItemEntries.push({ slotName, own });
@@ -362,7 +393,7 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
         ['realm', targetRow.realm_id],
       ]) {
         if (!entId) continue;
-        const own = ownedDomains.find((d) => d.entity_kind === kind && d.entity_id === entId);
+        const own = pickBestOwnedDomain(kind, entId);
         const busy = busyExp?.isExploring && busyExp.busyDomainIds?.has(entId) && Number(own?.quantity || 1) <= 1;
         if (own && !busy) {
           equipDomainRows.push(own);
@@ -391,6 +422,10 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
       bannerText = notes.length > 0
         ? `Đã chuyển sang **Bộ ${targetSlot}** *(bỏ qua món đang bận/đã phân rã: ${notes.slice(0, 3).join(', ')})*.`
         : `Đã chuyển sang **Bộ ${targetSlot}** và tự động trang bị đầy đủ!`;
+    }
+
+    if (!nextActivePet && pets.some((p) => p && p.is_active)) {
+      shouldChangePet = true;
     }
 
     // 2. Chốt doanh thu quán & trạng thái dạo phố đúng 1 lần trước khi đổi is_active

@@ -124,6 +124,7 @@ $$;`);
     // 6. Sync live runtime config override for /bet (maxWager: 2000, cashoutFeeRate: 0.15)
     `DO $$
 BEGIN
+  PERFORM set_config('sumi.sync_applying', '1', true);
   IF to_regclass('public.server_runtime_config') IS NOT NULL THEN
     INSERT INTO public.server_runtime_config (config_key, config_json, updated_by, updated_at)
     VALUES (
@@ -149,6 +150,7 @@ $$;`,
     // 6b. Sync live runtime config override for gacha (roll costs 135/1200/150/1350 + tighter Unique 0.015%/450/2.5%/15% HN)
     `DO $$
 BEGIN
+  PERFORM set_config('sumi.sync_applying', '1', true);
   IF to_regclass('public.server_runtime_config') IS NOT NULL THEN
     INSERT INTO public.server_runtime_config (config_key, config_json, updated_by, updated_at)
     VALUES (
@@ -274,6 +276,7 @@ async function applyToSingleTarget(targetName, statements, { pgUrl = null } = {}
 
   try {
     await client.query('BEGIN');
+    await client.query("SELECT set_config('sumi.sync_applying', '1', true);");
     for (const sql of statements) {
       await client.query(sql);
     }

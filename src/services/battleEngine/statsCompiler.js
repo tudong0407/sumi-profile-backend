@@ -42,7 +42,6 @@ import {
   getActivePetDiscontentState,
   computeDiscontentPenaltyPct,
   resolveEffectiveDiscontent,
-  isActivePetFrozenFromDiscontent,
   __isQuanliTestMode,
 } from '../quanliService.js';
 
@@ -612,7 +611,10 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   let discontentPenaltyPct = 0;
   if (shouldApplyDiscontent) {
     let rawD = pet.discontent;
-    let frozen = isActivePetFrozenFromDiscontent(pet, profile?.quanli_profile || null);
+    const petStatus = String(pet?.status || 'ready').toLowerCase();
+    // Match teamTowerService.js:360-368: only exploring/injured freezes combat discontent penalty;
+    // vacation_mode pauses NEW accrual in /quanli and must NOT zero out active Discontent or 100% Strike in combat.
+    let frozen = petStatus === 'exploring' || petStatus === 'injured';
     let qState = null;
     if (opts?.preloadedDiscontentState !== undefined) {
       qState = opts.preloadedDiscontentState;
@@ -625,9 +627,10 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
           rawD = qState.rawDiscontent ?? qState.discontent;
         }
       }
-      if (qState.isFrozen !== undefined) {
-        frozen = Boolean(qState.isFrozen || qState.vacationMode);
-      } else if (qState.vacationMode) {
+      const qStatus = String(qState.pet?.status || petStatus || 'ready').toLowerCase();
+      if (qStatus === 'exploring' || qStatus === 'injured') {
+        frozen = true;
+      } else if (qState.isFrozen === true && !qState.vacationMode) {
         frozen = true;
       }
     }

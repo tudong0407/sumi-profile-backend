@@ -80,23 +80,21 @@ export const COLD_SLAY_EMOTES = Object.freeze([
 export const AI_KNOWLEDGE_SLICES = Object.freeze({
   core: [
     '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /rank, /exp, /doiqua, /top, /info, /frames, /wiki, /updates, /chinhdo):',
-    '• 7 Đại Cảnh Giới từ Lv.1→Lv.100 mở dần 1→5 Slot Role; EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135 EXP/5p.',
-    '• /doiqua đổi 1.000 EXP lấy 100 LT. 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker, Lò Đan #2 & /thuongdoan, Lv.60 Voice Msg, Lv.75 /tulong, Lv.80 Soundboard, Lv.100 External Sounds.',
-    '• Wiki https://wiki.thodong.com/ (Bảng Meta https://wiki.thodong.com/meta/) & Web Vạn Giới https://realm.thodong.com. Ver 3.0 hiện hành: 294 Pet (5 Vampire mắt đỏ + 15 Gen-2 Angel/Elf/Thú Nhân), 601 Pháp Bảo / 219 Cứu Cực, 289 Lãnh Địa (131 Linh Vực, 79 Thần Thức, 79 Thần Cảnh), 34 Chiến Hồn Chân Thần, 4 chế độ LT mới (/truytinh, /batdiep, /thuongdoan Lv.45, /tulong Lv.75), Vạn Giới 3.0A/3.0B Tiền Đồn; Quà /updates v3.0 +50.000 LT + 5 Thẻ Tháp Đơn + 5 Thẻ Tháp 3 + 1 Thẻ Tournament. Tiểu thư Fuyumi giữ Độc Bản Cửu Vĩ Hồng Hồ.',
+    '• 7 Đại Cảnh Giới Lv.1→100 mở 1→5 Slot Role; EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135/5p; /doiqua 1.000 EXP=100 LT.',
+    '• 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò Đan #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds. Mở mode v3.0: /truytinh & /batdiep Lv.1, /thuongdoan Lv.45, /tulong Lv.75.',
+    '• Wiki https://wiki.thodong.com/ (/meta/) & Vạn Giới https://realm.thodong.com. Ver 3.0: 294 Pet (5 Vampire + 15 Gen-2), 601 Pháp Bảo/219 Cứu Cực, 289 Lãnh Địa, 34 Chiến Hồn Chân Thần, Tiền Đồn 3.0B; Quà /updates v3.0: +50.000 LT + 5 Thẻ Tháp Đơn + 5 Tháp 3 + 1 Tournament. Fuyumi giữ Độc Bản Cửu Vĩ Hồng Hồ.',
   ].join('\n'),
 
   v30_economy_meta: [
-    '[VER 3.0: 4 CHẾ ĐỘ KIẾM LT MỚI, META APEX ECP, VAMPIRE & 60 HIỆP] (/truytinh, /batdiep, /thuongdoan, /tulong, /updates, https://wiki.thodong.com/meta/):',
-    '• 2 Daily LT nhẹ mới (mở từ Lv.1, 0% PvP, ít vốn, endgame tăng ~35% so với newgame; đã cân bằng -25% sản lượng thực chiến): /truytinh (Quan Tinh Truy Tinh, 3 lượt/ngày chọn chòm sao) và /batdiep (Bách Hoa Bắt Điệp, 3 lượt/ngày vợt linh điệp theo mùa/giờ hoa nở). Tổng 2 chế độ ~37.500 LT/tuần.',
-    '• 2 Heavy Mode đầu tư quản lý (bảo toàn 100% vốn gốc nếu lỡ sự kiện, chỉ giảm lãi mẻ đó; lệch early→endgame ~25%): /thuongdoan (Tiên Chu Thương Đoàn mở từ Lv.45, vốn thuê tàu buôn liên châu) và /tulong (Tụ Long Địa Mạch mở từ Lv.75, bố trí Đại Trận khai khoáng Long Mạch ngầm PvE). Cả 4 chế độ khóa trần hệ số nội bộ, không cộng dồn %LT Role ngoài.',
-    '• Meta Apex Ver 3.0 (chỉ số công khai ECP v3.0 — không công khai tỷ lệ thắng/TLT nội bộ): Angel dẫn đầu → Vampire ≈ Elf ≈ Thú Nhân; Top 5 đều là Pet mới Ver 3.0 đủ cả 4 tộc: #1 « Sơ Nguyên - Hỗn Độn Sáng Thế Sứ » (Angel Hỗn Độn), #2 « Tinh Huyết - Xích Hồng Đế Cơ » (Nữ Sơ Vampire Hỏa), #3 « U Lâm - Cổ Mộc Tinh Linh Hậu » (Elf Mộc), #4 « Ngân Hà - Hải Triều Thần Sứ » (Angel Thủy), #5 « Thánh Lộc - Quang Minh Linh Hậu » (Thú Nhân Quang).',
-    '• Chủng tộc mới Vampire (5 Pet mắt đỏ): HP & ATK vượt trội, Hút Máu / Đổi Máu / Giảm & Kháng Hồi Máu; Bộ 3 Cứu Cực nằm ở Linh Vực – Thần Thức – Thần Cảnh (Huyết Vực Cứu Cực 100% sức mạnh + có buff Set 3 món, đốt linh mạch khi Linh Vực còn và bùng Mode Shock khi vỡ Linh Vực). Luật 6-Cứu-Cực: vẫn đeo thêm được 3 Pháp Bảo Cứu Cực nhưng phần Pháp Bảo chỉ giữ ~70% sức mạnh và 0% buff Set Pháp Bảo.',
-    '• Chiến đấu v3.0: tối đa 60 hiệp (từ Hiệp 51 kích hoạt Suy Kiệt Linh Mạch chống câu giờ); 34 Chiến Hồn Độc Nhất cũ mở Chân Thần; +30 Vũ Khí Chân Thần mới + 30 Linh Vực + 15 Thần Thức + 15 Thần Cảnh mới (mạnh hơn cũ ~20%, 70% Độc Nhất / 30% Thường). Quà /updates v3.0: +50.000 LT, 5 Thẻ Reset Tháp Đơn, 5 Thẻ Tháp 3, 1 Thẻ Tournament.',
+    '[VER 3.0: 4 MODE LT, META APEX ECP, VAMPIRE & 60 HIỆP] (/truytinh, /batdiep, /thuongdoan, /tulong):',
+    '• Daily Lv.1 (0 LT vốn ban đầu, 0% PvP, +35% ~37.5k→50.6k LT/w): /truytinh 8 lượt/ngày (Bình 12h), /batdiep 12 lượt/ngày (2 Chuông 6h). Heavy (bảo toàn 100% vốn gốc, +25% ~67.5k→84.4k/w): /thuongdoan Lv.45 & /tulong Lv.75 PvE. Cả 4 mode 0% Role %LT.',
+    '• Meta ECP v3.0 (không lộ WR/TLT nội bộ): Angel > Vampire≈Elf≈Thú Nhân. Top 5: #1 « Sơ Nguyên - Hỗn Độn Sáng Thế Sứ » (Angel), #2 « Tinh Huyết - Xích Hồng Đế Cơ » (Vampire Hỏa; Nữ Sơ là Vampire Hỗn Độn), #3 « U Lâm - Cổ Mộc Tinh Linh Hậu » (Elf), #4 « Ngân Hà - Hải Triều Thần Sứ » (Angel), #5 « Thánh Lộc - Quang Minh Linh Hậu » (Thú Nhân).',
+    '• Vampire 6-Cứu-Cực: 100% Huyết Vực + Set 3 (đốt linh mạch → Mode Shock) & 70% Pháp Bảo (0% Set PB). Đánh tối đa 60 hiệp (Hiệp 51 Suy Kiệt); +34 Chiến Hồn Chân Thần & +90 đồ/vực (+20%).',
   ].join('\n'),
 
   combat: [
     '[CHIẾN ĐẤU, KHẮC ẤN, TIẾN HÓA & ĐÁ] (/battle, /testbuild, /inv, /enchant, /tienhoa):',
-    '• 3 Loadout đồng bộ /inv, /explorer & 3v3; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20%+5% Pity). Xuyên DEF nhân giảm dần trần 72%, Xuyên Khiên 40/46/52% trần 65%, Hỗn Độn ×1.20 ST, Thanh Tẩy 10 Debuff. 10 Thiên Thần/Angel SPD 690–770 (Apex v3.0: Angel > Vampire≈Elf≈Thú Nhân; #1 Công Khai: Hỗn Độn - Sơ Nguyên Thiên Sứ).',
+    '• 3 Loadout đồng bộ /inv, /explorer & 3v3; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20%+5% Pity). Xuyên DEF nhân giảm dần trần 72%, Xuyên Khiên 40/46/52% trần 65%, Hỗn Độn ×1.20 ST, Thanh Tẩy 10 Debuff. 10 Thiên Thần/Angel SPD 695–770 (Apex v3.0: Angel > Vampire≈Elf≈Thú Nhân; #1 Công Khai: Hỗn Độn - Sơ Nguyên Thiên Sứ).',
     '• /tienhoa 5 tab: (1) Chân Thần Pet (Lv.40 8★+2 Hồng Mông +5k–30k LT); (2) 75 Vũ Khí, 35 Bảo Ngọc & 34 Chiến Hồn Chân Thần (B+ +2 Binh Tinh+20k LT); (3) 74 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+60k LT=70%); (4) Chế Đá (10k/8k LT); (5) Lò Dung Luyện (35 phôi+120k LT, 65%, CD 14d; fail đốt 10+CD 3d; Tẩy Trần 95k LT 1/tuần).',
     '• Đá: Đạo Tinh (F500/750/1000, 3v3 F300, F12 /dungeon 0.2–0.5% Pity 36, /shop_dacbiet 280 TT 1/14d); Hồng Mông (160 TT); Binh Tinh (F510+, /dungeon).',
   ].join('\n'),
@@ -116,7 +114,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
 
   cauca_pond: [
     '[CÂU CÁ TIÊN HỒ THÙY ĐIẾU & LINH NGƯ TRÌ] (/cauca, /exchange fish):',
-    '• /cauca v2.7: 7 Ngư Trường (Lv.1–100), 40 cá, 4 Mồi, 2 Ngư Lung 6h, 6 Hải Vương (+12% khung), Thủy Cung 6 ô (+1%/ô; 0% PvP). Chợ Cá 800 LT/ngày. Đổi 3 mồi bằng Linh Quả tại /exchange (Ngũ Sắc 8, Đan Hương 12, Huyết Long 25 — trần 2/ngày); ghim mồi 0 viên tự đổi Linh Quả.',
+    '• /cauca v2.7: 7 Ngư Trường (Lv.1–100), 40 cá, 4 Mồi, 2 Ngư Lung 6h, 6 Hải Vương (+12% khung), Thủy Cung 6 ô (+1%/ô; 0% PvP). Chợ Cá 800 LT/ngày. Đổi 3 mồi bằng Linh Quả tại /exchange (Ngũ Sắc 8, Đan Hương 12, Huyết Long 25 [riêng Huyết Long trần 2/ngày]); ghim mồi 0 viên tự đổi Linh Quả.',
     '• Nâng Cần tại /cauca → Ngư Cụ Các (6 bậc): B1 free • B2: 120 NP • B3: 320 NP • B4: 700 NP • B5: 1.400 NP • B6: 2.600 NP + 6 Vảy Hải Vương.',
     '• Linh Ngư Trì (8 ô, free 2 ô): 3 Cám 195 / 550 / 1.050 LT (mua /shop, rải ở /cauca — không /use); >48h bỏ đói -25%/ngày dẫn tới chết cá (không Nghỉ Phép).',
     '• /exchange fish: bán cá nuôi 1.25x trần 11.500 LT (11.5k) & 120 NP/ngày; cá Ánh Kim 1.5x.',
@@ -125,7 +123,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   quanli: [
     '[PHỐ THƯƠNG MẠI TIÊN GIỚI /QUANLI]:',
     '• Tối đa 4 ô quán (Lv.5/20/45/70) từ 12 Quán theo 4 Mùa (7d/mùa), nâng Hiệu Suất/Danh Tiếng/Sức Chứa & xếp Pet dự bị theo 294 khẩu vị. Sản lượng LT điều chỉnh -5% (0.95x).',
-    '• Sức Chứa (C): hao mòn 15%/ngày, mỗi bậc +8% Tip VIP (max +72%), +0.35% VIP, +10% EXP/Bond Pet phụ, +0.35 điểm Hạng. Ca Trực (6/d, CD 30p): Đứng Bếp (+30% LT/h), Khách Quý (+20 Bond), Quảng Bá (free rồi 15 Linh Quả).',
+    '• Sức Chứa (C): giảm hao mòn 25%→15%/ngày, mỗi bậc +8% Tip VIP (max +72%), +0.35% VIP, +10% EXP/Bond Pet phụ, +0.35 điểm Hạng. Ca Trực (6/d, CD 30p): Đứng Bếp (+30% LT/h), Khách Quý (+20 Bond), Quảng Bá (free rồi 15 Linh Quả).',
     '• HĐ Tuần "Hoạt động thương mại /quanli" tính đủ 5 thao tác thủ công (Thu tiền, Ca Trực, Tiếp tế 24h, Bảo dưỡng, Nạp Ví Bé) + cấp ví qua đêm.',
     '• Quỹ Khóa 30k LT chỉ cho Pet Chính tiêu vặt — khác Thẻ Tẩy Trần Dung Luyện (95k LT /shop xóa CD 14d Lò Dung Luyện). Độ Khó Chịu (+34%/d khi 0 LT) dừng khi Nghỉ Phép / /explorer / Trọng Thương.',
   ].join('\n'),
@@ -133,7 +131,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   farm_alchemy_vein: [
     '[NÔNG TRẠI, LUYỆN ĐAN, THÁM HIỂM, LINH MẠCH & PET] (/farm, /autofarm, /luyendan, /explorer, /linhmach, /pet):',
     '• /farm & /autofarm: 8 ô trồng nhanh & tự gieo (lãi dương; Thẻ Bảo Vệ 850 LT); Pet bậc 5–10 tự chăm & thu. /luyendan: tối đa 2 Lò (Lv.45 hoặc 2.500 LT), 6 mẻ/ngày, 6 công thức; quá ân hạn cháy 30 LT + nổ khóa 4h (sửa 300 LT).',
-    '• /explorer: 12 Địa danh (155–235 LT/h, 2/3/6/12h), 0% rớt Binh Tinh. /linhmach: 6 Giờ Vàng, 4 Mỏ (5–92 LT/p), chiếm +25% Mệt Mỏi (trần 90%, hồi -10%/h). /pet: 6 chăm sóc (+15đ, 8/ngày), max +40% Lực Pet, +50% EXP, +15% LT.',
+    '• /explorer: 12 Địa danh (155–235 LT/h, 2/3/6/12h), 0% rớt Binh Tinh. /linhmach: 6 Giờ Vàng, 4 Mỏ (5–92 LT/p), chiếm +25% Mệt Mỏi (trần 90%, hồi -10%/h). /pet: 7 chăm sóc (+15đ, 8/ngày), max +40% Lực Pet, +50% EXP, +15% LT.',
     '• Bẫy không bấm /use: Thẻ Bảo Vệ Farm & Lò Đan tự kích <5p (+2h); Hoàn Hồn Lộ hồi sinh trong /explorer; Cá Nướng Hoàng Kim chọn khi đi /explorer (+6% sống, +12% LT).',
   ].join('\n'),
 
@@ -176,12 +174,10 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   ].join('\n'),
 
   v28_van_gioi_chinh_do: [
-    '[VẠN GIỚI CHINH ĐỒ — CHIẾN LƯỢC WEB] (/chinhdo & https://realm.thodong.com):',
-    '• Bản đồ lục giác 900×900 (20 Vùng), Vạn Giới Thiên Đô 169 ô trung tâm, Lõi Cấm Base 250×250 & vành ngoài Lv.8; giãn cách >=12 ô. Độc lập LEGACY <-> TUF.',
-    '• 4 Chặng thực chiến (3 ngày/chặng): C1 (N1–3) Thành Lv.1–3; C2 (N4–6) Thành Lv.4–5, Auto-Trade, Tiền Đồn & Cổ Tháp Mê Cung; C3 (N7–9) Thành Lv.6–7, Công Thành PvP & 5 Pet Sinh Tử; C4 (N10+) Thành Lv.8 & Tranh Bá Thiên Đô. Tân thủ Khiên 5d, +10.000 Tri Linh & 20 Dân Công + 20 Bộ Binh.',
-    '• 3 khoang (Lương/Nước/Hàng), Quan Đạo -35%, Linh Chu (×2 tốc, ×5 tải), Tinh Nhuệ Lv.1–10 (±10%), Radar 120–144 ô + DM 2p. Có chức năng Gỡ / Xây Lại 4 ô công trình ở cả Thành Chính & Tiền Đồn (trừ phí -TL, không hoàn TL cũ).',
-    '• Quy tắc cộng dồn (stack) công trình: Lò Tinh Luyện stack chung với Công Phường (-10% thời gian/cấp, trần -50% ở tổng 5 cấp); Kho Hầm Băng ở Thành Chính KHÔNG stack (chỉ cần 1 cái cố định -50% hư hỏng), ở Tiền Đồn stack -10%/cấp (trần -50% ở 5 cấp); Y Quán stack thủ thành PvP (+5% cứu thương/cấp, trần +25% ở 5 cấp → tối đa 75% cứu thương, chữa tại thành chỉ cần 1 cái 12 TL/lính); Nông trại/Giếng/Trường Thành (+12 DEF/cấp)/Nha Môn/Tửu Lâu/Thương Hội stack toàn phần; Bến Sông & Giáo Trường chỉ cần 1 cái.',
-    '• 5 Pet Sinh Tử Thật (500–800 quân): tử trận xóa khỏi Discord nhưng giữ 100% Cứu Cực & Ví Bé LT. Cổ Tháp Mê Cung dùng Linh Hoàn Hồi Sinh (0% chết thật, Rương 7d). 22 thô → 44 đặc sản (1.4–1.7×). Tiền Đồn 3 nhánh + Auto-Convoy (giữ sàn 25%). Nạp 10k LT=2k TL (2k/d, 10k/w); Cầu Đổi 60k–225k/w (Sàn 70%); PvP đốt 60%.',
+    '[VẠN GIỚI CHINH ĐỒ — WEB] (/chinhdo & https://realm.thodong.com):',
+    '• Map lục giác 900×900 (20 Vùng, Lõi Cấm Base 250×250, cách >=12 ô; LEGACY độc lập TUF). 4 Chặng (3 ngày/chặng): C1 Lv.1–3, C2 Lv.4–5/Tiền Đồn/Cổ Tháp Mê Cung, C3 Lv.6–7/PvP, C4 Lv.8/Thiên Đô. Tân thủ Khiên 5d + 10k TL. Radar Thành Chính 120–144 ô, Tiền Đồn 24–36 ô (DM 2p đang tắt).',
+    '• Stack công trình & Gỡ/Xây Lại 4 ô (-TL, không hoàn cũ): Lò Tinh Luyện + Công Phường stack chung -10%/cấp (trần -50% @5); Kho Hầm Băng Thành Chính KHÔNG stack (1 cái -50%), Tiền Đồn stack -10%/cấp (trần -50% @5); Y Quán stack thủ PvP +5%/cấp (trần +25% → 75%, chữa 12 TL/lính); Bến Sông/Giáo Trường chỉ cần 1.',
+    '• 5 Pet Sinh Tử giữ 100% Cứu Cực & Ví Bé; Cổ Tháp Mê Cung 0% chết thật (Rương 7d). Tiền Đồn 3 nhánh + Auto-Convoy (sàn 25%). Nạp 10k LT=2k TL (2k/d, 10k/w); Cầu Đổi 60k–225k/w (Sàn 70%); PvP đốt 60%.',
   ].join('\n'),
 });
 
@@ -208,11 +204,11 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'ngu lung', w: 4 },
     { kw: 'exchange fish', w: 5 },
     { kw: 'cho ca', w: 4 },
-    { kw: '165', w: 3 },
-    { kw: '475', w: 3 },
-    { kw: '950', w: 3 },
-    { kw: '17.8k', w: 4 },
-    { kw: '17800', w: 4 },
+    { kw: '195', w: 3 },
+    { kw: '550', w: 3 },
+    { kw: '1050', w: 3 },
+    { kw: '11.5k', w: 4 },
+    { kw: '11500', w: 4 },
     { kw: '48h', w: 3 },
     { kw: 'can cau', w: 4 },
     { kw: 'moi cau', w: 4 },
@@ -268,7 +264,6 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'chieu chien van gioi', w: 4 },
     { kw: 'rot cheo', w: 5 },
     { kw: 'cross-mode', w: 5 },
-    { kw: '10 che do', w: 4 },
     { kw: 'bi canh', w: 4 },
     { kw: 'dungeon', w: 4 },
     { kw: 'daily', w: 4 },
@@ -276,7 +271,6 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'autoroll', w: 6 },
     { kw: 'gacha', w: 4 },
     { kw: 'pity', w: 4 },
-    { kw: 'tay hac am', w: 5 },
     { kw: 'thuongtra', w: 4 },
     { kw: 'thuong tra', w: 4 },
     { kw: 'gieoque', w: 5 },
@@ -294,8 +288,6 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: '/use', w: 4 },
     { kw: 'reset', w: 2 },
     { kw: 'khong dung duoc', w: 4 },
-    { kw: 'pill_ess', w: 5 },
-    { kw: 'dan tinh hoa', w: 5 },
     { kw: 'ca nuong', w: 4 },
     { kw: 'the bao ve', w: 4 },
     { kw: 'hoan hon lo', w: 5 },
@@ -578,8 +570,8 @@ export const SLICE_MATCH_RULES = Object.freeze({
 
 /**
  * Mini-RAG selector: mặc định trích xuất 1-3 mảnh liên quan nhất (~400-1.800 ký tự),
- * và ở chế độ ngữ cảnh rộng 30k (`maxChars = 6000, maxSlices = 5, alwaysIncludeCore = true`)
- * nạp đủ tổng quan Ver 3.0 + chi tiết các hệ thống liên quan.
+ * và ở chế độ ngữ cảnh rộng 30k (`maxChars = 2900, maxSlices = 3, alwaysIncludeCore = true`)
+ * nạp gọn tổng quan Ver 3.0 + chi tiết các hệ thống liên quan để giữ độ trễ tối ưu.
  */
 export function selectRelevantKnowledgeSlices(
   message,

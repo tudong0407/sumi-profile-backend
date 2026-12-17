@@ -5,7 +5,7 @@
  * from Signature Cứu Cực relics & Ví Bé LT preserved 100% safe.
  */
 
-import { el, formatViNumber, humanizeItemName } from './panelDom.js?v=301';
+import { el, formatViNumber, humanizeItemName } from './panelDom.js?v=302';
 
 export const PERMADEATH_CONFIRM_PHRASE = 'XÁC NHẬN SINH TỬ';
 
@@ -14,6 +14,8 @@ const CATEGORY_LABELS_VI = Object.freeze({
   gem: 'Ngọc Hồn',
   soul: 'Hồn Pháp',
   domain: 'Linh Vực / Thần Cảnh',
+  sense: 'Thần Thức',
+  realm: 'Thần Cảnh',
   relic: 'Pháp Bảo',
   signature: 'Chuyên Vũ Cứu Cực',
 });
@@ -42,12 +44,26 @@ export function buildPermadeathChecklist(equippedItems = [], options = {}) {
 
   for (const raw of list) {
     if (!raw || typeof raw !== 'object') continue;
-    const itemId = String(raw.item_id ?? raw.itemId ?? raw.id ?? '').trim();
+    const itemId = String(
+      raw.item_id ?? raw.itemId ?? raw.entity_id ?? raw.domain_id ?? raw.sense_id ?? raw.realm_id ?? raw.id ?? '',
+    ).trim();
     const isUnique = Boolean(raw.is_unique ?? raw.isUnique);
-    const isSignature = raw.is_signature === true || raw.isSignature === true;
-    const category = String(raw.category ?? raw.slot ?? 'relic').trim();
+    const isSignatureDomain = Boolean(
+      raw.is_signature_domain === true
+      || raw.isSignatureDomain === true
+      || /^sig_(?:domain|sense|realm)_/i.test(itemId),
+    );
+    const isSignature = Boolean(
+      raw.is_signature === true
+      || raw.isSignature === true
+      || isSignatureDomain,
+    );
+    const category = String(raw.category ?? raw.entity_kind ?? raw.slot ?? (isSignatureDomain ? 'domain' : 'relic')).trim();
     const rawLabel = String(raw.name ?? raw.label ?? itemId ?? 'Trang Bị').trim();
-    const name = humanizeItemName(rawLabel, isSignature ? 'Chuyên Vũ Cứu Cực' : formatCategoryVi(category));
+    const name = humanizeItemName(
+      rawLabel,
+      isSignatureDomain ? 'Huyết Vực Cứu Cực' : (isSignature ? 'Chuyên Vũ Cứu Cực' : formatCategoryVi(category)),
+    );
 
     if (isSignature) {
       preservedSafe.push({
@@ -57,6 +73,7 @@ export function buildPermadeathChecklist(equippedItems = [], options = {}) {
         categoryLabel: formatCategoryVi(category),
         is_unique: isUnique,
         is_signature: true,
+        is_signature_domain: isSignatureDomain,
         tag: 'CỨU CỰC — AN TOÀN',
       });
     } else {
@@ -266,9 +283,14 @@ export function mountPetPermadeathModal(backdropEl, opts = {}) {
         { className: 'risk-item risk-item--safe' },
         el('div', { className: 'risk-item-main' },
           el('strong', { text: item.name }),
-          el('span', { className: 'risk-item-sub', text: 'Chuyên Vũ Cứu Cực — Hoàn trả nguyên vẹn về Túi Đồ' }),
+          el('span', {
+            className: 'risk-item-sub',
+            text: item.is_signature_domain
+              ? 'Huyết Vực Cứu Cực — Hoàn trả nguyên vẹn về Túi Đồ (AN TOÀN 100%)'
+              : 'Chuyên Vũ Cứu Cực — Hoàn trả nguyên vẹn về Túi Đồ (AN TOÀN 100%)',
+          }),
         ),
-        el('span', { className: 'status-tag status-tag--jade', text: item.tag }),
+        el('span', { className: 'status-tag status-tag--jade pet-gear-chip--safe', text: item.tag }),
       ));
 
       safeRows.push(

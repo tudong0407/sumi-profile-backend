@@ -11,6 +11,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, '../../');
 const ASSETS_DIR = path.join(PROJECT_ROOT, 'assets');
+const ASSETS_DIR_RESOLVED = path.resolve(ASSETS_DIR);
+let ASSETS_DIR_REAL = ASSETS_DIR_RESOLVED;
+try {
+  ASSETS_DIR_REAL = fs.realpathSync(ASSETS_DIR_RESOLVED);
+} catch {
+  ASSETS_DIR_REAL = ASSETS_DIR_RESOLVED;
+}
 const FONTS_DIR = path.join(ASSETS_DIR, 'fonts');
 let V18_BOND_FRAME_METRICS = {};
 try {
@@ -97,53 +104,103 @@ function cacheResolvedAssetPath(key, resolved) {
   return resolved;
 }
 
+function isPathWithinDir(candidatePath, baseDir) {
+  if (!candidatePath || !baseDir) return false;
+  const resolvedCandidate = path.resolve(candidatePath);
+  const resolvedBase = path.resolve(baseDir);
+  const rel = process.platform === 'win32'
+    ? path.relative(resolvedBase.toLowerCase(), resolvedCandidate.toLowerCase())
+    : path.relative(resolvedBase, resolvedCandidate);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function isExistingAssetFile(candidatePath) {
+  if (!candidatePath) return false;
+  if (!isPathWithinDir(candidatePath, ASSETS_DIR_RESOLVED)) return false;
+  try {
+    const stat = fs.statSync(candidatePath);
+    if (!stat.isFile()) return false;
+    const realCand = fs.realpathSync(candidatePath);
+    return isPathWithinDir(realCand, ASSETS_DIR_REAL);
+  } catch {
+    return false;
+  }
+}
+
 function findFileWithExtFallback(candidatePath, exts = ASSET_EXT_PRIORITY) {
   if (!candidatePath) return null;
-  if (fs.existsSync(candidatePath)) return candidatePath;
+  if (isExistingAssetFile(candidatePath)) return path.resolve(candidatePath);
   const stem = candidatePath.replace(/\.(png|webp|gif|jpe?g)$/i, '');
   if (!stem) return null;
   for (const ext of exts) {
     const alt = `${stem}${ext}`;
-    if (fs.existsSync(alt)) return alt;
+    if (isExistingAssetFile(alt)) return path.resolve(alt);
   }
   return null;
 }
 
 /**
- * Tìm đường dẫn file cục bộ hoặc asset dự phòng (tự fallback .webp / .gif / .png / .jpg)
+ * Tìm đường dẫn file cục bộ hoặc asset dự phòng (tự fallback .webp / .gif / .png / .jpg).
+ * Bắt buộc gói gọn trong ASSETS_DIR (chặn traversal `..`, đường dẫn tuyệt đối ngoài ASSETS_DIR và symlink thoát ra ngoài).
  */
 export function resolveAssetPath(filePathOrName, exts = ASSET_EXT_PRIORITY) {
   if (!filePathOrName) return null;
   const raw = String(filePathOrName).trim();
-  if (!raw) return null;
+  if (!raw || raw.includes('\0')) return null;
+
+  // Reject URL schemes (http:, https:, file:, data:, etc.), UNC paths, drive-relative paths, and `..` traversal
+  if (
+    /^[a-z][a-z0-9+.-]{1,}:/i.test(raw)
+    || raw.startsWith('\\\\')
+    || raw.startsWith('//')
+    || /^[a-zA-Z]:(?![\\/])/.test(raw)
+    || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(raw)
+  ) {
+    return null;
+  }
 
   const isDefaultExts = exts === ASSET_EXT_PRIORITY;
   const cacheKey = `${isDefaultExts ? 'd' : exts.join(',')}:${raw}`;
   if (assetPathCache.has(cacheKey)) {
     const cached = assetPathCache.get(cacheKey);
     if (cached === null) return null;
-    if (fs.existsSync(cached)) return cached;
+    if (isExistingAssetFile(cached)) return cached;
     assetPathCache.delete(cacheKey);
   }
 
   if (path.isAbsolute(raw)) {
+    if (!isPathWithinDir(raw, ASSETS_DIR_RESOLVED)) return null;
     const absFound = findFileWithExtFallback(raw, exts);
-    if (absFound) return cacheResolvedAssetPath(cacheKey, absFound);
+    return cacheResolvedAssetPath(cacheKey, absFound);
   }
 
-  const cwdFound = findFileWithExtFallback(path.resolve(process.cwd(), raw), exts);
-  if (cwdFound) return cacheResolvedAssetPath(cacheKey, cwdFound);
+  const projectCandidate = path.resolve(PROJECT_ROOT, raw);
+  if (isPathWithinDir(projectCandidate, ASSETS_DIR_RESOLVED)) {
+    const projectFound = findFileWithExtFallback(projectCandidate, exts);
+    if (projectFound) return cacheResolvedAssetPath(cacheKey, projectFound);
+  }
 
-  const directFound = findFileWithExtFallback(path.join(ASSETS_DIR, raw), exts);
-  if (directFound) return cacheResolvedAssetPath(cacheKey, directFound);
+  const cwdCandidate = path.resolve(process.cwd(), raw);
+  if (isPathWithinDir(cwdCandidate, ASSETS_DIR_RESOLVED)) {
+    const cwdFound = findFileWithExtFallback(cwdCandidate, exts);
+    if (cwdFound) return cacheResolvedAssetPath(cacheKey, cwdFound);
+  }
+
+  const directCandidate = path.join(ASSETS_DIR_RESOLVED, raw);
+  if (isPathWithinDir(directCandidate, ASSETS_DIR_RESOLVED)) {
+    const directFound = findFileWithExtFallback(directCandidate, exts);
+    if (directFound) return cacheResolvedAssetPath(cacheKey, directFound);
+  }
 
   const basename = path.basename(raw);
-  const rootAssetFound = findFileWithExtFallback(path.join(ASSETS_DIR, basename), exts);
-  if (rootAssetFound) return cacheResolvedAssetPath(cacheKey, rootAssetFound);
+  if (basename && basename !== '.' && basename !== '..') {
+    const rootAssetFound = findFileWithExtFallback(path.join(ASSETS_DIR_RESOLVED, basename), exts);
+    if (rootAssetFound) return cacheResolvedAssetPath(cacheKey, rootAssetFound);
 
-  for (const sub of ASSET_SUBFOLDERS) {
-    const subFound = findFileWithExtFallback(path.join(ASSETS_DIR, sub, basename), exts);
-    if (subFound) return cacheResolvedAssetPath(cacheKey, subFound);
+    for (const sub of ASSET_SUBFOLDERS) {
+      const subFound = findFileWithExtFallback(path.join(ASSETS_DIR_RESOLVED, sub, basename), exts);
+      if (subFound) return cacheResolvedAssetPath(cacheKey, subFound);
+    }
   }
 
   return cacheResolvedAssetPath(cacheKey, null);
@@ -269,12 +326,15 @@ export function resolvePhapTuongAsset(idOrPath, fallback = 'badges/su_realm_star
  * Chuẩn hóa đường dẫn public `/assets/...` (ưu tiên `.gif` động -> `.webp` -> `.png` -> `.jpg`)
  */
 export function resolvePublicAssetPath(relPath) {
-  const cleaned = String(relPath || '').replace(/^\/+/, '').replace(/^assets\//i, '').replace(/\\/g, '/');
-  if (!cleaned) return '';
-  const candidate = path.join(ASSETS_DIR, cleaned);
+  const raw = String(relPath || '').trim();
+  if (!raw || raw.includes('\0') || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(raw)) return '';
+  const cleaned = raw.replace(/^\/+/, '').replace(/^assets\//i, '').replace(/\\/g, '/');
+  if (!cleaned || /(?:^|\/)\.\.(?:\/|$)/.test(cleaned)) return '';
+  const candidate = path.join(ASSETS_DIR_RESOLVED, cleaned);
+  if (!isPathWithinDir(candidate, ASSETS_DIR_RESOLVED)) return '';
   const found = findFileWithExtFallback(candidate, PUBLIC_ASSET_EXT_PRIORITY);
   if (found) {
-    return path.relative(ASSETS_DIR, found).replace(/\\/g, '/');
+    return path.relative(ASSETS_DIR_RESOLVED, found).replace(/\\/g, '/');
   }
   return cleaned;
 }
@@ -349,6 +409,7 @@ export function getImageCacheStats() {
     pets: petImageCache.size,
     localAssets: localAssetImageCache.size,
     remoteImages: remoteImageCache.size,
+    assetPaths: assetPathCache.size,
     inFlight: inFlightLoads.size,
     limits: {
       backgrounds: BG_CACHE_MAX,
@@ -357,8 +418,32 @@ export function getImageCacheStats() {
       pets: PET_CACHE_MAX,
       localAssets: LOCAL_ASSET_CACHE_MAX,
       remoteImages: REMOTE_IMAGE_CACHE_MAX,
+      assetPaths: ASSET_PATH_CACHE_MAX,
     },
   };
+}
+
+/**
+ * Xóa toàn bộ 6 LRU cache ảnh Skia đã giải mã + assetPathCache (gọi từ /api/admin/invalidate-cache & self-update).
+ */
+export function clearAllDecodedImageCaches() {
+  const cleared = {
+    backgrounds: bgImageCache.size,
+    battleBorders: borderImageCache.size,
+    bosses: bossImageCache.size,
+    pets: petImageCache.size,
+    localAssets: localAssetImageCache.size,
+    remoteImages: remoteImageCache.size,
+    assetPaths: assetPathCache.size,
+  };
+  bgImageCache.clear();
+  borderImageCache.clear();
+  bossImageCache.clear();
+  petImageCache.clear();
+  localAssetImageCache.clear();
+  remoteImageCache.clear();
+  assetPathCache.clear();
+  return cleared;
 }
 
 function downscaleImageForCache(img, maxW, maxH) {
@@ -463,6 +548,113 @@ async function loadLocalAssetCached(resolvedPath) {
   return p;
 }
 
+const REMOTE_IMAGE_ALLOWED_HOSTS = new Set([
+  'cdn.discordapp.com',
+  'media.discordapp.net',
+  'cdn.thodong.com',
+  'wiki.thodong.com',
+  'api.thodong.com',
+  'r2.dev',
+]);
+const REMOTE_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+const REMOTE_IMAGE_MAX_REDIRECTS = 3;
+
+function isPrivateOrBlockedHostname(rawHost) {
+  const host = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost'
+    || host.endsWith('.localhost')
+    || host.endsWith('.local')
+    || host.endsWith('.internal')
+    || host === 'metadata'
+    || host === 'metadata.google.internal'
+  ) {
+    return true;
+  }
+
+  // Raw IPv4 literal check (WHATWG URL already canonicalizes hex/octal/integer IPv4 into dotted-quad)
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [a, b, c, d] = ipv4Match.slice(1).map((n) => Number(n));
+    if ([a, b, c, d].some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return true;
+    if (
+      a === 0
+      || a === 10
+      || a === 127
+      || (a === 100 && b >= 64 && b <= 127)
+      || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168)
+      || (a === 192 && b === 0 && (c === 0 || c === 2))
+      || (a === 198 && (b === 18 || b === 19))
+      || a >= 224
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  // Raw IPv6 literal check (block loopback ::1, unspecified ::, ULA fc00::/7, link-local fe80::/10, multicast ff00::/8, IPv4-mapped ::ffff:)
+  if (host.includes(':')) {
+    if (
+      host === '::'
+      || host === '::1'
+      || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host)
+      || /^::ffff:/i.test(host)
+      || /^(?:fc|fd)[0-9a-f]{0,2}:/i.test(host)
+      || /^fe[89ab][0-9a-f]:/i.test(host)
+      || /^ff[0-9a-f]{0,2}:/i.test(host)
+      || /^64:ff9b:/i.test(host)
+    ) {
+      return true;
+    }
+    return true;
+  }
+
+  return false;
+}
+
+function getPublicBaseUrlHost(env = process.env) {
+  const raw = String(env?.PUBLIC_BASE_URL || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host.endsWith('.') || isPrivateOrBlockedHostname(host)) return '';
+    return host;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Kiểm tra URL ảnh từ xa theo allowlist chặt chẽ & chặn toàn bộ loopback/link-local/RFC1918 IP (chống SSRF).
+ */
+export function isAllowedRemoteImageUrl(rawUrl, env = process.env) {
+  const raw = String(rawUrl || '').trim();
+  if (!raw || raw.includes('\0')) return false;
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  if (parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase();
+  if (!host || host.endsWith('.') || isPrivateOrBlockedHostname(host)) return false;
+
+  if (REMOTE_IMAGE_ALLOWED_HOSTS.has(host)) return true;
+  if (host.endsWith('.r2.dev') && host.length > '.r2.dev'.length) return true;
+
+  const publicHost = getPublicBaseUrlHost(env);
+  if (publicHost && host === publicHost) return true;
+
+  return false;
+}
+
 function isDiscordCdnUrl(url) {
   return /^https?:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\//i.test(String(url || '').trim());
 }
@@ -495,6 +687,9 @@ function normalizeRemoteImageUrl(url) {
 
 async function loadRemoteImageCached(url, timeoutMs, maxDim = REMOTE_AVATAR_MAX_DIM) {
   const normalizedUrl = normalizeRemoteImageUrl(url);
+  if (!isAllowedRemoteImageUrl(normalizedUrl)) {
+    return null;
+  }
   const cacheKey = `${normalizedUrl}:${maxDim.w}x${maxDim.h}`;
   const cached = lruGet(remoteImageCache, cacheKey);
   if (cached) {
@@ -524,9 +719,42 @@ async function loadRemoteImageCached(url, timeoutMs, maxDim = REMOTE_AVATAR_MAX_
         buf = null;
       }
       if (!buf) {
-        const res = await fetch(normalizedUrl, { signal: controller.signal });
-        if (res.ok) {
+        let currentUrl = normalizedUrl;
+        let res = null;
+        for (let hop = 0; hop <= REMOTE_IMAGE_MAX_REDIRECTS; hop += 1) {
+          if (!isAllowedRemoteImageUrl(currentUrl)) {
+            res = null;
+            break;
+          }
+          const nextRes = await fetch(currentUrl, { signal: controller.signal, redirect: 'manual' });
+          if (nextRes.status >= 300 && nextRes.status < 400) {
+            const loc = nextRes.headers?.get?.('location');
+            await nextRes.body?.cancel?.().catch(() => {});
+            if (!loc || hop === REMOTE_IMAGE_MAX_REDIRECTS) {
+              res = null;
+              break;
+            }
+            try {
+              currentUrl = new URL(loc, currentUrl).toString();
+            } catch {
+              res = null;
+              break;
+            }
+            continue;
+          }
+          res = nextRes;
+          break;
+        }
+        if (res && res.ok) {
+          const contentLen = Number(res.headers?.get?.('content-length') || 0);
+          if (Number.isFinite(contentLen) && contentLen > REMOTE_IMAGE_MAX_BYTES) {
+            await res.body?.cancel?.().catch(() => {});
+            return null;
+          }
           buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length > REMOTE_IMAGE_MAX_BYTES) {
+            return null;
+          }
           try {
             if (buf.length < 4 * 1024 * 1024) {
               await fs.promises.mkdir(R2_DISK_CACHE_DIR, { recursive: true });
@@ -554,6 +782,8 @@ async function loadRemoteImageCached(url, timeoutMs, maxDim = REMOTE_AVATAR_MAX_
           } catch {
             // ignore disk cache write failure on read-only FS
           }
+        } else if (res) {
+          await res.body?.cancel?.().catch(() => {});
         }
       }
       if (buf) {
@@ -583,27 +813,48 @@ async function loadRemoteImageCached(url, timeoutMs, maxDim = REMOTE_AVATAR_MAX_
 export async function loadImageSafe(urlOrPath, timeoutMs = 1200, fallbackAssetName = null) {
   if (urlOrPath) {
     try {
-      const skipLocalResolve = typeof urlOrPath === 'string' && isDiscordCdnUrl(urlOrPath);
-      const resolved = skipLocalResolve ? null : resolveAssetPath(urlOrPath);
-      if (resolved) {
-        const localImg = await loadLocalAssetCached(resolved);
-        if (localImg) return localImg;
-      }
+      const trimmed = typeof urlOrPath === 'string' ? urlOrPath.trim() : '';
+      const isHttpUrl = /^https?:\/\//i.test(trimmed);
 
-      if (typeof urlOrPath === 'string' && (urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://'))) {
-        const effectiveUrl = normalizeRemoteImageUrl(urlOrPath);
-        const lower = effectiveUrl.toLowerCase();
-        const remoteMaxDim = lower.includes('bg_') || lower.includes('/backgrounds/') || lower.includes('/cdn_webp/banner_')
-          ? BG_MAX_DIM
-          : lower.includes('battle_border') || lower.includes('/borders/')
-            ? BORDER_MAX_DIM
-            : lower.includes('/veins/') || lower.includes('/fishing/sea_boss_')
-              ? BOSS_MAX_DIM
-              : lower.includes('/pets/')
-                ? PET_MAX_DIM
-                : REMOTE_AVATAR_MAX_DIM;
-        const remoteImg = await loadRemoteImageCached(effectiveUrl, timeoutMs, remoteMaxDim);
-        if (remoteImg) return remoteImg;
+      if (!isHttpUrl) {
+        const resolved = resolveAssetPath(urlOrPath);
+        if (resolved) {
+          const localImg = await loadLocalAssetCached(resolved);
+          if (localImg) return localImg;
+        }
+      } else {
+        const effectiveUrl = normalizeRemoteImageUrl(trimmed);
+        if (isAllowedRemoteImageUrl(effectiveUrl)) {
+          // Fast-path local ASSETS_DIR resolution for our own CDN mirror (skip Discord CDN)
+          if (!isDiscordCdnUrl(effectiveUrl)) {
+            try {
+              const parsed = new URL(effectiveUrl);
+              if (parsed.hostname.toLowerCase() === 'cdn.thodong.com') {
+                const relFromCdn = decodeURIComponent(parsed.pathname).replace(/^\/+/, '');
+                const localMirror = resolveAssetPath(relFromCdn);
+                if (localMirror) {
+                  const localImg = await loadLocalAssetCached(localMirror);
+                  if (localImg) return localImg;
+                }
+              }
+            } catch {
+              // ignore URL decode failure and fall back to remote fetch
+            }
+          }
+
+          const lower = effectiveUrl.toLowerCase();
+          const remoteMaxDim = lower.includes('bg_') || lower.includes('/backgrounds/') || lower.includes('/cdn_webp/banner_')
+            ? BG_MAX_DIM
+            : lower.includes('battle_border') || lower.includes('/borders/')
+              ? BORDER_MAX_DIM
+              : lower.includes('/veins/') || lower.includes('/fishing/sea_boss_')
+                ? BOSS_MAX_DIM
+                : lower.includes('/pets/')
+                  ? PET_MAX_DIM
+                  : REMOTE_AVATAR_MAX_DIM;
+          const remoteImg = await loadRemoteImageCached(effectiveUrl, timeoutMs, remoteMaxDim);
+          if (remoteImg) return remoteImg;
+        }
       }
     } catch {
       // Bỏ qua lỗi và chuyển sang fallback

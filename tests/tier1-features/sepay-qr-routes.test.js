@@ -1152,6 +1152,11 @@ describe('Task 3 - SePay QR Express Routes, RawBody HMAC, Admin Env Sync & .env.
     const ackStrTrue = await ackStrTrueRes.json();
     assert.equal(ackStrTrue.ok, true);
     assert.equal(ackStrTrue.status, 'done');
+
+    // Verify route forwards accounting_only_retry flag cleanly to service layer
+    const routesSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'routes', 'sepayQrRoutes.js'), 'utf8');
+    assert.match(routesSrc, /accounting_only_retry/, 'sepayQrRoutes.js must forward accounting_only_retry on ack');
+    assert.match(routesSrc, /accountingOnlyRetry/, 'sepayQrRoutes.js must pass accountingOnlyRetry to ackDiscordOutboxJob');
   });
 
   it('10. src/server.js wires migrate_sepay_qr.mjs & background loops, and .env.example lists all 11 SEPAY_* keys with empty values', () => {

@@ -42,7 +42,7 @@ function extractSafeHost(rawUrl) {
 const SUBNET_CACHE_TTL_MS = 60_000;
 const LAN_DISCOVERY_CACHE_TTL_MS = 5 * 60_000;
 const LAN_DISCOVERY_NEGATIVE_TTL_MS = 30_000;
-const LAN_DISCOVERY_PROBE_TIMEOUT_MS = 350;
+const LAN_DISCOVERY_PROBE_TIMEOUT_MS = 900;
 const DEFAULT_LEGACY_LAN_CANDIDATES = Object.freeze([
   'http://192.168.1.4:5435',
   'http://DESKTOP-30VCHTH.local:5435',
@@ -1101,9 +1101,14 @@ export function createResilientSupabaseFetch({
         hopTimeout,
       );
       timer.unref?.();
+      let onCallerAbort = null;
       if (init.signal) {
-        if (init.signal.aborted) controller.abort(init.signal.reason);
-        else init.signal.addEventListener('abort', () => controller.abort(init.signal.reason), { once: true });
+        if (init.signal.aborted) {
+          controller.abort(init.signal.reason);
+        } else {
+          onCallerAbort = () => controller.abort(init.signal.reason);
+          init.signal.addEventListener('abort', onCallerAbort, { once: true });
+        }
       }
 
       let hasMoreHopsForSameSource = candidateHops
@@ -1199,6 +1204,9 @@ export function createResilientSupabaseFetch({
         }
       } finally {
         clearTimeout(timer);
+        if (init.signal && onCallerAbort) {
+          init.signal.removeEventListener('abort', onCallerAbort);
+        }
       }
     }
 

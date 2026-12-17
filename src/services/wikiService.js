@@ -184,7 +184,7 @@ const CATEGORY_ALIASES = {
 
 export const WIKI_METADATA = {
   title: 'Cẩm Nang Tu Tiên SuMi Family',
-  subtitle: 'Cẩm nang v2.7 • /uocnguyen Linh Thụ • 274 Linh Thú (5 Thiên Thần/Angel, 54 Hồn Nguyên) • 526 Pháp Bảo (162 Cứu Cực) • 214 Lãnh Địa • Chống Clone 4 Lớp',
+  subtitle: 'Cẩm nang v3.0 • Huyết Tộc Vampire & 15 Huyết Vực Cứu Cực • 294 Linh Thú (74 Hồn Nguyên) • 601 Pháp Bảo (219 Cứu Cực) • 289 Lãnh Địa • /chinhdo & 4 Chế Độ Kinh Tế V3.0',
   version: LATEST_VERSION,
   guild: 'SuMi Family (1026096141273661450)',
   guild_id: '1026096141273661450',
@@ -194,7 +194,7 @@ export const WIKI_METADATA = {
   owner_id: FUYUMI_USER_ID,
   theme_color: '#ec4899',
   theme_color_dec: 15485081,
-  updated_at: '2026-12-13T00:00:00.000Z',
+  updated_at: '2026-12-17T00:00:00.000Z',
   total_categories: 10,
 };
 
@@ -203,7 +203,7 @@ export const WIKI_CATEGORIES = {
     id: 'overview',
     title: `${em('su_wiki_scroll')} Tổng Quan Tu Tiên`,
     icon: em('su_wiki_scroll'),
-    description: 'Khởi đầu tu hành, lộ trình hằng ngày & toàn bộ lệnh Tu Tiên SuMi Family (v2.7) — Web Codex: [wiki.thodong.com](https://wiki.thodong.com/) • [Phố /quanli](https://wiki.thodong.com/quanli/) • [Ngư Phổ /cauca](https://wiki.thodong.com/cauca/).',
+    description: 'Khởi đầu tu hành, lộ trình hằng ngày & toàn bộ lệnh Tu Tiên SuMi Family (v3.0) — Web Codex: [wiki.thodong.com](https://wiki.thodong.com/) • [Vạn Giới /chinhdo](https://realm.thodong.com/) • [Phố /quanli](https://wiki.thodong.com/quanli/) • [Ngư Phổ /cauca](https://wiki.thodong.com/cauca/).',
     image_url: '',
     pages: [
       {
@@ -235,22 +235,23 @@ export const WIKI_CATEGORIES = {
       },
       {
         page: 2,
-        subtitle: 'Trang 2/2 — Toàn Bộ Bộ Lệnh SuMi Family (v2.7)',
+        subtitle: 'Trang 2/2 — Toàn Bộ Bộ Lệnh SuMi Family (v3.0)',
         fields: [
           {
             name: `${em('su_pin_sigil')} Lệnh Tu Tiên, Chiến Đấu & Kho Đồ`,
             value: [
               '• **Hồ Sơ & Khung:** `/profile` • `/rank` • `/exp` • `/frames` *(Khung/Ảnh Nền)* • `/buff` • `/doiqua` *(đổi EXP → LT)*',
-              '• **Chiến Đấu & Lãnh Địa:** `/battle` • `/testbuild` • `/tournament` *(30 Ải)* • `/dungeon` • `/bet` • `/tienhoa` *(5 Tab: Chân Thần, Hồn Nguyên & Dung Luyện Độc Nhất)* • `/linhvuc` • `/party` • `/linhmach` • `/nhiemvu`',
+              '• **Chiến Đấu, Chinh Đồ & Lãnh Địa:** `/battle` • `/testbuild` • `/chinhdo` *(Vạn Giới Chinh Đồ 3.0B)* • `/tournament` *(30 Ải)* • `/dungeon` • `/bet` • `/tienhoa` *(5 Tab: Chân Thần, Hồn Nguyên & Dung Luyện Độc Nhất)* • `/phaptuong` • `/linhvuc` • `/party` • `/linhmach` • `/nhiemvu`',
               '• **Gacha, Kho & Cường Hóa:**',
-              '\u00A0\u00A0↳ `/roll` • `/autoroll` *(cả Cứu Cực • 10% phí)* • `/quaytran` • `/reroll` • `/autosell` • `/shop` *(8 Quầy)* • `/shop_dacbiet` *(Chủ Nhật)* • `/use`',
-              '\u00A0\u00A0↳ `/inv` • `/phapbao` • `/linhthu` • `/upgrade` • `/pet` • `/pet_role` • `/roles` • `/equip` • `/unequip` • `/enchant` • `/dismantle`',
+              '\u00A0\u00A0↳ `/roll` • `/autoroll` *(cả Cứu Cực • 10% phí)* • `/quaytran` *(Bể Tổng 881 món)* • `/reroll` • `/autosell` • `/shop` *(8 Quầy)* • `/shop_dacbiet` *(Chủ Nhật)* • `/use`',
+              '\u00A0\u00A0↳ `/inv` • `/phapbao` • `/linhthu` • `/upgrade` • `/pet` • `/roles` • `/equip` • `/unequip` • `/enchant` *(Pet/Pháp Bảo/Huyết Vực)* • `/dismantle`',
             ].join('\n'),
             inline: false,
           },
           {
             name: `${em('su_linhthach')} Lệnh Kinh Tế, Giải Trí & Tiện Ích Server`,
             value: [
+              '• **4 Chế Độ Kinh Tế Ver 3.0 (0% Role %LT):** `/truytinh` *(Lv.1+)* • `/batdiep` *(Lv.1+)* • `/thuongdoan` *(Lv.45+)* • `/tulong` *(Lv.75+)*',
               '• **Kinh Tế & Cộng Đồng:** `/daily` • `/thuongtra` • `/gieoque` *(+Thắp Linh Hương)* • `/uocnguyen` • `/dongphu` • `/thutrieu` • `/job` • `/farm` • `/autofarm` • `/cauca` • `/quanli` • `/exchange` • `/luyendan` • `/explorer`',
               '• **Xã Hội & Bang Hội:** `/tangqua` *(4 Lớp Chống Clone)* • `/marry` *(+Ly Hôn 2 bước)* • `/giatoc` • `/top`',
               '• **Minigame, Tra Cứu & AI:** `/coinflip` • `/bet` • `/thutrieu` • `/wiki` • `/info` • `/updates` • `@Nhiễm Nhiễm`',
@@ -267,12 +268,12 @@ export const WIKI_CATEGORIES = {
         content: '• Mặc định Lv.1 • 0 EXP • 0 LT • 1 Slot Role • Pet Hóa Thạch Nham Nham Thú (120 ATK / 180 DEF / 100 SPD).\n• Tích EXP tự động qua Chat (23–35 EXP/45s) & Voice (85–135 EXP/5p).',
       },
       {
-        heading: '2. Bộ Lệnh Tu Tiên & Tiện Ích Server (v2.7)',
-        content: '• Hồ sơ: /profile, /rank, /exp, /frames, /buff, /doiqua.\n• Chiến đấu & Tiến Hóa: /battle, /testbuild, /tournament (30 Ải Solo/Party), /dungeon, /bet, /tienhoa (5 Tab + Dung Luyện Độc Nhất), /linhvuc, /party, /linhmach, /nhiemvu (Tháp 1000 Tầng + Tam Thú F1–F300).\n• Gacha, Pet & Kho: /roll, /autoroll, /quaytran, /reroll, /autosell, /shop, /shop_dacbiet, /use, /gieoque (+Thắp Linh Hương), /inv, /phapbao, /linhthu, /upgrade, /pet, /pet_role, /roles, /equip, /unequip, /enchant, /dismantle.\n• Kinh tế & Cộng đồng: /daily, /thuongtra, /uocnguyen, /dongphu, /thutrieu, /job, /farm, /autofarm, /cauca (Linh Ngư Trì 8 Ô), /quanli, /exchange (+ /exchange fish), /luyendan, /explorer, /tangqua, /marry (+Ly Hôn), /giatoc, /top, /coinflip.\n• Tra cứu, AI & Tiện ích: /wiki, /info, /updates, @Nhiễm Nhiễm • /play, /queue, /music, /sound • /giveaway_create, /giveaway_end, /giveaway_list, /giveaway_cancel, /giveaway_check • /sticky-set, /sticky-off.',
+        heading: '2. Bộ Lệnh Tu Tiên & Tiện Ích Server (v3.0)',
+        content: '• Hồ sơ: /profile, /rank, /exp, /frames, /buff, /doiqua.\n• Chiến đấu, Chinh Đồ & Tiến Hóa: /battle, /testbuild, /chinhdo (Vạn Giới Chinh Đồ 3.0B), /tournament (30 Ải Solo/Party), /dungeon, /bet, /tienhoa (5 Tab + Dung Luyện Độc Nhất), /phaptuong, /linhvuc, /party, /linhmach, /nhiemvu (Tháp 1000 Tầng + Tam Thú F1–F300).\n• Gacha, Pet & Kho: /roll, /autoroll, /quaytran (Bể Tổng 881 món), /reroll, /autosell, /shop, /shop_dacbiet, /use, /gieoque (+Thắp Linh Hương), /inv, /phapbao, /linhthu, /upgrade, /pet, /roles, /equip, /unequip, /enchant, /dismantle.\n• Kinh tế Ver 3.0 & Cộng đồng: /truytinh, /batdiep, /thuongdoan, /tulong, /daily, /thuongtra, /uocnguyen, /dongphu, /thutrieu, /job, /farm, /autofarm, /cauca (Linh Ngư Trì 8 Ô), /quanli, /exchange (+ /exchange fish), /luyendan, /explorer, /tangqua, /marry (+Ly Hôn), /giatoc, /top, /coinflip.\n• Tra cứu, AI & Tiện ích: /wiki, /info, /updates, @Nhiễm Nhiễm • /play, /queue, /music, /sound • /giveaway_create, /giveaway_end, /giveaway_list, /giveaway_cancel, /giveaway_check • /sticky-set, /sticky-off.',
       },
     ],
     fields: [],
-    content: 'Hệ thống Tu Tiên SuMi Family v2.7: /uocnguyen Linh Thụ Ước Nguyện, /dongphu 8 Động Phủ, /thutrieu 4 Minigame, Hồ Nuôi Cá Linh Ngư Trì 8 Ô (/cauca + /exchange fish 11.500 LT & 120 Ngư Phù/ngày), Đài Quay Trấn /quaytran (162 Cứu Cực), @Nhiễm Nhiễm AI Mentor, Đấu Trường Roguelike /tournament, Tam Thú F1–F300 & 274 Linh Thú / 526 Pháp Bảo / 214 Lãnh Địa.',
+    content: 'Hệ thống Tu Tiên SuMi Family v3.0: Huyết Tộc Vampire & 15 Huyết Vực Cứu Cực, 15 Gen-2 Hồn Nguyên, 4 Chế Độ Kinh Tế (/truytinh, /batdiep, /thuongdoan, /tulong), Vạn Giới Chinh Đồ 3.0B (/chinhdo), Đài Quay Trấn Bể Tổng /quaytran (881 món công khai gồm 219 Cứu Cực), 60 hiệp Sudden Death (H51+), @Nhiễm Nhiễm AI Mentor 30k & 294 Linh Thú / 601 Pháp Bảo / 289 Lãnh Địa.',
   },
 
   realms: {
@@ -378,7 +379,7 @@ export const WIKI_CATEGORIES = {
             name: `${em('su_crossed_swords')} Luật 1v1 (/battle) & Nhật Ký Trận Đấu Web (6 giờ)`,
             value: [
               '• **Giới hạn ngày:** PvP `15 trận/ngày` • PvE Tự Do `25 trận/ngày` *(`+40–50 LT` thắng / `-5 LT` thua)* • `/testbuild` miễn phí so Bộ `1/2/3`',
-              '• **Quy tắc hiệp:** Tối đa `30 hiệp` *(hồi chiêu `15 giây`)* • Thứ tự: `Lôi Quang Tốc > Final SPD`',
+              '• **Quy tắc hiệp:** Tối đa `60 hiệp` *(Sudden Death từ **Hiệp 51+**: `-10% MaxHP/hiệp` & đốt `10%` gốc; trần `20` Linh Mạch; hồi chiêu `15 giây`)* • Thứ tự: `Lôi Quang Tốc > Final SPD`',
               '• **Công thức HP:** `(Lv × 1.000) + (Final DEF × 5) + Bonus HP`',
               '• **Hiển thị Log:** Discord hiện các hiệp mốc `1 / 5 / 10 / 15 / 20 & Kết`; bấm **Xem Nhật Ký Trận Đấu** để tua đủ từng hiệp & HP trên web *(lưu `6 giờ`)*.'
             ].join('\n'),
@@ -452,7 +453,7 @@ export const WIKI_CATEGORIES = {
       },
       {
         heading: '2. Đấu Trường 1v1, Web Logs 6 giờ, /tournament 30 Ải, Tháp 1000 Tầng & Tam Thú F300',
-        content: '• Thứ tự: Lôi Quang Tốc > Final SPD; HP = (Lv × 1.000) + (Final DEF × 5) + Bonus HP; max 30 hiệp.\n• Sát thương thường đánh vào Khiên trước; Bạo kích ×1.75; Sát thương kỹ năng trừ DEF × 0.4 và đánh vào Khiên trước. Sát thương chuẩn trừ thẳng HP, bỏ qua DEF & Khiên (Phản Đòn trần tổng 85%, Nổ Hộ Thuẫn, DoT 28%, Hút Sinh Lực, Mị Hoặc Phản Phệ). Phản Công khi né đòn vẫn đánh vào Khiên trước.\n• Discord hiện Hiệp 1/5/10/15/20 & Kết; bấm Xem Nhật Ký Trận Đấu để xem đủ từng hiệp trên Web (lưu 6 giờ).\n• Linh Vực (/linhvuc) vào trận từ Hiệp 2 (Kiếm → Huyễn → Trận → Minh → Thánh → Kiếm); Thần Thoại có Đạo Áp Cấp 2.\n• /tournament: Roguelike 30 Ải (Solo 1v1 & Party 1–3 người), 2 lượt/ngày (thêm bằng Thẻ Chiêu Chiến Vạn Giới), đội hình ảo cô lập 100%, hồi 100% MaxHP đầu mỗi ải, 30/30 ải đều xuất Battle Card + Web Log (1 giờ) + Ảnh Nháp 1500×750, trần cứng 15.000 LT/người/lượt.\n• /nhiemvu: Tháp Đơn 1000 Tầng (F500+ tăng +15% LT; F501–F1000 cố định kèm Soi Thủ Tháp) & Tam Thú Thần Tháp F1–F300 (3v3 / 3vBoss AoE 25–55%, +20% LT, hỗ trợ [Tháo Đội Hình] & Ảnh Đội Hình 1600×800, F300 mở khóa viền Vạn Thú Chí Tôn).\n• /party & /linhmach: Mở 6 khung giờ vàng (08/12/18/20/21/22h), spawn 4 mỏ/đợt (F→SSS+: 8.4k→850k Lực, 6–125 LT/phút, tỉ lệ SSS+ 1%), thắng +25% Mệt Mỏi (trần 90%), bị cướp mỏ hồi -15% (còn 10%), đi /explorer hủy giữ mỏ nhưng giữ Mệt Mỏi.',
+        content: '• Thứ tự: Lôi Quang Tốc > Final SPD; HP = (Lv × 1.000) + (Final DEF × 5) + Bonus HP; max 60 hiệp (Sudden Death từ Hiệp 51+ cắt -10% MaxHP/hiệp & đốt 10%, trần 20 Linh Mạch).\n• Sát thương thường đánh vào Khiên trước; Bạo kích ×1.75; Sát thương kỹ năng trừ DEF × 0.4 và đánh vào Khiên trước. Sát thương chuẩn trừ thẳng HP, bỏ qua DEF & Khiên (Phản Đòn trần tổng 85%, Nổ Hộ Thuẫn, DoT 28%, Hút Sinh Lực, Mị Hoặc Phản Phệ). Phản Công khi né đòn vẫn đánh vào Khiên trước.\n• Discord hiện Hiệp 1/5/10/15/20 & Kết; bấm Xem Nhật Ký Trận Đấu để xem đủ từng hiệp trên Web (lưu 6 giờ).\n• Linh Vực (/linhvuc) vào trận từ Hiệp 2 (Kiếm → Huyễn → Trận → Minh → Thánh → Kiếm); Thần Thoại có Đạo Áp Cấp 2; 15 Huyết Vực Cứu Cực Vampire có Mode Shock & Khắc Ấn D–S.\n• /tournament: Roguelike 30 Ải (Solo 1v1 & Party 1–3 người), 2 lượt/ngày (thêm bằng Thẻ Chiêu Chiến Vạn Giới), đội hình ảo cô lập 100%, hồi 100% MaxHP đầu mỗi ải, 30/30 ải đều xuất Battle Card + Web Log (1 giờ) + Ảnh Nháp 1500×750, trần cứng 15.000 LT/người/lượt.\n• /nhiemvu: Tháp Đơn 1000 Tầng (F500+ tăng +15% LT; F501–F1000 cố định kèm Soi Thủ Tháp) & Tam Thú Thần Tháp F1–F300 (3v3 / 3vBoss AoE 25–55%, +20% LT, hỗ trợ [Tháo Đội Hình] & Ảnh Đội Hình 1600×800, F300 mở khóa viền Vạn Thú Chí Tôn).\n• /party & /linhmach: Mở 6 khung giờ vàng (08/12/18/20/21/22h), spawn 4 mỏ/đợt (F→SSS+: 8.4k→850k Lực, 6–125 LT/phút, tỉ lệ SSS+ 1%), thắng +25% Mệt Mỏi (trần 90%), bị cướp mỏ hồi -15% (còn 10%), đi /explorer hủy giữ mỏ nhưng giữ Mệt Mỏi.',
       },
     ],
     fields: [],
@@ -461,22 +462,22 @@ export const WIKI_CATEGORIES = {
 
   equipment: {
     id: 'equipment',
-    title: `${em('su_crossed_swords')} Trang Bị Loadout (526 Pháp Bảo)`,
+    title: `${em('su_crossed_swords')} Trang Bị Loadout (598 Pháp Bảo Công Khai)`,
     icon: em('su_crossed_swords'),
-    description: '189 Vũ Khí • 168 Bảo Ngọc • 169 Chiến Hồn (gồm 162 Cứu Cực), tỉ lệ /roll 135 LT & 0.60%, 99 Độc Nhất, 80 Tiến Hóa Chân Thần & Dung Luyện.',
+    description: '248 Vũ Khí • 175 Bảo Ngọc • 175 Chiến Hồn công khai (gồm 204 Chuyên Vũ Cứu Cực + 15 Huyết Vực Cứu Cực = 219 Cứu Cực tại /quaytran), 144 Tiến Hóa Chân Thần & Dung Luyện.',
     image_url: '',
     pages: [
       {
         page: 1,
-        subtitle: 'Trang 1/2 — 3 Nhóm Pháp Bảo (526 Món: 364 Chuẩn + 162 Chuyên Vũ Cứu Cực)',
+        subtitle: 'Trang 1/2 — 3 Nhóm Pháp Bảo (598 Công Khai: 394 Chuẩn + 204 Chuyên Vũ Cứu Cực)',
         fields: [
           {
-            name: `${em('su_shield_def')} 3 Slot Pháp Bảo & Đài Quay Trấn Cứu Cực (/quaytran)`,
+            name: `${em('su_shield_def')} 3 Slot Pháp Bảo & Đài Quay Trấn Bể Tổng (/quaytran)`,
             value: [
-              `• ${em('su_crossed_swords')} **Vũ Khí (189 món):** Chủ công **ATK • SPD • Crit** & hiệu ứng HAX tấn công *(45 Vũ Khí Chân Thần + 54 Vũ Khí Cứu Cực)*`,
-              `• ${em('su_linhthach')} **Bảo Ngọc (168 món):** Chủ thủ **DEF • HP • Khiên** & kháng hiệu ứng *(35 Bảo Ngọc Chân Thần + 54 Bảo Ngọc Cứu Cực)*`,
-              `• ${em('su_thunder_hax')} **Chiến Hồn (169 món):** Cộng **chỉ số tổng** & **HAX đa tầng** *(gồm 54 Chiến Hồn Cứu Cực)*`,
-              '• **Chuyên Vũ Cứu Cực (`/quaytran`):** 162 Trấn Bảo 3 Dạng (`Dạng 2: 80 TT + 80.000 LT` • `Dạng 3: 160 TT + 180.000 LT`, Tinh Luyện `R1–R5`, nhóm Thiên Thần đeo khác chủ `1.14×` & Set `2/3`), bảo toàn `100%` ở `/explorer`.',
+              `• ${em('su_crossed_swords')} **Vũ Khí (248 món):** Chủ công **ATK • SPD • Crit** & hiệu ứng HAX tấn công *(75 Vũ Khí Chân Thần + 68 Vũ Khí Cứu Cực)*`,
+              `• ${em('su_linhthach')} **Bảo Ngọc (175 món):** Chủ thủ **DEF • HP • Khiên** & kháng hiệu ứng *(35 Bảo Ngọc Chân Thần + 68 Bảo Ngọc Cứu Cực)*`,
+              `• ${em('su_thunder_hax')} **Chiến Hồn (175 món):** Cộng **chỉ số tổng** & **HAX đa tầng** *(34 Chiến Hồn Chân Thần + 68 Chiến Hồn Cứu Cực)*`,
+              '• **Đài Quay Trấn (`/quaytran` — Bể Tổng 881 món):** `219` Cứu Cực công khai (`204` Chuyên Vũ + `15` Huyết Vực Vampire • `0.0065%`, Hard Pity `9.580`, Dạng 1→3, `R1–R5`) cùng `391` Pháp Bảo & `271` Lãnh Địa thường/Thần Thoại.',
             ].join('\n'),
             inline: false,
           },
@@ -520,23 +521,23 @@ export const WIKI_CATEGORIES = {
     ],
     sections: [
       {
-        heading: '1. 3 Slot Pháp Bảo (526 Món: 364 Chuẩn + 162 Cứu Cực)',
-        content: '• Vũ Khí (189): ATK, SPD, CRIT & HAX công • Bảo Ngọc (168): DEF, HP, Khiên & kháng • Chiến Hồn (169): Chỉ số tổng & HAX đa tầng • 80 Pháp Bảo Chân Thần (45 Vũ Khí + 35 Bảo Ngọc) & 162 Chuyên Vũ Cứu Cực (/quaytran — Dạng 2: 80 TT + 80k LT, Dạng 3: 160 TT + 180k LT, R1–R5).',
+        heading: '1. 3 Slot Pháp Bảo (598 Công Khai: 394 Chuẩn + 204 Chuyên Vũ Cứu Cực)',
+        content: '• Vũ Khí (248): ATK, SPD, CRIT & HAX công • Bảo Ngọc (175): DEF, HP, Khiên & kháng • Chiến Hồn (175): Chỉ số tổng & HAX đa tầng • 144 Pháp Bảo Chân Thần (75 Vũ Khí + 35 Bảo Ngọc + 34 Chiến Hồn) & 219 Cứu Cực công khai tại /quaytran (204 Chuyên Vũ + 15 Huyết Vực Vampire, Dạng 2: 80 TT + 80k LT, Dạng 3: 160 TT + 180k LT, R1–R5).',
       },
       {
         heading: '2. Tỉ Lệ Rớt, Dung Luyện Độc Nhất & Quy Tắc Sở Hữu',
-        content: '• Phàm 60.40% • Linh 25% • Tiên 14% • Thần Thoại+ 0.60% (tách cố định 0.015% Độc Nhất miễn nhiễm Luck + 0.585% × Luck Thần Thoại thường, Pity 450 nổ 2.5% Độc Nhất).\n• Quay trùng cộng dồn & giữ tư chất Khắc Ấn cao nhất; hỗ trợ tự bán qua /autosell, xem kho /phapbao, tháo /unequip, nâng D→S qua /enchant, Quay Trấn /quaytran & Dung Luyện Độc Nhất (35 phôi + 120k LT, 65%, CD 14d) tại /tienhoa Tab 5.',
+        content: '• Phàm 60.40% • Linh 25% • Tiên 14% • Thần Thoại+ 0.60% (tách cố định 0.015% Độc Nhất miễn nhiễm Luck + 0.585% × Luck Thần Thoại thường, Pity 450 nổ 2.5% Độc Nhất).\n• Quay trùng cộng dồn & giữ tư chất Khắc Ấn cao nhất; hỗ trợ tự bán qua /autosell, xem kho /phapbao, tháo /unequip, nâng D→S qua /enchant, Quay Trấn Bể Tổng /quaytran & Dung Luyện Độc Nhất (35 phôi + 120k LT, 65%, CD 14d) tại /tienhoa Tab 5.',
       },
     ],
     fields: [],
-    content: '526 Pháp Bảo (364 chuẩn + 162 Chuyên Vũ Cứu Cực /quaytran), 80 Pháp Bảo Chân Thần, hỗ trợ /phapbao, /equip, /unequip, /enchant, /autosell & /tienhoa Tab 5 Dung Luyện Độc Nhất (35 phôi + 120k LT).',
+    content: '598 Pháp Bảo công khai (394 chuẩn + 204 Chuyên Vũ Cứu Cực /quaytran), 144 Pháp Bảo Chân Thần (75 Vũ Khí • 35 Bảo Ngọc • 34 Chiến Hồn), hỗ trợ /phapbao, /equip, /unequip, /enchant, /autosell & /tienhoa Tab 5 Dung Luyện Độc Nhất (35 phôi + 120k LT).',
   },
 
   pets: {
     id: 'pets',
-    title: `${em('su_pet_paw')} Linh Thú Tiên Giới (273 Công Khai • 133 Chân Thần • 54 Hồn Nguyên)`,
+    title: `${em('su_pet_paw')} Linh Thú Tiên Giới (293 Công Khai • 153 Chân Thần • 74 Hồn Nguyên)`,
     icon: em('su_pet_paw'),
-    description: '273 Linh Thú công khai (274 tổng gồm Thiên Thần/Angel 5 bé), Tiến Hóa /tienhoa 5 Tab (54 Hồn Nguyên, Dung Luyện Độc Nhất), Pháp Tướng /phaptuong & Thiện Cảm /pet.',
+    description: '293 Linh Thú công khai (294 tổng gồm Tứ Tộc Thú Nhân • Tinh Linh • Thiên Thần • Huyết Tộc Vampire), Tiến Hóa /tienhoa 5 Tab (74 Hồn Nguyên, Dung Luyện Độc Nhất), Pháp Tướng /phaptuong & Thiện Cảm /pet.',
     image_url: '',
     pages: [
       {
@@ -544,10 +545,10 @@ export const WIKI_CATEGORIES = {
         subtitle: 'Trang 1/2 — Phẩm Cấp, Tăng Cấp (/upgrade), Tiến Hóa & Pháp Tướng',
         fields: [
           {
-            name: `${em('su_pet_paw')} 273 Linh Thú Công Khai & Tăng Cấp (/upgrade)`,
+            name: `${em('su_pet_paw')} 293 Linh Thú Công Khai & Tăng Cấp (/upgrade)`,
             value: [
               '• **Pet Khởi Đầu:** `Hóa Thạch Nham Nham Thú` *(Phàm • 120 ATK / 180 DEF / 100 SPD)*.',
-              '• **Phân Hạng (273 Pet công khai):** Phàm `13` • Linh `13` • Tiên `14` • Thần Thoại `100` • Độc Nhất `133` *(gồm Thú Nhân `40`, Elf `8`, Thiên Thần/Angel `5`; quay Độc Nhất ra nhánh thường trước `15%` nhánh Hồn Nguyên)*.',
+              '• **Phân Hạng (293 Pet công khai):** Phàm `13` • Linh `13` • Tiên `14` • Thần Thoại `100` • Độc Nhất `153` *(gồm Tứ Tộc Hồn Nguyên: Thú Nhân, Tinh Linh, Thiên Thần/Angel & 5 Huyết Tộc Vampire với luật 6-Cứu-Cực)*.',
               '• **Tăng Trưởng & `/upgrade`:** `Lv.1→100` tăng **`+550%`**, `1★→10★` tăng **`+135%`** *(tổng **`7.85×`** gốc)* — nâng bằng **Linh Thạch**, **Linh Quả (`8 EXP`)**, **Thanh Tâm Đan (`+1.200 EXP`)** hoặc **Hồng Mông Tạo Hóa Đan (`+3.000 EXP`)**.',
               '• **Công Thức Chiến Lực:** `(ATK × 3) + (DEF × 2) + (SPD × 2) + (Lv × 50) + Trang Bị`.',
             ].join('\n'),
@@ -556,8 +557,8 @@ export const WIKI_CATEGORIES = {
           {
             name: `${tierEmoji('evolved_supreme')} Tiến Hóa /tienhoa & Pháp Tướng /phaptuong`,
             value: [
-              '• **Chân Thần (`/tienhoa` Tab 1):** `133` Pet Độc Nhất công khai đạt **`Lv.40 & 8★`** + **`2 Hồng Mông`** + `5k–30k LT` mở **Ultimate**.',
-              '• **Hồn Nguyên (`/tienhoa` Tab 3):** `54` thực thể Hồn Nguyên (gồm `5 Thiên Thần` SPD cao) đạt Chân Thần `Lv.100 (10★)` + **`1 Đạo Tinh` + `5 Hồng Mông` + `60.000 LT`** (`70%`) mở **54 Kỹ Năng Genesis**.',
+              '• **Chân Thần (`/tienhoa` Tab 1):** `153` Pet Độc Nhất công khai đạt **`Lv.40 & 8★`** + **`2 Hồng Mông`** + `5k–30k LT` mở **Ultimate**.',
+              '• **Hồn Nguyên (`/tienhoa` Tab 3):** `74` thực thể Hồn Nguyên (Tứ Tộc: Thú Nhân, Tinh Linh, Thiên Thần & Huyết Tộc Vampire) đạt Chân Thần `Lv.100 (10★)` + **`1 Đạo Tinh` + `5 Hồng Mông` + `60.000 LT`** (`70%`) mở **74 Kỹ Năng Genesis**.',
               '• **Pháp Tướng & Thái Sơ (`/phaptuong`):** Dùng Linh Nguyên tích từ Ví Bé `/quanli` thức tỉnh 1 trong 3 nhánh Hệ (`100%→200%`), chạm `200%` thăng hoa Thái Sơ hợp nhất cả **3/3 nhánh (`300%→400% MAX`)**.',
               '• **Dung Luyện Độc Nhất (`/tienhoa` Tab 5):** Hiến `35` phôi Thần Thoại thường + `120.000 LT` (`65%`, CD `14d`) luyện 1 Độc Nhất chưa có chủ *(trượt đốt 10 phôi yếu nhất + CD 3d; Thẻ Tẩy Trần `95.000 LT`, `1/tuần`)*.',
             ].join('\n'),
@@ -593,39 +594,39 @@ export const WIKI_CATEGORIES = {
     sections: [
       {
         heading: '1. Tổng Quan Linh Thú, Tiến Hóa 5 Tab, Hồn Nguyên & Pháp Tướng',
-        content: '• Xuất trận /battle & Tam Thú Thần Tháp với Hệ Ngũ Hành, HAX & Khắc Ấn D→S riêng. Tân thủ nhận sẵn Hóa Thạch Nham Nham Thú.\n• /tienhoa (5 Tab): 133 Pet Độc Nhất công khai tiến hóa Chân Thần (5k–30k LT); 54 thực thể Hồn Nguyên (gồm 5 Thiên Thần/Angel, +60.000 LT, 70%) với 54 Thần Kỹ Genesis; Tab 5 Dung Luyện Độc Nhất (35 phôi + 120.000 LT, 65%, CD 14d).\n• /phaptuong: 30 nhánh Pháp Tướng (100%→200%) & 10 Thái Sơ hợp nhất 3/3 (300%→400% MAX).\n• Công thức Chiến Lực: (ATK × 3) + (DEF × 2) + (SPD × 2) + (Lv × 50) + Trang Bị.',
+        content: '• Xuất trận /battle & Tam Thú Thần Tháp với Hệ Ngũ Hành, HAX & Khắc Ấn D→S riêng. Tân thủ nhận sẵn Hóa Thạch Nham Nham Thú.\n• /tienhoa (5 Tab): 153 Pet Độc Nhất công khai tiến hóa Chân Thần (5k–30k LT); 74 thực thể Hồn Nguyên (Tứ Tộc: Thú Nhân, Tinh Linh, Thiên Thần & 5 Huyết Tộc Vampire, +60.000 LT, 70%) với 74 Thần Kỹ Genesis; Tab 5 Dung Luyện Độc Nhất (35 phôi + 120.000 LT, 65%, CD 14d).\n• /phaptuong: 30 nhánh Pháp Tướng (100%→200%) & 10 Thái Sơ hợp nhất 3/3 (300%→400% MAX).\n• Công thức Chiến Lực: (ATK × 3) + (DEF × 2) + (SPD × 2) + (Lv × 50) + Trang Bị.',
       },
     ],
     fields: [],
-    content: '273 Linh Thú công khai (274 tổng gồm Thiên Thần/Angel 5 bé): 13 Phàm • 13 Linh • 14 Tiên • 100 Thần Thoại • 133 Độc Nhất hỗ trợ /tienhoa 5 Tab (54 Hồn Nguyên, Dung Luyện Độc Nhất) & /phaptuong.',
+    content: '293 Linh Thú công khai (294 tổng gồm Tứ Tộc Thú Nhân • Tinh Linh • Thiên Thần • Huyết Tộc Vampire): 13 Phàm • 13 Linh • 14 Tiên • 100 Thần Thoại • 153 Độc Nhất hỗ trợ /tienhoa 5 Tab (74 Hồn Nguyên, Dung Luyện Độc Nhất) & /phaptuong.',
   },
 
   domains: {
     id: 'domains',
-    title: `${em('su_realm_star')} Linh Vực • Thần Thức • Thần Cảnh (211 Món Công Khai)`,
+    title: `${em('su_realm_star')} Linh Vực • Thần Thức • Thần Cảnh (286 Món Công Khai)`,
     icon: em('su_realm_star'),
-    description: '95 Linh Vực • 58 Thần Thức • 58 Thần Cảnh công khai (214 tổng), cơ chế Linh Mạch, Khắc Vực, /tienhoa Tab 5 & Gacha /roll loai:domain.',
+    description: '130 Linh Vực • 78 Thần Thức • 78 Thần Cảnh công khai (289 tổng, gồm 15 Huyết Vực Cứu Cực Vampire & 60 Lãnh Địa V3.0), cơ chế Linh Mạch, Khắc Vực & Gacha /roll loai:domain /quaytran.',
     image_url: '',
     pages: [
       {
         page: 1,
-        subtitle: 'Trang 1/2 — 3 Slot Lãnh Địa (211 Món Công Khai • Hiệp 2+)',
+        subtitle: 'Trang 1/2 — 3 Slot Lãnh Địa (286 Món Công Khai • Hiệp 2+)',
         fields: [
           {
-            name: `${em('su_realm_star')} Linh Vực (95 Món Công Khai) — Nền Tảng Lãnh Địa`,
+            name: `${em('su_realm_star')} Linh Vực (130 Món Công Khai) — Nền Tảng Lãnh Địa`,
             value: [
               '• **15 Phàm / Linh / Tiên:** Mở đầu cơ chế Linh Mạch từ Hiệp 2 với buff/debuff cơ bản.',
-              '• **45 Thần Thoại Thường:** `6 Mạch`, **Xuyên Kháng Vực `56%`** & kích hoạt **Đạo Áp Cấp 2**.',
-              '• **35 Tối Thượng Độc Nhất:** `7 Mạch`, **Xuyên Kháng Vực `60%`**, **Áp Chế `5%` Buff Vực Địch** & **Đạo Áp Cấp 2+**.',
+              '• **54 Thần Thoại Thường & 56 Tối Thượng Độc Nhất:** `6–7 Mạch`, **Xuyên Kháng Vực**, **Áp Chế Buff Vực Địch** & **Đạo Áp Cấp 2 / 2+** *(gồm `30` Linh Vực V3.0 `+20%`)*.',
+              '• **5 Huyết Vực Cứu Cực (Vampire — `/quaytran`):** Dạng `1–3`, `R1–R5`, Khắc Ấn `D–S` (`/enchant loai:domain`), bào mạch địch → Mode Shock vĩnh viễn.',
             ].join('\n'),
             inline: false,
           },
           {
-            name: `${em('dao_ap_crest')} Thần Thức (58 Món) & Thần Cảnh (58 Món)`,
+            name: `${em('dao_ap_crest')} Thần Thức (78 Món) & Thần Cảnh (78 Món)`,
             value: [
-              '• **Thần Thức (58):** `9 Phàm/Linh/Tiên • 37 Thần Thoại • 12 Độc Nhất`',
-              '\u00A0\u00A0↳ Cộng **`+1 → +6` Linh Mạch tối đa**, tăng **Cường Hóa Buff Vực** & **Kháng Trừ Linh Mạch Khắc Vực**.',
-              '• **Thần Cảnh (58):** `9 Phàm/Linh/Tiên • 37 Thần Thoại • 12 Độc Nhất`',
+              '• **Thần Thức (78):** `9 Phàm/Linh/Tiên • 42 Thần Thoại • 22 Độc Nhất • 5 Huyết Thức Cứu Cực`',
+              '\u00A0\u00A0↳ Cộng **`+1 → +8` Linh Mạch tối đa**, tăng **Cường Hóa Buff Vực** & **Kháng Trừ Linh Mạch Khắc Vực**.',
+              '• **Thần Cảnh (78):** `9 Phàm/Linh/Tiên • 42 Thần Thoại • 22 Độc Nhất • 5 Huyết Cảnh Cứu Cực`',
               '\u00A0\u00A0↳ Tăng **Cường Hóa Debuff Vực** & áp thêm **Debuff phụ riêng** *(DoT Thần Cảnh chịu Kháng Độc/Đốt & Bất Tử)*.',
             ].join('\n'),
             inline: false,
@@ -650,7 +651,7 @@ export const WIKI_CATEGORIES = {
             value: [
               '• **Gacha (`/roll loai:domain`):** `150 LT/lượt` (`1.350/10`) • Phàm `60.40%` • Linh `25%` • Tiên `14%` • Thần Thoại+ `0.60%` *(Pity `450` riêng)*.',
               '• **Trang Bị & Tam Thú:** Dùng `/linhvuc` hoặc `/inv` Bộ `1/2/3` *(Tam Thú Thần Tháp chỉ gắn Vực ở Đội Trưởng Slot #1)*; bấm 3 nút bên dưới để xem thẻ chi tiết.',
-              '• **Chế Đá & Dung Luyện Độc Nhất (`/tienhoa` Tab 4 & 5):** Dùng Lãnh Địa Thần Thoại thường dư để rèn `Hồng Mông Tiến Hóa Tinh` hoặc góp vào `20` phôi cửa **Dung Luyện Vạn Bảo**!',
+              '• **Chế Đá & Dung Luyện Độc Nhất (`/tienhoa` Tab 4 & 5):** Dùng Lãnh Địa Thần Thoại thường dư để rèn `Hồng Mông Tiến Hóa Tinh` hoặc góp vào `35` phôi cửa **Dung Luyện Vạn Bảo**!',
             ].join('\n'),
             inline: false,
           },
@@ -659,16 +660,16 @@ export const WIKI_CATEGORIES = {
     ],
     sections: [
       {
-        heading: '1. Hệ Thống 3 Slot Vực (211 Món Công Khai — Hiệp 2+)',
-        content: '• Linh Vực (95 công khai: 15 Phàm/Linh/Tiên + 45 Thần Thoại Thường + 35 Tối Thượng Độc Nhất): cung cấp Linh Mạch (3→7), Buff phe ta, Debuff phe địch, Xuyên Kháng Vực (56%/60%) & Áp Chế Buff Vực Địch (5%).\n• Thần Thức (58 món): cộng +1→+6 Linh Mạch tối đa, Cường Hóa Buff Vực & Kháng Trừ Linh Mạch Khắc Vực.\n• Thần Cảnh (58 món): tăng Cường Hóa Debuff Vực + kèm Debuff phụ riêng (DoT Thần Cảnh chịu Kháng Độc/Đốt & Bất Tử).',
+        heading: '1. Hệ Thống 3 Slot Vực (286 Món Công Khai — Hiệp 2+)',
+        content: '• Linh Vực (130 công khai gồm 5 Huyết Vực Cứu Cực Vampire & 30 Linh Vực V3.0): cung cấp Linh Mạch (3→9, trần 20 LM), Buff phe ta, Debuff phe địch, Xuyên Kháng Vực, Áp Chế Buff Vực Địch & Đạo Áp.\n• Thần Thức (78 công khai gồm 5 Huyết Thức Cứu Cực): cộng +1→+8 Linh Mạch tối đa, Cường Hóa Buff Vực & Kháng Trừ Linh Mạch Khắc Vực.\n• Thần Cảnh (78 công khai gồm 5 Huyết Cảnh Cứu Cực): tăng Cường Hóa Debuff Vực + kèm Debuff phụ riêng (DoT Thần Cảnh chịu Kháng Độc/Đốt & Bất Tử).',
       },
       {
         heading: '2. Ngũ Hành Khắc Vực & Lệnh Quản Lý',
-        content: '• Vòng Khắc Vực 5 hệ: Kiếm Vực → Huyễn Vực → Trận Vực → Minh Vực → Thánh Vực → Kiếm Vực (bên khắc chỉ mất 1 Mạch/hiệp, bên bị khắc mất 2 Mạch/hiệp).\n• Sở hữu qua /roll loai:domain (150 LT/lượt, 0.60% Thần Thoại+, Pity 450 riêng) hoặc /tienhoa Tab 5 Dung Luyện Vạn Bảo, trang bị qua /linhvuc.',
+        content: '• Vòng Khắc Vực 5 hệ: Kiếm Vực → Huyễn Vực → Trận Vực → Minh Vực → Thánh Vực → Kiếm Vực (bên khắc chỉ mất 1 Mạch/hiệp, bên bị khắc mất 2 Mạch/hiệp).\n• Sở hữu qua /roll loai:domain (150 LT/lượt, 0.60% Thần Thoại+, Pity 450 riêng), /quaytran (Bể Tổng 881 món gồm 15 Huyết Vực Cứu Cực) hoặc /tienhoa Tab 5 Dung Luyện Vạn Bảo, trang bị qua /linhvuc.',
       },
     ],
     fields: [],
-    content: '211 món Lãnh Địa công khai (214 tổng gồm Fuyumi: 96 Linh Vực, 59 Thần Thức, 59 Thần Cảnh), kích hoạt từ Hiệp 2 trong /battle & Đội Trưởng Tam Thú Thần Tháp.',
+    content: '286 món Lãnh Địa công khai (289 tổng gồm Fuyumi: 131 Linh Vực, 79 Thần Thức, 79 Thần Cảnh — gồm 15 Huyết Vực Cứu Cực Vampire), kích hoạt từ Hiệp 2 trong /battle & Đội Trưởng Tam Thú Thần Tháp.',
   },
 
   roles: {
@@ -760,9 +761,9 @@ export const WIKI_CATEGORIES = {
 
   economy: {
     id: 'economy',
-    title: `${em('su_linhthach')} Kinh Tế, /uocnguyen, /dongphu, /thutrieu & Tháp 1000 / Tam Thú (v2.7)`,
+    title: `${em('su_linhthach')} Kinh Tế Ver 3.0, /chinhdo, /uocnguyen, /dongphu & Tháp 1000 / Tam Thú`,
     icon: em('su_linhthach'),
-    description: '/uocnguyen, /dongphu, /thutrieu, /daily, /thuongtra, /cauca (800 / 11.500), /quanli (-5%), Chống Clone 4 lớp & Tháp Solo (-10% F600–F1000).',
+    description: '4 Chế Độ Kinh Tế V3.0 (/truytinh, /batdiep, /thuongdoan, /tulong), /chinhdo Vạn Giới, /uocnguyen, /dongphu, /thutrieu, /daily, /cauca, /quanli & Top 2.000/1.400/900 LT.',
     image_url: '',
     pages: [
       {
@@ -808,7 +809,7 @@ export const WIKI_CATEGORIES = {
             value: [
               '• **Tháp Đơn 1000 Tầng:** `F500–F599` **`+15% LT`** • `F600–F1000` điều chỉnh **`-10% LT`** • `500/750/1000` tặng Đạo Tinh, `650/900` tặng Tẩy Trần, `F1000` **`Thiên Đạo Vô Cực`** *(Reset Tháp tối đa `15 thẻ/ngày`)*.',
               '• **Tam Thú Thần Tháp (`F1–F300`):** **`+20% LT`**, 3 Linh Thú khác loài + 9 Pháp Bảo *(5 lượt/ngày, reset khi `< F300` bằng **Thẻ Tẩy Tủy Tam Thú**)*, có `[Tháo Đội Hình]` & `Ảnh Đội Hình 1600×800`, `+2` Thiện Cảm cả 3 Pet, `F300` tặng **Hồn Nguyên Đạo Tinh** + viền **`Vạn Thú Chí Tôn`**.',
-              '• **Đua Top Ngày (`00:00`) & Ngư Bảng:** `/top bang_xep_hang:chat` & `voice` thưởng **`500 / 400 / 300 LT`** cho Top 1/2/3; `/top bang_xep_hang:fishing` vinh danh cao thủ `/cauca`.',
+              '• **Đua Top Ngày (`00:00`) & Ngư Bảng:** `/top bang_xep_hang:chat` & `voice` thưởng **`2.000 / 1.400 / 900 LT`** cho Top 1/2/3; `/top bang_xep_hang:fishing` vinh danh cao thủ `/cauca`.',
             ].join('\n'),
             inline: false,
           },
@@ -828,12 +829,12 @@ export const WIKI_CATEGORIES = {
             inline: false,
           },
           {
-            name: `${em('su_backpack')} Kho Đồ, Cửa Hàng, Minigame & Cộng Đồng`,
+            name: `${em('su_backpack')} Kho Đồ, Kinh Tế V3.0, Câu Cá & Xã Hội`,
             value: [
-              '• **`/shop`, `/frames` & `/use`:** Hộp thoại mua sỉ (`20` Tiêu Hao gồm `3` Cám cá & Thẻ Tẩy Trần Dung Luyện); **`/use`** kích hoạt **3 Thẻ Reset** *(rớt chéo 10 chế độ, `0%` tự rớt cùng mode)*; xem Khung/Nền tại `/frames` & mặc qua `/equip`.',
-              '• **`/inv` (Bộ `1/2/3`):** Nhãn `(Bộ X)` đồng bộ `/phapbao`, `/linhthu`, `/linhvuc`, `/equip` & `/explorer`.',
-              '• **Câu Cá (`/cauca`) & Phố `/quanli`:** `15` lượt + `2` Ngư Lung 6h *(Chợ Cá `800 LT/ngày`)*, **Linh Ngư Trì 8 Ô** *(3 cám `195/550/1.050 LT`, `>48h` `-25%/ngày`)*; `/quanli` sản lượng `-5%` (`0.95×`) + `6` Ca Trực Vàng.',
-              '• **Chống Clone, Minigame & Xã Hội:** `/tangqua` trần `10k/ngày • 50k/tuần • 15k/người/tuần` (`15%` thuế) • `/coinflip` • `/bet` *(trần `2.000 Chip`, thuế `15%`)* • `/dongphu` *(22k LT/7d)* • `/thutrieu` • `/marry` *(+Ly Hôn 2 bước)* • `/giatoc`.',
+              '• **4 Chế Độ V3.0 (0% Role %LT) & `/chinhdo`:** `/truytinh` & `/batdiep` *(Lv.1+)* • `/thuongdoan` *(Lv.45+)* • `/tulong` *(Lv.75+)* • `/chinhdo` *(Vạn Giới 3.0B)*',
+              '• **`/shop`, `/frames`, `/use` & `/inv`:** `20` Tiêu Hao + Thẻ Tẩy Trần; `/use` mở **3 Thẻ Reset**; `/inv` Bộ `1/2/3` đồng bộ toàn hệ thống.',
+              '• **Câu Cá (`/cauca`) & `/quanli`:** `15` lượt + `2` Ngư Lung *(Chợ Cá `800 LT/d`)*, Linh Ngư Trì 8 Ô; `/quanli` `-5%` (`0.95×`) + `6` Ca Trực Vàng.',
+              '• **Xã Hội & Minigame:** `/tangqua` *(10k/ngày • 50k/tuần • 15k/người/tuần • 15% thuế)* • `/coinflip` • `/bet` *(2k Chip, 15%)* • `/dongphu` • `/thutrieu` • `/marry` • `/giatoc`.',
             ].join('\n'),
             inline: false,
           },
@@ -842,16 +843,16 @@ export const WIKI_CATEGORIES = {
     ],
     sections: [
       {
-        heading: '1. Kiếm LT, Trà Đạo Quán, Gacha 450 & Ước Nguyện / Chống Clone',
-        content: '• /daily (110–160 LT) • /thuongtra (3 điểm/ngày, Ké Chén -1 điểm) • /gieoque (+Thắp Linh Hương) • /uocnguyen Linh Thụ Ước Nguyện (3 nấc 2k/6k/18k LT) • /dongphu (22k/7d) • /thutrieu.\n• /roll (135/150 LT, 0.015% Độc Nhất, Pity 450 2.5%), /autoroll Cứu Cực (10% phí), /shop (Tẩy Trần 95k LT 1/tuần), /shop_dacbiet Chủ Nhật (1.200 LT = 1 TT, Đạo Tinh 280 TT 1/14d, Hồng Mông 160 TT), /tangqua chống clone (10k/ngày, 50k/tuần, 15k/người/tuần, 15% thuế).',
+        heading: '1. Kiếm LT Ver 3.0, 4 Chế Độ Mới, Trà Đạo Quán & Ước Nguyện / Chống Clone',
+        content: '• 4 Chế Độ V3.0 (0% Role %LT): /truytinh & /batdiep (Lv.1+, 0 vốn), /thuongdoan (Lv.45+, bảo toàn gốc), /tulong (Lv.75+, bảo toàn gốc) • /chinhdo Vạn Giới Chinh Đồ 3.0B.\n• /daily (110–160 LT) • /thuongtra (3 điểm/ngày, Ké Chén -1 điểm) • /gieoque (+Thắp Linh Hương) • /uocnguyen Linh Thụ Ước Nguyện (3 nấc 2k/6k/18k LT) • /dongphu (22k/7d) • /thutrieu.\n• /roll (135/150 LT, 0.015% Độc Nhất, Pity 450 2.5%), /quaytran Bể Tổng 881 món, /autoroll Cứu Cực (10% phí), /shop (Tẩy Trần 95k LT 1/tuần), /shop_dacbiet Chủ Nhật (1.200 LT = 1 TT, Đạo Tinh 280 TT 1/14d, Hồng Mông 160 TT), /tangqua chống clone (10k/ngày, 50k/tuần, 15k/người/tuần, 15% thuế).',
       },
       {
-        heading: '2. Nhiệm Vụ, Tháp 1000 Tầng, Tam Thú F300, Nông Trại & Câu Cá',
-        content: '• /nhiemvu (+30%): Tháp Đơn F500–599 (+15% LT), F600–F1000 (-10% LT), Reset 15 thẻ/ngày (5k LT / 4k / 2k Chip / 650 TH); Tam Thú F1–F300 (+20% LT). /bet trần 2.000 Chip & 15% thuế.\n• /farm 8 ô • /luyendan 6 mẻ/ngày • /exchange fish (11.500 LT & 120 Ngư Phù/ngày) • /cauca (Chợ Cá 800 LT/ngày, Cám 195/550/1.050 LT) • /quanli (-5% LT).',
+        heading: '2. Nhiệm Vụ, Tháp 1000 Tầng, Tam Thú F300, Top Ngày, Nông Trại & Câu Cá',
+        content: '• /nhiemvu (+30%): Tháp Đơn F500–599 (+15% LT), F600–F1000 (-10% LT), Reset 15 thẻ/ngày (5k LT / 4k / 2k Chip / 650 TH); Tam Thú F1–F300 (+20% LT). Top Chat/Voice ngày thưởng 2.000 / 1.400 / 900 LT. /bet trần 2.000 Chip & 15% thuế.\n• /farm 8 ô • /luyendan 6 mẻ/ngày • /exchange fish (11.500 LT & 120 Ngư Phù/ngày) • /cauca (Chợ Cá 800 LT/ngày, Cám 195/550/1.050 LT) • /quanli (-5% LT).',
       },
     ],
     fields: [],
-    content: 'Kinh tế v2.7: /uocnguyen, /dongphu (22k/7d), /thutrieu, /daily, /thuongtra, /cauca (Chợ Cá 800, /exchange fish 11.500 LT), /quanli (-5% LT), /roll 135/150 LT Pity 450, /shop_dacbiet (1.200 LT=1 TT), /bet (2.000 Chip, 15%), /tangqua 4 lớp chống clone, Tháp Đơn F600–F1000 (-10% LT) & /updates v2.7.',
+    content: 'Kinh tế v3.0: 4 chế độ mới (/truytinh, /batdiep, /thuongdoan, /tulong — 0% Role %LT), /chinhdo Vạn Giới 3.0B, /uocnguyen, /dongphu (22k/7d), /thutrieu, /daily, /thuongtra, /cauca (Chợ Cá 800, /exchange fish 11.500 LT), /quanli (-5% LT), /roll 135/150 LT Pity 450, /quaytran Bể Tổng 881 món, Top Chat/Voice 2.000/1.400/900 LT & /updates v3.0.',
   },
 
   explorer: {
@@ -1054,7 +1055,7 @@ export const WIKI_CATEGORIES = {
               '• **Kết Liễu Tức Thì (`65%/nguồn`) & Chặn Kết Liễu:** Khi HP địch dưới ngưỡng *(`20%–25%`)*, mỗi nguồn roll độc lập để hạ gục tức thì *(xuyên Khiên)*; Chặn Kết Liễu vô hiệu hóa `1 lần/trận`.',
               '• **Đi 2 Lượt Liên Hoàn & Đòn Phụ / Truy Kích:** Hành động 2 lượt liền kề hoặc tung thêm đòn kỹ năng phụ sau đòn chính.',
               '• **Bất Tử, Miễn Tử, Tái Sinh & Tịch Diệt:** Bất Tử theo đòn *(mất từng hit)* vs theo hiệp *(miễn 100% mọi đòn, DoT, Phản Đòn, Nổ Khiên trọn hiệp)*; Miễn Tử giữ HP khi chí tử; Tái Sinh hồi sinh; **Tịch Diệt** khóa cả Bất Tử & Hồi Sinh.',
-              '• **Khóa HAX • Ultimate (`4–6 hiệp`) • SET & Luật `/dungeon`:** `90` Chân Thần công khai + `30` Vũ Khí Chân Thần + `31` Hồn Nguyên; SET Thường `4/5 (+8%/+12%)`, Thần Thoại `2→5 (+6→+25%, 5/5 +10% Xuyên DEF & +1 Mạch)`; **Bí Cảnh `/dungeon`** khóa Hax Hồi Máu / Hồi Sinh / Bất Tử & giảm `50%` Khiên.',
+              '• **Khóa HAX • Ultimate (`4–6 hiệp`) • SET & Luật `/dungeon`:** `153` Chân Thần công khai + `144` Pháp Bảo Chân Thần + `74` Hồn Nguyên; SET Thường `4/5 (+8%/+12%)`, Thần Thoại `2→5 (+6→+25%, 5/5 +10% Xuyên DEF & +1 Mạch)`; **Bí Cảnh `/dungeon`** khóa Hax Hồi Máu / Hồi Sinh / Bất Tử & giảm `50%` Khiên.',
             ].join('\n'),
             inline: false,
           },
@@ -1304,15 +1305,16 @@ export function getWikiData(categoryId = null, page = 1, subhub = null) {
  */
 export function getWikiCatalogSummary() {
   const standardPets = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi);
+  const publicEquipment = EQUIPMENT_CATALOG.filter((i) => !i.is_exclusive_fuyumi);
   const publicDomains = DOMAIN_CATALOG.filter((d) => !d.is_exclusive_fuyumi);
   const publicSenses = DIVINE_SENSE_CATALOG.filter((s) => !s.is_exclusive_fuyumi);
   const publicRealms = DIVINE_REALM_CATALOG.filter((r) => !r.is_exclusive_fuyumi);
   return {
     success: true,
     equipment: {
-      weapon: EQUIPMENT_CATALOG.filter((i) => i.item_type === 'weapon'),
-      gem: EQUIPMENT_CATALOG.filter((i) => i.item_type === 'gem'),
-      soul: EQUIPMENT_CATALOG.filter((i) => i.item_type === 'soul'),
+      weapon: publicEquipment.filter((i) => i.item_type === 'weapon'),
+      gem: publicEquipment.filter((i) => i.item_type === 'gem'),
+      soul: publicEquipment.filter((i) => i.item_type === 'soul'),
     },
     pets: {
       common: standardPets.filter((p) => p.rarity_key === 'common'),
@@ -1629,6 +1631,14 @@ export async function getWikiItemDetail(itemId, options = {}) {
   }
 
   const item = EQUIPMENT_BY_ID[cleanId];
+  const isFuyumiCaller = String(options.requesterId || '').trim() === FUYUMI_USER_ID;
+  if (item.is_exclusive_fuyumi && !isFuyumiCaller) {
+    return {
+      success: false,
+      error: 'Item not found',
+      message: `Trang bị '${itemId}' không tồn tại.`,
+    };
+  }
   const isSignature = Boolean(item.is_signature);
   const rawForm = String(options.form || '').toLowerCase();
   const sigStage = isSignature
@@ -1996,7 +2006,7 @@ export async function resolveMythicDomainOwner(entityKind, entityId) {
 /**
  * Tra cứu chi tiết 1 Linh Vực / Thần Thức / Thần Cảnh (ẩn 3 món độc quyền Fuyumi khỏi /wiki)
  */
-export async function getWikiDomainDetail(entityId) {
+export async function getWikiDomainDetail(entityId, options = {}) {
   if (!entityId || typeof entityId !== 'string') {
     return { success: false, error: 'Domain not found', message: 'Thiếu mã Linh Vực / Thần Thức / Thần Cảnh.' };
   }
@@ -2032,7 +2042,15 @@ export async function getWikiDomainDetail(entityId) {
       : `${tierEmoji('supreme')} **Độc Nhất Toàn Server** — Chưa có chủ sở hữu`)
     : null;
 
-  const dropRateMap = { common: '60.40%', rare: '25%', epic: '14%', mythic: '0.60%' };
+  const isSigDom = Boolean(item.is_signature_domain || item.rarity_key === 'cuu_cuc');
+  const rawForm = String(options.form || '').toLowerCase();
+  const sigStage = isSigDom
+    ? normalizeSignatureStage(options.stage ?? (rawForm === 's3' || rawForm === 'hn' ? 3 : rawForm === 's2' || rawForm === 'evo' ? 2 : 1))
+    : 0;
+  const sigStageStats = isSigDom ? getSignatureRelicStageStats(item, sigStage, false) : null;
+  const sigUlt = isSigDom && sigStage >= 2 ? getSignatureRelicUltimateForStage(cleanId, sigStage, false) : null;
+  const sigGenesis = isSigDom && sigStage >= 3 ? getSignatureRelicGenesisForStage(cleanId, sigStage, false) : null;
+  const dropRateMap = { common: '60.40%', rare: '25%', epic: '14%', mythic: '0.60%', cuu_cuc: '0.0065%' };
   const dropRate = dropRateMap[item.rarity_key] || '0.60%';
   const kindLabel = entityKind === 'domain' ? 'Linh Vực' : entityKind === 'sense' ? 'Thần Thức' : 'Thần Cảnh';
 
@@ -2040,30 +2058,74 @@ export async function getWikiDomainDetail(entityId) {
   if (entityKind === 'domain') {
     const piercePct = Math.round((item.enemy_active_debuff_pierce || 0) * 100);
     const suppressPct = Math.round((item.enemy_buff_suppression || 0) * 100);
-    lines.push(`${tier.emoji} **${item.rarity}** • ${kindLabel} • ${domainElementEmoji(item.element)} Hệ **${item.element}** • Tỉ lệ rớt **${dropRate}**`);
+    lines.push(`${tier.emoji} **${item.rarity}**${isSigDom ? ` *(Dạng ${sigStage}/3 • Tinh Luyện R1–R5 • Khắc Ấn D–S)*` : ''} • ${kindLabel} • ${domainElementEmoji(item.element)} Hệ **${item.element}** • Tỉ lệ rớt **${dropRate}**`);
+    if (sigStageStats) {
+      const statParts = [
+        sigStageStats.bonus_atk ? `ATK +${sigStageStats.bonus_atk}` : null,
+        sigStageStats.bonus_def ? `DEF +${sigStageStats.bonus_def}` : null,
+        sigStageStats.bonus_spd ? `SPD +${sigStageStats.bonus_spd}` : null,
+        sigStageStats.bonus_hp ? `HP +${sigStageStats.bonus_hp}` : null,
+        sigStageStats.bonus_crit ? `Crit +${sigStageStats.bonus_crit}%` : null,
+      ].filter(Boolean);
+      if (statParts.length > 0) lines.push(`${em('su_crossed_swords')} **Chỉ Số Huyết Vực (Dạng ${sigStage}):** ${statParts.join(' • ')}`);
+    }
     lines.push(`${em('su_realm_star')} **Linh Mạch gốc:** \`${item.base_energy}\`${piercePct ? ` • **Xuyên Kháng Vực:** \`${piercePct}%\`` : ''}${suppressPct ? ` • **Áp Chế Buff Vực Địch:** \`${suppressPct}%\`` : ''}`);
     lines.push(`${em('su_sparkle')} **Buff Phe Ta:** ${item.buff_desc}`);
     lines.push(`${em('su_crossed_swords')} **Debuff Phe Địch:** ${item.debuff_desc}`);
     if (item.dao_ap) {
-      lines.push(`${em('dao_ap_crest')} **Đạo Áp (${item.is_unique ? 'Cấp 2+' : 'Cấp 2'} — ${item.dao_ap.durationTurns} hiệp):** Kích hoạt ở hiệp kế tiếp sau khi đánh vỡ Vực địch — ${item.dao_ap.label}`);
+      lines.push(`${em('dao_ap_crest')} **Đạo Áp (${item.is_unique || isSigDom ? 'Cấp 2+' : 'Cấp 2'} — ${item.dao_ap.durationTurns} hiệp):** Kích hoạt ở hiệp kế tiếp sau khi đánh vỡ Vực địch — ${item.dao_ap.label}`);
     }
   } else if (entityKind === 'sense') {
     const boostPct = Math.round((item.buff_boost_pct || 0) * 100);
     const resistPct = Math.round((item.clash_resist_chance || 0) * 100);
-    lines.push(`${tier.emoji} **${item.rarity}** • ${kindLabel} • Tỉ lệ rớt **${dropRate}**`);
+    lines.push(`${tier.emoji} **${item.rarity}**${isSigDom ? ` *(Dạng ${sigStage}/3 • Tinh Luyện R1–R5 • Khắc Ấn D–S)*` : ''} • ${kindLabel} • Tỉ lệ rớt **${dropRate}**`);
+    if (sigStageStats) {
+      const statParts = [
+        sigStageStats.bonus_atk ? `ATK +${sigStageStats.bonus_atk}` : null,
+        sigStageStats.bonus_def ? `DEF +${sigStageStats.bonus_def}` : null,
+        sigStageStats.bonus_spd ? `SPD +${sigStageStats.bonus_spd}` : null,
+        sigStageStats.bonus_hp ? `HP +${sigStageStats.bonus_hp}` : null,
+        sigStageStats.bonus_crit ? `Crit +${sigStageStats.bonus_crit}%` : null,
+      ].filter(Boolean);
+      if (statParts.length > 0) lines.push(`${em('su_crossed_swords')} **Chỉ Số Huyết Thức (Dạng ${sigStage}):** ${statParts.join(' • ')}`);
+    }
     lines.push(`${em('su_realm_star')} **Linh Mạch tối đa:** \`+${item.bonus_energy}\` • **Cường Hóa Buff Vực:** \`+${boostPct}%\` • **Kháng Trừ Linh Mạch Khắc Vực:** \`${resistPct}%\``);
     lines.push(`${em('su_sparkle')} **Hiệu ứng:** ${item.desc}`);
   } else {
     const debuffPct = Math.round((item.debuff_boost_pct || 0) * 100);
-    lines.push(`${tier.emoji} **${item.rarity}** • ${kindLabel} • Tỉ lệ rớt **${dropRate}**`);
+    lines.push(`${tier.emoji} **${item.rarity}**${isSigDom ? ` *(Dạng ${sigStage}/3 • Tinh Luyện R1–R5 • Khắc Ấn D–S)*` : ''} • ${kindLabel} • Tỉ lệ rớt **${dropRate}**`);
+    if (sigStageStats) {
+      const statParts = [
+        sigStageStats.bonus_atk ? `ATK +${sigStageStats.bonus_atk}` : null,
+        sigStageStats.bonus_def ? `DEF +${sigStageStats.bonus_def}` : null,
+        sigStageStats.bonus_spd ? `SPD +${sigStageStats.bonus_spd}` : null,
+        sigStageStats.bonus_hp ? `HP +${sigStageStats.bonus_hp}` : null,
+        sigStageStats.bonus_crit ? `Crit +${sigStageStats.bonus_crit}%` : null,
+      ].filter(Boolean);
+      if (statParts.length > 0) lines.push(`${em('su_crossed_swords')} **Chỉ Số Huyết Cảnh (Dạng ${sigStage}):** ${statParts.join(' • ')}`);
+    }
     lines.push(`${em('su_thunder_hax')} **Cường Hóa Debuff Vực:** \`+${debuffPct}%\``);
     lines.push(`${em('su_crossed_swords')} **Hiệu ứng:** ${item.desc}`);
   }
 
-  lines.push(`${em('su_gacha_dice')} **Nguồn & Lệnh:** \`/roll loai:domain\` • Trang bị: \`/linhvuc hanh_dong:equip ma_id:${cleanId}\``);
+  if (isSigDom && sigUlt) {
+    lines.push(`${tierEmoji('cuu_cuc')} **Tuyệt Kỹ (Dạng ${sigStage}):** **${sigUlt.name}** — *${sigUlt.description || sigUlt.desc}*`);
+  }
+  if (isSigDom && (sigGenesis || item.signature_genesis)) {
+    const genObj = sigGenesis || item.signature_genesis;
+    lines.push(`${tierEmoji('cuu_cuc')} **Thần Kỹ Sáng Thế (Dạng 3):** **${genObj.name}** — *${genObj.desc}*`);
+  }
+
+  if (isSigDom) {
+    lines.push(`${em('su_gacha_dice')} **Nguồn & Lệnh:** Đài Quay Trấn \`/quaytran\` *(Tâm Nguyện Huyết Tộc **${item.owner_pet_name || item.signature_pet_type}**)* • Không thể phân giải *(khóa bảo vệ 2 chiều)* • Trang bị: \`/linhvuc hanh_dong:equip ma_id:${cleanId}\` • Khắc Ấn: \`/enchant loai:domain\``);
+  } else {
+    lines.push(`${em('su_gacha_dice')} **Nguồn & Lệnh:** \`/roll loai:domain\` • Trang bị: \`/linhvuc hanh_dong:equip ma_id:${cleanId}\``);
+  }
   if (ownerLine) lines.push(ownerLine);
 
-  const imageUrl = publicAssetUrl(`assets/domains/${cleanId}.webp`);
+  const imageUrl = isSigDom
+    ? publicAssetUrl(getSignatureRelicAssetPath(cleanId, sigStage) || item.file || `assets/domains/${cleanId}_s1.webp`)
+    : publicAssetUrl(`assets/domains/${cleanId}.webp`);
   const titlePrefix = entityKind === 'domain'
     ? domainElementEmoji(item.element)
     : entityKind === 'sense'

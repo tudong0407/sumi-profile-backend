@@ -901,7 +901,7 @@ describe('Task 10 — Ver 2.8 /chinhdo Discord Hub, Express /api/realm/* Routes,
     assert.ok(kbSlice.includes('realm.thodong.com'));
     assert.ok(kbSlice.includes('/chinhdo'));
     assert.equal(/f850|0\.0065|45%|55%|anti[_-]?clone threshold/i.test(kbSlice), false, 'Must never leak private formulas');
-    assert.ok(AI_KNOWLEDGE_SLICES.core.includes('v2.8'));
+    assert.ok(/v2\.8|v3\.0|Ver 3\.0/i.test(AI_KNOWLEDGE_SLICES.core));
     assert.ok(AI_KNOWLEDGE_SLICES.core.includes('https://realm.thodong.com'));
     assert.ok(Array.isArray(SLICE_MATCH_RULES.v28_van_gioi_chinh_do) && SLICE_MATCH_RULES.v28_van_gioi_chinh_do.length >= 6);
 

@@ -336,11 +336,15 @@ test('citadel_tiles schema & buildCitadelTileFacility support 4 slots (0..3), ci
     /FACILITY_STAGE_LOCKED/,
   );
 
-  // All 4 slots 0..3 allowed on same hex
-  const f0 = await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'security', 0, { seasonStage: 2, buildingLevel: 2 });
-  const f1 = await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'trade', 1, { seasonStage: 2, buildingLevel: 3 });
-  const f2 = await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'entertainment', 2, { seasonStage: 2, buildingLevel: 1 });
-  const f3 = await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'production', 3, { seasonStage: 2, buildingLevel: 2 });
+  // All 4 slots 0..3 allowed on same hex; upgrades step strictly +1 per call (untrusted buildingLevel ignored)
+  await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'security', 0, { seasonStage: 2 });
+  const f0 = await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'security', 0, { seasonStage: 2 });
+  await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'trade', 1, { seasonStage: 2 });
+  await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'trade', 1, { seasonStage: 2 });
+  const f1 = await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'trade', 1, { seasonStage: 2 });
+  const f2 = await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'entertainment', 2, { seasonStage: 2 });
+  await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'production', 3, { seasonStage: 2 });
+  const f3 = await buildCitadelTileFacility(mockState, 'u1', 296, 558, 'production', 3, { seasonStage: 2 });
 
   assert.equal(f0.tile_key, `${cit.citadel_id}:296:558:slot0`);
   assert.equal(f0.buildingId, 'bld_05_an_ninh');

@@ -21,7 +21,7 @@ import {
   hexDistance,
   isImperialCapitalHex,
   isInsideNoBaseCore,
-} from '../mapEngine.js?v=301';
+} from '../mapEngine.js?v=302';
 import {
   el,
   formatDurationMs,
@@ -30,7 +30,7 @@ import {
   makeNoticeBanner,
   makePanelCard,
   makeSpriteThumb,
-} from './panelDom.js?v=301';
+} from './panelDom.js?v=302';
 
 export { OUTPOST_CONSTANTS, OUTPOST_LEVELS, OUTPOST_SPECIALTIES };
 
@@ -1107,6 +1107,12 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     const ac = (outpost?.autoConvoy && typeof outpost.autoConvoy === 'object')
       ? outpost.autoConvoy
       : ((outpost?.auto_convoy_json && typeof outpost.auto_convoy_json === 'object') ? outpost.auto_convoy_json : {});
+    const safeItems = ac.items && typeof ac.items === 'object' && !Array.isArray(ac.items)
+      ? { ...ac.items }
+      : {};
+    const safeEscortUnits = ac.escortUnits && typeof ac.escortUnits === 'object' && !Array.isArray(ac.escortUnits)
+      ? { ...ac.escortUnits }
+      : {};
     return {
       enabled: Boolean(ac.enabled),
       intervalHours: OUTPOST_CONSTANTS.AUTO_CONVOY_INTERVALS_HOURS.includes(Number(ac.intervalHours))
@@ -1120,6 +1126,10 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
       foodQty: Math.max(0, Math.floor(Number(ac.foodQty ?? 80))),
       waterQty: Math.max(0, Math.floor(Number(ac.waterQty ?? 40))),
       workersCount: Math.max(1, Math.floor(Number(ac.workersCount ?? 5))),
+      items: safeItems,
+      escortUnits: safeEscortUnits,
+      wagonsCount: Math.max(0, Math.min(3, Math.floor(Number(ac.wagonsCount ?? 0)))),
+      useLinhChu: Boolean(ac.useLinhChu),
     };
   }
 
@@ -1132,6 +1142,10 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
       Number(ac.foodQty),
       Number(ac.waterQty),
       Number(ac.workersCount),
+      ac.items || {},
+      ac.escortUnits || {},
+      Number(ac.wagonsCount || 0),
+      Boolean(ac.useLinhChu),
     ]);
   }
 
@@ -1143,7 +1157,11 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
     if (cached && cached.serverSig === serverSig) {
       return { draft: cached.draft, persisted };
     }
-    const freshDraft = { ...persisted };
+    const freshDraft = {
+      ...persisted,
+      items: { ...(persisted.items || {}) },
+      escortUnits: { ...(persisted.escortUnits || {}) },
+    };
     autoConvoyDraftByOutpost.set(oid, { draft: freshDraft, serverSig });
     return { draft: freshDraft, persisted };
   }
@@ -1850,6 +1868,10 @@ export function mountCitadelPanel(containerEl, ctx = {}) {
                 foodQty: acDraft.foodQty,
                 waterQty: acDraft.waterQty,
                 workersCount: acDraft.workersCount,
+                items: { ...(acDraft.items || {}) },
+                escortUnits: { ...(acDraft.escortUnits || {}) },
+                wagonsCount: acDraft.wagonsCount ?? 0,
+                useLinhChu: Boolean(acDraft.useLinhChu),
               });
               if (res?.ok === false) {
                 autoConvoyDraftByOutpost.delete(oid);

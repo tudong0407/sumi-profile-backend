@@ -301,6 +301,7 @@ export async function checkUpdateGate(userId, options = {}) {
         success: false,
         status: 200,
         error: 'UPDATE_ACK_REQUIRED',
+        color: '#f59e0b',
         needs_update_ack: 'true',
         update_required: 'true',
         update_version: LATEST_VERSION,

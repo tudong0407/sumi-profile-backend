@@ -2377,7 +2377,7 @@ export async function challengeTeamTower(userId, opts = {}) {
     }
 
     const lines = [
-      `• **Chế Độ:** ${guardian.mode} • **Hiệp Đấu:** ${battle.turnCount}/30`,
+      `• **Chế Độ:** ${guardian.mode} • **Hiệp Đấu:** ${battle.turnCount}/60`,
       `• **Tiến Độ Tháp:** Tầng **${newFloor}/${TEAM_TOWER_MAX_FLOOR}** • **Lượt còn lại:** ${Math.max(0, rowState.dailyLimit - nextAttemptsUsed)}/${rowState.dailyLimit}`,
       `• **Cộng Hưởng:** ${validation.synergies.summaryText}`,
       ...rewardBullets,

@@ -1103,20 +1103,22 @@ test('8. Express router smoke tests for all 10 /api/v30/{thuongdoan,tulong}/* en
     const uid74Http = '749999999999999974';
     db._tables.users.set(uid44Http, { user_id: uid44Http, username: 'HttpLv44', level: 44, linh_thach: 500_000 });
     db._tables.users.set(uid74Http, { user_id: uid74Http, username: 'HttpLv74', level: 74, linh_thach: 500_000 });
-    const lock44 = await fetch(`${base}/api/v30/thuongdoan/hub/${uid44Http}`);
+    const lock44Unauth = await fetch(`${base}/api/v30/thuongdoan/hub/${uid44Http}`);
+    assert.equal(lock44Unauth.status, 401);
+    const lock44 = await fetch(`${base}/api/v30/thuongdoan/hub/${uid44Http}`, { headers: authHeaders });
     assert.equal(lock44.status, 403);
-    const lock44Bg = await fetch(`${base}/api/v30/thuongdoan/hub/${uid44Http}?bg=1`);
+    const lock44Bg = await fetch(`${base}/api/v30/thuongdoan/hub/${uid44Http}?bg=1`, { headers: authHeaders });
     assert.equal(lock44Bg.status, 200);
     assert.equal((await lock44Bg.json()).error, 'LEVEL_LOCKED');
-    const lock74 = await fetch(`${base}/api/v30/tulong/hub/${uid74Http}`);
+    const lock74 = await fetch(`${base}/api/v30/tulong/hub/${uid74Http}`, { headers: authHeaders });
     assert.equal(lock74.status, 403);
-    const lock74Bg = await fetch(`${base}/api/v30/tulong/hub/${uid74Http}?bg=1`);
+    const lock74Bg = await fetch(`${base}/api/v30/tulong/hub/${uid74Http}?bg=1`, { headers: authHeaders });
     assert.equal(lock74Bg.status, 200);
     assert.equal((await lock74Bg.json()).error, 'LEVEL_LOCKED');
 
     // --- /thuongdoan (5 endpoints) ---
     // 1. GET /api/v30/thuongdoan/hub/:userId
-    const td1 = await fetch(`${base}/api/v30/thuongdoan/hub/${uid}`);
+    const td1 = await fetch(`${base}/api/v30/thuongdoan/hub/${uid}`, { headers: authHeaders });
     assert.equal(td1.status, 200);
     const td1Json = await td1.json();
     assert.equal(td1Json.success, true);
@@ -1195,7 +1197,7 @@ test('8. Express router smoke tests for all 10 /api/v30/{thuongdoan,tulong}/* en
 
     // --- /tulong (5 endpoints) ---
     // 6. GET /api/v30/tulong/hub/:userId
-    const tl1 = await fetch(`${base}/api/v30/tulong/hub/${uid}`);
+    const tl1 = await fetch(`${base}/api/v30/tulong/hub/${uid}`, { headers: authHeaders });
     assert.equal(tl1.status, 200);
     const tl1Json = await tl1.json();
     assert.equal(tl1Json.success, true);
@@ -1268,7 +1270,7 @@ test('8. Express router smoke tests for all 10 /api/v30/{thuongdoan,tulong}/* en
     ]) {
       db._tables.throwOnTable = tableName;
       db._tables.throwMessage = `connect ECONNREFUSED 127.0.0.1:5435 on ${tableName}`;
-      const errRes = await fetch(`${base}${endpoint}`);
+      const errRes = await fetch(`${base}${endpoint}`, { headers: authHeaders });
       assert.equal(errRes.status, 500);
       const errJson = await errRes.json();
       assert.equal(errJson.success, false);

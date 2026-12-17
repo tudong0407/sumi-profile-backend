@@ -137,7 +137,7 @@ function resolveForgePoolsCatalog() {
     (p) => p.rarity_key === 'mythic' && p.is_unique && !p.is_exclusive_fuyumi && p.pet_type !== 'cuu_vi_hong_ho',
   );
   const uniqueEquips = EQUIPMENT_CATALOG.filter(
-    (e) => e.rarity_key === 'mythic' && e.is_unique && !e.is_exclusive_fuyumi && !e.is_hon_nguyen_only && ['weapon', 'gem', 'soul'].includes(e.item_type),
+    (e) => e.rarity_key === 'mythic' && e.is_unique && !e.is_exclusive_fuyumi && !e.is_retired_fuyumi_legacy && Number(e.drop_rate ?? 0) > 0 && !e.is_hon_nguyen_only && ['weapon', 'gem', 'soul'].includes(e.item_type),
   );
   const uniqueDomains = DOMAIN_CATALOG.filter((d) => d.rarity_key === 'mythic' && d.is_unique && !d.is_exclusive_fuyumi);
   const uniqueSenses = DIVINE_SENSE_CATALOG.filter((s) => s.rarity_key === 'mythic' && s.is_unique && !s.is_exclusive_fuyumi);
@@ -1128,55 +1128,69 @@ export async function executeUniqueForge(userId, door, opts = {}) {
         }
       }
 
-      const deletedPetTypesFail = deletedPetRows.map((p) => p.pet_type).filter(Boolean);
       const deletedPetIdsFail = deletedPetRows.map((p) => p.pet_id).filter((v) => v !== null && v !== undefined);
+      const deletedPetIdSetFail = new Set(deletedPetIdsFail.map(String));
+      const survivingPetTypeSetFail = new Set(
+        (pets || []).filter((p) => p && !deletedPetIdSetFail.has(String(p.pet_id))).map((p) => String(p.pet_type)),
+      );
+      const extinctPetTypesFail = [...new Set(
+        deletedPetRows.map((p) => p.pet_type).filter((t) => t && !survivingPetTypeSetFail.has(String(t))),
+      )];
       const nextFailCdIso = new Date(nowMs + UNIQUE_FORGE_FAIL_COOLDOWN_MS).toISOString();
+
+      const runFailCleanup = async () => {
+        const failPostOps = [];
+        if (deletedPetIdsFail.length > 0) {
+          failPostOps.push(
+            client.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).in('equipped_to_pet', deletedPetIdsFail.map(String)),
+          );
+        }
+        if (extinctPetTypesFail.length > 0) {
+          failPostOps.push(
+            client.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).in('equipped_to_pet', extinctPetTypesFail),
+          );
+        }
+        if (opts.supabase === undefined) {
+          failPostOps.push(
+            clearStaleLoadoutReferences(cleanId, {
+              itemIds: deletedItemIds,
+              petIds: deletedPetIdsFail,
+              domainIds: deletedDomainIds,
+              senseIds: deletedSenseIds,
+              realmIds: deletedRealmIds,
+              nowIso,
+            }),
+          );
+        } else if (deletedPetIdsFail.length > 0 || deletedItemIds.length > 0 || deletedDomainIds.length > 0 || deletedSenseIds.length > 0 || deletedRealmIds.length > 0) {
+          if (deletedPetIdsFail.length > 0) {
+            failPostOps.push(client.from('user_loadouts').update({ pet_id: null, pet_type: null, updated_at: nowIso }).eq('user_id', cleanId).in('pet_id', deletedPetIdsFail.map(String)));
+          }
+          if (deletedItemIds.length > 0) {
+            for (const col of ['weapon_id', 'gem_id', 'soul_id']) {
+              failPostOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, deletedItemIds));
+            }
+          }
+          for (const [col, ids] of [['domain_id', deletedDomainIds], ['sense_id', deletedSenseIds], ['realm_id', deletedRealmIds]]) {
+            if (ids.length > 0) {
+              failPostOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, ids));
+            }
+          }
+        }
+        if (failPostOps.length > 0) {
+          await Promise.all(failPostOps.map((p) => Promise.resolve(p).catch(() => {})));
+        }
+        invalidateInventoryCache(cleanId);
+      };
 
       const { error: failCdErr } = await client
         .from('users')
         .update({ unique_forge_next_at: nextFailCdIso, updated_at: nowIso })
         .eq('user_id', cleanId);
+      await runFailCleanup();
       if (failCdErr) {
         console.error(`[UniqueForge] Failed to update fail cooldown for user ${cleanId}:`, failCdErr);
         throw new Error(`UniqueForge fail cooldown update failed: ${failCdErr.message || JSON.stringify(failCdErr)}`);
       }
-
-      const failPostOps = [];
-      if (deletedPetTypesFail.length > 0) {
-        failPostOps.push(
-          client.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).in('equipped_to_pet', deletedPetTypesFail),
-        );
-      }
-      if (opts.supabase === undefined) {
-        failPostOps.push(
-          clearStaleLoadoutReferences(cleanId, {
-            itemIds: deletedItemIds,
-            petIds: deletedPetIdsFail,
-            domainIds: deletedDomainIds,
-            senseIds: deletedSenseIds,
-            realmIds: deletedRealmIds,
-            nowIso,
-          }),
-        );
-      } else if (deletedPetIdsFail.length > 0 || deletedItemIds.length > 0 || deletedDomainIds.length > 0 || deletedSenseIds.length > 0 || deletedRealmIds.length > 0) {
-        if (deletedPetIdsFail.length > 0) {
-          failPostOps.push(client.from('user_loadouts').update({ pet_id: null, pet_type: null, updated_at: nowIso }).eq('user_id', cleanId).in('pet_id', deletedPetIdsFail.map(String)));
-        }
-        if (deletedItemIds.length > 0) {
-          for (const col of ['weapon_id', 'gem_id', 'soul_id']) {
-            failPostOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, deletedItemIds));
-          }
-        }
-        for (const [col, ids] of [['domain_id', deletedDomainIds], ['sense_id', deletedSenseIds], ['realm_id', deletedRealmIds]]) {
-          if (ids.length > 0) {
-            failPostOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, ids));
-          }
-        }
-      }
-      if (failPostOps.length > 0) {
-        await Promise.all(failPostOps.map((p) => Promise.resolve(p).catch(() => {})));
-      }
-      invalidateInventoryCache(cleanId);
 
       const ltIconFail = em('su_linhthach');
       const cauldronIconFail = em('v22_unique_forge_cauldron');
@@ -1314,67 +1328,80 @@ export async function executeUniqueForge(userId, door, opts = {}) {
     }
 
     // Step 5: Set 14d cooldown explicitly & clean stale equips/loadouts for fully deleted fodder rows
-    const deletedPetTypes = deletedPetRows.map((p) => p.pet_type).filter(Boolean);
     const deletedPetIds = deletedPetRows.map((p) => p.pet_id).filter((v) => v !== null && v !== undefined);
+    const deletedPetIdSet = new Set(deletedPetIds.map(String));
+    const survivingPetTypeSet = new Set(
+      (pets || []).filter((p) => p && !deletedPetIdSet.has(String(p.pet_id))).map((p) => String(p.pet_type)),
+    );
+    const extinctPetTypes = [...new Set(
+      deletedPetRows.map((p) => p.pet_type).filter((t) => t && !survivingPetTypeSet.has(String(t))),
+    )];
     const nextCooldownIso = new Date(nowMs + UNIQUE_FORGE_COOLDOWN_MS).toISOString();
+
+    const runSuccessCleanup = async () => {
+      const postOps = [];
+      if (deletedPetIds.length > 0) {
+        postOps.push(
+          client.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).in('equipped_to_pet', deletedPetIds.map(String)),
+        );
+      }
+      if (extinctPetTypes.length > 0) {
+        postOps.push(
+          client.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).in('equipped_to_pet', extinctPetTypes),
+        );
+      }
+      if (opts.supabase === undefined) {
+        postOps.push(
+          clearStaleLoadoutReferences(cleanId, {
+            itemIds: deletedItemIds,
+            petIds: deletedPetIds,
+            domainIds: deletedDomainIds,
+            senseIds: deletedSenseIds,
+            realmIds: deletedRealmIds,
+            nowIso,
+          }),
+        );
+      } else if (deletedPetIds.length > 0 || deletedItemIds.length > 0 || deletedDomainIds.length > 0 || deletedSenseIds.length > 0 || deletedRealmIds.length > 0) {
+        if (deletedPetIds.length > 0) {
+          postOps.push(
+            client.from('user_loadouts').update({ pet_id: null, pet_type: null, updated_at: nowIso }).eq('user_id', cleanId).in('pet_id', deletedPetIds.map(String)),
+          );
+        }
+        if (deletedItemIds.length > 0) {
+          for (const col of ['weapon_id', 'gem_id', 'soul_id']) {
+            postOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, deletedItemIds));
+          }
+        }
+        for (const [col, ids] of [['domain_id', deletedDomainIds], ['sense_id', deletedSenseIds], ['realm_id', deletedRealmIds]]) {
+          if (ids.length > 0) {
+            postOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, ids));
+          }
+        }
+      }
+      if (postOps.length > 0) {
+        const postResults = await Promise.all(postOps.map((p) => Promise.resolve(p).catch((err) => ({ error: err }))));
+        for (const r of postResults) {
+          if (r?.error) {
+            console.error(`[UniqueForge] Post-forge cleanup error for user ${cleanId}:`, r.error);
+          }
+        }
+      }
+      if (wonCandidate.kind === 'pet') invalidateUniquePetCard(wonCandidate.id);
+      if (wonCandidate.kind === 'item') invalidateUniqueItemCard(wonCandidate.id);
+      invalidateUniqueOwnersMapCache();
+      invalidateInventoryCache(cleanId);
+    };
 
     const { error: cdErr } = await client
       .from('users')
       .update({ unique_forge_next_at: nextCooldownIso, updated_at: nowIso })
       .eq('user_id', cleanId);
+    await runSuccessCleanup();
     if (cdErr) {
       console.error(`[UniqueForge] Failed to update unique_forge_next_at for user ${cleanId}:`, cdErr);
       throw new Error(`UniqueForge cooldown update failed: ${cdErr.message || JSON.stringify(cdErr)}`);
     }
 
-    const postOps = [];
-    if (deletedPetTypes.length > 0) {
-      postOps.push(
-        client.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).in('equipped_to_pet', deletedPetTypes),
-      );
-    }
-    if (opts.supabase === undefined) {
-      postOps.push(
-        clearStaleLoadoutReferences(cleanId, {
-          itemIds: deletedItemIds,
-          petIds: deletedPetIds,
-          domainIds: deletedDomainIds,
-          senseIds: deletedSenseIds,
-          realmIds: deletedRealmIds,
-          nowIso,
-        }),
-      );
-    } else if (deletedPetIds.length > 0 || deletedItemIds.length > 0 || deletedDomainIds.length > 0 || deletedSenseIds.length > 0 || deletedRealmIds.length > 0) {
-      if (deletedPetIds.length > 0) {
-        postOps.push(
-          client.from('user_loadouts').update({ pet_id: null, pet_type: null, updated_at: nowIso }).eq('user_id', cleanId).in('pet_id', deletedPetIds.map(String)),
-        );
-      }
-      if (deletedItemIds.length > 0) {
-        for (const col of ['weapon_id', 'gem_id', 'soul_id']) {
-          postOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, deletedItemIds));
-        }
-      }
-      for (const [col, ids] of [['domain_id', deletedDomainIds], ['sense_id', deletedSenseIds], ['realm_id', deletedRealmIds]]) {
-        if (ids.length > 0) {
-          postOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, ids));
-        }
-      }
-    }
-
-    if (postOps.length > 0) {
-      const postResults = await Promise.all(postOps.map((p) => Promise.resolve(p).catch((err) => ({ error: err }))));
-      for (const r of postResults) {
-        if (r?.error) {
-          console.error(`[UniqueForge] Post-forge cleanup error for user ${cleanId}:`, r.error);
-        }
-      }
-    }
-
-    if (wonCandidate.kind === 'pet') invalidateUniquePetCard(wonCandidate.id);
-    if (wonCandidate.kind === 'item') invalidateUniqueItemCard(wonCandidate.id);
-    invalidateUniqueOwnersMapCache();
-    invalidateInventoryCache(cleanId);
     await trackQuestActivity(cleanId, { craftDelta: 1, now }).catch(() => {});
 
     const meta = formatUniqueResultMeta(wonCandidate, wonGrade, cleanId);

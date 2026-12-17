@@ -128,6 +128,14 @@ export function getTeamBattleCacheStats() {
   };
 }
 
+export function clearTeamBattleCache() {
+  const clearedReports = teamBattleCache.size;
+  const clearedUsers = latestTeamBattleByUser.size;
+  teamBattleCache.clear();
+  latestTeamBattleByUser.clear();
+  return { clearedReports, clearedUsers };
+}
+
 function normalizeUnitPetAndPower(u) {
   if (!u || typeof u !== 'object') return u;
   const p = u.pet && typeof u.pet === 'object' ? u.pet : {};
@@ -452,6 +460,9 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       };
       u._synergyDefPierceApplied = true;
     }
+    u.initialAtk = Number(u.atk || 0);
+    u.initialDef = Number(u.def || 0);
+    u.initialSpd = Number(u.spd || 0);
   }
 
   const gCtxOpts = {
@@ -526,7 +537,6 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       applyTruTienTeamSuppression(wielder, enemies);
     }
   }
-  pushStartEvents(triggerGenesisBattleStart(teamA, teamB, rng, gCtxOpts));
   if (leaderA && leaderB) {
     pushStartEvents(triggerBattleStart(leaderA, leaderB, rng, gCtxOpts));
     applyTruTienTeamSuppression(leaderA, teamB);
@@ -564,7 +574,13 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       pet: enemyLeader.pet || null,
       domainLoadout: enemyLeader.domainLoadout || {},
       domainRuntime: enemyLeader.domainRuntime || { own: null, incomingDebuffs: {} },
-      state: createInitialCombatState(),
+      state: {
+        ...createInitialCombatState(),
+        haxLockedTurns: Number(enemyLeader.state?.haxLockedTurns || 0),
+        antiImmortalityTurns: Number(enemyLeader.state?.antiImmortalityTurns || 0),
+        antiShieldTurns: Number(enemyLeader.state?.antiShieldTurns || 0),
+        stunImmuneTurns: Number(enemyLeader.state?.stunImmuneTurns || 0),
+      },
     };
     const prevDummySpd = Number(dummyEnemy.spd || 0);
     pushStartEvents(triggerBattleStart(unit, dummyEnemy, rng, gCtxOpts), unit.id);
@@ -608,6 +624,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       );
     }
   }
+  pushStartEvents(triggerGenesisBattleStart(teamA, teamB, rng, gCtxOpts));
   // Đảm bảo không thành viên nào trong đội địch giữ lại khiên / bất tử đầu trận khi phe ta có Tru Tiên
   for (const [allies, enemies] of [[teamA, teamB], [teamB, teamA]]) {
     for (const wielder of allies) {
@@ -780,6 +797,11 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
                   attacker: enemyLeader,
                   ...gCtxOpts,
                 });
+                const totalDomDot = (dotAbs.hpLoss || 0) + (dotAbs.absorbed || 0);
+                if (totalDomDot > 0) {
+                  if (member.state?.ultimate?.active) member.state.ultimate.dmgTaken = (member.state.ultimate.dmgTaken || 0) + totalDomDot;
+                  if (enemyLeader?.state?.ultimate?.active) enemyLeader.state.ultimate.dmgDealt = (enemyLeader.state.ultimate.dmgDealt || 0) + totalDomDot;
+                }
                 const shTag = dotAbs.absorbed > 0 ? ` *(khiên chặn ${dotAbs.absorbed.toLocaleString('vi-VN')})*` : '';
                 thisTurnLines.push(`  • ${em('su_el_hoa')} **[Thiêu Đốt Vực]** **${member.name}** chịu \`-${dotAbs.hpLoss.toLocaleString('vi-VN')} HP\`${shTag} *(còn ${member.currentHp.toLocaleString('vi-VN')}/${member.maxHp.toLocaleString('vi-VN')})*`);
                 turnCollector.push({
@@ -1118,7 +1140,13 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
                 pushSubStep('on_hit', `Bào -${burnRes.drained} Linh Mạch địch${burnRes.brokeEnemyDomain ? ' (Vỡ Vực → Mode Shock!)' : ''}`);
               }
               if (burnRes.brokeEnemyDomain) {
-                syncDomainModifiersAndMaxHp(leaderA, leaderB, domainState, [], turn, gCtxOpts);
+                const syncEvents = [];
+                syncDomainModifiersAndMaxHp(leaderA, leaderB, domainState, syncEvents, turn, gCtxOpts);
+                for (const ev of syncEvents) {
+                  turnEvents.push(ev);
+                  const eTxt = cleanInlineMarkdown(ev?.desc || ev?.skill || '');
+                  if (eTxt) pushSubStep('on_hit', ev.skill || eTxt);
+                }
                 const runtimeA = leaderA.domainRuntime || { own: {}, incomingDebuffs: {}, side: domainState.attacker };
                 const runtimeB = leaderB.domainRuntime || { own: {}, incomingDebuffs: {}, side: domainState.defender };
                 for (const u of teamA) u.domainRuntime = u === leaderA ? runtimeA : cloneDomainRuntime(runtimeA);
@@ -1239,6 +1267,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             const refRes = applyPostShieldReflect(defender, striker, damageRecv, dmgToApply, absorbedByShield, { turnNumber: turn, ...gCtxOpts });
             const totalRefOut = refRes.hpLoss + refRes.absorbed;
             if (totalRefOut > 0) {
+              if (striker.state?.ultimate?.active) striker.state.ultimate.dmgTaken = (striker.state.ultimate.dmgTaken || 0) + totalRefOut;
+              if (defender.state?.ultimate?.active) defender.state.ultimate.dmgDealt = (defender.state.ultimate.dmgDealt || 0) + totalRefOut;
               const shTag = refRes.absorbed > 0 ? ` (khiên chặn ${refRes.absorbed.toLocaleString('vi-VN')})` : '';
               pushSubStep('reflect', `Phản Đòn -${refRes.hpLoss.toLocaleString('vi-VN')} ST${shTag}`);
             }
@@ -1769,7 +1799,10 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     const fatTxt = u.fatiguePenaltyPct > 0 ? ` • Mệt -${u.fatiguePenaltyPct}%` : '';
     const domTxt = idx === 0 && u.domainLoadout?.domain ? ` • Vực Đội Trưởng: **${u.domainLoadout.domain.name}**` : '';
     const setTxt = u.setBonus?.active ? ` • ${u.setBonus.badgeText}` : '';
-    return `• ${idx === 0 ? `${uiEm('ui_crown_king')} ` : ''}**${u.name}** (${u.pet.pet_name} • Hệ ${u.pet.element} • Lv.${u.pet.level} • ${u.pet.star} Sao${fatTxt}) — \`${Number(u.powerScore).toLocaleString('vi-VN')} Lực\` | ATK \`${u.atk.toLocaleString('vi-VN')}\` • DEF \`${u.def.toLocaleString('vi-VN')}\` • SPD \`${u.spd.toLocaleString('vi-VN')}\` • HP \`${u.initialMaxHp.toLocaleString('vi-VN')}\` | Pháp Bảo: ${eqList}${domTxt}${setTxt}`;
+    const dispAtk = Number(u.initialAtk ?? u.atk ?? 0);
+    const dispDef = Number(u.initialDef ?? u.def ?? 0);
+    const dispSpd = Number(u.initialSpd ?? u.spd ?? 0);
+    return `• ${idx === 0 ? `${uiEm('ui_crown_king')} ` : ''}**${u.name}** (${u.pet.pet_name} • Hệ ${u.pet.element} • Lv.${u.pet.level} • ${u.pet.star} Sao${fatTxt}) — \`${Number(u.powerScore).toLocaleString('vi-VN')} Lực\` | ATK \`${dispAtk.toLocaleString('vi-VN')}\` • DEF \`${dispDef.toLocaleString('vi-VN')}\` • SPD \`${dispSpd.toLocaleString('vi-VN')}\` • HP \`${u.initialMaxHp.toLocaleString('vi-VN')}\` | Pháp Bảo: ${eqList}${domTxt}${setTxt}`;
   };
 
   const leftRosterHeading = opts.leftTitle || `Phe Khiêu Chiến (${teamA.length} người)`;
@@ -1859,9 +1892,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       pet: u.pet,
       ultCount: Number(u.state?.ultimate?.triggerCount || 0),
       equipment: u.equipment || {},
-      atk: u.atk,
-      def: u.def,
-      spd: u.spd,
+      atk: u.initialAtk ?? u.atk,
+      def: u.initialDef ?? u.def,
+      spd: u.initialSpd ?? u.spd,
+      finalAtk: u.atk,
+      finalDef: u.def,
+      finalSpd: u.spd,
       maxHp: u.initialMaxHp,
       effectiveMaxHp: u.maxHp,
       currentHp: u.currentHp,
@@ -1898,9 +1934,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       pet: u.pet,
       ultCount: Number(u.state?.ultimate?.triggerCount || 0),
       equipment: u.equipment || {},
-      atk: u.atk,
-      def: u.def,
-      spd: u.spd,
+      atk: u.initialAtk ?? u.atk,
+      def: u.initialDef ?? u.def,
+      spd: u.initialSpd ?? u.spd,
+      finalAtk: u.atk,
+      finalDef: u.def,
+      finalSpd: u.spd,
       maxHp: u.initialMaxHp,
       effectiveMaxHp: u.maxHp,
       currentHp: u.currentHp,

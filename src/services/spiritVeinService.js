@@ -49,9 +49,99 @@ export const FATIGUE_GAIN_PER_CAPTURE = 25;
 export const FATIGUE_PVP_ROBBED_HEAL = 15;
 export const FATIGUE_MAX_PCT = 90;
 export const FATIGUE_DECAY_PER_HOUR = 10;
+export const VEIN_RESET_DROP_MIN_HOLD_MINUTES = 15;
 
 async function withVeinLock(key, fn) {
-  return withGlobalUserLock(key || 'global', fn);
+  return withGlobalUserLock(key || '~vein_global', fn);
+}
+
+/**
+ * Xây dựng snapshot PvP cho phe thủ mỏ Linh Mạch:
+ * - Bảo toàn đầy đủ `phapTuong`, `phapTuongEffects`, `ptCritRatePreScaled`, `signatureSetBonus`, `bonusCrit`.
+ * - Đánh dấu `fatigueApplied: true` vì `challengerUnits` đã được `applyFatigueToCombatant` trừ % mệt mỏi 1 lần khi công mỏ.
+ */
+export function buildHolderSnapshotUnit(u, isLeader = false) {
+  return {
+    id: u.id,
+    name: u.name,
+    avatarUrl: u.avatarUrl || null,
+    petType: u.petType || u.pet?.pet_type || 'hoa_thach_nham_nham',
+    isEvolved: Boolean(u.isEvolved || u.pet?.is_evolved),
+    isHonNguyen: Boolean(u.isHonNguyen || u.pet?.is_hon_nguyen || u.pet?.isHonNguyen),
+    petRarity: u.petRarity || u.pet?.rarity || 'Phàm Phẩm',
+    petRarityKey: u.petRarityKey || u.pet?.rarity_key || 'common',
+    ultimateDef: u.ultimateDef || u.state?.ultimate?.ultDef || null,
+    ultimateActive: Boolean(u.state?.ultimate?.active || u.ultimateActive),
+    setBonus: u.setBonus || null,
+    signatureSetBonus: u.signatureSetBonus || null,
+    phapTuong: u.phapTuong || null,
+    phapTuongEffects: u.phapTuongEffects || null,
+    ptCritRatePreScaled: Boolean(u.ptCritRatePreScaled || u.state?._ptCritRatePreScaled),
+    bonusCrit: Number(u.bonusCrit || 0),
+    pet: {
+      ...(u.pet || {}),
+      pet_type: u.pet?.pet_type || u.petType || 'hoa_thach_nham_nham',
+      is_evolved: Boolean(u.isEvolved || u.pet?.is_evolved),
+      evolved_at: u.pet?.evolved_at || u.evolved_at || null,
+      is_hon_nguyen: Boolean(u.isHonNguyen || u.pet?.is_hon_nguyen || u.pet?.isHonNguyen),
+      hon_nguyen_at: u.pet?.hon_nguyen_at || u.hon_nguyen_at || null,
+      rarity_key: u.pet?.rarity_key || u.petRarityKey || 'common',
+    },
+    equipment: u.equipment || {},
+    domainLoadout: (isLeader || u.slotIndex === 0) ? (u.domainLoadout || {}) : {},
+    baseAtk: u.baseAtk ?? u.atk,
+    baseDef: u.baseDef ?? u.def,
+    baseSpd: u.baseSpd ?? u.spd,
+    atk: u.atk,
+    def: u.def,
+    spd: u.spd,
+    maxHp: u.maxHp,
+    critRate: u.critRate || 0,
+    powerScore: u.powerScore || 0,
+    fatigueStacks: u.fatigueStacks || 0,
+    fatiguePct: u.fatiguePct ?? u.fatiguePenaltyPct ?? 0,
+    fatigueApplied: true,
+  };
+}
+
+/**
+ * Khôi phục đơn vị phòng thủ PvP từ `holder_snapshot` mà TUYỆT ĐỐI KHÔNG trừ Mệt Mỏi lần 2.
+ * - Snapshot mới có `fatigueApplied: true` (hoặc snapshot cũ trong DB đã bị scale sẵn so với `baseAtk`):
+ *   chuẩn hóa combat state với `fatiguePct: 0` rồi giữ nguyên `fatiguePct` hiển thị.
+ * - Snapshot chưa scale (`fatigueApplied: false` hoặc raw stats): áp `applyFatigueToCombatant` ĐÚNG 1 LẦN (trần 90%).
+ */
+export function buildDefenderUnitFromSnapshot(u) {
+  const rawPct = Number(
+    u?.fatiguePct
+    ?? u?.fatiguePenaltyPct
+    ?? ((Number(u?.fatigueStacks || 0)) * FATIGUE_GAIN_PER_CAPTURE),
+  );
+  const snapPct = Math.min(FATIGUE_MAX_PCT, Math.max(0, Math.round(Number.isFinite(rawPct) ? rawPct : 0)));
+  const snapStacks = snapPct > 0 ? Math.min(4, Math.ceil(snapPct / 25)) : 0;
+  const mult = Math.max(0.10, 1 - snapPct / 100);
+  const isLegacyAlreadyScaled = u?.fatigueApplied === undefined
+    && snapPct > 0
+    && Number.isFinite(Number(u?.baseAtk))
+    && Number(u?.baseAtk) > 0
+    && Number(u?.atk) < Number(u?.baseAtk)
+    && Math.abs(Number(u?.atk) - Math.max(10, Math.round(Number(u.baseAtk) * mult))) <= 2;
+
+  if (u?.fatigueApplied === true || isLegacyAlreadyScaled) {
+    const normalized = applyFatigueToCombatant(u, { fatiguePct: 0 });
+    return {
+      ...normalized,
+      fatiguePct: snapPct,
+      fatiguePenaltyPct: snapPct,
+      fatigueStacks: snapStacks,
+      fatigueApplied: true,
+    };
+  }
+
+  const scaled = applyFatigueToCombatant(u, { fatiguePct: snapPct });
+  return {
+    ...scaled,
+    fatigueApplied: true,
+  };
 }
 
 export function getVnHourInfo(date = new Date()) {
@@ -233,7 +323,7 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
   const db = opts.supabase !== undefined ? opts.supabase : supabase;
   if (!db || !session) return { paidTotal: 0, perMember: 0, clanBonus: 0, minutes: 0, resetCardDrops: [] };
 
-  return withVeinLock(`vein_settle:${session.session_id}`, async () => {
+  return withVeinLock(`~vein_settle:${session.session_id}`, async () => {
     const { data: fresh } = await db
       .from('spirit_vein_sessions')
       .select('*')
@@ -264,6 +354,10 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
       const nowIso = new Date().toISOString();
       if (perMember > 0) {
         const isSpPlusVein = SPIRIT_VEIN_SP_PLUS_TIERS.has(String(cur.tier_code || '').trim());
+        // Chống farm thẻ Reset bằng cướp/bỏ mỏ mỗi 1 phút: chỉ roll khi tất toán cuối giờ (markSettled)
+        // HOẶC khi giữ mỏ thực sự >= 15 phút (và không phải tự ý bỏ mỏ đi /explorer).
+        const eligibleForResetDrop = isSpPlusVein
+          && (Boolean(markSettled) || (!opts.skipResetCardDrop && minutes >= VEIN_RESET_DROP_MIN_HOLD_MINUTES));
         const dropRng = typeof opts.dropRng === 'function'
           ? opts.dropRng
           : (typeof opts.rng === 'function' ? opts.rng : Math.random);
@@ -276,7 +370,7 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
           if (memberPayout > 0) {
             await adjustUserLinhThachAtomic(uid, memberPayout, { client: db });
           }
-          if (isSpPlusVein) {
+          if (eligibleForResetDrop) {
             const crossDrop = await tryGrantResetCardDrop(db, uid, 'life_skill', { rng: dropRng });
             if (crossDrop.granted || crossDrop.capped) {
               resetCardDrops.push({
@@ -339,7 +433,7 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
 export async function settleExpiredSpiritVeins(now = new Date(), opts = {}) {
   const db = opts.supabase !== undefined ? opts.supabase : supabase;
   if (!db) return [];
-  return withVeinLock('vein_expire', async () => {
+  return withVeinLock('~vein_expire', async () => {
     const nowIso = now.toISOString();
     const { data: expired } = await db
       .from('spirit_vein_sessions')
@@ -377,7 +471,7 @@ export async function forfeitUserSpiritVeinsForExplorer(userId, now = new Date()
   const cancelled = [];
   const nowIso = now.toISOString();
   for (const vein of heldRows) {
-    await settleVeinIncomeSegment(vein, now, false).catch(() => {});
+    await settleVeinIncomeSegment(vein, now, false, { skipResetCardDrop: true }).catch(() => {});
     const oldMembers = Array.isArray(vein.holder_member_ids) ? vein.holder_member_ids.filter(Boolean) : [];
     const remainingMembers = oldMembers.filter((uid) => String(uid) !== cleanId);
     const shouldClearWholeMine = vein.holder_leader_id === cleanId || remainingMembers.length === 0;
@@ -693,276 +787,311 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
   const slotMatch = targetStr.match(/^(?:slot_)?([1-4])$/);
   const requestedSlot = slotMatch ? Number(slotMatch[1]) : null;
   const legacyGroup = targetStr === 'high' ? 'high' : (targetStr === 'low' ? 'low' : null);
-  const lockKey = requestedSlot ? `vein:slot_${requestedSlot}` : `vein:${legacyGroup || 'slot_1'}`;
+  const lockKey = requestedSlot ? `~vein:slot_${requestedSlot}` : `~vein:${legacyGroup || 'slot_1'}`;
   const now = opts.now instanceof Date ? opts.now : new Date();
 
   await settleExpiredSpiritVeins(now);
 
-  let challengeResult = null;
-  let postWinContext = null;
+  // Khóa theo toàn bộ thành viên tổ đội TRƯỚC khi khóa ô mỏ (`userId < ~vein:slot_N`) để:
+  // 1) Chống đánh song song 2 mỏ khác nhau né +25% Mệt Mỏi và ghi đè `spirit_vein_fatigue`.
+  // 2) Đảm bảo thứ tự khóa toàn cục không bao giờ gây LOCK_ORDER_VIOLATION / deadlock.
+  let initialParty = await getUserPartyRecord(cleanId);
+  let lockedMemberIds = initialParty ? initialParty.member_ids.slice(0, 3) : [cleanId];
+  let challengeOutcome = null;
 
-  challengeResult = await withVeinLock(lockKey, async () => {
-    const overview = await getSpiritVeinsOverview(cleanId, { now, forceOpen: opts.forceOpen, forceTiers: opts.forceTiers, skipSettleExpired: true });
-    if (!overview.success) return overview;
-    if (!overview.is_open) {
-      return { success: false, status: 400, error: 'VEIN_CLOSED', message: overview.description };
-    }
+  for (let lockAttempt = 0; lockAttempt < 2; lockAttempt += 1) {
+    let retryMembers = null;
 
-    const veins = overview.veins || [];
-    let vein = null;
-    if (requestedSlot) {
-      vein = veins.find((v) => Number(v.slot_index) === requestedSlot) || veins[requestedSlot - 1] || null;
-    } else if (legacyGroup === 'high') {
-      vein = veins.find((v) => v.tier_group === 'high') || veins[veins.length - 1] || null;
-    } else {
-      vein = veins.find((v) => v.tier_group === 'low') || veins[0] || null;
-    }
-    if (!vein) {
-      return { success: false, status: 404, error: 'VEIN_NOT_FOUND', message: 'Không tìm thấy mỏ Linh Mạch hiện tại.' };
-    }
+    challengeOutcome = await withGlobalUserLock(lockedMemberIds, async () => {
+      const party = await getUserPartyRecord(cleanId);
+      if (party && party.leader_id !== cleanId) {
+        return {
+          earlyReturn: {
+            success: false,
+            status: 403,
+            error: 'ONLY_LEADER_CAN_CHALLENGE',
+            message: `Chỉ **Đội Trưởng** (<@${party.leader_id}>) mới có thể phát lệnh dẫn cả Tổ Đội đi chiếm Linh Mạch!`,
+          },
+        };
+      }
 
-    // Xác định tổ đội (hoặc cá nhân nếu chưa có party)
-    const party = await getUserPartyRecord(cleanId);
-    if (party && party.leader_id !== cleanId) {
-      return {
-        success: false,
-        status: 403,
-        error: 'ONLY_LEADER_CAN_CHALLENGE',
-        message: `Chỉ **Đội Trưởng** (<@${party.leader_id}>) mới có thể phát lệnh dẫn cả Tổ Đội đi chiếm Linh Mạch!`,
-      };
-    }
+      const memberIds = party ? party.member_ids.slice(0, 3) : [cleanId];
+      const lockedSet = new Set(lockedMemberIds.map(String));
+      const membershipChanged = memberIds.length !== lockedMemberIds.length
+        || memberIds.some((uid) => !lockedSet.has(String(uid)));
+      if (membershipChanged && lockAttempt === 0) {
+        retryMembers = memberIds;
+        return null;
+      }
 
-    const memberIds = party ? party.member_ids.slice(0, 3) : [cleanId];
-    if (vein.holder_leader_id && memberIds.includes(vein.holder_leader_id)) {
-      return {
-        success: false,
-        status: 400,
-        error: 'ALREADY_HOLDING_VEIN',
-        message: `Đội của bạn đang trấn giữ **Mỏ #${vein.slot_index || 1} — Linh Mạch Hạng ${vein.tier_code}** rồi!`,
-      };
-    }
+      const veinResult = await withVeinLock(lockKey, async () => {
+        const overview = await getSpiritVeinsOverview(cleanId, { now, forceOpen: opts.forceOpen, forceTiers: opts.forceTiers, skipSettleExpired: true });
+        if (!overview.success) return { earlyReturn: overview };
+        if (!overview.is_open) {
+          return { earlyReturn: { success: false, status: 400, error: 'VEIN_CLOSED', message: overview.description } };
+        }
 
-    // Kiểm tra trạng thái Pet đang bận khám phá / trọng thương
-    const readyCheck = await checkTeamPetsReady(memberIds);
-    if (!readyCheck.ok) {
-      return { success: false, status: 400, error: readyCheck.error || 'TEAM_NOT_READY', message: readyCheck.message };
-    }
+        const veins = overview.veins || [];
+        let vein = null;
+        if (requestedSlot) {
+          vein = veins.find((v) => Number(v.slot_index) === requestedSlot) || veins[requestedSlot - 1] || null;
+        } else if (legacyGroup === 'high') {
+          vein = veins.find((v) => v.tier_group === 'high') || veins[veins.length - 1] || null;
+        } else {
+          vein = veins.find((v) => v.tier_group === 'low') || veins[0] || null;
+        }
+        if (!vein) {
+          return { earlyReturn: { success: false, status: 404, error: 'VEIN_NOT_FOUND', message: 'Không tìm thấy mỏ Linh Mạch hiện tại.' } };
+        }
 
-    const info = getVnHourInfo(now);
+        // Chặn bất kỳ thành viên nào (kể cả cựu đồng đội đã rời party) tự tấn công mỏ mình đang trấn giữ
+        const holderIds = new Set(
+          [
+            ...(Array.isArray(vein.holder_member_ids) ? vein.holder_member_ids : []),
+            vein.holder_leader_id,
+          ].filter(Boolean).map(String),
+        );
+        const overlappingMemberId = memberIds.find((uid) => holderIds.has(String(uid)));
+        if (overlappingMemberId) {
+          return {
+            earlyReturn: {
+              success: false,
+              status: 400,
+              error: 'ALREADY_HOLDING_VEIN',
+              message: `Thành viên <@${overlappingMemberId}> trong đội của bạn đang trấn giữ **Mỏ #${vein.slot_index || 1} — Linh Mạch Hạng ${vein.tier_code}** rồi!`,
+            },
+          };
+        }
 
-    // Đọc Fatigue (% mệt mỏi hồi phục -10%/giờ) cho từng thành viên
-    const { data: fatRows } = await supabase
-      .from('spirit_vein_fatigue')
-      .select('user_id, consecutive_wins, fatigue_pct, fatigue_updated_at, last_hour_key, last_slot_hour, updated_at')
-      .in('user_id', memberIds);
-    const fatMap = new Map((fatRows || []).map((f) => [f.user_id, f]));
+        // Kiểm tra trạng thái Pet đang bận khám phá / trọng thương
+        const readyCheck = await checkTeamPetsReady(memberIds);
+        if (!readyCheck.ok) {
+          return { earlyReturn: { success: false, status: 400, error: readyCheck.error || 'TEAM_NOT_READY', message: readyCheck.message } };
+        }
 
-    // Compile chiến sĩ phe Công
-    const challengerUnits = [];
-    const { data: memberUsers } = await supabase.from('users').select('user_id, clan_id').in('user_id', memberIds);
-    const clanSet = new Set((memberUsers || []).map((u) => u.clan_id).filter(Boolean));
-    const sharedClanId = (clanSet.size === 1 && (memberUsers || []).length === memberIds.length)
-      ? Array.from(clanSet)[0]
-      : null;
+        const info = getVnHourInfo(now);
 
-    for (const uid of memberIds) {
-      await ensureUserInitialized(uid, {});
-      const compiled = await compileCombatant(uid, 'attacker');
-      const fi = computeCurrentFatigueInfo(fatMap.get(uid), now);
-      challengerUnits.push(applyFatigueToCombatant(compiled, { fatiguePct: fi.fatiguePct }));
-    }
+        // Đọc Fatigue (% mệt mỏi hồi phục -10%/giờ) cho từng thành viên (đã được khóa theo user_id ở vòng ngoài)
+        const { data: fatRows } = await supabase
+          .from('spirit_vein_fatigue')
+          .select('user_id, consecutive_wins, fatigue_pct, fatigue_updated_at, last_hour_key, last_slot_hour, updated_at')
+          .in('user_id', memberIds);
+        const fatMap = new Map((fatRows || []).map((f) => [String(f.user_id), f]));
 
-    // Xác định phe Thủ: BOSS Linh Mạch (nếu mỏ trống) HOẶC Snapshot đội đang giữ mỏ (3v3!)
-    let defenderUnits = [];
-    let isPvpTakeover = false;
-    if (vein.holder_leader_id && Array.isArray(vein.holder_snapshot) && vein.holder_snapshot.length > 0) {
-      isPvpTakeover = true;
-      defenderUnits = vein.holder_snapshot.map((u) => {
-        const snapPct = u.fatiguePct ?? u.fatiguePenaltyPct ?? ((Number(u.fatigueStacks || 0)) * FATIGUE_GAIN_PER_CAPTURE);
-        return applyFatigueToCombatant(u, { fatiguePct: snapPct });
-      });
-    } else {
-      const tierDef = V14_SPIRIT_VEIN_TIERS.find((t) => t.tier_code === vein.tier_code) || V14_SPIRIT_VEIN_TIERS[0];
-      defenderUnits = [buildBossCombatant(tierDef)];
-    }
+        // Compile chiến sĩ phe Công
+        const challengerUnits = [];
+        const { data: memberUsers } = await supabase.from('users').select('user_id, clan_id').in('user_id', memberIds);
+        const clanSet = new Set((memberUsers || []).map((u) => u.clan_id).filter(Boolean));
+        const sharedClanId = (clanSet.size === 1 && (memberUsers || []).length === memberIds.length)
+          ? Array.from(clanSet)[0]
+          : null;
 
-    // Chạy mô phỏng trận chiến Tổ Đội!
-    const battle = simulateTeamBattle(challengerUnits, defenderUnits, {
-      mode: isPvpTakeover ? '3v3' : '3vBoss',
-      maxTurns: 60,
-      defenderWinsOnTimeout: !isPvpTakeover,
-      veinLabel: `MỎ #${vein.slot_index || 1} • HẠNG ${vein.tier_code} • ${vein.boss_name}`,
-      rng: opts.rng,
-    });
+        for (const uid of memberIds) {
+          await ensureUserInitialized(uid, {});
+          const compiled = await compileCombatant(uid, 'attacker');
+          const fi = computeCurrentFatigueInfo(fatMap.get(String(uid)), now);
+          challengerUnits.push(applyFatigueToCombatant(compiled, { fatiguePct: fi.fatiguePct }));
+        }
 
-    if (opts.preRender !== false && battle?.battleId) {
-      void withCanvasRenderSlot(`vein:${battle.battleId}:webp`, async () => {
-        const hit = getCachedTurnBuffer(battle.battleId, 'team_final');
-        if (hit) return hit;
-        const buf = await renderTeamBattleCard(battle, { format: 'webp', renderTarget: 'team_battle' });
-        if (buf) setCachedTurnBuffer(battle.battleId, 'team_final', buf);
-        return buf;
-      }).catch(() => null);
-    }
+        // Xác định phe Thủ: BOSS Linh Mạch (nếu mỏ trống) HOẶC Snapshot đội đang giữ mỏ (3v3!)
+        // Dùng buildDefenderUnitFromSnapshot để KHÔNG trừ Mệt Mỏi lần 2 lên snapshot đã scale sẵn!
+        let defenderUnits = [];
+        let isPvpTakeover = false;
+        if (vein.holder_leader_id && Array.isArray(vein.holder_snapshot) && vein.holder_snapshot.length > 0) {
+          isPvpTakeover = true;
+          defenderUnits = vein.holder_snapshot.map((u) => buildDefenderUnitFromSnapshot(u));
+        } else {
+          const tierDef = V14_SPIRIT_VEIN_TIERS.find((t) => t.tier_code === vein.tier_code) || V14_SPIRIT_VEIN_TIERS[0];
+          defenderUnits = [buildBossCombatant(tierDef)];
+        }
 
-    const won = battle.winnerSide === 'A';
-    let oldHolderSettlement = null;
-    let robbedFatigueHealApplied = false;
+        // Chạy mô phỏng trận chiến Tổ Đội!
+        const battle = simulateTeamBattle(challengerUnits, defenderUnits, {
+          mode: isPvpTakeover ? '3v3' : '3vBoss',
+          maxTurns: 60,
+          defenderWinsOnTimeout: !isPvpTakeover,
+          veinLabel: `MỎ #${vein.slot_index || 1} • HẠNG ${vein.tier_code} • ${vein.boss_name}`,
+          rng: opts.rng,
+        });
 
-    if (won) {
-      const econCfg = getRuntimeConfig('economy_misc');
-      const fatiguePerCap = Number(econCfg.veinFatiguePerCap ?? FATIGUE_GAIN_PER_CAPTURE);
-      const fatigueMax = Number(econCfg.veinFatigueMax ?? FATIGUE_MAX_PCT);
-      // Nếu cướp từ đội khác -> tất toán phần LT đội cũ đã tích lũy & hồi -15% Mệt Mỏi (25% -> còn 10%) cho đội bị cướp
-      if (vein.holder_leader_id) {
-        oldHolderSettlement = await settleVeinIncomeSegment(vein, now, false);
-        const oldMemberIds = Array.isArray(vein.holder_member_ids) && vein.holder_member_ids.length > 0
-          ? vein.holder_member_ids.filter(Boolean)
-          : [vein.holder_leader_id];
-        const robbedIds = oldMemberIds.filter((oid) => !memberIds.includes(oid));
-        if (robbedIds.length > 0) {
-          const { data: oldFatRows } = await supabase
-            .from('spirit_vein_fatigue')
-            .select('user_id, consecutive_wins, fatigue_pct, fatigue_updated_at, last_hour_key, last_slot_hour, updated_at')
-            .in('user_id', robbedIds);
-          const oldFatMap = new Map((oldFatRows || []).map((r) => [r.user_id, r]));
-          const healNowIso = now.toISOString();
-          for (const oid of robbedIds) {
-            const oRow = oldFatMap.get(oid);
-            const oInfo = computeCurrentFatigueInfo(oRow, now);
-            if (oInfo.fatiguePct <= 0) continue;
-            const healedPct = Math.max(0, oInfo.fatiguePct - FATIGUE_PVP_ROBBED_HEAL);
-            await supabase.from('spirit_vein_fatigue').upsert({
-              user_id: oid,
-              fatigue_pct: healedPct,
-              fatigue_updated_at: healNowIso,
-              consecutive_wins: healedPct > 0 ? Math.min(4, Math.ceil(healedPct / Math.max(1, fatiguePerCap))) : 0,
-              last_slot_hour: oRow?.last_slot_hour || info.hourKey,
-              last_hour_key: oRow?.last_hour_key || info.hourKey,
-              updated_at: healNowIso,
-            }, { onConflict: 'user_id' });
-            robbedFatigueHealApplied = true;
+        if (opts.preRender !== false && battle?.battleId) {
+          void withCanvasRenderSlot(`vein:${battle.battleId}:webp`, async () => {
+            const hit = getCachedTurnBuffer(battle.battleId, 'team_final');
+            if (hit) return hit;
+            const buf = await renderTeamBattleCard(battle, { format: 'webp', renderTarget: 'team_battle' });
+            if (buf) setCachedTurnBuffer(battle.battleId, 'team_final', buf);
+            return buf;
+          }).catch(() => null);
+        }
+
+        const won = battle.winnerSide === 'A';
+        let oldHolderSettlement = null;
+        let robbedIds = [];
+        const econCfg = getRuntimeConfig('economy_misc');
+        const fatiguePerCap = Number(econCfg.veinFatiguePerCap ?? FATIGUE_GAIN_PER_CAPTURE);
+        const fatigueMax = Number(econCfg.veinFatigueMax ?? FATIGUE_MAX_PCT);
+        const nowIso = now.toISOString();
+
+        if (won) {
+          // Nếu cướp từ đội khác -> tất toán phần LT đội cũ đã tích lũy & ghi nhận danh sách hồi -15% Mệt Mỏi
+          if (vein.holder_leader_id) {
+            oldHolderSettlement = await settleVeinIncomeSegment(vein, now, false);
+            const oldMemberIds = Array.isArray(vein.holder_member_ids) && vein.holder_member_ids.length > 0
+              ? vein.holder_member_ids.filter(Boolean)
+              : [vein.holder_leader_id];
+            robbedIds = oldMemberIds.filter((oid) => !memberIds.map(String).includes(String(oid)));
           }
+
+          const snapshotPayload = challengerUnits.map((u, idx) => buildHolderSnapshotUnit(u, idx === 0));
+
+          await supabase
+            .from('spirit_vein_sessions')
+            .update({
+              holder_party_id: party?.party_id || null,
+              holder_leader_id: cleanId,
+              holder_clan_id: sharedClanId,
+              holder_member_ids: memberIds,
+              holder_snapshot: snapshotPayload,
+              captured_at: nowIso,
+              last_settled_at: nowIso,
+              updated_at: nowIso,
+            })
+            .eq('session_id', vein.session_id);
+        }
+
+        return {
+          vein,
+          memberIds,
+          sharedClanId,
+          isPvpTakeover,
+          battle,
+          won,
+          oldHolderSettlement,
+          robbedIds,
+          fatMap,
+          fatiguePerCap,
+          fatigueMax,
+          info,
+          nowIso,
+        };
+      });
+
+      if (!veinResult || veinResult.earlyReturn) {
+        return veinResult;
+      }
+
+      // Cập nhật Fatigue của đội công NGAY TRONG `withGlobalUserLock(memberIds)` sau khi nhả khóa mỏ,
+      // đồng thời đọc lại bảng `spirit_vein_fatigue` mới nhất để không bao giờ ghi đè cập nhật mới hơn.
+      if (veinResult.won && veinResult.info) {
+        const { memberIds: mIds, fatMap: preFatMap, fatiguePerCap: fPerCap, fatigueMax: fMax, info: pInfo, nowIso: pNowIso } = veinResult;
+        const { data: freshFatRows } = await supabase
+          .from('spirit_vein_fatigue')
+          .select('user_id, consecutive_wins, fatigue_pct, fatigue_updated_at, last_hour_key, last_slot_hour, updated_at')
+          .in('user_id', mIds);
+        const freshFatMap = new Map((freshFatRows || []).map((f) => [String(f.user_id), f]));
+
+        for (const uid of mIds) {
+          const fRow = freshFatMap.get(String(uid)) || preFatMap.get(String(uid));
+          const curInfo = computeCurrentFatigueInfo(fRow, now);
+          const onsenCharm = await consumeSouvenirBuff(uid, 'souvenir_onsen_charm', now).catch(() => null);
+          const effFatigueAdd = Math.max(0, fPerCap - Number(onsenCharm?.fatigue_reduce_pct || 0));
+          const nextPct = Math.min(fMax, curInfo.fatiguePct + effFatigueAdd);
+          await supabase.from('spirit_vein_fatigue').upsert({
+            user_id: uid,
+            fatigue_pct: nextPct,
+            fatigue_updated_at: pNowIso,
+            consecutive_wins: nextPct > 0 ? Math.min(4, Math.ceil(nextPct / Math.max(1, fPerCap))) : 0,
+            last_slot_hour: pInfo.hourKey,
+            last_hour_key: pInfo.hourKey,
+            updated_at: pNowIso,
+          }, { onConflict: 'user_id' });
         }
       }
 
-      const nowIso = now.toISOString();
-      const snapshotPayload = challengerUnits.map((u) => ({
-        id: u.id,
-        name: u.name,
-        avatarUrl: u.avatarUrl || null,
-        petType: u.petType || u.pet?.pet_type || 'hoa_thach_nham_nham',
-        isEvolved: Boolean(u.isEvolved || u.pet?.is_evolved),
-        isHonNguyen: Boolean(u.isHonNguyen || u.pet?.is_hon_nguyen || u.pet?.isHonNguyen),
-        petRarity: u.petRarity || u.pet?.rarity || 'Phàm Phẩm',
-        petRarityKey: u.petRarityKey || u.pet?.rarity_key || 'common',
-        ultimateDef: u.ultimateDef || u.state?.ultimate?.ultDef || null,
-        ultimateActive: Boolean(u.state?.ultimate?.active),
-        setBonus: u.setBonus || null,
-        pet: {
-          ...(u.pet || {}),
-          pet_type: u.pet?.pet_type || u.petType || 'hoa_thach_nham_nham',
-          is_evolved: Boolean(u.isEvolved || u.pet?.is_evolved),
-          evolved_at: u.pet?.evolved_at || u.evolved_at || null,
-          is_hon_nguyen: Boolean(u.isHonNguyen || u.pet?.is_hon_nguyen || u.pet?.isHonNguyen),
-          hon_nguyen_at: u.pet?.hon_nguyen_at || u.hon_nguyen_at || null,
-          rarity_key: u.pet?.rarity_key || u.petRarityKey || 'common',
-        },
-        equipment: u.equipment || {},
-        domainLoadout: u.slotIndex === 0 || u.id === challengerUnits[0].id ? (u.domainLoadout || {}) : {},
-        baseAtk: u.baseAtk ?? u.atk,
-        baseDef: u.baseDef ?? u.def,
-        baseSpd: u.baseSpd ?? u.spd,
-        atk: u.atk,
-        def: u.def,
-        spd: u.spd,
-        maxHp: u.maxHp,
-        critRate: u.critRate || 0,
-        powerScore: u.powerScore || 0,
-        fatigueStacks: u.fatigueStacks || 0,
-        fatiguePct: u.fatiguePct ?? u.fatiguePenaltyPct ?? 0,
-      }));
-
-      await supabase
-        .from('spirit_vein_sessions')
-        .update({
-          holder_party_id: party?.party_id || null,
-          holder_leader_id: cleanId,
-          holder_clan_id: sharedClanId,
-          holder_member_ids: memberIds,
-          holder_snapshot: snapshotPayload,
-          captured_at: nowIso,
-          last_settled_at: nowIso,
-          updated_at: nowIso,
-        })
-        .eq('session_id', vein.session_id);
-
-      // Đánh dấu dữ liệu cập nhật mệt mỏi sau khi thoát lockKey để tránh xung đột thứ tự khóa (vein: > user_id)
-      postWinContext = { memberIds, fatMap, fatiguePerCap, fatigueMax, info, nowIso };
-    } else {
-      postWinContext = { memberIds, won: false };
-    }
-
-    const lt = em('su_linhthach');
-    const perMinEach = Math.floor(Number(vein.lt_per_min) / memberIds.length);
-    const outcomeMsg = [
-      battle.summaryLine,
-      won
-        ? `${uiEm('ui_flag_capture')} **CHIẾM MỎ THÀNH CÔNG!** Đội của <@${cleanId}> (**${memberIds.length} người**) đã tiếp quản **Linh Mạch Hạng ${vein.tier_code}** (**${vein.lt_per_min} ${lt}/phút**, chia đều ~**${perMinEach} ${lt}/phút/người**${sharedClanId ? ' + **15% vào Ngân Khố Gia Tộc**' : ''})!`
-        : `${uiEm('ui_heart_broken')} **KHIÊU CHIẾN THẤT BẠI!** ${isPvpTakeover ? `Đội của <@${vein.holder_leader_id}> vẫn giữ vững Linh Mạch Hạng ${vein.tier_code}!` : `BOSS **${vein.boss_name}** quá hùng mạnh — hãy rủ đủ Tổ Đội 3 người bằng \`/party\` nhé!`}`,
-      oldHolderSettlement?.paidTotal > 0
-        ? `• *(Đội cũ đã được tất toán **${oldHolderSettlement.paidTotal.toLocaleString('vi-VN')}** ${lt} cho **${oldHolderSettlement.minutes} phút** giữ mỏ trước đó)*`
-        : '',
-      robbedFatigueHealApplied
-        ? `• *(Đội bị cướp mỏ được hồi **-${FATIGUE_PVP_ROBBED_HEAL}% Mệt Mỏi** — chỉ còn giữ **10%** mệt mỏi cho mỏ vừa mất)*`
-        : '',
-      battle.highlights.length > 0 ? `\n**Diễn Biến Tiêu Biểu:**\n${battle.highlights.slice(0, 4).map((h) => `• ${h}`).join('\n')}` : '',
-      battle.webLogUrl ? `• ${em('su_wiki_scroll')} [Xem Full Nhật Ký Chiến Báo Trên Web](${battle.webLogUrl})` : '',
-    ].filter(Boolean).join('\n');
-
-    const outcomeTitle = `${em('vein_mine_sp')} CHIẾN BÁO MỎ #${vein.slot_index || 1} — HẠNG ${vein.tier_code}`;
-    return {
-      success: true,
-      won,
-      is_pvp_takeover: isPvpTakeover,
-      vein_tier: vein.tier_code,
-      battle_id: battle.battleId,
-      title: outcomeTitle,
-      description: outcomeMsg,
-      battle_image_url: battle.imageUrl,
-      image_url: battle.imageUrl,
-      web_log_url: battle.webLogUrl,
-      battle,
-      message: outcomeMsg,
-    };
-  });
-
-  if (postWinContext) {
-    if (postWinContext.won !== false && postWinContext.info) {
-      const { memberIds: mIds, fatMap: fMap, fatiguePerCap: fPerCap, fatigueMax: fMax, info: pInfo, nowIso: pNowIso } = postWinContext;
-      for (const uid of mIds) {
-        const fRow = fMap.get(uid);
-        const curInfo = computeCurrentFatigueInfo(fRow, now);
-        const onsenCharm = await consumeSouvenirBuff(uid, 'souvenir_onsen_charm', now).catch(() => null);
-        const effFatigueAdd = Math.max(0, fPerCap - Number(onsenCharm?.fatigue_reduce_pct || 0));
-        const nextPct = Math.min(fMax, curInfo.fatiguePct + effFatigueAdd);
-        await supabase.from('spirit_vein_fatigue').upsert({
-          user_id: uid,
-          fatigue_pct: nextPct,
-          fatigue_updated_at: pNowIso,
-          consecutive_wins: nextPct > 0 ? Math.min(4, Math.ceil(nextPct / Math.max(1, fPerCap))) : 0,
-          last_slot_hour: pInfo.hourKey,
-          last_hour_key: pInfo.hourKey,
-          updated_at: pNowIso,
-        }, { onConflict: 'user_id' });
+      for (const uid of veinResult.memberIds || []) {
+        await grantCombatBondPoints(uid, 'tower_vein', 3, { now }).catch(() => null);
       }
+
+      return veinResult;
+    });
+
+    if (retryMembers) {
+      lockedMemberIds = retryMembers;
+      continue;
     }
-    for (const uid of postWinContext.memberIds || []) {
-      await grantCombatBondPoints(uid, 'tower_vein', 3, { now }).catch(() => null);
-    }
+    break;
   }
 
-  return challengeResult;
+  if (!challengeOutcome) {
+    return { success: false, status: 500, error: 'VEIN_CHALLENGE_FAILED', message: 'Không thể hoàn tất khiêu chiến Linh Mạch.' };
+  }
+  if (challengeOutcome.earlyReturn) {
+    return challengeOutcome.earlyReturn;
+  }
+
+  // Hồi -15% Mệt Mỏi cho đội bị cướp sau khi đã nhả khóa của phe công (khóa theo `robbedIds` chống race)
+  let robbedFatigueHealApplied = false;
+  if (challengeOutcome.won && Array.isArray(challengeOutcome.robbedIds) && challengeOutcome.robbedIds.length > 0) {
+    const { robbedIds, fatiguePerCap, info } = challengeOutcome;
+    await withGlobalUserLock(robbedIds, async () => {
+      const { data: oldFatRows } = await supabase
+        .from('spirit_vein_fatigue')
+        .select('user_id, consecutive_wins, fatigue_pct, fatigue_updated_at, last_hour_key, last_slot_hour, updated_at')
+        .in('user_id', robbedIds);
+      const oldFatMap = new Map((oldFatRows || []).map((r) => [String(r.user_id), r]));
+      const healNowIso = now.toISOString();
+      for (const oid of robbedIds) {
+        const oRow = oldFatMap.get(String(oid));
+        const oInfo = computeCurrentFatigueInfo(oRow, now);
+        if (oInfo.fatiguePct <= 0) continue;
+        const healedPct = Math.max(0, oInfo.fatiguePct - FATIGUE_PVP_ROBBED_HEAL);
+        await supabase.from('spirit_vein_fatigue').upsert({
+          user_id: oid,
+          fatigue_pct: healedPct,
+          fatigue_updated_at: healNowIso,
+          consecutive_wins: healedPct > 0 ? Math.min(4, Math.ceil(healedPct / Math.max(1, fatiguePerCap))) : 0,
+          last_slot_hour: oRow?.last_slot_hour || info.hourKey,
+          last_hour_key: oRow?.last_hour_key || info.hourKey,
+          updated_at: healNowIso,
+        }, { onConflict: 'user_id' });
+        robbedFatigueHealApplied = true;
+      }
+    });
+  }
+
+  const { vein, memberIds, sharedClanId, isPvpTakeover, battle, won, oldHolderSettlement } = challengeOutcome;
+  const lt = em('su_linhthach');
+  const perMinEach = Math.floor(Number(vein.lt_per_min) / memberIds.length);
+  const outcomeMsg = [
+    battle.summaryLine,
+    won
+      ? `${uiEm('ui_flag_capture')} **CHIẾM MỎ THÀNH CÔNG!** Đội của <@${cleanId}> (**${memberIds.length} người**) đã tiếp quản **Linh Mạch Hạng ${vein.tier_code}** (**${vein.lt_per_min} ${lt}/phút**, chia đều ~**${perMinEach} ${lt}/phút/người**${sharedClanId ? ' + **15% vào Ngân Khố Gia Tộc**' : ''})!`
+      : `${uiEm('ui_heart_broken')} **KHIÊU CHIẾN THẤT BẠI!** ${isPvpTakeover ? `Đội của <@${vein.holder_leader_id}> vẫn giữ vững Linh Mạch Hạng ${vein.tier_code}!` : `BOSS **${vein.boss_name}** quá hùng mạnh — hãy rủ đủ Tổ Đội 3 người bằng \`/party\` nhé!`}`,
+    oldHolderSettlement?.paidTotal > 0
+      ? `• *(Đội cũ đã được tất toán **${oldHolderSettlement.paidTotal.toLocaleString('vi-VN')}** ${lt} cho **${oldHolderSettlement.minutes} phút** giữ mỏ trước đó)*`
+      : '',
+    robbedFatigueHealApplied
+      ? `• *(Đội bị cướp mỏ được hồi **-${FATIGUE_PVP_ROBBED_HEAL}% Mệt Mỏi** — chỉ còn giữ **10%** mệt mỏi cho mỏ vừa mất)*`
+      : '',
+    battle.highlights.length > 0 ? `\n**Diễn Biến Tiêu Biểu:**\n${battle.highlights.slice(0, 4).map((h) => `• ${h}`).join('\n')}` : '',
+    battle.webLogUrl ? `• ${em('su_wiki_scroll')} [Xem Full Nhật Ký Chiến Báo Trên Web](${battle.webLogUrl})` : '',
+  ].filter(Boolean).join('\n');
+
+  const outcomeTitle = `${em('vein_mine_sp')} CHIẾN BÁO MỎ #${vein.slot_index || 1} — HẠNG ${vein.tier_code}`;
+  return {
+    success: true,
+    won,
+    is_pvp_takeover: isPvpTakeover,
+    vein_tier: vein.tier_code,
+    battle_id: battle.battleId,
+    title: outcomeTitle,
+    description: outcomeMsg,
+    battle_image_url: battle.imageUrl,
+    image_url: battle.imageUrl,
+    web_log_url: battle.webLogUrl,
+    battle,
+    message: outcomeMsg,
+  };
 }
 
 /**

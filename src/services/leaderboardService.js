@@ -487,7 +487,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
   }
 
   const dailyRewardNote = (type === 'chat' || type === 'voice')
-    ? `\n\n${uiEm('ui_gift_box')} *Chốt sổ lúc **00:00 (UTC+7)** mỗi ngày: Top 1 **500** • Top 2 **400** • Top 3 **300** ${em('su_linhthach')}!*`
+    ? `\n\n${uiEm('ui_gift_box')} *Chốt sổ lúc **00:00 (UTC+7)** mỗi ngày: Top 1 **${DAILY_ACTIVITY_REWARDS[0].toLocaleString('vi-VN')}** • Top 2 **${DAILY_ACTIVITY_REWARDS[1].toLocaleString('vi-VN')}** • Top 3 **${DAILY_ACTIVITY_REWARDS[2].toLocaleString('vi-VN')}** ${em('su_linhthach')}!*`
     : '';
 
   const fishingRecordSuffix = (type === 'fishing' && Array.isArray(extraFishingRecords) && extraFishingRecords.length > 0)

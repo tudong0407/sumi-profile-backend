@@ -2836,8 +2836,9 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
         }
       }
       const ptDrainAmp = 1 + Number(actorPtMods.statDrainDebuffScalePct || 0);
-      if (h.defDebuffPct && !isControlImmune(target, 'debuff')) {
-        applyDebuffSource(target, 'def', h.id, h.defDebuffPct * ptDrainAmp, h.defDebuffTurns || 2);
+      const flatDefDebuffPct = Number(h.defDebuffPct || h.defDebuffOnHitPct || 0);
+      if (flatDefDebuffPct > 0 && !isControlImmune(target, 'debuff')) {
+        applyDebuffSource(target, 'def', h.id, flatDefDebuffPct * ptDrainAmp, h.defDebuffTurns || 2);
       }
       if (h.defDebuffPerHitPct && !isControlImmune(target, 'debuff')) {
         applyDebuffSource(target, 'def', `${h.id}_stack`, h.defDebuffPerHitPct * ptDrainAmp, 3, {
@@ -3770,8 +3771,14 @@ export function triggerHaxTurnEnd(sideA = [], sideB = [], rng = Math.random, tur
         dungeonRules: opts?.dungeonRules,
       });
 
-      if (actor.state?.ultimate?.active && (res.hpLoss > 0 || res.absorbed > 0)) {
-        actor.state.ultimate.dmgDealt = (actor.state.ultimate.dmgDealt || 0) + res.hpLoss + res.absorbed;
+      const totalBurstOut = (res.hpLoss || 0) + (res.absorbed || 0);
+      if (totalBurstOut > 0) {
+        if (actor.state?.ultimate?.active) {
+          actor.state.ultimate.dmgDealt = (actor.state.ultimate.dmgDealt || 0) + totalBurstOut;
+        }
+        if (target.state?.ultimate?.active) {
+          target.state.ultimate.dmgTaken = (target.state.ultimate.dmgTaken || 0) + totalBurstOut;
+        }
       }
 
       let lethalSaveDesc = null;

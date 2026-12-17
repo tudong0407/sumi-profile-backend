@@ -455,6 +455,23 @@ function sanitizeMinigameDbRow(row, nowIso) {
   };
 }
 
+function computeNextCasUpdatedAt(prevUpdatedAt, nowIso) {
+  const nowMs = Date.parse(nowIso);
+  const prevMs = prevUpdatedAt ? Date.parse(prevUpdatedAt) : NaN;
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  if (Number.isFinite(prevMs) && safeNowMs <= prevMs) {
+    return new Date(prevMs + 1).toISOString();
+  }
+  return new Date(safeNowMs).toISOString();
+}
+
+function isAmbiguousNetworkError(errOrMsg) {
+  const raw = typeof errOrMsg === 'string'
+    ? errOrMsg
+    : `${errOrMsg?.code || ''} ${errOrMsg?.message || ''} ${errOrMsg?.details || ''}`;
+  return /timeout|timed out|etimedout|econnreset|econnrefused|epipe|08006|08001|57p01|524|504|502|503|fetch failed|network|socket hang up|aborted/i.test(raw);
+}
+
 async function fetchOrInitMinigameRow(db, uid, nowIso) {
   const { data, error } = await db
     .from('user_pet_minigames')
@@ -466,6 +483,7 @@ async function fetchOrInitMinigameRow(db, uid, nowIso) {
     const merged = {
       ...buildDefaultMinigameRow(uid, nowIso),
       ...data,
+      updated_at: Object.prototype.hasOwnProperty.call(data, 'updated_at') ? data.updated_at : null,
       play_date_vn: data.play_date_vn ?? data.plays_date_key ?? null,
       egg_hatched_total: Number(data.egg_hatched_total ?? data.total_eggs_hatched ?? 0),
       au_linh_codex_json: normalizeAuLinhCodexEntries(data.au_linh_codex_json),
@@ -489,6 +507,59 @@ async function persistMinigameRow(db, row, nowIso) {
     return { ok: false, error: error.message || 'THU_TRIEU_SAVE_FAILED', row: payload };
   }
   return { ok: true, error: null, row: payload };
+}
+
+async function commitMinigameRowCas(db, row, { prevUpdatedAt = null, hasPrevUpdatedAtKey = true, nowIso } = {}) {
+  const nextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowIso);
+  const payload = sanitizeMinigameDbRow(row, nextUpdatedAt);
+  let updQuery = db
+    .from('user_pet_minigames')
+    .update(payload)
+    .eq('user_id', payload.user_id);
+
+  if (prevUpdatedAt === null || prevUpdatedAt === undefined) {
+    if (hasPrevUpdatedAtKey && typeof updQuery.is === 'function') {
+      updQuery = updQuery.is('updated_at', null);
+    }
+  } else {
+    updQuery = updQuery.eq('updated_at', prevUpdatedAt);
+  }
+  let attachedSelect = false;
+  if (typeof updQuery.select === 'function') {
+    updQuery = updQuery.select('user_id');
+    attachedSelect = true;
+  }
+
+  const { data: rows, error } = await updQuery;
+  if (error) {
+    return { ok: false, conflict: false, error: error.message || 'THU_TRIEU_SAVE_FAILED', row: payload };
+  }
+  if (attachedSelect && (!Array.isArray(rows) || rows.length === 0)) {
+    return { ok: false, conflict: true, error: 'CONCURRENT_STATE_CONFLICT', row: null };
+  }
+  return { ok: true, conflict: false, error: null, row: payload };
+}
+
+async function restoreMinigameRowSafe(db, prevRowSnapshot, committedUpdatedAt) {
+  try {
+    if (!prevRowSnapshot || !prevRowSnapshot.user_id) return false;
+    let updQuery = db
+      .from('user_pet_minigames')
+      .update(prevRowSnapshot)
+      .eq('user_id', prevRowSnapshot.user_id);
+    if (committedUpdatedAt !== null && committedUpdatedAt !== undefined) {
+      updQuery = updQuery.eq('updated_at', committedUpdatedAt);
+    }
+    const { error } = await updQuery;
+    if (error) {
+      console.error('[ThuTrieu] CRITICAL rollback failed:', prevRowSnapshot.user_id, error.message || error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('[ThuTrieu] CRITICAL rollback exception:', prevRowSnapshot?.user_id, err?.message || err);
+    return false;
+  }
 }
 
 function extractEggNest(row) {
@@ -925,10 +996,23 @@ export async function completeMinigameTurn({
   nextRow.total_minigame_clears = Math.max(0, Math.floor(Number(nextRow.total_minigame_clears || 0))) + 1;
   nextRow.total_earned_lt = Math.max(0, Math.floor(Number(nextRow.total_earned_lt || 0))) + safeLt;
 
-  // Step 1: Zero/commit minigame row FIRST before crediting any LT or items!
-  const saveRes = await persistMinigameRow(db, nextRow, nowIso);
+  // Step 1: Write-Ahead Optimistic CAS commits minigame row FIRST before crediting any LT or items!
+  const hasPrevUpdatedAtKey = Boolean(prevRowSnapshot && Object.prototype.hasOwnProperty.call(prevRowSnapshot, 'updated_at'));
+  const prevUpdatedAt = prevRowSnapshot?.updated_at ?? null;
+  const saveRes = await commitMinigameRowCas(db, nextRow, { prevUpdatedAt, hasPrevUpdatedAtKey, nowIso });
   if (!saveRes.ok) {
-    console.error('[ThuTrieu] persistMinigameRow failed:', saveRes.error);
+    if (saveRes.conflict) {
+      return {
+        ok: false,
+        errorRes: thuTrieuError(
+          409,
+          'CONCURRENT_STATE_CONFLICT',
+          `${uiEm('ui_clock_timer')} PHIÊN THÚ TRIỀU ĐANG CẬP NHẬT`,
+          '• Trạng thái Thú Triều vừa thay đổi ở phiên khác. Vui lòng thử lại sau giây lát!',
+        ),
+      };
+    }
+    console.error('[ThuTrieu] commitMinigameRowCas failed:', saveRes.error);
     return {
       ok: false,
       errorRes: thuTrieuError(
@@ -939,8 +1023,9 @@ export async function completeMinigameTurn({
       ),
     };
   }
+  const committedUpdatedAt = saveRes.row?.updated_at ?? null;
 
-  // Step 2: Credit flat LT via atomic ledger; on failure -> compensating rollback of user_pet_minigames!
+  // Step 2: Credit flat LT via atomic ledger; on non-ambiguous failure -> compensating CAS rollback of user_pet_minigames!
   let newBalance = null;
   if (safeLt > 0) {
     let ltRes = null;
@@ -948,7 +1033,11 @@ export async function completeMinigameTurn({
       ltRes = await adjustUserLinhThachAtomic(uid, safeLt, { client: db });
     } catch (err) {
       console.error('[ThuTrieu] adjustUserLinhThachAtomic failed:', err?.message || err);
-      await db.from('user_pet_minigames').upsert(prevRowSnapshot, { onConflict: 'user_id' });
+      if (!isAmbiguousNetworkError(err)) {
+        await restoreMinigameRowSafe(db, prevRowSnapshot, committedUpdatedAt);
+      } else {
+        console.error('[ThuTrieu] CRITICAL ambiguous LT timeout after CAS commit — NOT reverting minigame row:', uid, safeLt);
+      }
       return {
         ok: false,
         errorRes: thuTrieuError(
@@ -960,7 +1049,11 @@ export async function completeMinigameTurn({
       };
     }
     if (!ltRes?.ok) {
-      await db.from('user_pet_minigames').upsert(prevRowSnapshot, { onConflict: 'user_id' });
+      if (!isAmbiguousNetworkError(ltRes?.error)) {
+        await restoreMinigameRowSafe(db, prevRowSnapshot, committedUpdatedAt);
+      } else {
+        console.error('[ThuTrieu] CRITICAL ambiguous LT error after CAS commit — NOT reverting minigame row:', uid, safeLt, ltRes?.error);
+      }
       return {
         ok: false,
         errorRes: thuTrieuError(
@@ -1478,7 +1571,7 @@ export async function actWaveSurvival(userId, rawAction, opts = {}) {
       return buildActiveRunConflictError(row.active_mode);
     }
 
-    const prevSnapshot = sanitizeMinigameDbRow(row, row.updated_at || nowIso);
+    const prevSnapshot = sanitizeMinigameDbRow(row, row.updated_at ?? null);
     const run = {
       ...(row.active_run_json || {}),
       drops: Array.isArray(row.active_run_json?.drops) ? [...row.active_run_json.drops] : [],
@@ -1886,7 +1979,7 @@ export async function careLinhDanEgg(userId, rawCareAction = 'qi', opts = {}) {
     const { err: quotaErr, todayVn, playsToday } = validateNewPlayQuotaAndCooldown(row, now);
     if (quotaErr) return quotaErr;
 
-    const prevSnapshot = sanitizeMinigameDbRow(row, row.updated_at || nowIso);
+    const prevSnapshot = sanitizeMinigameDbRow(row, row.updated_at ?? null);
     const codexEntries = normalizeAuLinhCodexEntries(row.au_linh_codex_json);
     const { nest: nestBefore } = ensureEggNestForPet(row, activePet, rng);
 
@@ -2243,7 +2336,7 @@ export async function chooseVanDuStep(userId, rawChoiceKey, opts = {}) {
       return buildActiveRunConflictError(row.active_mode);
     }
 
-    const prevSnapshot = sanitizeMinigameDbRow(row, row.updated_at || nowIso);
+    const prevSnapshot = sanitizeMinigameDbRow(row, row.updated_at ?? null);
     const run = {
       ...(row.active_run_json || {}),
       step_history: Array.isArray(row.active_run_json?.step_history) ? [...row.active_run_json.step_history] : [],
@@ -2533,7 +2626,7 @@ export async function harvestHoDao(userId, opts = {}) {
       return buildActiveRunConflictError(row.active_mode);
     }
 
-    const prevSnapshot = sanitizeMinigameDbRow(row, row.updated_at || nowIso);
+    const prevSnapshot = sanitizeMinigameDbRow(row, row.updated_at ?? null);
     const run = row.active_run_json || {};
     const endsAtMs = run.ends_at ? Date.parse(run.ends_at) : nowMs;
 

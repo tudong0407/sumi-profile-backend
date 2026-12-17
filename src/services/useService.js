@@ -768,6 +768,30 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
       message: `${em(cleanItem, em('su_sparkle'))} Thức ăn cá được dùng trực tiếp trong **Linh Ngư Trì (8 Ô)** tại \`/cauca\` — hãy mở \`/cauca\` và bấm nút **Cho Ăn Hồ Cá** để rải thức ăn nhé!`,
     });
   }
+  if (cleanItem === 'farm_protect_card') {
+    return finalize({
+      success: false,
+      status: 200,
+      error: 'USE_IN_FARM',
+      message: `${em('farm_protect_card', em('su_sparkle'))} **Bùa Bảo Hộ Nông Trại** tự động kích hoạt khi ô canh tác sắp héo trong \`/farm\` *(không tiêu thụ qua \`/use\`)* — hãy mở \`/farm\` để theo dõi trạng thái các ô canh tác nhé!`,
+    });
+  }
+  if (cleanItem === 'alchemy_protect_card') {
+    return finalize({
+      success: false,
+      status: 200,
+      error: 'USE_IN_ALCHEMY',
+      message: `${em('alchemy_protect_card', em('su_sparkle'))} **Bùa Bảo Hộ Lò Luyện Đan** tự động kích hoạt khi lò đan sắp cháy trong \`/luyendan\` *(không tiêu thụ qua \`/use\`)* — hãy mở \`/luyendan\` để quản lý các lò đang luyện nhé!`,
+    });
+  }
+  if (cleanItem === 'explorer_revive_elixir') {
+    return finalize({
+      success: false,
+      status: 200,
+      error: 'USE_IN_EXPLORER',
+      message: `${em('explorer_revive_elixir', em('su_sparkle'))} **Cửu Chuyển Hoàn Hồn Lộ** được dùng trực tiếp để hồi sinh Linh Thú trọng thương trong \`/explorer\` *(không tiêu thụ qua \`/use\`)* — hãy mở \`/explorer\` và bấm nút **Hồi Sinh** khi có Linh Thú bị trọng thương nhé!`,
+    });
+  }
   if (cleanItem === 'tower_reset_card') {
     return finalize(await resetTowerAttempts(uid, opts));
   }

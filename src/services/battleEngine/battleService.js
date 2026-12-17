@@ -1731,23 +1731,26 @@ function executeHit({
           }
           if (burnRes.brokeEnemyDomain) {
             if (attacker?.domainRuntime?.side && defender?.domainRuntime?.side) {
+              const syncEvents = [];
               syncDomainModifiersAndMaxHp(
                 attacker,
                 defender,
                 { attacker: attacker.domainRuntime.side, defender: defender.domainRuntime.side },
-                [],
+                syncEvents,
                 turnNumber,
                 gCtxOpts,
               );
+              if (!fastMode && syncEvents.length > 0) {
+                for (const ev of syncEvents) {
+                  if (ev?.skill) pushSubStep('on_hit', ev.skill);
+                }
+              }
             }
             const shockEvents = [];
             syncVampireModeShockState(actor, [target], turnNumber, shockEvents, { ...gCtxOpts, fastMode });
             if (!fastMode && shockEvents.length > 0) {
               for (const sev of shockEvents) {
                 if (sev?.skill) pushSubStep('on_hit', sev.skill);
-                if (Array.isArray(domainEvents)) {
-                  domainEvents.push({ ...sev, turn: turnNumber });
-                }
               }
             }
           }
@@ -2177,7 +2180,14 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   }
 
   // Chặn 100% Đình Công CHỈ cho attacker (KHÔNG chặn defender), đặt TRƯỚC markBattleCooldown!
-  if (atkDiscState?.isStrike) {
+  // Khớp teamTowerService.js:360-368: vacation_mode không miễn Đình Công 100% khi Pet đang ở trạng thái ready!
+  const atkPetStatus = String(activePetRow?.status || atkDiscState?.pet?.status || 'ready').toLowerCase();
+  const atkCombatFrozen = atkPetStatus === 'exploring' || atkPetStatus === 'injured';
+  const atkIsDiscontentStruck = Boolean(
+    atkDiscState?.isStrike
+    || (atkDiscState?.hasPet && !atkCombatFrozen && Number(atkDiscState.discontent || 0) >= 100),
+  );
+  if (atkIsDiscontentStruck) {
     return {
       success: false,
       status: 400,
@@ -2419,10 +2429,41 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       if (stepIdx === 0) {
         recordUltimateCombatMetrics(actor, target, { firstStrike: true });
       }
+      const ultTickLethals = resolveLethalForUnits([actor, target], (u) => (u === actor ? target : actor), rng, turnNumber, gCtxOpts);
+      if (actor.currentHp <= 0 || target.currentHp <= 0) {
+        const ultKillTags = [
+          ...(ultTick?.auraLogs || []),
+          ...ultTickLethals.map((e) => (e?.skill ? `[${e.unit.petName}] ${e.skill}` : null)).filter(Boolean),
+        ].map((s) => cleanInlineMarkdown(s)).filter(Boolean);
+        if (ultKillTags.length > 0) {
+          turns.push({
+            turn: turnNumber,
+            actor: role,
+            action: 'turn_start',
+            damage: 0,
+            absorbedByShield: 0,
+            isCrit: false,
+            elementAdvantage: null,
+            haxTriggered: ultKillTags.join(' • '),
+            attackerHp: attacker.currentHp,
+            defenderHp: defender.currentHp,
+          });
+          turnCollector.push({
+            phase: 'turn_start',
+            actor: actor.petName,
+            headline: `**[Đầu lượt ${actor.petName}]**`,
+            subSteps: splitFlatTagsToSubSteps(ultKillTags, 'pre_attack'),
+            hpText: fmtHpText(),
+            ko: true,
+          });
+        }
+        break;
+      }
       const turnStartResult = triggerTurnStart(actor, target, rng, turnNumber, gCtxOpts);
       const turnStartLethals = resolveLethalForUnits([actor, target], (u) => (u === actor ? target : actor), rng, turnNumber, gCtxOpts);
       const startTags = [
         ...(ultTick?.auraLogs || []),
+        ...ultTickLethals.map((e) => (e?.skill ? `[${e.unit.petName}] ${e.skill}` : null)).filter(Boolean),
         ...(turnStartResult.events || []).map((e) => (typeof e === 'object' ? e.skill : e)).filter(Boolean),
         ...turnStartLethals.map((e) => (e?.skill ? `[${e.unit.petName}] ${e.skill}` : null)).filter(Boolean),
       ].map((s) => cleanInlineMarkdown(s)).filter(Boolean);
@@ -3181,7 +3222,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   const persistLogTask = shouldSaveBattleLog
     ? saveBattleLogRecord({
         battleId,
-        battleKind: safeOptions.battleKind || (mode === 'tower' ? 'tower' : '1v1'),
+        battleKind: safeOptions.battleKind || (mode === 'tower' ? 'tower' : (mode === 'build_test' ? 'build_test' : '1v1')),
         channelId,
         participantIds: [attacker.ownerUserId || attacker.id, defender.ownerUserId || defender.id],
         payload: finalResult,
@@ -3341,6 +3382,8 @@ export function simulateBattleFast(attacker, defender, options = {}) {
       if (stepIdx === 0) {
         recordUltimateCombatMetrics(actor, target, { firstStrike: true });
       }
+      resolveLethalForUnits([actor, target], (u) => (u === actor ? target : actor), rng, turnNumber, gFastOpts);
+      if (actor.currentHp <= 0 || target.currentHp <= 0) break;
       const turnStartResult = triggerTurnStart(actor, target, rng, turnNumber, gFastOpts);
       resolveLethalForUnits([actor, target], (u) => (u === actor ? target : actor), rng, turnNumber, gFastOpts);
       if (turnStartResult.skipTurn) continue;

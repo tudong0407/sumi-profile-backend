@@ -2,7 +2,7 @@
  * src/data/v28RealmCatalog.js
  * Single Source of Truth for SuMi Ver 2.8 (« Vạn Giới Chinh Đồ ») world constants,
  * 21 biomes, 22 raw resources, 44 refined goods, 9 troop/worker units, 18 buildings,
- * Tempest Labyrinth presets, Monte-Carlo-verified economy tiers, and Web Shop items.
+ * Cổ Tháp Mê Cung presets, Monte-Carlo-verified economy tiers, and Web Shop items.
  *
  * Rules:
  * - Zero top-level emojiHelper imports (pure data, ESM-cycle free).
@@ -705,7 +705,7 @@ const BIOMES_LIST = [
     color: '#4D3F33',
     polColor: '#9C7B5C',
     soilScore: 1,
-    buff: 'Tỉ lệ spawn Hầm Ngục & Mê Cung Slime gấp 2x toàn bản đồ!',
+    buff: 'Tỉ lệ xuất hiện Hầm Ngục & Cổ Tháp Mê Cung gấp 2x toàn bản đồ!',
     debuff: 'Đất chết không trồng trọt; Sơn Tặc & Vong Linh dày đặc.',
     rawIds: ['raw_11_quang_sat_dong', 'raw_16_khoang_tho_linh_thach', 'raw_12_da_tang_tho'],
     demands: ['Lương Khô Quân Nhu', 'Đan Hồi Thương Binh', 'Vũ Khí Nguyên Tố', 'Rượu Linh Quả'],
@@ -857,8 +857,8 @@ export const BUILDINGS_CATALOG = Object.freeze([
   { id: 'bld_12_kho_ham_bang', codexId: 'vg_bld_kho_bang', name: 'Kho Hầm Băng Bảo Quản', sub: 'Hậu Cần', unlockStage: 1, maxLevel: 10, baseCostTl: 480 },
   { id: 'bld_13_gieng_nuoc', codexId: 'vg_bld_gieng_nuoc', name: 'Giếng Mạch Ngầm', sub: 'Hậu Cần', unlockStage: 1, maxLevel: 10, baseCostTl: 350 },
   { id: 'bld_14_ben_song', codexId: 'vg_bld_ben_song', name: 'Bến Sông & Đóng Thuyền', sub: 'Hậu Cần', unlockStage: 2, maxLevel: 10, baseCostTl: 750 },
-  { id: 'bld_15_cong_me_cung', codexId: 'vg_bld_me_cung_gate', name: 'Cổng Mê Cung Tempest', sub: 'Mê Cung Slime', unlockStage: 2, maxLevel: 10, baseCostTl: 1200 },
-  { id: 'bld_16_vong_tay_hoi_sinh', codexId: 'vg_bld_vong_hoi_sinh', name: 'Vòng Tay Hồi Sinh', sub: 'Mê Cung Slime', unlockStage: 2, maxLevel: 5, baseCostTl: 900 },
+  { id: 'bld_15_cong_me_cung', codexId: 'vg_bld_me_cung_gate', name: 'Cổng Cổ Tháp Mê Cung', sub: 'Cổ Tháp Mê Cung', unlockStage: 2, maxLevel: 10, baseCostTl: 1200 },
+  { id: 'bld_16_vong_tay_hoi_sinh', codexId: 'vg_bld_vong_hoi_sinh', name: 'Vòng Tay Hồi Sinh', sub: 'Cổ Tháp Mê Cung', unlockStage: 2, maxLevel: 5, baseCostTl: 900 },
   { id: 'bld_17_trai_luyen_binh', codexId: 'vg_bld_trai_tinh_nhue', name: 'Giáo Trường Tinh Nhuệ', sub: 'Quân Sự', unlockStage: 3, maxLevel: 10, baseCostTl: 1400 },
   { id: 'bld_18_lo_tinh_luyen', codexId: 'vg_bld_lo_tinh_luyen', name: 'Lò Tinh Luyện & Rèn Ngọc', sub: 'Sản Xuất', unlockStage: 1, maxLevel: 10, baseCostTl: 700 },
 ].map((b) => Object.freeze(b)));
@@ -866,10 +866,10 @@ export const BUILDINGS_CATALOG = Object.freeze([
 export const BUILDING_BY_ID = Object.freeze(Object.fromEntries(BUILDINGS_CATALOG.map((b) => [b.id, b])));
 
 /**
- * Tempest Slime Labyrinth Boss Presets (Stage 2+ PvE/PvP town attraction).
+ * Cổ Tháp Mê Cung Boss Presets (Stage 2+ Ngày 4 PvE/PvP town attraction).
  */
 export const LABYRINTH_BOSS_PRESETS = Object.freeze([
-  { id: 'lab_preset_slime_sanctuary', name: 'Mê Cung Sơ Khai Tempest', floorDepth: 3, recommendedPower: 1800, defaultEntryFeeTl: 250, npcVisitorsPerHour: 6, reviveBraceletProtected: true },
+  { id: 'lab_preset_slime_sanctuary', name: 'Cổ Tháp Mê Cung Sơ Khai', floorDepth: 3, recommendedPower: 1800, defaultEntryFeeTl: 250, npcVisitorsPerHour: 6, reviveBraceletProtected: true },
   { id: 'lab_preset_crystal_cavern', name: 'Hang Động Tinh Thạch Lam', floorDepth: 5, recommendedPower: 4200, defaultEntryFeeTl: 500, npcVisitorsPerHour: 10, reviveBraceletProtected: true },
   { id: 'lab_preset_phantom_shrine', name: 'Ảo Ảnh Huyễn Điện', floorDepth: 7, recommendedPower: 8500, defaultEntryFeeTl: 900, npcVisitorsPerHour: 14, reviveBraceletProtected: true },
   { id: 'lab_preset_dragon_abyss', name: 'Long Uyên Thử Thách', floorDepth: 9, recommendedPower: 15000, defaultEntryFeeTl: 1500, npcVisitorsPerHour: 18, reviveBraceletProtected: true },

@@ -84,9 +84,9 @@ export const TOURNAMENT_RESET_MAX_WEEKLY = 2;
 export function resolveTournamentStageBattleOptions(stage) {
   const isBoss = isTournamentBossStage(stage);
   return {
-    maxTurns: isBoss ? 45 : 30,
-    suddenDeathStartTurn: isBoss ? 36 : undefined,
-    symmetricSuddenDeath: isBoss,
+    maxTurns: isBoss ? 45 : 60,
+    suddenDeathStartTurn: isBoss ? 36 : 51,
+    symmetricSuddenDeath: true,
   };
 }
 
@@ -97,11 +97,26 @@ export function resolveTournamentDailyMaxRuns(dailyRow) {
 const TOURNAMENT_DECK_CARD_TTL_MS = 10 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = ['drafting', 'active'];
 
-export function buildTournamentDeckRevisionHash(choices = []) {
+function bumpTimestampIso(now, prevIso = null) {
+  const baseMs = now instanceof Date ? now.getTime() : Date.now();
+  const prevMs = prevIso ? Date.parse(prevIso) : NaN;
+  const nextMs = Number.isFinite(prevMs) && baseMs <= prevMs ? prevMs + 1 : baseMs;
+  return new Date(nextMs).toISOString();
+}
+
+export function buildTournamentDeckRevisionHash(choices = [], pickState = null) {
   const normalized = Array.isArray(choices) ? choices : [];
+  const picked = Boolean(pickState?.picked);
+  const pickedIndex = picked && pickState?.picked_index !== undefined && pickState?.picked_index !== null
+    ? Number(pickState.picked_index)
+    : null;
   return crypto
     .createHash('sha1')
-    .update(JSON.stringify(normalized))
+    .update(JSON.stringify({
+      choices: normalized,
+      picked,
+      picked_index: pickedIndex,
+    }))
     .digest('hex')
     .slice(0, 8);
 }
@@ -514,15 +529,27 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
   };
 
   const rawDom = pJson.domain_loadout || {};
-  const domainObj = rawDom.domain?.domain_id
-    ? DOMAIN_BY_ID[rawDom.domain.domain_id]
-    : (typeof rawDom.domain === 'string' ? DOMAIN_BY_ID[rawDom.domain] : null);
-  const senseObj = rawDom.sense?.sense_id
-    ? DIVINE_SENSE_BY_ID[rawDom.sense.sense_id]
-    : (typeof rawDom.sense === 'string' ? DIVINE_SENSE_BY_ID[rawDom.sense] : null);
-  const realmObj = rawDom.realm?.realm_id
-    ? DIVINE_REALM_BY_ID[rawDom.realm.realm_id]
-    : (typeof rawDom.realm === 'string' ? DIVINE_REALM_BY_ID[rawDom.realm] : null);
+  const hydrateDomainPiece = (rawPiece, map, idKey) => {
+    if (!rawPiece) return null;
+    if (typeof rawPiece === 'string') return map[rawPiece] || null;
+    const eid = rawPiece[idKey];
+    if (!eid) return null;
+    const cat = map[eid];
+    if (!cat) return null;
+    if (!cat.is_signature) return cat;
+    return {
+      ...cat,
+      ...rawPiece,
+      is_signature: true,
+      is_signature_domain: true,
+      enchant_grade: String(rawPiece.enchant_grade || 'S').toUpperCase(),
+      signature_stage: Math.max(1, Math.min(3, Number(rawPiece.signature_stage || 1))),
+      signature_refine: Math.max(1, Math.min(5, Number(rawPiece.signature_refine || 1))),
+    };
+  };
+  const domainObj = hydrateDomainPiece(rawDom.domain, DOMAIN_BY_ID, 'domain_id');
+  const senseObj = hydrateDomainPiece(rawDom.sense, DIVINE_SENSE_BY_ID, 'sense_id');
+  const realmObj = hydrateDomainPiece(rawDom.realm, DIVINE_REALM_BY_ID, 'realm_id');
 
   const virtualUserId = `tourn_${cleanUid}`;
   const displayName = opts.displayName || pJson.username || `Tu Sĩ #${cleanUid.slice(-4)}`;
@@ -1053,7 +1080,7 @@ function buildIdleHubPayload({ callerId, party, runsUsedToday, bestStageToday, l
     `• **Kỷ Lục Ải Cao Nhất Hôm Nay:** **Ải ${bestStageToday}/${TOURNAMENT_MAX_STAGE}** • **Trần Thưởng Tối Đa:** **${TOURNAMENT_REWARD_LT_HARD_CAP.toLocaleString('vi-VN')} LT/người/lượt**`,
     `• **Đội Hình Đăng Ký:** ${party ? `Tổ Đội \`/party\` **${partySize}/3 người** (Đội Trưởng: <@${party.leader_id}> • Hệ số địch: \`${scaling.hpMult}x HP, ${scaling.atkMult}x ATK\`)` : 'Đơn Đấu **Solo 1p** (`1.0x HP, 1.0x ATK` — có thể lập `/party` tối đa 3 người trước khi mở giải)'}`,
     '• **Quy Tắc Đấu Trường Đội Hình Ảo (30 Ải • 6 Chương):**',
-    '\u00A0\u00A0↳ Khởi đầu rút **3 Linh Thú Tinh Anh (Lv.50 • 5 Sao • Ấn C)** chọn 1; lượt giải bị trừ ngay khi rút Pet đầu chống reroll.',
+    '\u00A0\u00A0↳ Khởi đầu rút **3 Linh Thú Tinh Anh (Lv.60 • 6 Sao • Ấn B)** chọn 1; lượt giải bị trừ ngay khi rút Pet đầu chống reroll.',
     '\u00A0\u00A0↳ Đầu mỗi ải tự hồi **100% MaxHP** toàn đội; qua mỗi ải mở **3 Thẻ Cơ Duyên** cá nhân (có **1 lần Đổi Lại Thẻ / Chương**).',
     '\u00A0\u00A0↳ Toàn bộ Pet, Pháp Bảo, Lãnh Địa, Chân Thần & Hồn Nguyên trong giải cô lập **100%**, không ảnh hưởng túi đồ thật.',
     ...(lastSummary?.headline ? [`• **Giải Gần Nhất:** ${lastSummary.headline}`] : []),
@@ -1125,7 +1152,7 @@ async function resolveAllSourceLtBoost(userId, baseLt, opts = {}) {
 
 async function grantTournamentInventoryItemSafe(db, userId, itemId, qty) {
   const safeQty = Math.max(0, Math.floor(Number(qty) || 0));
-  if (!itemId || safeQty <= 0) return 0;
+  if (!itemId || safeQty <= 0) return { ok: true, grantedQty: 0, capped: false, error: null };
 
   const meta = ALL_CONSUMABLE_BY_ID[itemId];
   const category = meta?.category || 'consumable';
@@ -1133,20 +1160,27 @@ async function grantTournamentInventoryItemSafe(db, userId, itemId, qty) {
 
   let adj = await adjustInventoryQtyAtomic(userId, itemId, category, safeQty, maxStack, { client: db });
   if (!adj?.ok && adj?.error === 'EXCEEDS_MAX_STACK' && maxStack !== null) {
-    const { data: curInv } = await db
+    const { data: curInv, error: readErr } = await db
       .from('user_inventory')
       .select('quantity')
       .eq('user_id', userId)
       .eq('item_id', itemId)
       .maybeSingle();
+    if (readErr) {
+      return { ok: false, grantedQty: 0, capped: false, error: readErr.message || 'INV_READ_ERROR' };
+    }
     const room = Math.max(0, maxStack - Number(curInv?.quantity || 0));
     if (room > 0) {
       adj = await adjustInventoryQtyAtomic(userId, itemId, category, room, maxStack, { client: db });
-      return adj?.ok ? room : 0;
+      if (adj?.ok) return { ok: true, grantedQty: room, capped: true, error: null };
+      return { ok: false, grantedQty: 0, capped: false, error: adj?.error || 'INV_GRANT_FAILED' };
     }
-    return 0;
+    return { ok: true, grantedQty: 0, capped: true, error: null };
   }
-  return adj?.ok ? safeQty : 0;
+  if (adj?.ok) {
+    return { ok: true, grantedQty: safeQty, capped: false, error: null };
+  }
+  return { ok: false, grantedQty: 0, capped: false, error: adj?.error || 'INV_GRANT_FAILED' };
 }
 
 const ITEM_DISPLAY_NAMES = Object.freeze({
@@ -1170,13 +1204,112 @@ async function settleTournamentRunAndBuildSummary({
   rng,
   opts = {},
   battleAttachment = null,
+  expectedStage = null,
+  finalParticipantUpdates = null,
+  prevParticipantSnapshots = null,
 }) {
-  const nowIso = now.toISOString();
+  const nowIso = bumpTimestampIso(now, run.updated_at);
   const finalRunStatus = endReason === 'victory'
     ? 'completed'
     : endReason === 'wiped'
       ? 'wiped'
       : 'cashed_out';
+  const prevRunState = parseJsonSafe(run.state_json, {});
+
+  // STEP 0 (CROSS-NODE ATOMIC RUN CLAIM): Claim tournament_runs transition from active/drafting BEFORE mutating damage/rewards!
+  let runClaimQuery = db
+    .from('tournament_runs')
+    .update({
+      status: finalRunStatus,
+      current_stage: clearedStage,
+      stage_deadline_at: null,
+      updated_at: nowIso,
+    })
+    .eq('run_id', run.run_id)
+    .in('status', ACTIVE_RUN_STATUSES);
+  if (expectedStage !== null && expectedStage !== undefined) {
+    runClaimQuery = runClaimQuery.eq('current_stage', Number(expectedStage));
+  }
+  const { data: claimedRunRows, error: runClaimErr } = await runClaimQuery.select('run_id');
+  if (runClaimErr) {
+    throw new Error(`[Tournament:claimRunSettle] ${runClaimErr.message || 'DB_ERROR'}`);
+  }
+  if (!Array.isArray(claimedRunRows) || claimedRunRows.length === 0) {
+    const desc = `Giải đấu \`${run.run_id}\` đã được chốt quà hoặc xử lý trên tiến trình khác!`;
+    return formatEnvelope({
+      success: false,
+      status: 409,
+      error: endReason === 'cashout' ? 'REWARDS_ALREADY_CLAIMED' : 'TOURNAMENT_STAGE_ALREADY_ADVANCED',
+      already_claimed: endReason === 'cashout',
+      advanced: false,
+      run_id: run.run_id,
+      title: `${uiEm('ui_warn')} TRẠNG THÁI GIẢI ĐẤU ĐÃ THAY ĐỔI`,
+      description: desc,
+      message: desc,
+    });
+  }
+
+  const rollbackRunClaim = async () => {
+    try {
+      await db
+        .from('tournament_runs')
+        .update({
+          status: run.status || 'drafting',
+          current_stage: Number(run.current_stage || 0),
+          stage_deadline_at: run.stage_deadline_at ?? null,
+          state_json: prevRunState,
+          updated_at: run.updated_at || nowIso,
+        })
+        .eq('run_id', run.run_id)
+        .eq('status', finalRunStatus);
+    } catch {
+      // best-effort rollback
+    }
+  };
+
+  // STEP 0b: Persist final stage participant damage/auto-pick ONLY AFTER winning run CAS claim
+  if (Array.isArray(finalParticipantUpdates) && finalParticipantUpdates.length > 0) {
+    const updatedPartIds = [];
+    try {
+      for (const wp of finalParticipantUpdates) {
+        const uid = String(wp.user_id);
+        const { error: dmgUpdErr } = await db
+          .from('tournament_participants')
+          .update({
+            picked_pet_type: wp.picked_pet_type ?? null,
+            auto_pick_streak: Number(wp.auto_pick_streak || 0),
+            frozen_reward_stage: wp.frozen_reward_stage ?? null,
+            total_damage_dealt: Math.max(0, Number(wp.total_damage_dealt || 0)),
+            participant_json: wp.participant_json,
+            updated_at: bumpTimestampIso(now, wp.updated_at),
+          })
+          .eq('run_id', run.run_id)
+          .eq('user_id', uid);
+        if (dmgUpdErr) {
+          throw new Error(`[Tournament:updateDamage] ${dmgUpdErr.message || 'DB_ERROR'}`);
+        }
+        updatedPartIds.push(uid);
+      }
+    } catch (partWriteErr) {
+      if (prevParticipantSnapshots instanceof Map) {
+        for (const uid of updatedPartIds) {
+          const snap = prevParticipantSnapshots.get(uid);
+          if (!snap) continue;
+          try {
+            await db
+              .from('tournament_participants')
+              .update(snap)
+              .eq('run_id', run.run_id)
+              .eq('user_id', uid);
+          } catch {
+            // best-effort participant rollback
+          }
+        }
+      }
+      await rollbackRunClaim();
+      throw partWriteErr;
+    }
+  }
 
   // Re-read fresh participant rows inside lock to block double-claim
   const { data: freshParts, error: partErr } = await db
@@ -1184,6 +1317,7 @@ async function settleTournamentRunAndBuildSummary({
     .select('*')
     .eq('run_id', run.run_id);
   if (partErr) {
+    await rollbackRunClaim();
     throw new Error(`[Tournament:settleReadParts] ${partErr.message || 'DB_ERROR'}`);
   }
 
@@ -1264,7 +1398,7 @@ async function settleTournamentRunAndBuildSummary({
       granted_items: {},
     };
 
-    // STEP 1 (MANDATORY DOUBLE-CLAIM GUARD): Atomic CAS rewards_claimed = false -> true BEFORE ledger grants!
+    // STEP 1 (STRICT FAIL-CLOSED DOUBLE-CLAIM GUARD): Atomic CAS rewards_claimed = false -> true BEFORE ledger grants!
     const nextPJson = {
       ...pJson,
       pending_deck: null,
@@ -1284,28 +1418,83 @@ async function settleTournamentRunAndBuildSummary({
       .select('user_id');
 
     if (claimMarkErr) {
+      await rollbackRunClaim();
       throw new Error(`[Tournament:markRewardsClaimed] ${claimMarkErr.message || 'DB_ERROR'}`);
     }
-    if (Array.isArray(claimedRows) && claimedRows.length === 0) {
-      const existingPayout = pJson.final_payout || preliminarySummary;
+    if (!Array.isArray(claimedRows)) {
+      await rollbackRunClaim();
+      throw new Error('[Tournament:markRewardsClaimed] CAS_UNCONFIRMED_NULL_RESULT');
+    }
+    if (claimedRows.length === 0) {
+      const { data: latestPart } = await db
+        .from('tournament_participants')
+        .select('participant_json')
+        .eq('run_id', run.run_id)
+        .eq('user_id', uid)
+        .maybeSingle();
+      const latestPJson = parseJsonSafe(latestPart?.participant_json, pJson);
+      const existingPayout = latestPJson.final_payout || pJson.final_payout || preliminarySummary;
       partyTotalLt += Number(existingPayout.final_lt || 0);
       playerSummaries.push(existingPayout);
       continue;
     }
 
-    // STEP 2: Atomic LT & Inventory payouts (with maxStack protection)
-    let grantedLt = 0;
-    if (finalLt > 0) {
-      const ltRes = await adjustUserLinhThachAtomic(uid, finalLt, { client: db });
-      if (ltRes.ok) grantedLt = finalLt;
-    }
-
-    const grantedItems = {};
-    for (const [itemId, qty] of Object.entries(plannedItems)) {
-      const grantedQty = await grantTournamentInventoryItemSafe(db, uid, itemId, qty);
-      if (grantedQty > 0) {
-        grantedItems[itemId] = grantedQty;
+    // STEP 2: Atomic LT & Inventory payouts with FULL rollback of rewards_claimed & run status on ANY failure!
+    const rollbackParticipantClaim = async (paidLt, paidItemsList) => {
+      for (let i = paidItemsList.length - 1; i >= 0; i -= 1) {
+        const entry = paidItemsList[i];
+        await adjustInventoryQtyAtomic(uid, entry.itemId, entry.category, -entry.qty, null, { client: db }).catch(() => {});
       }
+      if (paidItemsList.length > 0) {
+        invalidateInventoryCache(uid);
+      }
+      if (paidLt > 0) {
+        await adjustUserLinhThachAtomic(uid, -paidLt, { client: db }).catch(() => {});
+      }
+      try {
+        await db
+          .from('tournament_participants')
+          .update({
+            status: p.status || 'active',
+            rewards_claimed: false,
+            participant_json: pJson,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('run_id', run.run_id)
+          .eq('user_id', uid);
+      } catch {
+        // best-effort participant rollback
+      }
+      await rollbackRunClaim();
+    };
+
+    let grantedLt = 0;
+    const grantedItems = {};
+    const grantedItemsLog = [];
+    try {
+      if (finalLt > 0) {
+        const ltRes = await adjustUserLinhThachAtomic(uid, finalLt, { client: db });
+        if (!ltRes?.ok) {
+          throw new Error(`[Tournament:grantLt] ${ltRes?.error || 'ATOMIC_LT_FAILED'}`);
+        }
+        grantedLt = finalLt;
+      }
+
+      for (const [itemId, qty] of Object.entries(plannedItems)) {
+        const meta = ALL_CONSUMABLE_BY_ID[itemId];
+        const category = meta?.category || 'consumable';
+        const itemRes = await grantTournamentInventoryItemSafe(db, uid, itemId, qty);
+        if (!itemRes.ok) {
+          throw new Error(`[Tournament:grantItem:${itemId}] ${itemRes.error || 'ATOMIC_INV_FAILED'}`);
+        }
+        if (itemRes.grantedQty > 0) {
+          grantedItems[itemId] = itemRes.grantedQty;
+          grantedItemsLog.push({ itemId, category, qty: itemRes.grantedQty });
+        }
+      }
+    } catch (grantErr) {
+      await rollbackParticipantClaim(grantedLt, grantedItemsLog);
+      throw grantErr;
     }
 
     if (grantedLt > 0 || Object.keys(grantedItems).length > 0) {
@@ -1369,7 +1558,6 @@ async function settleTournamentRunAndBuildSummary({
     settled_at: nowIso,
   };
 
-  const prevRunState = parseJsonSafe(run.state_json, {});
   const { error: runUpdErr } = await db
     .from('tournament_runs')
     .update({
@@ -1617,19 +1805,17 @@ export async function startTournamentRun(userId, opts = {}) {
         try {
           await db
             .from('user_tournament_daily')
-            .upsert(
-              {
-                user_id: entry.user_id,
-                date_key: todayKey,
-                runs_used: entry.prev_runs_used,
-                best_stage: entry.best_stage,
-                resets_used: entry.resets_used,
-                weekly_resets_used: entry.weekly_resets_used,
-                weekly_reset_key: entry.weekly_reset_key,
-                updated_at: nowIso,
-              },
-              { onConflict: 'user_id,date_key' },
-            );
+            .update({
+              runs_used: entry.prev_runs_used,
+              best_stage: entry.best_stage,
+              resets_used: entry.resets_used,
+              weekly_resets_used: entry.weekly_resets_used,
+              weekly_reset_key: entry.weekly_reset_key,
+              updated_at: nowIso,
+            })
+            .eq('user_id', entry.user_id)
+            .eq('date_key', todayKey)
+            .eq('runs_used', entry.next_runs_used);
         } catch {
           // ignore individual rollback failure so remaining party members still roll back
         }
@@ -1667,10 +1853,35 @@ export async function startTournamentRun(userId, opts = {}) {
         const resetsUsed = Math.max(0, Math.floor(Number(prev?.resets_used || 0)));
         const weeklyResetsUsed = Math.max(0, Math.floor(Number(prev?.weekly_resets_used || 0)));
         const weeklyResetKey = prev?.weekly_reset_key ?? null;
-        const { error: upDailyErr } = await db
-          .from('user_tournament_daily')
-          .upsert(
-            {
+
+        if (prev) {
+          // Optimistic DB CAS on runs_used prevents cross-node simultaneous starts from bypassing daily cap!
+          const { data: claimedDaily, error: upDailyErr } = await db
+            .from('user_tournament_daily')
+            .update({
+              runs_used: nextUsed,
+              best_stage: bestStage,
+              resets_used: resetsUsed,
+              weekly_resets_used: weeklyResetsUsed,
+              weekly_reset_key: weeklyResetKey,
+              updated_at: nowIso,
+            })
+            .eq('user_id', mid)
+            .eq('date_key', todayKey)
+            .eq('runs_used', prevUsed)
+            .select('user_id');
+          if (upDailyErr) {
+            throw new Error(`[Tournament:deductDaily] ${upDailyErr.message || 'DB_ERROR'}`);
+          }
+          if (!Array.isArray(claimedDaily) || claimedDaily.length === 0) {
+            const casErr = new Error(`[Tournament:deductDaily] Lượt Đấu Trường của ${mid} vừa thay đổi ở tiến trình khác.`);
+            casErr.code = 'TOURNAMENT_DAILY_CAS_CONFLICT';
+            throw casErr;
+          }
+        } else {
+          const { data: insertedDaily, error: insDailyErr } = await db
+            .from('user_tournament_daily')
+            .insert({
               user_id: mid,
               date_key: todayKey,
               runs_used: nextUsed,
@@ -1679,15 +1890,27 @@ export async function startTournamentRun(userId, opts = {}) {
               weekly_resets_used: weeklyResetsUsed,
               weekly_reset_key: weeklyResetKey,
               updated_at: nowIso,
-            },
-            { onConflict: 'user_id,date_key' },
-          );
-        if (upDailyErr) {
-          throw new Error(`[Tournament:deductDaily] ${upDailyErr.message || 'DB_ERROR'}`);
+            })
+            .select('user_id');
+          if (insDailyErr) {
+            if (insDailyErr.code === '23505') {
+              const casErr = new Error(`[Tournament:deductDaily] Lượt Đấu Trường của ${mid} vừa được mở ở tiến trình khác.`);
+              casErr.code = 'TOURNAMENT_DAILY_CAS_CONFLICT';
+              throw casErr;
+            }
+            throw new Error(`[Tournament:deductDaily] ${insDailyErr.message || 'DB_ERROR'}`);
+          }
+          if (!Array.isArray(insertedDaily) || insertedDaily.length === 0) {
+            const casErr = new Error(`[Tournament:deductDaily] Không thể xác nhận trừ lượt của ${mid}.`);
+            casErr.code = 'TOURNAMENT_DAILY_CAS_CONFLICT';
+            throw casErr;
+          }
         }
+
         deductedEntries.push({
           user_id: mid,
           prev_runs_used: prevUsed,
+          next_runs_used: nextUsed,
           best_stage: bestStage,
           resets_used: resetsUsed,
           weekly_resets_used: weeklyResetsUsed,
@@ -1758,6 +1981,17 @@ export async function startTournamentRun(userId, opts = {}) {
       }
     } catch (startErr) {
       await rollbackStartFailure(createdRunId);
+      if (startErr?.code === 'TOURNAMENT_DAILY_CAS_CONFLICT') {
+        const desc = 'Lượt Đấu Trường vừa thay đổi trên tiến trình khác. Hãy bấm mở lại Sảnh `/tournament`!';
+        return formatEnvelope({
+          success: false,
+          status: 409,
+          error: 'CONCURRENT_RUN_START',
+          title: `${uiEm('ui_warn')} LƯỢT GIẢI ĐANG ĐƯỢC KHỞI TẠO`,
+          description: desc,
+          message: desc,
+        });
+      }
       throw startErr;
     }
 
@@ -1830,7 +2064,7 @@ export async function openTournamentPersonalDeck(userId, opts = {}) {
     const deadlineMs = run.stage_deadline_at ? Date.parse(run.stage_deadline_at) : now.getTime();
     const remainingSec = Math.max(0, Math.ceil((deadlineMs - now.getTime()) / 1000));
     const deckStage = Number(deck?.stage ?? currentStage);
-    const rev = buildTournamentDeckRevisionHash(choices);
+    const rev = buildTournamentDeckRevisionHash(choices, { picked, picked_index: deck?.picked_index ?? null });
     const deckImageUrl = choices.length > 0
       ? buildTournamentDeckCardUrl({ runId: run.run_id, userId: cleanId, stage: deckStage, rev })
       : '';
@@ -2022,8 +2256,8 @@ export async function pickTournamentCard(userId, choiceInput = {}, opts = {}) {
       ? Number(part.frozen_reward_stage)
       : null;
 
-    const nowIso = now.toISOString();
-    const { error: updErr } = await db
+    const nowIso = bumpTimestampIso(now, part.updated_at);
+    let pickUpdQuery = db
       .from('tournament_participants')
       .update({
         picked_pet_type: nextPickedPetType,
@@ -2033,10 +2267,27 @@ export async function pickTournamentCard(userId, choiceInput = {}, opts = {}) {
         updated_at: nowIso,
       })
       .eq('run_id', run.run_id)
-      .eq('user_id', cleanId);
+      .eq('user_id', cleanId)
+      .eq('status', 'active');
+    if (part.updated_at) {
+      pickUpdQuery = pickUpdQuery.eq('updated_at', part.updated_at);
+    }
+    const { data: pickedRows, error: updErr } = await pickUpdQuery.select('user_id');
 
     if (updErr) {
       throw new Error(`[Tournament:pickCard] ${updErr.message || 'DB_ERROR'}`);
+    }
+    if (!Array.isArray(pickedRows) || pickedRows.length === 0) {
+      const desc = 'Trạng thái bộ thẻ vừa thay đổi trên tiến trình khác (có thể Đội Trưởng đã sang ải). Hãy mở lại bộ thẻ!';
+      return formatEnvelope({
+        success: false,
+        status: 409,
+        error: 'TOURNAMENT_STATE_CHANGED',
+        ephemeral: true,
+        title: `${uiEm('ui_warn')} TRẠNG THÁI THẺ ĐÃ THAY ĐỔI`,
+        description: desc,
+        message: desc,
+      });
     }
 
     const unpickedOthers = participants
@@ -2177,21 +2428,39 @@ export async function rerollTournamentDeck(userId, opts = {}) {
       },
     };
 
-    const { error: updErr } = await db
+    const rerollTs = bumpTimestampIso(now, part.updated_at);
+    let rerollUpdQuery = db
       .from('tournament_participants')
       .update({
         participant_json: nextPJson,
-        updated_at: now.toISOString(),
+        updated_at: rerollTs,
       })
       .eq('run_id', run.run_id)
-      .eq('user_id', cleanId);
+      .eq('user_id', cleanId)
+      .eq('status', 'active');
+    if (part.updated_at) {
+      rerollUpdQuery = rerollUpdQuery.eq('updated_at', part.updated_at);
+    }
+    const { data: rerollRows, error: updErr } = await rerollUpdQuery.select('user_id');
 
     if (updErr) {
       throw new Error(`[Tournament:rerollDeck] ${updErr.message || 'DB_ERROR'}`);
     }
+    if (!Array.isArray(rerollRows) || rerollRows.length === 0) {
+      const desc = 'Trạng thái bộ thẻ vừa thay đổi trên tiến trình khác. Hãy mở lại bộ thẻ trước khi đổi!';
+      return formatEnvelope({
+        success: false,
+        status: 409,
+        error: 'TOURNAMENT_STATE_CHANGED',
+        ephemeral: true,
+        title: `${uiEm('ui_warn')} TRẠNG THÁI THẺ ĐÃ THAY ĐỔI`,
+        description: desc,
+        message: desc,
+      });
+    }
 
     const deckStage = Number(deck?.stage ?? currentStage);
-    const rev = buildTournamentDeckRevisionHash(freshChoices);
+    const rev = buildTournamentDeckRevisionHash(freshChoices, { picked: false, picked_index: null });
     const deckImageUrl = freshChoices.length > 0
       ? buildTournamentDeckCardUrl({ runId: run.run_id, userId: cleanId, stage: deckStage, rev })
       : '';
@@ -2320,13 +2589,25 @@ export async function advanceTournamentStage(userId, opts = {}) {
       });
     }
 
-    // Auto-pick Option 0 (Card #1) for any unpicked members once >= 90s past stage_deadline_at
+    // Auto-pick Option 0 (Card #1) IN MEMORY for any unpicked members once >= 90s past stage_deadline_at
+    // (Persisted atomically ONLY AFTER winning tournament_runs CAS claim!)
     const autoPickedNotes = [];
     const workingParts = [];
+    const prevParticipantSnapshots = new Map();
 
     for (const p of participants) {
       const uid = String(p.user_id);
-      let pJson = parseJsonSafe(p.participant_json, {});
+      const origPJson = parseJsonSafe(p.participant_json, {});
+      prevParticipantSnapshots.set(uid, {
+        picked_pet_type: p.picked_pet_type ?? null,
+        auto_pick_streak: Number(p.auto_pick_streak || 0),
+        frozen_reward_stage: p.frozen_reward_stage ?? null,
+        total_damage_dealt: Math.max(0, Number(p.total_damage_dealt || 0)),
+        participant_json: structuredClone(origPJson),
+        updated_at: p.updated_at || nowIso,
+      });
+
+      let pJson = structuredClone(origPJson);
       let nextStreak = Number(p.auto_pick_streak || 0);
       let nextFrozen = p.frozen_reward_stage !== null && p.frozen_reward_stage !== undefined
         ? Number(p.frozen_reward_stage)
@@ -2348,22 +2629,6 @@ export async function advanceTournamentStage(userId, opts = {}) {
         nextStreak += 1;
         if (nextStreak >= TOURNAMENT_AFK_FREEZE_STREAK && nextFrozen === null) {
           nextFrozen = Math.max(0, Number(pJson.last_manual_stage ?? 0));
-        }
-
-        const { error: autoUpdErr } = await db
-          .from('tournament_participants')
-          .update({
-            picked_pet_type: nextPetType,
-            auto_pick_streak: nextStreak,
-            frozen_reward_stage: nextFrozen,
-            participant_json: pJson,
-            updated_at: nowIso,
-          })
-          .eq('run_id', run.run_id)
-          .eq('user_id', uid);
-
-        if (autoUpdErr) {
-          throw new Error(`[Tournament:autoPickUpdate] ${autoUpdErr.message || 'DB_ERROR'}`);
         }
 
         autoPickedNotes.push(
@@ -2485,12 +2750,11 @@ export async function advanceTournamentStage(userId, opts = {}) {
       }
     }
 
-    // 4. Accumulate total_damage_dealt (and update last_manual_stage if manual pick won!)
+    // 4. Accumulate total_damage_dealt IN MEMORY (persisted ONLY AFTER winning tournament_runs CAS!)
     for (const wp of workingParts) {
       const uid = String(wp.user_id);
       const addDmg = Number(stageDmgByUser.get(uid) || 0);
-      const nextTotalDmg = Math.max(0, Number(wp.total_damage_dealt || 0) + addDmg);
-      wp.total_damage_dealt = nextTotalDmg;
+      wp.total_damage_dealt = Math.max(0, Number(wp.total_damage_dealt || 0) + addDmg);
 
       const wasAutoPick = Boolean(wp.participant_json?.pending_deck?.picked_auto);
       if (stageWon && !wasAutoPick) {
@@ -2499,23 +2763,9 @@ export async function advanceTournamentStage(userId, opts = {}) {
           targetStage,
         );
       }
-
-      const { error: dmgUpdErr } = await db
-        .from('tournament_participants')
-        .update({
-          total_damage_dealt: nextTotalDmg,
-          participant_json: wp.participant_json,
-          updated_at: nowIso,
-        })
-        .eq('run_id', run.run_id)
-        .eq('user_id', uid);
-
-      if (dmgUpdErr) {
-        throw new Error(`[Tournament:updateDamage] ${dmgUpdErr.message || 'DB_ERROR'}`);
-      }
     }
 
-    // 5a. Wipe OR Stage 30 Victory -> Settle Run & Render Grand Summary!
+    // 5a. Wipe OR Stage 30 Victory -> Atomically claim run CAS, persist final damage & settle rewards!
     if (!stageWon || targetStage >= TOURNAMENT_MAX_STAGE) {
       const finalClearedStage = stageWon ? TOURNAMENT_MAX_STAGE : currentStage;
       const endReason = stageWon ? 'victory' : 'wiped';
@@ -2528,7 +2778,14 @@ export async function advanceTournamentStage(userId, opts = {}) {
         rng,
         opts,
         battleAttachment: battleId ? { battleId, battleImageUrl, webLogUrl } : null,
+        expectedStage: currentStage,
+        finalParticipantUpdates: workingParts,
+        prevParticipantSnapshots,
       });
+
+      if (!summaryPayload?.success) {
+        return summaryPayload;
+      }
 
       return {
         ...summaryPayload,
@@ -2541,14 +2798,14 @@ export async function advanceTournamentStage(userId, opts = {}) {
       };
     }
 
-    // 5b. Stage 1..29 Cleared -> Advance current_stage, draw next 3 Cơ Duyên cards, reset 90s deadline!
+    // 5b. Stage 1..29 Cleared -> Prepare Stage N+1 decks in memory, claim tournament_runs CAS FIRST, then commit participants with rollback!
     const nextClearedStage = targetStage;
     const upcomingStage = nextClearedStage + 1;
     const upcomingChapter = getTournamentChapterNumber(upcomingStage);
     const nextDeadlineIso = new Date(now.getTime() + TOURNAMENT_CARD_DEADLINE_MS).toISOString();
+    const runAdvTs = bumpTimestampIso(now, run.updated_at);
 
     for (const wp of workingParts) {
-      const uid = String(wp.user_id);
       const coDuyenChoices = drawTournamentCoDuyenDeck(upcomingStage, wp.participant_json, rng);
       wp.participant_json = {
         ...wp.participant_json,
@@ -2563,35 +2820,6 @@ export async function advanceTournamentStage(userId, opts = {}) {
           choices: coDuyenChoices,
         },
       };
-
-      const { error: deckUpdErr } = await db
-        .from('tournament_participants')
-        .update({
-          participant_json: wp.participant_json,
-          updated_at: nowIso,
-        })
-        .eq('run_id', run.run_id)
-        .eq('user_id', uid);
-
-      if (deckUpdErr) {
-        throw new Error(`[Tournament:drawNextDeck] ${deckUpdErr.message || 'DB_ERROR'}`);
-      }
-
-      // Track live best_stage on run.started_date
-      const startedDateKey = String(run.started_date || todayKey);
-      const { data: dRow } = await db
-        .from('user_tournament_daily')
-        .select('*')
-        .eq('user_id', uid)
-        .eq('date_key', startedDateKey)
-        .maybeSingle();
-      if (dRow && nextClearedStage > Number(dRow.best_stage || 0)) {
-        await db
-          .from('user_tournament_daily')
-          .update({ best_stage: nextClearedStage, updated_at: nowIso })
-          .eq('user_id', uid)
-          .eq('date_key', startedDateKey);
-      }
     }
 
     const prevRunState = parseJsonSafe(run.state_json, {});
@@ -2612,22 +2840,115 @@ export async function advanceTournamentStage(userId, opts = {}) {
           web_log_url: webLogUrl,
         },
       },
-      updated_at: nowIso,
+      updated_at: runAdvTs,
     };
 
-    const { error: runAdvErr } = await db
+    // ATOMIC CAS ON tournament_runs FIRST (current_stage & active status guard)
+    const { data: claimedRunRows, error: runAdvErr } = await db
       .from('tournament_runs')
       .update({
         status: 'drafting',
         current_stage: nextClearedStage,
         stage_deadline_at: nextDeadlineIso,
         state_json: updatedRun.state_json,
-        updated_at: nowIso,
+        updated_at: runAdvTs,
       })
-      .eq('run_id', run.run_id);
+      .eq('run_id', run.run_id)
+      .eq('current_stage', currentStage)
+      .in('status', ACTIVE_RUN_STATUSES)
+      .select('run_id');
 
     if (runAdvErr) {
       throw new Error(`[Tournament:advanceRunUpdate] ${runAdvErr.message || 'DB_ERROR'}`);
+    }
+    if (!Array.isArray(claimedRunRows) || claimedRunRows.length === 0) {
+      const desc = 'Ải Đấu Trường này vừa được xử lý hoặc kết thúc trên tiến trình khác. Hãy bấm làm mới Sảnh!';
+      return formatEnvelope({
+        success: false,
+        status: 409,
+        error: 'TOURNAMENT_STAGE_ALREADY_ADVANCED',
+        advanced: false,
+        run_id: run.run_id,
+        current_stage: currentStage,
+        title: `${uiEm('ui_warn')} TRẠNG THÁI ẢI ĐÃ THAY ĐỔI`,
+        description: desc,
+        message: desc,
+      });
+    }
+
+    const updatedPartIds = [];
+    try {
+      for (const wp of workingParts) {
+        const uid = String(wp.user_id);
+        const nextPartTs = bumpTimestampIso(now, wp.updated_at);
+        const { error: deckUpdErr } = await db
+          .from('tournament_participants')
+          .update({
+            picked_pet_type: wp.picked_pet_type ?? null,
+            auto_pick_streak: Number(wp.auto_pick_streak || 0),
+            frozen_reward_stage: wp.frozen_reward_stage ?? null,
+            total_damage_dealt: Math.max(0, Number(wp.total_damage_dealt || 0)),
+            participant_json: wp.participant_json,
+            updated_at: nextPartTs,
+          })
+          .eq('run_id', run.run_id)
+          .eq('user_id', uid);
+
+        if (deckUpdErr) {
+          throw new Error(`[Tournament:drawNextDeck] ${deckUpdErr.message || 'DB_ERROR'}`);
+        }
+        wp.updated_at = nextPartTs;
+        updatedPartIds.push(uid);
+      }
+    } catch (partCommitErr) {
+      for (const uid of updatedPartIds) {
+        const snap = prevParticipantSnapshots.get(uid);
+        if (!snap) continue;
+        try {
+          await db
+            .from('tournament_participants')
+            .update(snap)
+            .eq('run_id', run.run_id)
+            .eq('user_id', uid);
+        } catch {
+          // best-effort participant rollback
+        }
+      }
+      try {
+        await db
+          .from('tournament_runs')
+          .update({
+            status: run.status || 'drafting',
+            current_stage: currentStage,
+            stage_deadline_at: run.stage_deadline_at ?? null,
+            state_json: prevRunState,
+            updated_at: run.updated_at || nowIso,
+          })
+          .eq('run_id', run.run_id)
+          .eq('current_stage', nextClearedStage);
+      } catch {
+        // best-effort run rollback
+      }
+      throw partCommitErr;
+    }
+
+    // Track live best_stage on run.started_date (best-effort after atomic stage commit)
+    const startedDateKey = String(run.started_date || todayKey);
+    for (const wp of workingParts) {
+      const uid = String(wp.user_id);
+      const { data: dRow } = await db
+        .from('user_tournament_daily')
+        .select('*')
+        .eq('user_id', uid)
+        .eq('date_key', startedDateKey)
+        .maybeSingle();
+      if (dRow && nextClearedStage > Number(dRow.best_stage || 0)) {
+        await db
+          .from('user_tournament_daily')
+          .update({ best_stage: nextClearedStage, updated_at: runAdvTs })
+          .eq('user_id', uid)
+          .eq('date_key', startedDateKey);
+      }
     }
 
     const { data: callerTodayRow } = await db
@@ -2785,7 +3106,18 @@ export async function getTournamentDeckCardImage({ runId, userId, stage, rev } =
     return { ok: false, status: 404, error: 'DECK_CARD_NOT_FOUND', message: 'Bộ thẻ ở ải này đã hết hiệu lực.' };
   }
 
-  const actualRev = buildTournamentDeckRevisionHash(choices);
+  const actualRev = buildTournamentDeckRevisionHash(choices, {
+    picked: Boolean(deck.picked),
+    picked_index: deck.picked_index ?? null,
+  });
+  if (cleanRev && cleanRev !== actualRev) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'DECK_CARD_REVISION_MISMATCH',
+      message: 'Bộ thẻ ở phiên bản này đã thay đổi hoặc hết hiệu lực.',
+    };
+  }
   const nextStage = Math.min(TOURNAMENT_MAX_STAGE, runStage + 1);
   const buf = await renderTournamentDeckCard({
     run_id: cleanRunId,
@@ -2987,9 +3319,11 @@ export async function useTournamentResetCard(userId, opts = {}) {
     const nextResetsUsed = resetsUsedToday + 1;
     const nextWeeklyResetsUsed = weeklyResetsUsed + 1;
     const nowIso = now.toISOString();
+    const rawResetsUsed = dailyRow ? (dailyRow.resets_used ?? null) : null;
     let dbWriteErr = null;
+    let casConflict = false;
     try {
-      const updRes = await db
+      let updQuery = db
         .from('user_tournament_daily')
         .update({
           resets_used: nextResetsUsed,
@@ -3000,9 +3334,32 @@ export async function useTournamentResetCard(userId, opts = {}) {
         })
         .eq('user_id', cleanId)
         .eq('date_key', todayKey);
+      if (rawResetsUsed === null || rawResetsUsed === undefined) {
+        if (typeof updQuery.is === 'function') updQuery = updQuery.is('resets_used', null);
+      } else {
+        updQuery = updQuery.eq('resets_used', Number(rawResetsUsed));
+      }
+      const updRes = await updQuery.select('user_id');
       dbWriteErr = updRes?.error || null;
+      if (!dbWriteErr && (!Array.isArray(updRes?.data) || updRes.data.length === 0)) {
+        casConflict = true;
+      }
     } catch (ex) {
       dbWriteErr = ex;
+    }
+
+    if (casConflict) {
+      await adjustInventoryQtyAtomic(cleanId, 'tournament_reset_card', 'consumable', 1, null, { client: db }).catch(() => {});
+      const conflictMsg = `${cardIcon} Hôm nay bạn đã dùng tối đa **${TOURNAMENT_RESET_MAX_DAILY}/${TOURNAMENT_RESET_MAX_DAILY} Thẻ Chiêu Chiến Vạn Giới** trên tiến trình khác *(đã tự động hoàn lại **1× Thẻ Chiêu Chiến Vạn Giới**)*.`;
+      return formatEnvelope({
+        success: false,
+        status: 400,
+        error: 'DAILY_RESET_LIMIT_REACHED',
+        rolled_back: true,
+        title: `${cardIcon} ĐẠT GIỚI HẠN NGÀY`,
+        description: conflictMsg,
+        message: conflictMsg,
+      });
     }
 
     if (dbWriteErr) {

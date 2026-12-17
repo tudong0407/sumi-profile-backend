@@ -5,7 +5,7 @@
  * and 5 Independent Pets Squadron routed strictly through the 2-step Pet Permadeath modal.
  */
 
-import { BIOMES_DATA, OUTPOST_SPECIALTIES, hexDistance } from '../mapEngine.js?v=301';
+import { BIOMES_DATA, OUTPOST_SPECIALTIES, hexDistance } from '../mapEngine.js?v=302';
 import {
   el,
   formatDurationMs,
@@ -18,7 +18,7 @@ import {
   makeSpriteThumb,
   setChildren,
   setStatusBadge,
-} from './panelDom.js?v=301';
+} from './panelDom.js?v=302';
 
 /**
  * Builds the list of selectable Origin Bases (Main Citadel + active own Outposts).
@@ -1363,12 +1363,21 @@ export function mountMarchPanel(containerEl, ctx = {}) {
       const petEtaStr = formatEtaLabel(petEtaMin);
       const equipped = Array.isArray(pet.equippedItems) ? pet.equippedItems : [];
       const gearChips = equipped.map((it) => {
-        const isSig = Boolean(it?.isSignature ?? it?.is_signature);
-        const itemLabel = humanizeItemName(it?.name || it?.label, isSig ? 'Chuyên Vũ Cứu Cực' : 'Pháp Bảo Chân Thần');
+        const itemId = String(it?.item_id ?? it?.itemId ?? it?.entity_id ?? it?.domain_id ?? it?.sense_id ?? it?.realm_id ?? it?.id ?? '').trim();
+        const isSigDomain = Boolean(
+          it?.isSignatureDomain
+          || it?.is_signature_domain
+          || /^sig_(?:domain|sense|realm)_/i.test(itemId),
+        );
+        const isSig = Boolean(it?.isSignature || it?.is_signature || isSigDomain);
+        const itemLabel = humanizeItemName(
+          it?.name || it?.label,
+          isSigDomain ? 'Huyết Vực Cứu Cực' : (isSig ? 'Chuyên Vũ Cứu Cực' : 'Pháp Bảo Chân Thần'),
+        );
         return el('span', {
           className: `pet-gear-chip${isSig ? ' pet-gear-chip--safe' : ' pet-gear-chip--risk'}`,
           title: isSig ? 'Cứu Cực — An toàn 100% khi tử trận' : 'Trang bị Chân Thần / Thần Thức — Mất nếu tử trận',
-          text: `${itemLabel}${isSig ? ' • Cứu Cực' : ''}`,
+          text: `${itemLabel}${isSig ? ' • AN TOÀN 100%' : ''}`,
         });
       });
 

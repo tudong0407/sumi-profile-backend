@@ -1335,8 +1335,10 @@ export async function getProfileData(userId, overrides = {}) {
     ? pickCleanDisplayValue(overrides.fallback_name)
     : null;
 
+  const canPersistOverrides = overrides.allow_db_persist === true;
+
   if (explicitName) {
-    if (explicitName !== baseProfile.username && !isGenericPlaceholderName(explicitName) && !isMockUser && sb && cleanId !== FUYUMI_USER_ID) {
+    if (canPersistOverrides && explicitName !== baseProfile.username && !isGenericPlaceholderName(explicitName) && !isMockUser && sb && cleanId !== FUYUMI_USER_ID) {
       Promise.resolve(
         sb
           .from('users')
@@ -1347,7 +1349,7 @@ export async function getProfileData(userId, overrides = {}) {
     baseProfile.username = explicitName;
   } else if (fallbackDisplayName && !isGenericPlaceholderName(fallbackDisplayName)) {
     if (cleanId !== FUYUMI_USER_ID || isMockUser || !baseProfile.username) {
-      if (fallbackDisplayName !== baseProfile.username && !isMockUser && sb && cleanId !== FUYUMI_USER_ID) {
+      if (canPersistOverrides && fallbackDisplayName !== baseProfile.username && !isMockUser && sb && cleanId !== FUYUMI_USER_ID) {
         Promise.resolve(
           sb
             .from('users')
@@ -1367,7 +1369,7 @@ export async function getProfileData(userId, overrides = {}) {
   if (explicitAvatar) {
     baseProfile.avatar_url = explicitAvatar;
   } else if (fallbackAvatar) {
-    if (fallbackAvatar !== baseProfile.avatar_url && !isMockUser && sb) {
+    if (canPersistOverrides && fallbackAvatar !== baseProfile.avatar_url && !isMockUser && sb) {
       Promise.resolve(
         sb
           .from('users')

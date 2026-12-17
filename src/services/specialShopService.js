@@ -1012,8 +1012,8 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       normalPool = PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && !p.is_unique && !p.is_exclusive_fuyumi);
       uniquePool = PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && p.is_unique && !p.is_exclusive_fuyumi);
     } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
-      normalPool = EQUIPMENT_CATALOG.filter((e) => e.item_type === catKey && e.rarity_key === 'mythic' && !e.is_unique && !e.is_exclusive_fuyumi);
-      uniquePool = EQUIPMENT_CATALOG.filter((e) => e.item_type === catKey && e.rarity_key === 'mythic' && e.is_unique && !e.is_exclusive_fuyumi);
+      normalPool = EQUIPMENT_CATALOG.filter((e) => e.item_type === catKey && e.rarity_key === 'mythic' && !e.is_unique && !e.is_exclusive_fuyumi && !e.is_retired_fuyumi_legacy && Number(e.drop_rate ?? 0) > 0);
+      uniquePool = EQUIPMENT_CATALOG.filter((e) => e.item_type === catKey && e.rarity_key === 'mythic' && e.is_unique && !e.is_exclusive_fuyumi && !e.is_retired_fuyumi_legacy && Number(e.drop_rate ?? 0) > 0);
     } else if (catKey === 'domain') {
       normalPool = DOMAIN_CATALOG.filter((d) => d.rarity_key === 'mythic' && !d.is_unique && !d.is_exclusive_fuyumi);
       uniquePool = DOMAIN_CATALOG.filter((d) => d.rarity_key === 'mythic' && d.is_unique && !d.is_exclusive_fuyumi);
@@ -1387,6 +1387,56 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       if (supabase) invalidateInventoryCache(cleanId);
     };
 
+    // Khấu trừ thẻ chọn TRƯỚC khi trao thưởng để chống race/double-open chéo node (hoàn lại nếu lỗi hoặc hết pool)
+    let remainingCards = Math.max(0, cardQty - qty);
+    if (supabase) {
+      let cardDedRes;
+      try {
+        cardDedRes = await adjustInventoryQtyAtomic(cleanId, selectorItemId, 'consumable', -qty, null, { client: supabase });
+      } catch (dedErr) {
+        console.error('[SpecialShop] Selector card pre-deduction threw:', dedErr);
+        cardDedRes = { ok: false, error: 'SELECTOR_CARD_DEDUCT_FAILED', newQty: cardQty };
+      }
+      if (!cardDedRes.ok) {
+        return {
+          success: false,
+          status: 409,
+          error: cardDedRes.error || 'SELECTOR_CARD_DEDUCT_FAILED',
+          card_refunded: true,
+          remaining_cards: Number(cardDedRes.newQty ?? cardQty),
+          message: `Không thể khấu trừ ${em(selectorItemId)} **${selectorName}** *(có thể thẻ vừa được mở ở phiên khác)*, đã hủy lượt mở thẻ!`,
+        };
+      }
+      remainingCards = Number(cardDedRes.newQty ?? Math.max(0, cardQty - qty));
+    } else {
+      memSpecialStore.inventory.get(cleanId)[selectorItemId] = remainingCards;
+    }
+
+    const refundSelectorCards = async (refundCount) => {
+      const safeRefund = Math.max(0, Math.floor(Number(refundCount) || 0));
+      if (safeRefund <= 0) return remainingCards;
+      if (supabase) {
+        try {
+          const rfRes = await adjustInventoryQtyAtomic(cleanId, selectorItemId, 'consumable', safeRefund, null, { client: supabase });
+          if (rfRes?.ok && rfRes.newQty !== null && rfRes.newQty !== undefined) {
+            remainingCards = Number(rfRes.newQty);
+          } else {
+            remainingCards += safeRefund;
+          }
+        } catch (rfErr) {
+          console.error('[SpecialShop] Selector card refund threw:', rfErr);
+        }
+        invalidateInventoryCache(cleanId);
+      } else {
+        const invObj = memSpecialStore.inventory.get(cleanId);
+        if (invObj) {
+          remainingCards = Number(invObj[selectorItemId] || 0) + safeRefund;
+          invObj[selectorItemId] = remainingCards;
+        }
+      }
+      return remainingCards;
+    };
+
     try {
       for (const entry of entries) {
         const { picked, pickedId, count, bestGrade, isUnique } = entry;
@@ -1517,26 +1567,29 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     } catch (loopErr) {
       console.error('[SpecialShop] Multi-quantity selector batch error, rolling back:', loopErr);
       await executeGrantedRollbacks();
+      const restoredCards = await refundSelectorCards(qty);
       return {
         success: false,
         status: 500,
         error: 'SELECTOR_BATCH_FAILED',
         card_refunded: true,
-        remaining_cards: cardQty,
+        remaining_cards: restoredCards,
         title: `${uiEm('ui_warn')} MỞ THẺ TẠM GIÁN ĐOẠN`,
-        description: `Hệ thống dữ liệu đang đồng bộ tạm thời — đã hủy lượt mở ${em(selectorItemId)} **${selectorName}** và bảo toàn nguyên vẹn **${cardQty}** thẻ của đạo hữu!`,
-        message: `Hệ thống dữ liệu đang đồng bộ tạm thời — đã hủy lượt mở ${em(selectorItemId)} **${selectorName}** và bảo toàn nguyên vẹn **${cardQty}** thẻ của đạo hữu!`,
+        description: `Hệ thống dữ liệu đang đồng bộ tạm thời — đã hủy lượt mở ${em(selectorItemId)} **${selectorName}** và bảo toàn nguyên vẹn **${restoredCards}** thẻ của đạo hữu!`,
+        message: `Hệ thống dữ liệu đang đồng bộ tạm thời — đã hủy lượt mở ${em(selectorItemId)} **${selectorName}** và bảo toàn nguyên vẹn **${restoredCards}** thẻ của đạo hữu!`,
       };
     }
 
     if (exhaustedUnique && succeededEntries.length === 0) {
+      await executeGrantedRollbacks();
+      const restoredCards = await refundSelectorCards(qty);
       return {
         success: false,
         status: 409,
         error: 'NO_AVAILABLE_UNIQUE_IN_GROUP',
         card_refunded: true,
-        remaining_cards: cardQty,
-        message: `Toàn bộ vật phẩm **Độc Nhất** trong nhóm **${catMeta.label}** vừa có người sở hữu trước! ${em('unique_selector_card')} **${selectorName}** đã được **hoàn trả nguyên vẹn** (\`${cardQty}\` thẻ).`,
+        remaining_cards: restoredCards,
+        message: `Toàn bộ vật phẩm **Độc Nhất** trong nhóm **${catMeta.label}** vừa có người sở hữu trước! ${em('unique_selector_card')} **${selectorName}** đã được **hoàn trả nguyên vẹn** (\`${restoredCards}\` thẻ).`,
       };
     }
 
@@ -1544,34 +1597,12 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     const actualNewTotal = succeededEntries.reduce((sum, e) => sum + Number(e.newCount || 0), 0);
     const actualDupTotal = succeededEntries.reduce((sum, e) => sum + Number(e.dupCount || 0), 0);
     const actualUniqueTotal = succeededEntries.reduce((sum, e) => sum + (e.isUnique ? Number(e.count || 1) : 0), 0);
-    // Chỉ trừ thẻ sau khi đã ghi đồ thành công
-    let remainingCards = Math.max(0, cardQty - cardsConsumed);
-    if (supabase) {
-      let cardDedRes;
-      try {
-        cardDedRes = await adjustInventoryQtyAtomic(cleanId, selectorItemId, 'consumable', -cardsConsumed);
-      } catch (dedErr) {
-        console.error('[SpecialShop] Selector card deduction threw:', dedErr);
-        cardDedRes = { ok: false, error: 'SELECTOR_CARD_DEDUCT_FAILED', newQty: cardQty };
-      }
-      if (!cardDedRes.ok) {
-        await executeGrantedRollbacks();
-        return {
-          success: false,
-          status: 409,
-          error: cardDedRes.error || 'SELECTOR_CARD_DEDUCT_FAILED',
-          card_refunded: true,
-          remaining_cards: Number(cardDedRes.newQty ?? cardQty),
-          message: `Không thể khấu trừ ${em(selectorItemId)} **${selectorName}**, đã hủy lượt mở thẻ và bảo toàn nguyên trạng!`,
-        };
-      }
-      remainingCards = cardDedRes.newQty;
-      invalidateInventoryCache(cleanId);
-    } else {
-      memSpecialStore.inventory.get(cleanId)[selectorItemId] = remainingCards;
-    }
-
     const refundedCards = Math.max(0, qty - cardsConsumed);
+    if (refundedCards > 0) {
+      remainingCards = await refundSelectorCards(refundedCards);
+    } else if (supabase) {
+      invalidateInventoryCache(cleanId);
+    }
     const partialRefund = Boolean(exhaustedUnique && refundedCards > 0);
     const partialRefundNote = partialRefund
       ? `\n• ${uiEm('ui_info')} Kho Độc Nhất nhóm **${catMeta.label}** đã hết sau **${cardsConsumed}** lượt — đã **hoàn nguyên vẹn ${refundedCards} thẻ** chưa mở!`

@@ -47,31 +47,37 @@ export function buildV30VampireDomainsMigrationStatements(nodeName = 'tuf') {
   ADD COLUMN IF NOT EXISTS is_signature_domain BOOLEAN NOT NULL DEFAULT false;`,
 
     // 2. Clamp any dirty rows before adding unique index & CHECK constraints
-    `UPDATE public.user_domains
-SET is_signature_domain = true,
-    quantity = 1,
-    signature_stage = LEAST(3, GREATEST(1, COALESCE(NULLIF(signature_stage, 0), 1))),
-    signature_refine = LEAST(5, GREATEST(1, COALESCE(NULLIF(signature_refine, 0), 1))),
-    enchant_grade = CASE
-      WHEN UPPER(COALESCE(NULLIF(btrim(enchant_grade), ''), 'D')) IN ('D', 'C', 'B', 'A', 'S')
-      THEN UPPER(COALESCE(NULLIF(btrim(enchant_grade), ''), 'D'))
-      ELSE 'D'
-    END,
-    enchant_pity = GREATEST(0, COALESCE(enchant_pity, 0))
-WHERE is_signature_domain = true
-   OR entity_id::text LIKE 'sig_%';`,
+    `DO $$
+BEGIN
+  PERFORM set_config('sumi.sync_applying', '1', true);
 
-    `UPDATE public.user_domains
-SET signature_stage = 0,
-    signature_refine = 0,
-    enchant_grade = CASE
-      WHEN UPPER(COALESCE(NULLIF(btrim(enchant_grade), ''), 'D')) IN ('D', 'C', 'B', 'A', 'S')
-      THEN UPPER(COALESCE(NULLIF(btrim(enchant_grade), ''), 'D'))
-      ELSE 'D'
-    END
-WHERE is_signature_domain = false
-  AND entity_id::text NOT LIKE 'sig_%'
-  AND (signature_stage <> 0 OR signature_refine <> 0 OR enchant_grade NOT IN ('D', 'C', 'B', 'A', 'S'));`,
+  UPDATE public.user_domains
+  SET is_signature_domain = true,
+      quantity = 1,
+      signature_stage = LEAST(3, GREATEST(1, COALESCE(NULLIF(signature_stage, 0), 1))),
+      signature_refine = LEAST(5, GREATEST(1, COALESCE(NULLIF(signature_refine, 0), 1))),
+      enchant_grade = CASE
+        WHEN UPPER(COALESCE(NULLIF(btrim(enchant_grade), ''), 'D')) IN ('D', 'C', 'B', 'A', 'S')
+        THEN UPPER(COALESCE(NULLIF(btrim(enchant_grade), ''), 'D'))
+        ELSE 'D'
+      END,
+      enchant_pity = GREATEST(0, COALESCE(enchant_pity, 0))
+  WHERE is_signature_domain = true
+     OR entity_id::text LIKE 'sig_%';
+
+  UPDATE public.user_domains
+  SET signature_stage = 0,
+      signature_refine = 0,
+      enchant_grade = CASE
+        WHEN UPPER(COALESCE(NULLIF(btrim(enchant_grade), ''), 'D')) IN ('D', 'C', 'B', 'A', 'S')
+        THEN UPPER(COALESCE(NULLIF(btrim(enchant_grade), ''), 'D'))
+        ELSE 'D'
+      END
+  WHERE is_signature_domain = false
+    AND entity_id::text NOT LIKE 'sig_%'
+    AND (signature_stage <> 0 OR signature_refine <> 0 OR enchant_grade NOT IN ('D', 'C', 'B', 'A', 'S'));
+END
+$$;`,
 
     // 3. Partial unique index guaranteeing at most 1 row per (user_id, entity_id) for all Vampire Huyết Vực Cứu Cực
     `CREATE UNIQUE INDEX IF NOT EXISTS uq_user_domains_signature_user_entity
@@ -349,6 +355,7 @@ async function applyToSingleTarget(targetName, statements, { pgUrl = null } = {}
 
   try {
     await client.query('BEGIN');
+    await client.query("SELECT set_config('sumi.sync_applying', '1', true);");
     for (const sql of statements) {
       await client.query(sql);
     }

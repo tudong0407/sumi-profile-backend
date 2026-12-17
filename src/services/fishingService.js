@@ -88,7 +88,7 @@ import {
 } from '../data/v22FishingCatalog.js';
 import { em, uiEm, petEmoji } from '../config/emojiHelper.js';
 import { getVnDateKey } from './questService.js';
-const FISH_RARITY_SORT_RANK = { mythic: 4, epic: 3, rare: 2, common: 1 };
+const FISH_RARITY_SORT_RANK = { sovereign: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
 
 function foldFishQueryText(str) {
   return String(str || '')
@@ -1829,12 +1829,18 @@ export async function reelFishingLine(userId, { action, castNonce } = {}, opts =
 }
 
 export async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta, now) {
-  const [petsRes, itemsRes, domainsRes, rolesRes, quanliRes, busyExp] = await Promise.all([
+  const [petsRes, itemsRes, domainsRes, phapTuongRes, rolesRes, quanliRes, busyExp] = await Promise.all([
     db.from('user_pets').select('*').eq('user_id', cleanId).order('is_active', { ascending: false }).order('pet_id', { ascending: true }),
     db.from('user_pet_items').select('*').eq('user_id', cleanId),
     Promise.resolve()
       .then(() => {
         const tbl = db.from('user_domains');
+        return tbl ? tbl.select('*').eq('user_id', cleanId) : { data: [], error: null };
+      })
+      .catch(() => ({ data: [], error: null })),
+    Promise.resolve()
+      .then(() => {
+        const tbl = db.from('user_pet_phap_tuong');
         return tbl ? tbl.select('*').eq('user_id', cleanId) : { data: [], error: null };
       })
       .catch(() => ({ data: [], error: null })),
@@ -1935,6 +1941,24 @@ export async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta,
   const bondTier = computeBondTierState(activePet).tier;
   const bondBuffs = computeBondBuffsForTier(bondTier, activePet);
 
+  const ptRows = Array.isArray(phapTuongRes?.data) ? phapTuongRes.data : [];
+  const activePhapTuong = ptRows.find(
+    (pt) => pt && activePet.pet_id != null && pt.pet_id != null && String(pt.pet_id) === String(activePet.pet_id),
+  ) || ptRows.find(
+    (pt) => pt && pt.pet_type && String(pt.pet_type) === String(activePet.pet_type),
+  ) || null;
+
+  const mergeSeaBossDomainPiece = (row, catalogMap, fuyumiFallbackId) => {
+    if (row) {
+      const cat = catalogMap[row.entity_id] || null;
+      return cat ? { ...cat, ...row } : { ...row };
+    }
+    if (fuyumiFallbackId && cleanId === FUYUMI_USER_ID && !busyDomainIds.has(fuyumiFallbackId)) {
+      return catalogMap[fuyumiFallbackId] || null;
+    }
+    return null;
+  };
+
   const profileObj = {
     user_id: cleanId,
     username: pickCleanDisplayValue(user.username) || 'Tu Sĩ',
@@ -1945,8 +1969,11 @@ export async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta,
     role_pet_power_bonus_pct: Number(roleBuffs?.petPowerBonusPct || 0),
     pet_bond_power_bonus_pct: Number(bondBuffs?.petPowerPct || 0),
     quanli_profile: quanliProfile,
+    user_domains: domRows,
+    phap_tuong: activePhapTuong,
     pet: {
       ...activePet,
+      phap_tuong: activePhapTuong,
       equipment: {
         weapon: findSlotItem('weapon'),
         gem: findSlotItem('gem'),
@@ -1954,21 +1981,9 @@ export async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta,
       },
     },
     domain_loadout: {
-      domain: eqDom
-        ? (DOMAIN_BY_ID[eqDom.entity_id] || null)
-        : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('domain_fuyumi_cuu_vi_hong_mong')
-            ? (DOMAIN_BY_ID.domain_fuyumi_cuu_vi_hong_mong || null)
-            : null),
-      sense: eqSense
-        ? (DIVINE_SENSE_BY_ID[eqSense.entity_id] || null)
-        : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('sense_fuyumi_thai_thuong_hong_ho')
-            ? (DIVINE_SENSE_BY_ID.sense_fuyumi_thai_thuong_hong_ho || null)
-            : null),
-      realm: eqRealm
-        ? (DIVINE_REALM_BY_ID[eqRealm.entity_id] || null)
-        : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('realm_fuyumi_van_co_tuyet_diet')
-            ? (DIVINE_REALM_BY_ID.realm_fuyumi_van_co_tuyet_diet || null)
-            : null),
+      domain: mergeSeaBossDomainPiece(eqDom, DOMAIN_BY_ID, 'domain_fuyumi_cuu_vi_hong_mong'),
+      sense: mergeSeaBossDomainPiece(eqSense, DIVINE_SENSE_BY_ID, 'sense_fuyumi_thai_thuong_hong_ho'),
+      realm: mergeSeaBossDomainPiece(eqRealm, DIVINE_REALM_BY_ID, 'realm_fuyumi_van_co_tuyet_diet'),
     },
   };
 
@@ -2923,10 +2938,11 @@ export async function fishingShopAction(userId, { action, targetId, qty = 1, pay
 
     let nextNguPhu = curNguPhu;
     let nextEssence = userEssence;
+    let totalEssCost = 0;
     let spentText = '';
 
     if (useEssence) {
-      const totalEssCost = bait.cost_farm_essence * buyQty;
+      totalEssCost = bait.cost_farm_essence * buyQty;
       if (userEssence < totalEssCost) {
         const desc = `• Đổi **${buyQty}× ${bait.name}** cần **${totalEssCost.toLocaleString('vi-VN')} Linh Quả** *(hiện có: ${userEssence.toLocaleString('vi-VN')})*.`;
         return {
@@ -2938,16 +2954,9 @@ export async function fishingShopAction(userId, { action, targetId, qty = 1, pay
           message: desc,
         };
       }
-      nextEssence = userEssence - totalEssCost;
-      const { data: casUser, error: uUpdErr } = await db
-        .from('users')
-        .update({ farm_essence: nextEssence, updated_at: now.toISOString() })
-        .eq('user_id', cleanId)
-        .gte('farm_essence', totalEssCost)
-        .select('user_id, farm_essence')
-        .maybeSingle();
-      if (uUpdErr || !casUser) {
-        const desc = `• Đổi **${buyQty}× ${bait.name}** cần **${totalEssCost.toLocaleString('vi-VN')} Linh Quả** *(hiện có: ${userEssence.toLocaleString('vi-VN')})*.`;
+      const essDebit = await adjustUserFarmEssenceAtomic(cleanId, -totalEssCost, { client: db });
+      if (!essDebit?.ok) {
+        const desc = `• Đổi **${buyQty}× ${bait.name}** cần **${totalEssCost.toLocaleString('vi-VN')} Linh Quả** *(hiện có: ${Number(essDebit?.newBalance ?? userEssence).toLocaleString('vi-VN')})*.`;
         return {
           success: false,
           status: 200,
@@ -2957,6 +2966,7 @@ export async function fishingShopAction(userId, { action, targetId, qty = 1, pay
           message: desc,
         };
       }
+      nextEssence = Number(essDebit.newBalance ?? Math.max(0, userEssence - totalEssCost));
       spentText = `-${totalEssCost.toLocaleString('vi-VN')} Linh Quả`;
     } else {
       const totalNpCost = bait.cost_ngu_phu * buyQty;
@@ -2990,9 +3000,9 @@ export async function fishingShopAction(userId, { action, targetId, qty = 1, pay
         huyet_long_bought_today: nextHuyetLongToday,
       });
     } catch (profErr) {
-      if (useEssence) {
+      if (useEssence && totalEssCost > 0) {
         try {
-          await db.from('users').update({ farm_essence: userEssence, updated_at: now.toISOString() }).eq('user_id', cleanId);
+          await adjustUserFarmEssenceAtomic(cleanId, totalEssCost, { client: db });
         } catch {}
       }
       throw profErr;
@@ -3010,9 +3020,9 @@ export async function fishingShopAction(userId, { action, targetId, qty = 1, pay
           huyet_long_bought_today: daily.huyetLongBoughtToday,
         });
       } catch {}
-      if (useEssence) {
+      if (useEssence && totalEssCost > 0) {
         try {
-          await db.from('users').update({ farm_essence: userEssence, updated_at: now.toISOString() }).eq('user_id', cleanId);
+          await adjustUserFarmEssenceAtomic(cleanId, totalEssCost, { client: db });
         } catch {}
       }
       const desc = `• Không thể thêm mồi vào túi (${invGrant.error || 'UNKNOWN'}).`;

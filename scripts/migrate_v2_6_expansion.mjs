@@ -64,15 +64,21 @@ export function buildVer26SchemaSql() {
   ADD COLUMN IF NOT EXISTS signature_refine INTEGER NOT NULL DEFAULT 1;`,
 
     // 1a. Clamp any dirty signature rows before enforcing unique index & CHECK constraints
-    `UPDATE public.user_pet_items
-SET quantity = 1
-WHERE item_id::text LIKE 'sig_%'
-  AND COALESCE(quantity, 1) <> 1;`,
+    `DO $$
+BEGIN
+  PERFORM set_config('sumi.sync_applying', '1', true);
 
-    `UPDATE public.user_pet_items
-SET signature_stage = LEAST(3, GREATEST(1, COALESCE(signature_stage, 1))),
-    signature_refine = LEAST(5, GREATEST(1, COALESCE(signature_refine, 1)))
-WHERE item_id::text LIKE 'sig_%';`,
+  UPDATE public.user_pet_items
+  SET quantity = 1
+  WHERE item_id::text LIKE 'sig_%'
+    AND COALESCE(quantity, 1) <> 1;
+
+  UPDATE public.user_pet_items
+  SET signature_stage = LEAST(3, GREATEST(1, COALESCE(signature_stage, 1))),
+      signature_refine = LEAST(5, GREATEST(1, COALESCE(signature_refine, 1)))
+  WHERE item_id::text LIKE 'sig_%';
+END
+$$;`,
 
     // 1b. Refresh v_user_equipped_items view appending upi.signature_refine AT THE VERY END (preserving column order!)
     `CREATE OR REPLACE VIEW public.v_user_equipped_items AS
@@ -813,6 +819,7 @@ async function main() {
 
   try {
     await client.query('BEGIN');
+    await client.query("SELECT set_config('sumi.sync_applying', '1', true);");
     for (const sql of statements) {
       await client.query(sql);
     }

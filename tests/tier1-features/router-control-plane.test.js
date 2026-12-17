@@ -2909,3 +2909,127 @@ test('Final Fix Wave (Item 1, 5C, 5D, 5E): streaming body caps, early webhook/* 
   assert.ok(maxInFlight <= 4, `Expected dispatchTriggers max concurrency <= 4, observed ${maxInFlight}`);
   assert.ok(maxInFlight >= 2, `Expected parallel dispatch (concurrency >= 2), observed ${maxInFlight}`);
 });
+
+test('Ver 3.0 Security Hardening: /_router/* no-store, /api/admin/invalidate-cache secret verification + 64KB cap, and split-brain fence across AUTO/HYBRID/GAMING_MODE/LEGACY_ONLY', async () => {
+  const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('TUF');
+  const env = {
+    CONTROL_STATE: control,
+    ROUTER_ADMIN_SECRET: 'adm-secret-v30',
+    BACKEND_API_KEY: 'backend-key-v30',
+    SYNC_API_KEY: 'sync-key-v30',
+  };
+
+  try {
+    // 1. /_router/{health,db-state,db-health} emit Cache-Control: no-store
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'X-Node-Version': '3.0-abc1234' },
+    });
+    const healthRes = await handleRouterRequest(new Request('https://api.thodong.com/_router/health'), env);
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.headers.get('Cache-Control'), 'no-store');
+    const healthJson = await healthRes.json();
+    assert.equal(healthJson.nodes.tuf.version, '3.0-abc1234');
+
+    const dbStateRes = await handleRouterRequest(new Request('https://api.thodong.com/_router/db-state'), env);
+    assert.equal(dbStateRes.status, 200);
+    assert.equal(dbStateRes.headers.get('Cache-Control'), 'no-store');
+
+    const dbHealthRes = await handleRouterRequest(new Request('https://api.thodong.com/_router/db-health'), env);
+    assert.equal(dbHealthRes.status, 200);
+    assert.equal(dbHealthRes.headers.get('Cache-Control'), 'no-store');
+
+    // 2. /api/admin/invalidate-cache verifies x-api-key / x-sync-key against Worker secrets BEFORE fan-out & caps body at 64KB
+    let fanoutCalls = 0;
+    globalThis.fetch = async () => {
+      fanoutCalls += 1;
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const badApiKeyRes = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+      method: 'POST',
+      headers: { 'x-api-key': 'wrong-key' },
+      body: JSON.stringify({ purgeUrls: [] }),
+    }), env);
+    assert.equal(badApiKeyRes.status, 401);
+    assert.equal(fanoutCalls, 0, 'Wrong x-api-key must NOT fan out to upstream nodes');
+
+    const badSyncKeyRes = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+      method: 'POST',
+      headers: { 'x-sync-key': 'wrong-sync-key' },
+      body: JSON.stringify({ purgeUrls: [] }),
+    }), env);
+    assert.equal(badSyncKeyRes.status, 401);
+    assert.equal(fanoutCalls, 0, 'Wrong x-sync-key must NOT fan out to upstream nodes');
+
+    const noSecretsEnv = { CONTROL_STATE: control };
+    const failClosedRes = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+      method: 'POST',
+      headers: { 'x-api-key': 'any-key' },
+      body: '{}',
+    }), noSecretsEnv);
+    assert.equal(failClosedRes.status, 401, 'Missing Worker secrets must fail closed with 401');
+    assert.equal(fanoutCalls, 0);
+
+    const oversizedBody = JSON.stringify({ pad: 'A'.repeat(70 * 1024) });
+    const tooLargeRes = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+      method: 'POST',
+      headers: { 'x-api-key': 'backend-key-v30' },
+      body: oversizedBody,
+    }), env);
+    assert.equal(tooLargeRes.status, 413, 'Oversized >64KB invalidate-cache payload must return 413');
+    assert.equal(fanoutCalls, 0);
+
+    const okSyncKeyRes = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+      method: 'POST',
+      headers: { 'x-sync-key': 'sync-key-v30' },
+      body: JSON.stringify({ purgeUrls: [] }),
+    }), env);
+    assert.equal(okSyncKeyRes.status, 200);
+    assert.equal(okSyncKeyRes.headers.get('Cache-Control'), 'no-store');
+    assert.equal(fanoutCalls, 3, 'Valid x-sync-key must fan out to all 3 nodes');
+
+    // 3. Split-brain mutation fence covers AUTO, HYBRID (heavy home route), GAMING_MODE (heavy), and LEGACY_ONLY (heavy)
+    for (const mode of ['AUTO', 'HYBRID', 'GAMING_MODE', 'LEGACY_ONLY']) {
+      __resetRoutingModeCacheForTest();
+      const modeControl = createInMemoryControlState({
+        selectedMode: 'LEGACY',
+        effectiveSource: 'legacy',
+        activeWriter: 'legacy',
+      });
+      const modeEnv = {
+        CONTROL_STATE: modeControl,
+        DEFAULT_MODE: mode,
+      };
+      const hitUrls = [];
+      globalThis.fetch = async (url) => {
+        const u = String(url);
+        hitUrls.push(u);
+        if (u.startsWith('https://tuf.thodong.com') || u.startsWith('https://legacy.thodong.com')) {
+          return new Response('Tunnel down', { status: 530 });
+        }
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      };
+
+      // Use a heavy home mutation route so HYBRID/GAMING_MODE/LEGACY_ONLY start on home nodes then fail over toward render
+      const fencedRes = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/explorer/claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: '887916221239025695' }),
+        }),
+        modeEnv,
+      );
+      assert.equal(fencedRes.status, 503, `Mode ${mode} must fence Render failover mutation with 503`);
+      assert.equal(hitUrls.some((u) => u.includes('onrender.com')), false, `Mode ${mode} must NOT forward fenced mutation to Render`);
+      const fencedJson = await fencedRes.json();
+      assert.equal(fencedJson.error, 'ACTIVE_WRITER_UNREACHABLE', `Mode ${mode} must report ACTIVE_WRITER_UNREACHABLE`);
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+    __resetRoutingModeCacheForTest();
+  }
+});

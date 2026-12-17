@@ -36,7 +36,7 @@ import {
 import { getQuanliWeekKey } from '../data/v20ShopCatalog.js';
 import { grantInventoryItemCapped } from '../data/v23ResetDropCatalog.js';
 import { computeBondTierState } from '../data/v18PetBondCatalog.js';
-import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import { adjustUserLinhThachAtomic, adjustUserFarmEssenceAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
 import { sanitizeUserId } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
@@ -186,7 +186,7 @@ function normalizeWishProfileRow(row, uid, todayKey, weekKey, nowIso) {
     buff_dongphu_until: row.buff_dongphu_until || null,
     weekly_shop_week: weekKey,
     weekly_shop_counts: sameWeek ? parseJsonObject(row.weekly_shop_counts) : {},
-    updated_at: row.updated_at || nowIso,
+    updated_at: Object.prototype.hasOwnProperty.call(row, 'updated_at') ? row.updated_at : null,
   };
 
   return {
@@ -391,6 +391,33 @@ function buildWishHubComponents(profile, serverTree, hasVouchers) {
   return [row1, row2];
 }
 
+function computeNextCasUpdatedAt(prevUpdatedAt, nowIso) {
+  const nowMs = Date.parse(nowIso);
+  const prevMs = prevUpdatedAt ? Date.parse(prevUpdatedAt) : NaN;
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  if (Number.isFinite(prevMs) && safeNowMs <= prevMs) {
+    return new Date(prevMs + 1).toISOString();
+  }
+  return new Date(safeNowMs).toISOString();
+}
+
+function isAmbiguousNetworkError(errOrMsg) {
+  const raw = typeof errOrMsg === 'string'
+    ? errOrMsg
+    : `${errOrMsg?.code || ''} ${errOrMsg?.message || ''} ${errOrMsg?.details || ''}`;
+  return /timeout|timed out|etimedout|econnreset|econnrefused|epipe|08006|08001|57p01|524|504|502|503|fetch failed|network|socket hang up|aborted/i.test(raw);
+}
+
+function cloneWishProfile(profile) {
+  return {
+    ...profile,
+    owned_titles: Array.isArray(profile?.owned_titles) ? [...profile.owned_titles] : [],
+    weekly_shop_counts: profile?.weekly_shop_counts && typeof profile.weekly_shop_counts === 'object'
+      ? { ...profile.weekly_shop_counts }
+      : {},
+  };
+}
+
 async function persistWishProfile(db, profile, nowIso) {
   const payload = {
     ...profile,
@@ -407,6 +434,76 @@ async function persistWishProfile(db, profile, nowIso) {
   return payload;
 }
 
+async function commitWishProfileCas(db, nextProfile, { prevUpdatedAt = null, nowIso, extraGuard = null } = {}) {
+  const nextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowIso);
+  const payload = {
+    ...nextProfile,
+    owned_titles: Array.isArray(nextProfile.owned_titles) ? nextProfile.owned_titles : [],
+    weekly_shop_counts: nextProfile.weekly_shop_counts && typeof nextProfile.weekly_shop_counts === 'object'
+      ? nextProfile.weekly_shop_counts
+      : {},
+    updated_at: nextUpdatedAt,
+  };
+
+  let updQuery = db
+    .from('user_wish_profiles')
+    .update(payload)
+    .eq('user_id', nextProfile.user_id);
+
+  if (prevUpdatedAt === null || prevUpdatedAt === undefined) {
+    if (typeof updQuery.is === 'function') {
+      updQuery = updQuery.is('updated_at', null);
+    }
+  } else {
+    updQuery = updQuery.eq('updated_at', prevUpdatedAt);
+  }
+  if (typeof extraGuard === 'function') {
+    updQuery = extraGuard(updQuery) || updQuery;
+  }
+
+  let attachedSelect = false;
+  if (typeof updQuery.select === 'function') {
+    updQuery = updQuery.select('user_id');
+    attachedSelect = true;
+  }
+
+  const { data: rows, error } = await updQuery;
+  if (error) throw error;
+  if (attachedSelect && (!Array.isArray(rows) || rows.length === 0)) {
+    return { ok: false, conflict: true, payload: null };
+  }
+  return { ok: true, conflict: false, payload };
+}
+
+async function restoreWishProfileSafe(db, prevProfile, committedUpdatedAt, actionLabel = 'restore') {
+  try {
+    if (!prevProfile || !prevProfile.user_id) return false;
+    const payload = {
+      ...prevProfile,
+      owned_titles: Array.isArray(prevProfile.owned_titles) ? prevProfile.owned_titles : [],
+      weekly_shop_counts: prevProfile.weekly_shop_counts && typeof prevProfile.weekly_shop_counts === 'object'
+        ? prevProfile.weekly_shop_counts
+        : {},
+    };
+    let updQuery = db
+      .from('user_wish_profiles')
+      .update(payload)
+      .eq('user_id', prevProfile.user_id);
+    if (committedUpdatedAt !== null && committedUpdatedAt !== undefined) {
+      updQuery = updQuery.eq('updated_at', committedUpdatedAt);
+    }
+    const { error } = await updQuery;
+    if (error) {
+      console.error(`[WishTree] CRITICAL profile rollback failed (${actionLabel}):`, prevProfile.user_id, error.message || error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error(`[WishTree] CRITICAL profile rollback exception (${actionLabel}):`, prevProfile?.user_id, err?.message || err);
+    return false;
+  }
+}
+
 async function fetchWishProfileOrThrow(db, uid, todayKey, weekKey, nowIso) {
   const { data: row, error } = await db
     .from('user_wish_profiles')
@@ -416,7 +513,7 @@ async function fetchWishProfileOrThrow(db, uid, todayKey, weekKey, nowIso) {
   if (error) throw error;
   const { profile, needsPersist } = normalizeWishProfileRow(row, uid, todayKey, weekKey, nowIso);
   if (!row || needsPersist) {
-    await persistWishProfile(db, profile, nowIso);
+    return await persistWishProfile(db, profile, nowIso);
   }
   return profile;
 }
@@ -771,6 +868,7 @@ export async function makeWishOffering(userId, tierOrOpts, maybeOpts = {}) {
       };
     }
 
+    let wantVoucher = false;
     let usedVoucher = false;
     let paidLt = 0;
 
@@ -784,27 +882,7 @@ export async function makeWishOffering(userId, tierOrOpts, maybeOpts = {}) {
       const vQty = Math.max(0, Math.floor(Number(vRow?.quantity || 0)));
 
       if (vQty > 0) {
-        const deductVoucher = await adjustInventoryQtyAtomic(
-          uid,
-          tier.supports_voucher_item_id,
-          'consumable',
-          -1,
-          null,
-          { client: db },
-        );
-        if (!deductVoucher?.ok) {
-          return {
-            earlyResponse: buildBotGhostEmbedResult({
-              success: false,
-              status: 400,
-              error: 'VOUCHER_DEDUCT_FAILED',
-              title: `${uiEm('ui_cross')} KHÔNG THỂ TRỪ PHIẾU DẢI LỤA`,
-              description: '• Phiếu Dải Lụa Cầu Phúc Miễn Phí vừa hết hoặc đang thay đổi. Vui lòng thử lại.',
-              color: '#ef4444',
-            }),
-          };
-        }
-        usedVoucher = true;
+        wantVoucher = true;
       } else if (payWith === 'voucher') {
         return {
           earlyResponse: buildBotGhostEmbedResult({
@@ -819,7 +897,7 @@ export async function makeWishOffering(userId, tierOrOpts, maybeOpts = {}) {
       }
     }
 
-    if (!usedVoucher) {
+    if (!wantVoucher) {
       const spentToday = computeDailyLtSpentToday(profile);
       if (spentToday + tier.cost_lt > WISH_CONSTANTS.DAILY_LT_CAP) {
         return {
@@ -833,9 +911,7 @@ export async function makeWishOffering(userId, tierOrOpts, maybeOpts = {}) {
           }),
         };
       }
-
-      const ltRes = await adjustUserLinhThachAtomic(uid, -tier.cost_lt, { client: db });
-      if (!ltRes?.ok) {
+      if (Number(userRow.linh_thach || 0) < tier.cost_lt) {
         return {
           earlyResponse: buildBotGhostEmbedResult({
             success: false,
@@ -847,20 +923,134 @@ export async function makeWishOffering(userId, tierOrOpts, maybeOpts = {}) {
           }),
         };
       }
+    }
+
+    // Prepare Lifestyle Buff selection & next profile state BEFORE payment/drops so CAS commits quota atomically first
+    const rawBuffInput = opts.buffType || opts.buff_type || opts.buff || opts.phuc_loi || opts.loai_buff;
+    const requestedBuff = resolveWishBuffType(rawBuffInput);
+    const appliedBuffIds = [];
+
+    const prevProfile = cloneWishProfile(profile);
+    const prevUpdatedAt = prevProfile.updated_at || null;
+    const nextProfile = cloneWishProfile(profile);
+
+    if (tier.buff_hours > 0) {
+      if (tier.allow_all_round_buff && (requestedBuff === 'all' || !requestedBuff)) {
+        for (const bMeta of WISH_LIFESTYLE_BUFFS) {
+          appliedBuffIds.push(bMeta.buff_id);
+        }
+      } else if (requestedBuff && requestedBuff !== 'all') {
+        appliedBuffIds.push(requestedBuff);
+      } else {
+        const idx = Math.min(
+          WISH_LIFESTYLE_BUFFS.length - 1,
+          Math.floor((Number(rng()) || 0) * WISH_LIFESTYLE_BUFFS.length),
+        );
+        appliedBuffIds.push(WISH_LIFESTYLE_BUFFS[idx].buff_id);
+      }
+
+      const addMs = tier.buff_hours * 3600_000;
+      const capMs = nowMs + WISH_CONSTANTS.MAX_LIFESTYLE_BUFF_MS;
+      for (const buffId of appliedBuffIds) {
+        const bMeta = WISH_LIFESTYLE_BUFF_BY_ID[buffId];
+        if (!bMeta) continue;
+        const baseMs = isFutureTs(nextProfile[bMeta.column], nowMs) ? Date.parse(nextProfile[bMeta.column]) : nowMs;
+        const nextMs = Math.min(capMs, baseMs + addMs);
+        nextProfile[bMeta.column] = new Date(nextMs).toISOString();
+      }
+    }
+
+    nextProfile[tier.counter_col] = usedCount + 1;
+    if (wantVoucher && tier.tier_id === 'silk_ribbon') {
+      nextProfile.silk_vouchers_used = Math.max(0, Number(nextProfile.silk_vouchers_used || 0)) + 1;
+    }
+    nextProfile.blessing_points += tier.blessing_points;
+    nextProfile.lifetime_points += tier.blessing_points;
+    nextProfile.tree_points_today += tier.tree_points;
+
+    // Step 1: Write-Ahead Optimistic CAS reserves daily quota & profile counters across nodes
+    const casRes = await commitWishProfileCas(db, nextProfile, { prevUpdatedAt, nowIso });
+    if (!casRes.ok) {
+      return {
+        earlyResponse: buildBotGhostEmbedResult({
+          success: false,
+          status: 409,
+          error: 'CONCURRENT_STATE_CONFLICT',
+          title: `${uiEm('ui_clock_timer')} HỒ SƠ ĐANG CẬP NHẬT`,
+          description: '• Trạng thái Linh Thụ vừa thay đổi trên phiên khác. Vui lòng thử lại sau giây lát!',
+          color: '#f59e0b',
+        }),
+      };
+    }
+    const committedUpdatedAt = casRes.payload.updated_at;
+    Object.assign(profile, casRes.payload);
+
+    // Step 2: Debit voucher or LT after CAS commit (restore CAS on deterministic pre-commit debit rejection)
+    if (wantVoucher) {
+      const deductVoucher = await adjustInventoryQtyAtomic(
+        uid,
+        tier.supports_voucher_item_id,
+        'consumable',
+        -1,
+        null,
+        { client: db },
+      );
+      if (!deductVoucher?.ok) {
+        if (!isAmbiguousNetworkError(deductVoucher?.error)) {
+          await restoreWishProfileSafe(db, prevProfile, committedUpdatedAt, 'makeWishOffering:voucher_debit');
+          Object.assign(profile, prevProfile);
+        }
+        return {
+          earlyResponse: buildBotGhostEmbedResult({
+            success: false,
+            status: 400,
+            error: 'VOUCHER_DEDUCT_FAILED',
+            title: `${uiEm('ui_cross')} KHÔNG THỂ TRỪ PHIẾU DẢI LỤA`,
+            description: '• Phiếu Dải Lụa Cầu Phúc Miễn Phí vừa hết hoặc đang thay đổi. Vui lòng thử lại.',
+            color: '#ef4444',
+          }),
+        };
+      }
+      usedVoucher = true;
+    } else {
+      const ltRes = await adjustUserLinhThachAtomic(uid, -tier.cost_lt, { client: db });
+      if (!ltRes?.ok) {
+        if (!isAmbiguousNetworkError(ltRes?.error)) {
+          await restoreWishProfileSafe(db, prevProfile, committedUpdatedAt, 'makeWishOffering:lt_debit');
+          Object.assign(profile, prevProfile);
+        }
+        return {
+          earlyResponse: buildBotGhostEmbedResult({
+            success: false,
+            status: 400,
+            error: 'INSUFFICIENT_LINH_THACH',
+            title: `${uiEm('ui_cross')} KHÔNG ĐỦ LINH THẠCH`,
+            description: `• Cần **${tier.cost_lt.toLocaleString('vi-VN')}** ${em('su_linhthach')} để thực hiện **${tier.name}** (Hiện có: **${Number(ltRes?.newBalance ?? userRow.linh_thach ?? 0).toLocaleString('vi-VN')}**).`,
+            color: '#ef4444',
+          }),
+        };
+      }
       paidLt = tier.cost_lt;
     }
 
     const rollbackPayment = async () => {
       if (usedVoucher && tier.supports_voucher_item_id) {
-        await adjustInventoryQtyAtomic(uid, tier.supports_voucher_item_id, 'consumable', 1, 20, { client: db }).catch(() => null);
+        const rb = await adjustInventoryQtyAtomic(uid, tier.supports_voucher_item_id, 'consumable', 1, 20, { client: db }).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+        if (!rb?.ok) {
+          console.error('[WishTree] CRITICAL voucher refund failed in makeWishOffering:', uid, rb?.error);
+        }
       } else if (paidLt > 0) {
-        await adjustUserLinhThachAtomic(uid, paidLt, { client: db }).catch(() => null);
+        const rb = await adjustUserLinhThachAtomic(uid, paidLt, { client: db }).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+        if (!rb?.ok) {
+          console.error('[WishTree] CRITICAL LT refund failed in makeWishOffering:', uid, paidLt, rb?.error);
+        }
       }
     };
 
-    // Roll non-PvP consumable drops
+    // Step 3: Roll and grant non-PvP consumable drops; revoke any earlier drops before refunding payment
     const rolledDrops = [];
     const grantedSummary = new Map();
+    const actuallyGrantedDrops = [];
     for (let i = 0; i < tier.gift_rolls; i += 1) {
       const pick = rollWeightedDrop(tier.drops, rng);
       if (!pick || WISH_FORBIDDEN_DROP_SET.has(pick.item_id)) continue;
@@ -875,6 +1065,9 @@ export async function makeWishOffering(userId, tierOrOpts, maybeOpts = {}) {
         if (!grantRes?.ok && !grantRes?.capped) {
           throw new Error(grantRes?.error || `GRANT_FAILED_${drop.item_id}`);
         }
+        if (actualQty > 0) {
+          actuallyGrantedDrops.push({ item_id: drop.item_id, qty: actualQty });
+        }
         const prev = grantedSummary.get(drop.item_id) || {
           item_id: drop.item_id,
           name: drop.name,
@@ -888,11 +1081,25 @@ export async function makeWishOffering(userId, tierOrOpts, maybeOpts = {}) {
         grantedSummary.set(drop.item_id, prev);
       }
     } catch (err) {
-      await rollbackPayment();
+      let allRevoked = true;
+      for (const granted of actuallyGrantedDrops) {
+        const rev = await adjustInventoryQtyAtomic(uid, granted.item_id, 'consumable', -granted.qty, null, { client: db }).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+        if (!rev?.ok) {
+          allRevoked = false;
+          console.error('[WishTree] CRITICAL failed to revoke partial drop during rollback:', uid, granted, rev?.error);
+        }
+      }
+      if (allRevoked) {
+        await rollbackPayment();
+        await restoreWishProfileSafe(db, prevProfile, committedUpdatedAt, 'makeWishOffering:drop_rollback');
+        Object.assign(profile, prevProfile);
+      } else {
+        console.error('[WishTree] CRITICAL skipping payment refund because earlier drops could not be revoked:', uid, tier.tier_id, paidLt);
+      }
       throw err;
     }
 
-    // Active Pet Bond (+6 on Treo Dải Lụa)
+    // Step 4: Best-effort Active Pet Bond (+6 on Treo Dải Lụa) & Dong Phu instant vent (isolated so post-commit errors never lose/refund offering)
     let bondGranted = 0;
     let activePetName = null;
     if (tier.bond_points > 0) {
@@ -926,58 +1133,22 @@ export async function makeWishOffering(userId, tierOrOpts, maybeOpts = {}) {
       }
     }
 
-    // Lifestyle Buff activation (3h / 6h, stack max 12h)
-    const rawBuffInput = opts.buffType || opts.buff_type || opts.buff || opts.phuc_loi || opts.loai_buff;
-    const requestedBuff = resolveWishBuffType(rawBuffInput);
-    const appliedBuffIds = [];
     let dongPhuVentedPct = 0;
-
-    if (tier.buff_hours > 0) {
-      if (tier.allow_all_round_buff && (requestedBuff === 'all' || !requestedBuff)) {
-        for (const bMeta of WISH_LIFESTYLE_BUFFS) {
-          appliedBuffIds.push(bMeta.buff_id);
-        }
-      } else if (requestedBuff && requestedBuff !== 'all') {
-        appliedBuffIds.push(requestedBuff);
-      } else {
-        const idx = Math.min(
-          WISH_LIFESTYLE_BUFFS.length - 1,
-          Math.floor((Number(rng()) || 0) * WISH_LIFESTYLE_BUFFS.length),
-        );
-        appliedBuffIds.push(WISH_LIFESTYLE_BUFFS[idx].buff_id);
-      }
-
-      const addMs = tier.buff_hours * 3600_000;
-      const capMs = nowMs + WISH_CONSTANTS.MAX_LIFESTYLE_BUFF_MS;
-      for (const buffId of appliedBuffIds) {
-        const bMeta = WISH_LIFESTYLE_BUFF_BY_ID[buffId];
-        if (!bMeta) continue;
-        const baseMs = isFutureTs(profile[bMeta.column], nowMs) ? Date.parse(profile[bMeta.column]) : nowMs;
-        const nextMs = Math.min(capMs, baseMs + addMs);
-        profile[bMeta.column] = new Date(nextMs).toISOString();
-      }
-
-      if (appliedBuffIds.includes('dongphu')) {
+    if (appliedBuffIds.includes('dongphu')) {
+      try {
         const ventRes = await ventTrocKhiInstantForWish(uid, {
           ventPct: WISH_CONSTANTS.DONG_PHU_INSTANT_VENT_PCT,
           now,
           supabase: db,
-        }).catch(() => null);
+        });
         if (ventRes?.success) {
           dongPhuVentedPct = Number(ventRes.vented_pct || 0);
         }
+      } catch {
+        // Best-effort instant vent; offering already safely committed
       }
     }
 
-    // Update user wish profile counters & points
-    profile[tier.counter_col] = usedCount + 1;
-    if (usedVoucher && tier.tier_id === 'silk_ribbon') {
-      profile.silk_vouchers_used = Math.max(0, Number(profile.silk_vouchers_used || 0)) + 1;
-    }
-    profile.blessing_points += tier.blessing_points;
-    profile.lifetime_points += tier.blessing_points;
-    profile.tree_points_today += tier.tree_points;
-    await persistWishProfile(db, profile, nowIso);
     invalidateInventoryCache(uid);
 
     return {
@@ -1210,6 +1381,48 @@ export async function claimWishTreeBloom(userId, opts = {}) {
       });
     }
 
+    // Step 1: Commit daily bloom claim via Write-Ahead Optimistic CAS BEFORE granting LT, item drop, or essence
+    const prevProfile = cloneWishProfile(profile);
+    const prevUpdatedAt = prevProfile.updated_at || null;
+    const nextProfile = cloneWishProfile(profile);
+    nextProfile.blessing_points += WISH_BLOOM_BONUS_REWARDS.blessing_points;
+    nextProfile.lifetime_points += WISH_BLOOM_BONUS_REWARDS.blessing_points;
+    nextProfile.bloom_claimed_date = todayKey;
+
+    const casRes = await commitWishProfileCas(db, nextProfile, { prevUpdatedAt, nowIso });
+    if (!casRes.ok) {
+      return buildBotGhostEmbedResult({
+        success: false,
+        status: 409,
+        error: 'BLOOM_ALREADY_CLAIMED',
+        title: `${uiEm('ui_clock_timer')} ĐÃ HÁI LỘC HÔM NAY`,
+        description: '• Lượt **Hái Lộc Linh Thụ** hôm nay đã được ghi nhận ở phiên khác!',
+        color: '#f59e0b',
+      });
+    }
+    const committedUpdatedAt = casRes.payload.updated_at;
+    Object.assign(profile, casRes.payload);
+
+    // Step 2: Grant +600 LT and strictly verify result
+    const ltRes = await adjustUserLinhThachAtomic(uid, WISH_BLOOM_BONUS_REWARDS.linh_thach, { client: db });
+    if (!ltRes?.ok) {
+      if (!isAmbiguousNetworkError(ltRes?.error)) {
+        await restoreWishProfileSafe(db, prevProfile, committedUpdatedAt, 'claimWishTreeBloom:lt_failed');
+        Object.assign(profile, prevProfile);
+      } else {
+        console.error('[WishTree] CRITICAL ambiguous LT timeout after bloom CAS commit — NOT reverting bloom_claimed_date:', uid, ltRes?.error);
+      }
+      return buildBotGhostEmbedResult({
+        success: false,
+        status: 500,
+        error: ltRes?.error || 'BLOOM_LT_GRANT_FAILED',
+        title: `${uiEm('ui_cross')} CỘNG LINH THẠCH HÁI LỘC THẤT BẠI`,
+        description: '• Hệ thống chưa thể cộng Linh Thạch Hái Lộc. Vui lòng thử lại sau giây lát.',
+        color: '#ef4444',
+      });
+    }
+
+    // Step 3: Grant bloom drop (if deterministic grant fails, rollback LT + CAS cleanly)
     const pickedDrop = rollWeightedDrop(WISH_BLOOM_LOOT_POOL, rng);
     const dropQty = pickedDrop ? Math.max(1, Math.floor(Number(pickedDrop.qty || 1))) : 0;
     let grantedItem = null;
@@ -1217,6 +1430,13 @@ export async function claimWishTreeBloom(userId, opts = {}) {
     if (pickedDrop && !WISH_FORBIDDEN_DROP_SET.has(pickedDrop.item_id)) {
       const grantRes = await grantInventoryItemCapped(db, uid, pickedDrop.item_id, dropQty, { category: 'consumable' });
       if (!grantRes?.ok && !grantRes?.capped) {
+        const rbLt = await adjustUserLinhThachAtomic(uid, -WISH_BLOOM_BONUS_REWARDS.linh_thach, { client: db }).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+        if (rbLt?.ok) {
+          await restoreWishProfileSafe(db, prevProfile, committedUpdatedAt, 'claimWishTreeBloom:drop_failed');
+          Object.assign(profile, prevProfile);
+        } else {
+          console.error('[WishTree] CRITICAL bloom LT rollback failed after drop error — keeping bloom_claimed_date committed:', uid, rbLt?.error);
+        }
         throw new Error(grantRes?.error || 'BLOOM_DROP_GRANT_FAILED');
       }
       grantedItem = {
@@ -1227,24 +1447,11 @@ export async function claimWishTreeBloom(userId, opts = {}) {
       };
     }
 
-    await adjustUserLinhThachAtomic(uid, WISH_BLOOM_BONUS_REWARDS.linh_thach, { client: db });
-
-    profile.blessing_points += WISH_BLOOM_BONUS_REWARDS.blessing_points;
-    profile.lifetime_points += WISH_BLOOM_BONUS_REWARDS.blessing_points;
-    profile.bloom_claimed_date = todayKey;
-    await persistWishProfile(db, profile, nowIso);
-
-    // Best-effort Linh Quả grant if column exists
+    // Step 4: Atomic Linh Quả grant (best-effort if minimal test schema lacks farm_essence)
     try {
       const { data: uRow } = await db.from('users').select('user_id, farm_essence').eq('user_id', uid).maybeSingle();
       if (uRow && uRow.farm_essence !== undefined) {
-        await db
-          .from('users')
-          .update({
-            farm_essence: Math.max(0, Math.floor(Number(uRow.farm_essence || 0)) + WISH_BLOOM_BONUS_REWARDS.farm_essence),
-            updated_at: nowIso,
-          })
-          .eq('user_id', uid);
+        await adjustUserFarmEssenceAtomic(uid, WISH_BLOOM_BONUS_REWARDS.farm_essence, { client: db });
       }
     } catch {
       // Bỏ qua nếu schema rút gọn không có farm_essence
@@ -1431,9 +1638,53 @@ export async function buyWishShopItem(userId, shopIdOrOpts, maybeOpts = {}) {
           });
         }
       }
+    }
 
-      const grantRes = await grantInventoryItemCapped(db, uid, item.item_id, item.qty || 1, { category: 'consumable' });
+    // Step 1: Deduct blessing_points & commit weekly_shop_counts / owned_titles via Atomic CAS FIRST
+    const prevProfile = cloneWishProfile(profile);
+    const prevUpdatedAt = prevProfile.updated_at || null;
+    const nextProfile = cloneWishProfile(profile);
+    nextProfile.blessing_points -= item.cost_points;
+    if (item.kind === 'consumable') {
+      nextProfile.weekly_shop_counts = {
+        ...(nextProfile.weekly_shop_counts || {}),
+        [item.shop_id]: weeklyBought + 1,
+      };
+    } else if (item.kind === 'title') {
+      nextProfile.owned_titles = [...new Set([...nextProfile.owned_titles, item.title_id])];
+    }
+
+    const casRes = await commitWishProfileCas(db, nextProfile, { prevUpdatedAt, nowIso });
+    if (!casRes.ok) {
+      return buildBotGhostEmbedResult({
+        success: false,
+        status: 409,
+        error: 'CONCURRENT_STATE_CONFLICT',
+        title: `${uiEm('ui_clock_timer')} HỒ SƠ ĐANG CẬP NHẬT`,
+        description: '• Điểm Phúc Duyên hoặc giới hạn tuần vừa thay đổi ở phiên khác. Vui lòng thử lại!',
+        color: '#f59e0b',
+      });
+    }
+    const committedUpdatedAt = casRes.payload.updated_at;
+    Object.assign(profile, casRes.payload);
+
+    // Step 2: Grant item / background / frame AFTER CAS commit, with rollback on failure
+    if (item.kind === 'consumable') {
+      let grantRes = null;
+      try {
+        grantRes = await grantInventoryItemCapped(db, uid, item.item_id, item.qty || 1, { category: 'consumable' });
+      } catch (grantErr) {
+        if (!isAmbiguousNetworkError(grantErr)) {
+          await restoreWishProfileSafe(db, prevProfile, committedUpdatedAt, 'buyWishShopItem:consumable_throw');
+          Object.assign(profile, prevProfile);
+        }
+        throw grantErr;
+      }
       if (!grantRes?.ok || Number(grantRes?.grantedQty || 0) <= 0) {
+        if (!isAmbiguousNetworkError(grantRes?.error)) {
+          await restoreWishProfileSafe(db, prevProfile, committedUpdatedAt, 'buyWishShopItem:consumable');
+          Object.assign(profile, prevProfile);
+        }
         return buildBotGhostEmbedResult({
           success: false,
           status: 500,
@@ -1443,15 +1694,22 @@ export async function buyWishShopItem(userId, shopIdOrOpts, maybeOpts = {}) {
           color: '#ef4444',
         });
       }
-      profile.weekly_shop_counts = {
-        ...(profile.weekly_shop_counts || {}),
-        [item.shop_id]: weeklyBought + 1,
-      };
-    } else if (item.kind === 'title') {
-      profile.owned_titles = [...new Set([...profile.owned_titles, item.title_id])];
     } else if (item.kind === 'background') {
-      const bgRes = await grantInventoryItemCapped(db, uid, item.bg_id, 1, { category: 'background', maxStack: 1 });
+      let bgRes = null;
+      try {
+        bgRes = await grantInventoryItemCapped(db, uid, item.bg_id, 1, { category: 'background', maxStack: 1 });
+      } catch (bgErr) {
+        if (!isAmbiguousNetworkError(bgErr)) {
+          await restoreWishProfileSafe(db, prevProfile, committedUpdatedAt, 'buyWishShopItem:bg_throw');
+          Object.assign(profile, prevProfile);
+        }
+        throw bgErr;
+      }
       if (!bgRes?.ok) {
+        if (!isAmbiguousNetworkError(bgRes?.error)) {
+          await restoreWishProfileSafe(db, prevProfile, committedUpdatedAt, 'buyWishShopItem:background');
+          Object.assign(profile, prevProfile);
+        }
         return buildBotGhostEmbedResult({
           success: false,
           status: 500,
@@ -1469,11 +1727,15 @@ export async function buyWishShopItem(userId, shopIdOrOpts, maybeOpts = {}) {
           frame_id: item.frame_id,
           purchased_at: nowIso,
         }, { onConflict: 'user_id,frame_id' });
-      if (frErr) throw frErr;
+      if (frErr) {
+        if (!isAmbiguousNetworkError(frErr)) {
+          await restoreWishProfileSafe(db, prevProfile, committedUpdatedAt, 'buyWishShopItem:frame');
+          Object.assign(profile, prevProfile);
+        }
+        throw frErr;
+      }
     }
 
-    profile.blessing_points -= item.cost_points;
-    await persistWishProfile(db, profile, nowIso);
     invalidateInventoryCache(uid);
 
     const equipHint = item.kind === 'title'

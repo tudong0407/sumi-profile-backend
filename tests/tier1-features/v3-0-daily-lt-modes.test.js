@@ -751,8 +751,10 @@ test('6. Express router smoke test for all 8 /api/v30/{truytinh,batdiep}/* endpo
     assert.equal(unauth.status, 401);
     assert.equal(unauth.headers.get('cache-control'), 'no-store');
 
-    // 1. GET /api/v30/truytinh/hub/:userId
-    const r1 = await fetch(`${base}/api/v30/truytinh/hub/${uid}`);
+    // 1. GET /api/v30/truytinh/hub/:userId (requires x-api-key)
+    const r1Unauth = await fetch(`${base}/api/v30/truytinh/hub/${uid}`);
+    assert.equal(r1Unauth.status, 401);
+    const r1 = await fetch(`${base}/api/v30/truytinh/hub/${uid}`, { headers: authHeaders });
     assert.equal(r1.status, 200);
     const j1 = await r1.json();
     assert.equal(j1.success, true);
@@ -813,8 +815,10 @@ test('6. Express router smoke test for all 8 /api/v30/{truytinh,batdiep}/* endpo
     assert.equal(j4.cost_lt, 0);
     assertCleanDiscordPayload(j4, 'HTTP truytinh/upgrade-tool');
 
-    // 5. GET /api/v30/batdiep/hub/:userId
-    const r5 = await fetch(`${base}/api/v30/batdiep/hub/${uid}`);
+    // 5. GET /api/v30/batdiep/hub/:userId (requires x-api-key)
+    const r5Unauth = await fetch(`${base}/api/v30/batdiep/hub/${uid}`);
+    assert.equal(r5Unauth.status, 401);
+    const r5 = await fetch(`${base}/api/v30/batdiep/hub/${uid}`, { headers: authHeaders });
     assert.equal(r5.status, 200);
     const j5 = await r5.json();
     assert.equal(j5.success, true);
@@ -972,7 +976,7 @@ test('6. Express router smoke test for all 8 /api/v30/{truytinh,batdiep}/* endpo
     ]) {
       db._tables.throwOnTable = 'user_truytinh_state';
       db._tables.throwMessage = rawInternalMsg;
-      const errRes = await fetch(`${base}/api/v30/truytinh/hub/${uid}`);
+      const errRes = await fetch(`${base}/api/v30/truytinh/hub/${uid}`, { headers: authHeaders });
       assert.equal(errRes.status, 500);
       const errJson = await errRes.json();
       assert.equal(errJson.success, false);

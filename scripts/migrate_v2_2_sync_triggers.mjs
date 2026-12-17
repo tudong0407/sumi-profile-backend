@@ -668,7 +668,7 @@ export async function introspectSchemaMetaFromDb(client) {
     JOIN pg_namespace n ON n.oid = cls.relnamespace
     WHERE n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages', 'battle_logs')
     ORDER BY cls.relname;
   `);
 
@@ -687,7 +687,7 @@ export async function introspectSchemaMetaFromDb(client) {
     LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
     WHERE n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages', 'battle_logs')
       AND a.attnum > 0
       AND NOT a.attisdropped
     ORDER BY cls.relname, a.attnum;
@@ -705,7 +705,7 @@ export async function introspectSchemaMetaFromDb(client) {
     JOIN pg_attribute a ON a.attrelid = cls.oid AND a.attnum = k.attnum
     WHERE n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages', 'battle_logs')
       AND con.contype = 'p'
     GROUP BY cls.relname, con.conname
     ORDER BY cls.relname;
@@ -729,8 +729,8 @@ export async function introspectSchemaMetaFromDb(client) {
     WHERE n.nspname = 'public'
       AND ref_n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
-      AND ref_cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages', 'battle_logs')
+      AND ref_cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages', 'battle_logs')
       AND con.contype = 'f'
     GROUP BY cls.relname, con.conname, ref_cls.relname
     ORDER BY cls.relname, con.conname;
@@ -748,7 +748,7 @@ export async function introspectSchemaMetaFromDb(client) {
     JOIN pg_attribute a ON a.attrelid = cls.oid AND a.attnum = k.attnum
     WHERE n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages', 'battle_logs')
       AND con.contype = 'u'
     GROUP BY cls.relname, con.conname
     ORDER BY cls.relname, con.conname;
@@ -769,7 +769,7 @@ export async function introspectSchemaMetaFromDb(client) {
     JOIN pg_attribute a ON a.attrelid = cls.oid AND a.attnum = k.attnum
     WHERE n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages', 'battle_logs')
       AND ix.indisunique = true
       AND ix.indisprimary = false
       AND con.oid IS NULL
@@ -1165,7 +1165,7 @@ function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
     }
 
     for (const col of colSet) {
-      if (col === 'is_unique' || handledCols.has(col)) continue;
+      if (col === 'is_unique' || col === 'is_signature_domain' || handledCols.has(col)) continue;
       const isBoolCol = /^bool/i.test(colTypeMap.get(col) || '');
       const matched = isBoolCol
         ? hasPositiveBoolPredicate(predNoStrings, col)
@@ -1196,6 +1196,22 @@ function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
     } else {
       if (colSet.has('is_unique') && hasPositiveBoolPredicate(predNoStrings, 'is_unique')) {
         incomingGuards.push(`COALESCE(${buildSafeBoolFieldExpr('v_row', 'is_unique')}, false)`);
+      }
+      const hasSigDomainPred =
+        colSet.has('is_signature_domain') && hasPositiveBoolPredicate(predNoStrings, 'is_signature_domain');
+      if (hasSigDomainPred || idx.indexName === 'uq_user_domains_signature_user_entity') {
+        const sigParts = [];
+        if (hasSigDomainPred) {
+          sigParts.push(`COALESCE(${buildSafeBoolFieldExpr('v_row', 'is_signature_domain')}, false)`);
+        }
+        if (colSet.has('entity_id') && /\bentity_id\b[\s\S]*?(?:LIKE|~~)\s*'sig_%'/i.test(pred)) {
+          sigParts.push(`COALESCE(v_row ->> 'entity_id', '') LIKE 'sig_%'`);
+        }
+        if (sigParts.length === 1) {
+          incomingGuards.push(sigParts[0]);
+        } else if (sigParts.length > 1) {
+          incomingGuards.push(`(${sigParts.join(' OR ')})`);
+        }
       }
       const guard = [...new Set([pkCheck, ...colsGuards, ...incomingGuards])].join(' AND ');
       blocks.push(
@@ -1252,6 +1268,7 @@ function buildPreApplyUpdatesSql(tableMeta, indent = '              ') {
     if (!pred) continue;
     const predNoStrings = pred.replace(/'(?:''|[^'])*'/g, "''");
     for (const col of colSet) {
+      if (col === 'is_unique' || col === 'is_signature_domain') continue;
       const isBoolCol = /^bool/i.test(colTypeMap.get(col) || '');
       const matched = isBoolCol
         ? hasPositiveBoolPredicate(predNoStrings, col)

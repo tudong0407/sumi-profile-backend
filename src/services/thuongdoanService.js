@@ -103,6 +103,21 @@ const SAFE_LEDGER_ERROR_CODES = new Set([
   'DB_UNAVAILABLE',
 ]);
 
+const SAFE_PRECOMMIT_LEDGER_ERRORS = new Set([
+  'INSUFFICIENT_LT',
+  'USER_NOT_FOUND',
+  'INVALID_INPUT',
+  'DB_UNAVAILABLE',
+  'CONCURRENT_BALANCE_MODIFICATION',
+]);
+
+function isAmbiguousNetworkError(errOrMsg) {
+  const raw = typeof errOrMsg === 'string'
+    ? errOrMsg
+    : `${errOrMsg?.code || ''} ${errOrMsg?.message || ''} ${errOrMsg?.details || ''}`;
+  return /timeout|timed out|etimedout|econnreset|econnrefused|epipe|08006|08001|57p01|524|504|502|503|fetch failed|network|socket hang up|aborted/i.test(raw);
+}
+
 function normalizeLedgerSettlementError(res, uid, actionLabel) {
   const rawErr = String(res?.error || '').trim();
   const isInsuff = rawErr === 'INSUFFICIENT_LT';
@@ -114,13 +129,72 @@ function normalizeLedgerSettlementError(res, uid, actionLabel) {
 }
 
 async function rollbackLinhThachSafe(db, uid, delta, reason, actionLabel) {
-  try {
-    const rbRes = await adjustUserLinhThachAtomic(uid, delta, { client: db, reason });
-    if (!rbRes?.ok) {
-      console.error(`[ThuongDoan] CRITICAL rollback failed (${actionLabel}):`, uid, delta, rbRes?.error || 'UNKNOWN');
+  let lastErr = 'UNKNOWN';
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const rbRes = await adjustUserLinhThachAtomic(uid, delta, { client: db, reason });
+      if (rbRes?.ok) {
+        return { ok: true, error: null, newBalance: rbRes.newBalance ?? null };
+      }
+      lastErr = rbRes?.error || 'UNKNOWN';
+      console.error(`[ThuongDoan] CRITICAL rollback attempt ${attempt} failed (${actionLabel}):`, uid, delta, lastErr);
+    } catch (rbErr) {
+      lastErr = rbErr?.message || String(rbErr);
+      console.error(`[ThuongDoan] CRITICAL rollback attempt ${attempt} threw (${actionLabel}):`, uid, delta, lastErr);
     }
-  } catch (rbErr) {
-    console.error(`[ThuongDoan] CRITICAL rollback threw (${actionLabel}):`, uid, delta, rbErr?.message || rbErr);
+  }
+  console.error(`[ThuongDoan] CRITICAL REFUND EXHAUSTED — manual reconciliation needed (${actionLabel}):`, uid, delta, lastErr);
+  return { ok: false, error: lastErr };
+}
+
+async function verifyThuongdoanNotCommitted(db, uid, { isNew = false, prevUpdatedAt = null, expectedNextUpdatedAt = null } = {}) {
+  try {
+    const { data: row, error } = await db
+      .from('user_thuongdoan_state')
+      .select('updated_at')
+      .eq('user_id', uid)
+      .maybeSingle();
+    if (error) return { confirmedNotCommitted: false, confirmedCommitted: false };
+    if (isNew) {
+      if (!row) return { confirmedNotCommitted: true, confirmedCommitted: false };
+      if (expectedNextUpdatedAt && row.updated_at === expectedNextUpdatedAt) {
+        return { confirmedNotCommitted: false, confirmedCommitted: true };
+      }
+      return { confirmedNotCommitted: false, confirmedCommitted: false };
+    }
+    if (row && expectedNextUpdatedAt && row.updated_at === expectedNextUpdatedAt) {
+      return { confirmedNotCommitted: false, confirmedCommitted: true };
+    }
+    if (row && row.updated_at === prevUpdatedAt) {
+      return { confirmedNotCommitted: true, confirmedCommitted: false };
+    }
+    return { confirmedNotCommitted: false, confirmedCommitted: false };
+  } catch {
+    return { confirmedNotCommitted: false, confirmedCommitted: false };
+  }
+}
+
+async function shouldRestoreThuongdoanAfterPayoutFailure(db, uid, prevBalance, payoutDelta, creditRes) {
+  const rawErr = String(creditRes?.error || '').trim();
+  if (isAmbiguousNetworkError(rawErr)) {
+    return false;
+  }
+  if (SAFE_PRECOMMIT_LEDGER_ERRORS.has(rawErr)) {
+    return true;
+  }
+  try {
+    const { data: row, error } = await db
+      .from('users')
+      .select('linh_thach')
+      .eq('user_id', uid)
+      .maybeSingle();
+    if (error || !row) return false;
+    const liveBal = Number(row.linh_thach);
+    if (!Number.isFinite(liveBal)) return false;
+    if (liveBal >= prevBalance + payoutDelta) return false;
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -492,11 +566,16 @@ async function fetchUserProfile(db, uid, opts = {}) {
   }
   if (!user) return null;
 
+  const rawLevel = Number(user.level);
+  const safeLevel = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.floor(rawLevel) : 1;
+  const rawLt = Number(user.linh_thach);
+  const safeLt = Number.isFinite(rawLt) && rawLt >= 0 ? Math.floor(rawLt) : 0;
+
   return {
     user_id: uid,
     username: String(user.username || `Tu Sĩ ${uid.slice(-4)}`),
-    level: Math.max(1, Math.floor(Number(user.level || 1))),
-    linh_thach: Math.max(0, Math.floor(Number(user.linh_thach || 0))),
+    level: safeLevel,
+    linh_thach: safeLt,
   };
 }
 
@@ -644,13 +723,15 @@ async function commitThuongdoanStateCas(db, state, { isNew = false, prevUpdatedA
   } else {
     updQuery = updQuery.eq('updated_at', prevUpdatedAt);
   }
+  let attachedSelect = false;
   if (typeof updQuery.select === 'function') {
     updQuery = updQuery.select('user_id');
+    attachedSelect = true;
   }
 
   const { data: rows, error } = await updQuery;
   if (error) throw new Error(error.message || 'THUONGDOAN_STATE_UPDATE_FAILED');
-  if (Array.isArray(rows) && rows.length === 0) {
+  if (attachedSelect && (!Array.isArray(rows) || rows.length === 0)) {
     return { ok: false, conflict: true, payload: null };
   }
   return { ok: true, conflict: false, payload };
@@ -736,8 +817,8 @@ export async function getThuongdoanHub(userId, opts = {}) {
         color: '#ef4444',
       });
     }
-    if (user.level < THUONGDOAN_UNLOCK_LEVEL) {
-      return buildLevelLockedErr(user.level);
+    if (!Number.isFinite(Number(user.level)) || Number(user.level) < THUONGDOAN_UNLOCK_LEVEL) {
+      return buildLevelLockedErr(Number.isFinite(Number(user.level)) ? Number(user.level) : 1);
     }
 
     let { state, isNew, prevUpdatedAt, needsPersist } = await fetchThuongdoanState(db, uid, nowIso);
@@ -861,8 +942,8 @@ export async function upgradeThuongdoanShip(userId, opts = {}) {
         color: '#ef4444',
       });
     }
-    if (user.level < THUONGDOAN_UNLOCK_LEVEL) {
-      return buildLevelLockedErr(user.level);
+    if (!Number.isFinite(Number(user.level)) || Number(user.level) < THUONGDOAN_UNLOCK_LEVEL) {
+      return buildLevelLockedErr(Number.isFinite(Number(user.level)) ? Number(user.level) : 1);
     }
 
     const { state, isNew, prevUpdatedAt } = await fetchThuongdoanState(db, uid, nowIso);
@@ -927,15 +1008,41 @@ export async function upgradeThuongdoanShip(userId, opts = {}) {
       updated_at: nowIso,
     };
 
+    const expectedNextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowIso);
     let casRes;
     try {
       casRes = await commitThuongdoanStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
     } catch (persistErr) {
-      await rollbackLinhThachSafe(db, uid, charge, 'thuongdoan_capex_rollback', 'upgrade');
+      if (isAmbiguousNetworkError(persistErr)) {
+        const verification = await verifyThuongdoanNotCommitted(db, uid, { isNew, prevUpdatedAt, expectedNextUpdatedAt });
+        if (verification.confirmedNotCommitted) {
+          await rollbackLinhThachSafe(db, uid, charge, 'thuongdoan_capex_rollback', 'upgrade_verified_uncommitted');
+        } else {
+          console.error(
+            '[ThuongDoan] CRITICAL ambiguous post-debit CAS error — skipping blind LT refund to prevent free CapEx:',
+            uid,
+            charge,
+            verification.confirmedCommitted ? 'CONFIRMED_COMMITTED' : 'AMBIGUOUS',
+            persistErr?.message || persistErr,
+          );
+        }
+      } else {
+        await rollbackLinhThachSafe(db, uid, charge, 'thuongdoan_capex_rollback', 'upgrade');
+      }
       throw persistErr;
     }
     if (casRes.conflict) {
-      await rollbackLinhThachSafe(db, uid, charge, 'thuongdoan_capex_conflict_rollback', 'upgrade_conflict');
+      const rb = await rollbackLinhThachSafe(db, uid, charge, 'thuongdoan_capex_conflict_rollback', 'upgrade_conflict');
+      if (!rb.ok) {
+        return buildDiscordResult({
+          success: false,
+          status: 500,
+          error: 'LT_ROLLBACK_FAILED',
+          title: `${uiEm('ui_warn')} LỖI HOÀN TRẢ LINH THẠCH`,
+          description: '• Xảy ra xung đột nâng cấp Tiên Chu và hệ thống chưa thể tự hoàn Linh Thạch. Vui lòng liên hệ BQT để đối soát.',
+          color: '#ef4444',
+        });
+      }
       return buildConcurrentConflictResult();
     }
     nextState.updated_at = casRes.payload.updated_at;
@@ -1019,8 +1126,8 @@ export async function dispatchThuongdoanVoyage(userId, payload = {}, opts = {}) 
         color: '#ef4444',
       });
     }
-    if (user.level < THUONGDOAN_UNLOCK_LEVEL) {
-      return buildLevelLockedErr(user.level);
+    if (!Number.isFinite(Number(user.level)) || Number(user.level) < THUONGDOAN_UNLOCK_LEVEL) {
+      return buildLevelLockedErr(Number.isFinite(Number(user.level)) ? Number(user.level) : 1);
     }
 
     const { state, isNew, prevUpdatedAt } = await fetchThuongdoanState(db, uid, nowIso);
@@ -1142,15 +1249,41 @@ export async function dispatchThuongdoanVoyage(userId, payload = {}, opts = {}) 
       updated_at: nowIso,
     };
 
+    const expectedNextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowIso);
     let casRes;
     try {
       casRes = await commitThuongdoanStateCas(db, nextState, { isNew, prevUpdatedAt, nowIso });
     } catch (persistErr) {
-      await rollbackLinhThachSafe(db, uid, opex, 'thuongdoan_opex_rollback', 'dispatch');
+      if (isAmbiguousNetworkError(persistErr)) {
+        const verification = await verifyThuongdoanNotCommitted(db, uid, { isNew, prevUpdatedAt, expectedNextUpdatedAt });
+        if (verification.confirmedNotCommitted) {
+          await rollbackLinhThachSafe(db, uid, opex, 'thuongdoan_opex_rollback', 'dispatch_verified_uncommitted');
+        } else {
+          console.error(
+            '[ThuongDoan] CRITICAL ambiguous post-debit CAS error — skipping blind OpEx refund to prevent free voyage:',
+            uid,
+            opex,
+            verification.confirmedCommitted ? 'CONFIRMED_COMMITTED' : 'AMBIGUOUS',
+            persistErr?.message || persistErr,
+          );
+        }
+      } else {
+        await rollbackLinhThachSafe(db, uid, opex, 'thuongdoan_opex_rollback', 'dispatch');
+      }
       throw persistErr;
     }
     if (casRes.conflict) {
-      await rollbackLinhThachSafe(db, uid, opex, 'thuongdoan_opex_conflict_rollback', 'dispatch_conflict');
+      const rb = await rollbackLinhThachSafe(db, uid, opex, 'thuongdoan_opex_conflict_rollback', 'dispatch_conflict');
+      if (!rb.ok) {
+        return buildDiscordResult({
+          success: false,
+          status: 500,
+          error: 'LT_ROLLBACK_FAILED',
+          title: `${uiEm('ui_warn')} LỖI HOÀN TRẢ VỐN OPEX`,
+          description: '• Xảy ra xung đột xuất bến và hệ thống chưa thể tự hoàn vốn OpEx. Vui lòng liên hệ BQT để đối soát.',
+          color: '#ef4444',
+        });
+      }
       return buildConcurrentConflictResult();
     }
     nextState.updated_at = casRes.payload.updated_at;
@@ -1222,8 +1355,8 @@ export async function resolveThuongdoanEvent(userId, payload = {}, opts = {}) {
         color: '#ef4444',
       });
     }
-    if (user.level < THUONGDOAN_UNLOCK_LEVEL) {
-      return buildLevelLockedErr(user.level);
+    if (!Number.isFinite(Number(user.level)) || Number(user.level) < THUONGDOAN_UNLOCK_LEVEL) {
+      return buildLevelLockedErr(Number.isFinite(Number(user.level)) ? Number(user.level) : 1);
     }
 
     const { state, isNew, prevUpdatedAt } = await fetchThuongdoanState(db, uid, nowIso);
@@ -1378,8 +1511,8 @@ export async function claimThuongdoanVoyage(userId, opts = {}) {
         color: '#ef4444',
       });
     }
-    if (user.level < THUONGDOAN_UNLOCK_LEVEL) {
-      return buildLevelLockedErr(user.level);
+    if (!Number.isFinite(Number(user.level)) || Number(user.level) < THUONGDOAN_UNLOCK_LEVEL) {
+      return buildLevelLockedErr(Number.isFinite(Number(user.level)) ? Number(user.level) : 1);
     }
 
     const { state, isNew, prevUpdatedAt, prevRow } = await fetchThuongdoanState(db, uid, nowIso);
@@ -1455,19 +1588,37 @@ export async function claimThuongdoanVoyage(userId, opts = {}) {
       creditRes = { ok: false, error: creditErr?.message || 'LT_SETTLEMENT_FAILED' };
     }
     if (!creditRes?.ok) {
-      await restoreThuongdoanStateSafe(
+      const safeToRestore = await shouldRestoreThuongdoanAfterPayoutFailure(
         db,
         uid,
-        { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
-        'claim',
+        user.linh_thach,
+        settlement.grossPayout,
+        creditRes,
       );
+      if (safeToRestore) {
+        await restoreThuongdoanStateSafe(
+          db,
+          uid,
+          { isNew, prevRow, committedUpdatedAt: casRes.payload.updated_at },
+          'claim',
+        );
+      } else {
+        console.error(
+          '[ThuongDoan] CRITICAL ambiguous payout timeout/error after CAS commit — NOT restoring active_cycle to prevent double-mint:',
+          uid,
+          settlement.grossPayout,
+          creditRes?.error || 'UNKNOWN',
+        );
+      }
       const { safeCode } = normalizeLedgerSettlementError(creditRes, uid, 'claim');
       return buildDiscordResult({
         success: false,
         status: 500,
         error: safeCode,
         title: `${uiEm('ui_warn')} LỖI QUYẾT TOÁN LINH THẠCH`,
-        description: '• Không thể cộng Linh Thạch quyết toán lúc này. Chuyến hàng của bạn vẫn được giữ nguyên để nhận lại.',
+        description: safeToRestore
+          ? '• Không thể cộng Linh Thạch quyết toán lúc này. Chuyến hàng của bạn vẫn được giữ nguyên để nhận lại.'
+          : '• Kết nối quyết toán bị gián đoạn sau khi chốt chuyến. Vui lòng kiểm tra số dư Linh Thạch trước khi thao tác tiếp.',
         color: '#ef4444',
       });
     }

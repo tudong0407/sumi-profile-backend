@@ -115,20 +115,20 @@ test('4. Mini-RAG aiKnowledgeBase has 8 clean slices, Ver 2.3 facts, 400-1800 ch
     assert.equal(emItem.tag, rawEntry.tag, `Tag mismatch for ${emItem.key}`);
   }
 
-  // Verify Ver 2.3 updated facts exist across slices
-  assert.match(AI_KNOWLEDGE_SLICES.tower, /\+15%/);
-  assert.match(AI_KNOWLEDGE_SLICES.tower, /\+20%/);
+  // Verify current Ver 3.0 updated facts exist across slices
+  assert.match(AI_KNOWLEDGE_SLICES.tower, /F600–F1000.*-10% LT/);
+  assert.match(AI_KNOWLEDGE_SLICES.tower, /\+52% EXP\/LT/);
   assert.match(AI_KNOWLEDGE_SLICES.cauca_pond, /Linh Ngư Trì/);
   assert.match(AI_KNOWLEDGE_SLICES.cauca_pond, /8\s*ô/);
-  assert.match(AI_KNOWLEDGE_SLICES.cauca_pond, /165.*475.*950/);
+  assert.match(AI_KNOWLEDGE_SLICES.cauca_pond, /195.*550.*1\.050/);
   assert.match(AI_KNOWLEDGE_SLICES.cauca_pond, /48h.*-25%/);
-  assert.match(AI_KNOWLEDGE_SLICES.cauca_pond, /17\.8k|17\.800/);
+  assert.match(AI_KNOWLEDGE_SLICES.cauca_pond, /11\.5k|11\.500/);
   assert.match(AI_KNOWLEDGE_SLICES.cauca_pond, /120\s*N[Pp]/);
   assert.match(AI_KNOWLEDGE_SLICES.tournament, /30/);
   assert.match(AI_KNOWLEDGE_SLICES.tournament, /Deck|Bộ Thẻ|Battle Card/i);
-  assert.match(AI_KNOWLEDGE_SLICES.economy_reset_drop, /Thẻ Tẩy Tủy Tam Thú/);
-  assert.match(AI_KNOWLEDGE_SLICES.economy_reset_drop, /Thẻ Khai Mở Bí Cảnh/);
-  assert.match(AI_KNOWLEDGE_SLICES.economy_reset_drop, /Thẻ Chiêu Chiến Vạn Giới/);
+  assert.match(AI_KNOWLEDGE_SLICES.economy_reset_drop, /Thẻ Reset Bí Cảnh\/Tam Thú\/Vạn Giới/);
+  assert.match(AI_KNOWLEDGE_SLICES.tower, /Thẻ Tẩy Tủy Tam Thú/);
+  assert.match(AI_KNOWLEDGE_SLICES.tournament, /Thẻ Chiêu Chiến Vạn Giới/);
 
   const pondQuery = selectRelevantKnowledgeSlices('Hồ cá Linh Ngư Trì cho ăn bao nhiêu LT và quá 48h thì sao?');
   assert.ok(pondQuery.keys.includes('cauca_pond'));
@@ -237,7 +237,7 @@ test('6. 3-Tier Memory, reply_to lookup, Fuyumi priority slots, cooldown, resetA
 
   assert.equal(res1.success, true);
   assert.equal(res1.thinking_level, 'high');
-  assert.equal(res1.model_used, 'gemini-3.6-flash');
+  assert.equal(res1.model_used, 'gemini-3-flash-preview');
   assert.equal(res1.reset_performed, false);
   assert.equal(/[\u{1F300}-\u{1FAFF}]/u.test(res1.reply), false);
   assert.ok(res1.reply.includes('[Sang Ải Tiếp]'));
@@ -330,10 +330,10 @@ test('6. 3-Tier Memory, reply_to lookup, Fuyumi priority slots, cooldown, resetA
   const fallbackFetch = async (url, init) => {
     fallbackCalls += 1;
     const body = JSON.parse(init.body);
-    if (String(url).includes('gemini-3.6-flash') && body.tools) {
+    if (String(url).includes('gemini-3-flash-preview') && body.tools) {
       return new Response(JSON.stringify({ error: { status: 'RESOURCE_EXHAUSTED', message: 'search quota 0' } }), { status: 429 });
     }
-    if (String(url).includes('gemini-3.6-flash')) {
+    if (String(url).includes('gemini-3-flash-preview')) {
       return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE', message: 'busy' } }), { status: 503 });
     }
     return new Response(
@@ -353,7 +353,7 @@ test('6. 3-Tier Memory, reply_to lookup, Fuyumi priority slots, cooldown, resetA
     { apiKey: 'test-key-123', fetchImpl: fallbackFetch, now: () => nowMs, awaitMemoryHook: true },
   );
   assert.equal(resFallback.success, true);
-  assert.equal(resFallback.model_used, 'gemini-3.5-flash');
+  assert.equal(resFallback.model_used, 'gemini-3.1-flash-lite');
   assert.equal(resFallback.used_search, false);
   assert.ok(fallbackCalls >= 3);
 
@@ -524,7 +524,7 @@ test('7. Express routes /api/ai/mention & /api/ai/reset-memory work without requ
     const mentionJson = await okMention.json();
     assert.equal(mentionJson.success, true);
     assert.equal(mentionJson.thinking_level, 'medium');
-    assert.equal(mentionJson.model_used, 'gemini-3.6-flash');
+    assert.equal(mentionJson.model_used, 'gemini-3-flash-preview');
     assert.equal(mentionJson.used_search, false);
     assert.equal(mentionJson.reset_performed, false);
     assert.notEqual(mentionJson.error, 'UPDATE_ACK_REQUIRED');

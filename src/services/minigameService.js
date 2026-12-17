@@ -52,9 +52,23 @@ const RANKS = [
 ];
 
 const MINIGAME_SESSION_TTL_MS = 15 * 60 * 1000;
+const LAST_PLAY_MAP_MAX = 2000;
 const lastPlayMap = new Map();
 const activeBlackjackSessions = new Map();
 const activeCrashSessions = new Map();
+
+function recordLastPlay(userId, nowMs = Date.now()) {
+  if (!userId) return;
+  if (lastPlayMap.has(userId)) lastPlayMap.delete(userId);
+  lastPlayMap.set(userId, nowMs);
+  if (lastPlayMap.size > LAST_PLAY_MAP_MAX) {
+    const cutoff = nowMs - MINIGAME_SESSION_TTL_MS;
+    for (const [uid, ts] of lastPlayMap.entries()) {
+      if (lastPlayMap.size <= LAST_PLAY_MAP_MAX && ts >= cutoff) break;
+      lastPlayMap.delete(uid);
+    }
+  }
+}
 
 function sanitizeUserId(id) {
   if (!id) return null;
@@ -171,6 +185,19 @@ export async function playCoinflip(userId, rawBet, rawChoice = 'heads', options 
     const check = validateBetAndCooldown(cleanId, rawBet, user.linh_thach, options);
     if (!check.ok) return minigameSessionError(check.status, check.error, check.message);
 
+    // Debit -bet atomically BEFORE rolling RNG so concurrent balance drains can NEVER free-roll wins
+    const debitRes = await adjustUserLinhThachAtomic(cleanId, -check.bet, { client: dbClient });
+    if (!debitRes.ok) {
+      return {
+        success: false,
+        status: debitRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
+        error: debitRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (debitRes.error || 'LEDGER_UPDATE_FAILED'),
+        message: debitRes.error === 'INSUFFICIENT_LT' ? 'Ví Linh Thạch không đủ!' : 'Không thể cập nhật Linh Thạch lúc này.',
+      };
+    }
+    recordLastPlay(cleanId);
+    const afterDebitBal = debitRes.newBalance !== null ? Number(debitRes.newBalance) : Math.max(0, check.bal - check.bet);
+
     const choiceNorm = String(rawChoice || 'heads').trim().toLowerCase();
     const playerChoice = (choiceNorm === 'tails' || choiceNorm === 'up' || choiceNorm === 'úp' || choiceNorm === 'lien') ? 'tails' : 'heads';
     const oppositeSide = playerChoice === 'heads' ? 'tails' : 'heads';
@@ -182,19 +209,27 @@ export async function playCoinflip(userId, rawBet, rawChoice = 'heads', options 
     const outcome = win ? playerChoice : oppositeSide;
     const payout = win ? Math.round(check.bet * payoutMult) : 0;
     const netDelta = payout - check.bet;
-    const nextBal = Math.max(0, check.bal + netDelta);
 
-    const ltRes = netDelta !== 0 ? await adjustUserLinhThachAtomic(cleanId, netDelta, { client: dbClient }) : { ok: true, newBalance: check.bal };
-    if (!ltRes.ok) {
-      return {
-        success: false,
-        status: ltRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
-        error: ltRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (ltRes.error || 'LEDGER_UPDATE_FAILED'),
-        message: ltRes.error === 'INSUFFICIENT_LT' ? 'Ví Linh Thạch không đủ!' : 'Không thể cập nhật Linh Thạch lúc này.',
-      };
+    let actualBal = afterDebitBal;
+    if (payout > 0) {
+      let creditRes = await adjustUserLinhThachAtomic(cleanId, payout, { client: dbClient });
+      if (!creditRes.ok) {
+        creditRes = await adjustUserLinhThachAtomic(cleanId, payout, { client: dbClient });
+      }
+      if (!creditRes.ok) {
+        console.error(`[Minigame/Coinflip] Payout credit failed after debit for uid=${cleanId}, bet=${check.bet}, payout=${payout}:`, creditRes.error);
+        await adjustUserLinhThachAtomic(cleanId, check.bet, { client: dbClient }).catch((rbErr) => {
+          console.error(`[Minigame/Coinflip] Stake refund failed for uid=${cleanId}:`, rbErr?.message || rbErr);
+        });
+        return {
+          success: false,
+          status: 500,
+          error: creditRes.error || 'LEDGER_PAYOUT_FAILED',
+          message: 'Không thể cộng thưởng Linh Thạch lúc này — tiền cược đã được hoàn trả an toàn.',
+        };
+      }
+      actualBal = creditRes.newBalance !== null ? Number(creditRes.newBalance) : Math.max(0, afterDebitBal + payout);
     }
-    lastPlayMap.set(cleanId, Date.now());
-    const actualBal = ltRes.newBalance !== null ? Number(ltRes.newBalance) : nextBal;
     await trackQuestActivity(cleanId, { minigameDelta: 1 });
 
     const sideLabel = (s) => (s === 'heads' ? `${minigameEmoji('coin_heads', `${uiEm('ui_coin_gold')}`)} Ngửa (Tiên Ấn)` : `${minigameEmoji('coin_tails', `${em('su_realm_star')}`)} Úp (Liên Ấn)`);
@@ -302,25 +337,45 @@ export async function playSlots(userId, rawBet, options = {}) {
     const check = validateBetAndCooldown(cleanId, rawBet, user.linh_thach, options);
     if (!check.ok) return minigameSessionError(check.status, check.error, check.message);
 
+    const debitRes = await adjustUserLinhThachAtomic(cleanId, -check.bet);
+    if (!debitRes.ok) {
+      return {
+        success: false,
+        status: debitRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
+        error: debitRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (debitRes.error || 'LEDGER_UPDATE_FAILED'),
+        message: debitRes.error === 'INSUFFICIENT_LT' ? 'Ví Linh Thạch không đủ!' : 'Không thể cập nhật Linh Thạch lúc này.',
+      };
+    }
+    recordLastPlay(cleanId);
+    const afterDebitBal = debitRes.newBalance !== null ? Number(debitRes.newBalance) : Math.max(0, check.bal - check.bet);
+
     const roll = rng();
     const { reels, multiplier, tierLabel } = evaluateSlotsOutcome(roll, rng);
 
     const won = multiplier > 0;
     const payout = won ? Math.round(check.bet * multiplier) : 0;
     const netDelta = payout - check.bet;
-    const nextBal = Math.max(0, check.bal + netDelta);
 
-    const ltRes = netDelta !== 0 ? await adjustUserLinhThachAtomic(cleanId, netDelta) : { ok: true, newBalance: check.bal };
-    if (!ltRes.ok) {
-      return {
-        success: false,
-        status: ltRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
-        error: ltRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (ltRes.error || 'LEDGER_UPDATE_FAILED'),
-        message: ltRes.error === 'INSUFFICIENT_LT' ? 'Ví Linh Thạch không đủ!' : 'Không thể cập nhật Linh Thạch lúc này.',
-      };
+    let actualBal = afterDebitBal;
+    if (payout > 0) {
+      let creditRes = await adjustUserLinhThachAtomic(cleanId, payout);
+      if (!creditRes.ok) {
+        creditRes = await adjustUserLinhThachAtomic(cleanId, payout);
+      }
+      if (!creditRes.ok) {
+        console.error(`[Minigame/Slots] Payout credit failed after debit for uid=${cleanId}, bet=${check.bet}, payout=${payout}:`, creditRes.error);
+        await adjustUserLinhThachAtomic(cleanId, check.bet).catch((rbErr) => {
+          console.error(`[Minigame/Slots] Stake refund failed for uid=${cleanId}:`, rbErr?.message || rbErr);
+        });
+        return {
+          success: false,
+          status: 500,
+          error: creditRes.error || 'LEDGER_PAYOUT_FAILED',
+          message: 'Không thể cộng thưởng Linh Thạch lúc này — tiền cược đã được hoàn trả an toàn.',
+        };
+      }
+      actualBal = creditRes.newBalance !== null ? Number(creditRes.newBalance) : Math.max(0, afterDebitBal + payout);
     }
-    lastPlayMap.set(cleanId, Date.now());
-    const actualBal = ltRes.newBalance !== null ? Number(ltRes.newBalance) : nextBal;
     await trackQuestActivity(cleanId, { minigameDelta: 1 });
 
     const spinGif = minigameEmoji('slot_spin', `${em('su_gacha_dice')}`);
@@ -418,7 +473,7 @@ function formatCardToken(card) {
 
 function formatHand(cards, hideSecond = false) {
   if (hideSecond && cards.length >= 2) {
-    const back = minigameEmoji('card_back', '🂠');
+    const back = minigameEmoji('card_back', '[?]');
     return `${formatCardToken(cards[0])}  ${back}`;
   }
   return cards.map(formatCardToken).join('  ');
