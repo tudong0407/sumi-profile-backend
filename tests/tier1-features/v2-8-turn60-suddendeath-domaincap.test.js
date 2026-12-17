@@ -1,7 +1,7 @@
 /**
  * tests/tier1-features/v2-8-turn60-suddendeath-domaincap.test.js
  * Task 12 Ver 2.8:
- * 1. Default maxTurns = 60 (1v1, 1v1 fast, 3v3, betService, buildTestService) & PvE Boss maxTurns = 30 preserved
+ * 1. Default maxTurns = 60 (1v1, 1v1 fast, 3v3, betService, buildTestService & PvE Boss modes + Solo Tower defenderWinsOnTimeout: true)
  * 2. buildAdaptiveFrames <=30 vs >30 schedule & MAX_FRAME_BUFFERS = 120
  * 3. Turn 51+ Sudden Death exact math (Burn-First + Ceiling Cut + 1% H60 Sliver Floor + Pure Bypass + No Revive + MaxHP Clamp)
  * 4. PvE Boss half-rate Sudden Death (5% / 2.5% HP + 2.5% Shield)
@@ -121,7 +121,7 @@ function makeStalemateUnit(id, name, {
   };
 }
 
-test('1. Default maxTurns = 60 across 1v1, 1v1 fast & 3v3; PvE Boss modes keep 30; adaptive frames & MAX_FRAME_BUFFERS = 120', async () => {
+test('1. Default maxTurns = 60 across 1v1, 1v1 fast, 3v3 & PvE Boss modes (+ Solo Tower defenderWinsOnTimeout); adaptive frames & MAX_FRAME_BUFFERS = 120', async () => {
   // 1a. Adaptive milestones <= 30 vs > 30
   const mkTurns = (n) => Array.from({ length: n }, (_, i) => ({
     turn: i + 1,
@@ -177,16 +177,37 @@ test('1. Default maxTurns = 60 across 1v1, 1v1 fast & 3v3; PvE Boss modes keep 3
   );
   assert.equal(team60.turnCount, 60, 'simulateTeamBattle default maxTurns must reach 60');
 
-  // 1d. Service call-site defaults verification (betService/buildTestService=60, PvE Boss=30)
+  // 1d. Service call-site defaults verification (all PvP & PvE Boss modes = 60, Solo Tower defenderWinsOnTimeout: true)
   const betSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/betService.js'), 'utf8');
   const buildTestSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/buildTestService.js'), 'utf8');
+  const questSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/questService.js'), 'utf8');
+  const teamTowerSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/teamTowerService.js'), 'utf8');
   const dungeonSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/dungeonService.js'), 'utf8');
   const spiritVeinSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/spiritVeinService.js'), 'utf8');
+  const fishingSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/fishingService.js'), 'utf8');
   assert.match(betSrc, /maxTurns:\s*60/);
   assert.doesNotMatch(betSrc, /maxTurns:\s*30/);
   assert.match(buildTestSrc, /maxTurns:\s*60,\s*mode:\s*'build_test'/);
-  assert.equal((dungeonSrc.match(/maxTurns:\s*30/g) || []).length >= 2, true, 'dungeonService boss/miniboss must keep maxTurns: 30');
-  assert.match(spiritVeinSrc, /isPvpTakeover\s*\?\s*\{\}\s*:\s*\{\s*maxTurns:\s*30\s*\}/);
+  assert.match(questSrc, /battleKind:\s*'tower',\s*maxTurns:\s*60,\s*defenderWinsOnTimeout:\s*true/s);
+  assert.match(teamTowerSrc, /mode:\s*guardian\.mode,\s*maxTurns:\s*60,\s*defenderWinsOnTimeout:\s*true/s);
+  assert.equal((dungeonSrc.match(/maxTurns:\s*60/g) || []).length >= 2, true, 'dungeonService boss/miniboss must use maxTurns: 60');
+  assert.doesNotMatch(dungeonSrc, /maxTurns:\s*30/);
+  assert.match(spiritVeinSrc, /mode:\s*isPvpTakeover\s*\?\s*'3v3'\s*:\s*'3vBoss',\s*maxTurns:\s*60/s);
+  assert.match(fishingSrc, /mode:\s*'sea_boss',\s*maxTurns:\s*60/s);
+
+  // 1e. Live Solo Tower Boss anti-cheese regression: Stall player with higher %HP at Turn 30 cannot cheese win at T30,
+  // continues to Turn 51+ Sudden Death (Player 10%/turn vs Boss 5%/turn) and loses!
+  const stallChallenger = makeStalemateUnit('tower_stall_p', 'StallPlayer', { maxHp: 720_000, atk: 5, def: 900_000, spd: 50_000, side: 'A' });
+  const towerBoss865 = makeStalemateUnit('tower_boss_865', 'Boss865', { maxHp: 1_290_000, atk: 5, def: 900_000, spd: 180_000, side: 'B', isBoss: true });
+  towerBoss865.currentHp = Math.round(towerBoss865.maxHp * 0.80); // Boss starts at 80% HP vs player 100% HP
+  const towerSim = simulateBattleFast(stallChallenger, towerBoss865, {
+    mode: 'tower',
+    maxTurns: 60,
+    defenderWinsOnTimeout: true,
+    rng: createRng(865),
+  });
+  assert.ok(towerSim.turnCount >= 51 && towerSim.turnCount <= 60, `Tower Boss stall must run into Turn 51+ Sudden Death, got T${towerSim.turnCount}`);
+  assert.equal(towerSim.attackerWon, false, 'Stall player unable to kill Tower Boss must lose under 60-turn Sudden Death + defenderWinsOnTimeout');
 });
 
 test('2. Turn 51+ Sudden Death exact math (Burn-First, Ceiling Cut, H60 1% sliver, Pure Bypass, No Revive & MaxHP Clamp)', async () => {

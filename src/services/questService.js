@@ -1716,7 +1716,8 @@ export async function challengeTower(userId, options = {}) {
     const battleRes = await simulateBattle(attackerInput, guardian, {
       mode: 'tower',
       battleKind: 'tower',
-      maxTurns: 30,
+      maxTurns: 60,
+      defenderWinsOnTimeout: true,
       preRender: options.preRender !== false,
       preRenderMode: 'final_only',
       skipQuestTracking: true,

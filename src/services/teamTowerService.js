@@ -2132,7 +2132,7 @@ export async function challengeTeamTower(userId, opts = {}) {
 
     const battle = await simulateTeamBattle(teamA, guardian.units, {
       mode: guardian.mode,
-      maxTurns: 30,
+      maxTurns: 60,
       defenderWinsOnTimeout: true,
       shareLeaderDomainForSetBonus: true,
       synergySummaryA: validation.synergies.summaryText,

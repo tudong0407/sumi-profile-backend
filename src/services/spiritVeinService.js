@@ -789,7 +789,7 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
     // Chạy mô phỏng trận chiến Tổ Đội!
     const battle = simulateTeamBattle(challengerUnits, defenderUnits, {
       mode: isPvpTakeover ? '3v3' : '3vBoss',
-      ...(isPvpTakeover ? {} : { maxTurns: 30 }),
+      maxTurns: 60,
       veinLabel: `MỎ #${vein.slot_index || 1} • HẠNG ${vein.tier_code} • ${vein.boss_name}`,
       rng: opts.rng,
     });

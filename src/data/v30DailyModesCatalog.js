@@ -55,15 +55,15 @@ export const DAILY_RARITY_META = Object.freeze({
 export const TRUYTINH_DAILY_TURNS = 8;
 export const TRUYTINH_JAR_CAP_HOURS = 12;
 export const TRUYTINH_JAR_MIN_CLAIM_HOURS = 1;
-export const TRUYTINH_JAR_LT_PER_HOUR = 44;         // 12h = 528 LT, 2x12h/day = 1,056 LT/day (7,392 LT/wk)
+export const TRUYTINH_JAR_LT_PER_HOUR = 33;         // 12h = 396 LT, 2x12h/day = 792 LT/day (5,544 LT/wk — -25% calibrated)
 export const TRUYTINH_JAR_TINH_HUY_PER_HOUR = 2;    // 12h = 24 Tinh Huy
 export const TRUYTINH_FIRST_DISCOVERY_TINH_HUY = 15;
 
 export const TRUYTINH_RARITY_PAYOUTS = Object.freeze({
-  common: Object.freeze({ baseLt: 216, tinhHuy: 4 }),
-  rare: Object.freeze({ baseLt: 270, tinhHuy: 6 }),
-  epic: Object.freeze({ baseLt: 345, tinhHuy: 10 }),
-  mythic: Object.freeze({ baseLt: 475, tinhHuy: 16 }),
+  common: Object.freeze({ baseLt: 162, tinhHuy: 4 }),
+  rare: Object.freeze({ baseLt: 203, tinhHuy: 6 }),
+  epic: Object.freeze({ baseLt: 259, tinhHuy: 10 }),
+  mythic: Object.freeze({ baseLt: 356, tinhHuy: 16 }),
 });
 
 export const TRUYTINH_QUADRANTS = Object.freeze([
@@ -210,15 +210,15 @@ export const BATDIEP_DAILY_TURNS = 12;
 export const BATDIEP_CHIME_SLOTS = 2;
 export const BATDIEP_CHIME_CAP_HOURS = 6;
 export const BATDIEP_CHIME_MIN_CLAIM_HOURS = 1;
-export const BATDIEP_CHIME_LT_PER_HOUR = 22;         // 2 chimes x 6h x 4 rounds/day = 1,056 LT/day (7,392 LT/wk)
+export const BATDIEP_CHIME_LT_PER_HOUR = 16.5;       // 2 chimes x 6h x 4 rounds/day = 792 LT/day (5,544 LT/wk — -25% calibrated)
 export const BATDIEP_CHIME_PHAN_TIEN_PER_HOUR = 1;   // 2 chimes x 6h = 12 Phấn Tiên per 6h cycle
 export const BATDIEP_FIRST_DISCOVERY_PHAN_TIEN = 12;
 
 export const BATDIEP_RARITY_PAYOUTS = Object.freeze({
-  common: Object.freeze({ baseLt: 144, phanTien: 3 }),
-  rare: Object.freeze({ baseLt: 180, phanTien: 5 }),
-  epic: Object.freeze({ baseLt: 230, phanTien: 8 }),
-  mythic: Object.freeze({ baseLt: 318, phanTien: 14 }),
+  common: Object.freeze({ baseLt: 108, phanTien: 3 }),
+  rare: Object.freeze({ baseLt: 135, phanTien: 5 }),
+  epic: Object.freeze({ baseLt: 173, phanTien: 8 }),
+  mythic: Object.freeze({ baseLt: 238, phanTien: 14 }),
 });
 
 export const BATDIEP_SEASONS = Object.freeze([

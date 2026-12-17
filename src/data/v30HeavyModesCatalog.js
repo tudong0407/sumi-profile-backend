@@ -28,8 +28,8 @@ export const HEAVY_CYCLE_DURATION_MS = HEAVY_CYCLE_DURATION_HOURS * 3_600_000;
 export const HEAVY_EVENT_SPAWN_DELAY_HOURS = 4;
 export const HEAVY_EVENT_SPAWN_DELAY_MS = HEAVY_EVENT_SPAWN_DELAY_HOURS * 3_600_000;
 
-export const HEAVY_BASE_WEEKLY_NET_LT = 45_000;
-export const HEAVY_BASE_DAILY_NET_FLOAT = HEAVY_BASE_WEEKLY_NET_LT / 7; // 6,428.5714... LT/day -> 45,000 LT/wk
+export const HEAVY_BASE_WEEKLY_NET_LT = 33_750; // -25% calibrated (was 45,000 -> 33,750 LT/wk T1; 42,188 LT/wk T4)
+export const HEAVY_BASE_DAILY_NET_FLOAT = HEAVY_BASE_WEEKLY_NET_LT / 7; // 4,821.4285... LT/day -> 33,750 LT/wk
 export const HEAVY_UNHANDLED_EVENT_MIN_NET_RATIO = 0.65;
 export const HEAVY_UNHANDLED_EVENT_BASE_FACTOR = 0.68;
 export const THUONGDOAN_CAPTAIN_SYNERGY_RECOVERY = 0.04;
@@ -66,8 +66,8 @@ export const THUONGDOAN_SHIP_TIERS = Object.freeze([
     opexPerWeek: 52_500,
     multiplier: 1.0,
     displayMult: '1.000x',
-    expectedDailyNet: 6_429,
-    expectedWeeklyNet: 45_000,
+    expectedDailyNet: 4_821,
+    expectedWeeklyNet: 33_750,
     emoji_key: 'td_phi_thuyen_t1',
   }),
   Object.freeze({
@@ -80,8 +80,8 @@ export const THUONGDOAN_SHIP_TIERS = Object.freeze([
     opexPerWeek: 56_875,
     multiplier: 13 / 12,
     displayMult: '1.083x',
-    expectedDailyNet: 6_964,
-    expectedWeeklyNet: 48_750,
+    expectedDailyNet: 5_223,
+    expectedWeeklyNet: 36_563,
     emoji_key: 'td_phi_thuyen_t1',
   }),
   Object.freeze({
@@ -94,8 +94,8 @@ export const THUONGDOAN_SHIP_TIERS = Object.freeze([
     opexPerWeek: 61_250,
     multiplier: 14 / 12,
     displayMult: '1.167x',
-    expectedDailyNet: 7_500,
-    expectedWeeklyNet: 52_500,
+    expectedDailyNet: 5_625,
+    expectedWeeklyNet: 39_375,
     emoji_key: 'td_phi_thuyen_t4',
   }),
   Object.freeze({
@@ -108,8 +108,8 @@ export const THUONGDOAN_SHIP_TIERS = Object.freeze([
     opexPerWeek: 65_625,
     multiplier: 1.25,
     displayMult: '1.250x',
-    expectedDailyNet: 8_036,
-    expectedWeeklyNet: 56_250,
+    expectedDailyNet: 6_027,
+    expectedWeeklyNet: 42_188,
     emoji_key: 'td_phi_thuyen_t4',
   }),
 ]);
@@ -281,8 +281,8 @@ export const TULONG_ARRAY_TIERS = Object.freeze([
     opexPerWeek: 51_100,
     multiplier: 1.0,
     displayMult: '1.000x',
-    expectedDailyNet: 6_429,
-    expectedWeeklyNet: 45_000,
+    expectedDailyNet: 4_821,
+    expectedWeeklyNet: 33_750,
     emoji_key: 'tl_tran_ban_bat_quai',
   }),
   Object.freeze({
@@ -295,8 +295,8 @@ export const TULONG_ARRAY_TIERS = Object.freeze([
     opexPerWeek: 55_356,
     multiplier: 13 / 12,
     displayMult: '1.083x',
-    expectedDailyNet: 6_964,
-    expectedWeeklyNet: 48_750,
+    expectedDailyNet: 5_223,
+    expectedWeeklyNet: 36_563,
     emoji_key: 'tl_tran_ky',
   }),
   Object.freeze({
@@ -309,8 +309,8 @@ export const TULONG_ARRAY_TIERS = Object.freeze([
     opexPerWeek: 59_619,
     multiplier: 14 / 12,
     displayMult: '1.167x',
-    expectedDailyNet: 7_500,
-    expectedWeeklyNet: 52_500,
+    expectedDailyNet: 5_625,
+    expectedWeeklyNet: 39_375,
     emoji_key: 'tl_nguyen_khoi_cuc_pham',
   }),
   Object.freeze({
@@ -323,8 +323,8 @@ export const TULONG_ARRAY_TIERS = Object.freeze([
     opexPerWeek: 63_875,
     multiplier: 1.25,
     displayMult: '1.250x',
-    expectedDailyNet: 8_036,
-    expectedWeeklyNet: 56_250,
+    expectedDailyNet: 6_027,
+    expectedWeeklyNet: 42_188,
     emoji_key: 'tl_long_mach_cuc',
   }),
 ]);

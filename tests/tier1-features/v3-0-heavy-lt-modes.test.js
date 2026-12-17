@@ -14,10 +14,10 @@
  *    mid-cycle event spawn at >= 4h, rollback safety, and mutex race serialization.
  * 4. `test_unhandled_event_never_reduces_payout_below_opex_or_damages_capex`: after 72h & 168h offline with
  *    unresolved event, tier & capex_invested are unchanged and grossPayout >= opexPaid + Math.round(baseNet * 0.65).
- * 5. Deterministic 10,000-week Monte Carlo calibration:
- *    - /thuongdoan: Tier 1 45,000 +- 1,200 LT/wk -> Tier 4 56,250 +- 1,500 LT/wk (+25.0% +- 1.0%)
- *    - /tulong:     Tier 1 45,000 +- 1,200 LT/wk -> Tier 4 56,250 +- 1,500 LT/wk (+25.0% +- 1.0%)
- *    - Combined:    Tier 1 90,000 +- 2,400 LT/wk -> Tier 4 112,500 +- 3,000 LT/wk (+25.0% +- 1.0%)
+ * 5. Deterministic 10,000-week Monte Carlo calibration (-25% calibrated):
+ *    - /thuongdoan: Tier 1 33,750 +- 900 LT/wk -> Tier 4 42,188 +- 1,200 LT/wk (+25.0% +- 1.0%)
+ *    - /tulong:     Tier 1 33,750 +- 900 LT/wk -> Tier 4 42,188 +- 1,200 LT/wk (+25.0% +- 1.0%)
+ *    - Combined:    Tier 1 67,500 +- 1,800 LT/wk -> Tier 4 84,375 +- 2,400 LT/wk (+25.0% +- 1.0%)
  *    - External %LT role bonus (3.0x vs 1.0x) has exact 0.00% effect.
  * 6. Discord Embed Guardrail: 0 raw Unicode pictographs, flush `•` & single-level `\u00A0\u00A0↳`.
  * 7. Migration SQL dry-run: public.user_thuongdoan_state, public.user_tulong_state, RLS, REVOKE/GRANT, sync triggers.
@@ -938,7 +938,7 @@ test('5. test_unhandled_event_never_reduces_payout_below_opex_or_damages_capex (
   }
 });
 
-test('6. Deterministic 10,000-week Monte Carlo calibration: 45k +- 1.2k -> 56.25k +- 1.5k (+25.0% +- 1.0%) & 0% role leakage', () => {
+test('6. Deterministic 10,000-week Monte Carlo calibration (-25%): 33.75k +- 0.9k -> 42.188k +- 1.2k (+25.0% +- 1.0%) & 0% role leakage', () => {
   const WEEKS = 10_000;
 
   let tdT1Sum = 0;
@@ -980,18 +980,18 @@ test('6. Deterministic 10,000-week Monte Carlo calibration: 45k +- 1.2k -> 56.25
   const combinedT4Mean = tdT4Mean + tlT4Mean;
   const combinedLiftPct = ((combinedT4Mean - combinedT1Mean) / combinedT1Mean) * 100;
 
-  // Individual modes: 45,000 +- 1,200 -> 56,250 +- 1,500 (+25.0% +- 1.0%)
-  assert.ok(tdT1Mean >= 43_800 && tdT1Mean <= 46_200, `/thuongdoan T1 net mean out of bounds: ${tdT1Mean.toFixed(1)}`);
-  assert.ok(tdT4Mean >= 54_750 && tdT4Mean <= 57_750, `/thuongdoan T4 net mean out of bounds: ${tdT4Mean.toFixed(1)}`);
+  // Individual modes (-25% calibrated: 33,750 +- 900 -> 42,188 +- 1,200 (+25.0% +- 1.0%))
+  assert.ok(tdT1Mean >= 32_850 && tdT1Mean <= 34_650, `/thuongdoan T1 net mean out of bounds: ${tdT1Mean.toFixed(1)}`);
+  assert.ok(tdT4Mean >= 40_988 && tdT4Mean <= 43_388, `/thuongdoan T4 net mean out of bounds: ${tdT4Mean.toFixed(1)}`);
   assert.ok(tdLiftPct >= 24.0 && tdLiftPct <= 26.0, `/thuongdoan lift out of bounds: +${tdLiftPct.toFixed(2)}%`);
 
-  assert.ok(tlT1Mean >= 43_800 && tlT1Mean <= 46_200, `/tulong T1 net mean out of bounds: ${tlT1Mean.toFixed(1)}`);
-  assert.ok(tlT4Mean >= 54_750 && tlT4Mean <= 57_750, `/tulong T4 net mean out of bounds: ${tlT4Mean.toFixed(1)}`);
+  assert.ok(tlT1Mean >= 32_850 && tlT1Mean <= 34_650, `/tulong T1 net mean out of bounds: ${tlT1Mean.toFixed(1)}`);
+  assert.ok(tlT4Mean >= 40_988 && tlT4Mean <= 43_388, `/tulong T4 net mean out of bounds: ${tlT4Mean.toFixed(1)}`);
   assert.ok(tlLiftPct >= 24.0 && tlLiftPct <= 26.0, `/tulong lift out of bounds: +${tlLiftPct.toFixed(2)}%`);
 
-  // Combined: 90,000 +- 2,400 -> 112,500 +- 3,000 (+25.0% +- 1.0%)
-  assert.ok(combinedT1Mean >= 87_600 && combinedT1Mean <= 92_400, `Combined T1 net mean out of bounds: ${combinedT1Mean.toFixed(1)}`);
-  assert.ok(combinedT4Mean >= 109_500 && combinedT4Mean <= 115_500, `Combined T4 net mean out of bounds: ${combinedT4Mean.toFixed(1)}`);
+  // Combined (-25% calibrated: 67,500 +- 1,800 -> 84,375 +- 2,400 (+25.0% +- 1.0%))
+  assert.ok(combinedT1Mean >= 65_700 && combinedT1Mean <= 69_300, `Combined T1 net mean out of bounds: ${combinedT1Mean.toFixed(1)}`);
+  assert.ok(combinedT4Mean >= 81_975 && combinedT4Mean <= 86_775, `Combined T4 net mean out of bounds: ${combinedT4Mean.toFixed(1)}`);
   assert.ok(combinedLiftPct >= 24.0 && combinedLiftPct <= 26.0, `Combined lift out of bounds: +${combinedLiftPct.toFixed(2)}%`);
 
   // Zero external %LT role leakage

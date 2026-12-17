@@ -2092,7 +2092,7 @@ export async function fightSeaBoss(userId, opts = {}) {
 
     const battleRes = await simulateBattle(compiledPlayer.unit, bossUnit, {
       mode: 'sea_boss',
-      maxTurns: 30,
+      maxTurns: 60,
       applyRewards: false,
       enforceCooldown: false,
       skipExplorerPetCheck: true,

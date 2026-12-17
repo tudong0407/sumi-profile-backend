@@ -10,10 +10,10 @@
  * 3. /batdiep full loop: 12 turns/day, 4 rotating seasons (xuan/ha/thu/dong), wing rhythm resonance,
  *    twin 6h passive Chuong Gio slots, Phan Tien net upgrades (0 LT spent), UTC+7 lazy daily reset.
  * 4. Strict internal multiplier clamp <= 1.350 & 0.00% external %LT Discord Role multiplier leakage.
- * 5. Deterministic 10,000-week Monte Carlo calibration:
- *    - /truytinh: Early 25,000 +- 750 LT/wk -> Endgame 33,750 +- 1,000 LT/wk (+35.0% +- 1.5%)
- *    - /batdiep:  Early 25,000 +- 750 LT/wk -> Endgame 33,750 +- 1,000 LT/wk (+35.0% +- 1.5%)
- *    - Combined:  Early 50,000 +- 1,500 LT/wk -> Endgame 67,500 +- 2,000 LT/wk (+35.0% +- 1.5%)
+ * 5. Deterministic 10,000-week Monte Carlo calibration (-25% calibrated):
+ *    - /truytinh: Early 18,750 +- 600 LT/wk -> Endgame 25,313 +- 800 LT/wk (+35.0% +- 1.5%)
+ *    - /batdiep:  Early 18,750 +- 600 LT/wk -> Endgame 25,313 +- 800 LT/wk (+35.0% +- 1.5%)
+ *    - Combined:  Early 37,500 +- 1,200 LT/wk -> Endgame 50,625 +- 1,600 LT/wk (+35.0% +- 1.5%)
  * 6. Discord Embed Guardrail: 0 raw Unicode pictographs, flush `•` & single-level `\u00A0\u00A0↳`.
  * 7. Migration SQL dry-run: public.user_truytinh_state, public.user_batdiep_state, RLS, REVOKE/GRANT, sync triggers.
  * 8. Express router smoke tests for all 8 `/api/v30/{truytinh,batdiep}/*` endpoints + `?bg=1` & `x-api-key`.
@@ -33,6 +33,7 @@ import {
   TRUYTINH_DAILY_TURNS,
   TRUYTINH_JAR_CAP_HOURS,
   TRUYTINH_JAR_MIN_CLAIM_HOURS,
+  TRUYTINH_JAR_LT_PER_HOUR,
   TRUYTINH_QUADRANTS,
   TRUYTINH_CONSTELLATIONS,
   TRUYTINH_OMENS,
@@ -419,7 +420,7 @@ test('2. /truytinh gameplay loop: Lv.1 0 LT access, 8 turns/day, 12h jar, Tinh H
     const jar20h = await claimTruytinhJar(uid, { now: new Date(day1Plus6h.getTime() + 20 * 3600_000) });
     assert.equal(jar20h.success, true);
     assert.equal(jar20h.hours_claimed, 12);
-    assert.equal(jar20h.lt_gained, Math.round(12 * 44 * jar20h.internal_multiplier));
+    assert.equal(jar20h.lt_gained, Math.round(12 * TRUYTINH_JAR_LT_PER_HOUR * jar20h.internal_multiplier));
     assert.ok(Math.abs(jar20h.lt_gained - jar6h.lt_gained * 2) <= 1);
 
     // Upgrade tool consumes ONLY tinh_huy (0 LT spent!)
@@ -580,7 +581,7 @@ test('3. /batdiep gameplay loop: Lv.1 0 LT access, 12 turns/day, 4 seasons, twin
   }
 });
 
-test('4. Deterministic 10,000-week Monte Carlo calibration: Early 50k +- 1.5k -> Endgame 67.5k +- 2k (+35.0% +- 1.5%) & 0% role leakage', () => {
+test('4. Deterministic 10,000-week Monte Carlo calibration (-25%): Early 37.5k +- 1.2k -> Endgame 50.625k +- 1.6k (+35.0% +- 1.5%) & 0% role leakage', () => {
   const WEEKS = 10_000;
 
   let ttEarlySum = 0;
@@ -616,15 +617,15 @@ test('4. Deterministic 10,000-week Monte Carlo calibration: Early 50k +- 1.5k ->
   const combinedEndMean = ttEndMean + bdEndMean;
   const liftPct = ((combinedEndMean - combinedEarlyMean) / combinedEarlyMean) * 100;
 
-  // Individual modes
-  assert.ok(ttEarlyMean >= 24_250 && ttEarlyMean <= 25_750, `/truytinh Early mean out of bounds: ${ttEarlyMean.toFixed(1)}`);
-  assert.ok(ttEndMean >= 32_750 && ttEndMean <= 34_750, `/truytinh Endgame mean out of bounds: ${ttEndMean.toFixed(1)}`);
-  assert.ok(bdEarlyMean >= 24_250 && bdEarlyMean <= 25_750, `/batdiep Early mean out of bounds: ${bdEarlyMean.toFixed(1)}`);
-  assert.ok(bdEndMean >= 32_750 && bdEndMean <= 34_750, `/batdiep Endgame mean out of bounds: ${bdEndMean.toFixed(1)}`);
+  // Individual modes (-25% calibrated: 18,750 -> 25,313 LT/wk)
+  assert.ok(ttEarlyMean >= 18_150 && ttEarlyMean <= 19_350, `/truytinh Early mean out of bounds: ${ttEarlyMean.toFixed(1)}`);
+  assert.ok(ttEndMean >= 24_500 && ttEndMean <= 26_150, `/truytinh Endgame mean out of bounds: ${ttEndMean.toFixed(1)}`);
+  assert.ok(bdEarlyMean >= 18_150 && bdEarlyMean <= 19_350, `/batdiep Early mean out of bounds: ${bdEarlyMean.toFixed(1)}`);
+  assert.ok(bdEndMean >= 24_500 && bdEndMean <= 26_150, `/batdiep Endgame mean out of bounds: ${bdEndMean.toFixed(1)}`);
 
-  // Combined Early -> Endgame
-  assert.ok(combinedEarlyMean >= 48_500 && combinedEarlyMean <= 51_500, `Combined Early mean out of bounds: ${combinedEarlyMean.toFixed(1)}`);
-  assert.ok(combinedEndMean >= 65_500 && combinedEndMean <= 69_500, `Combined Endgame mean out of bounds: ${combinedEndMean.toFixed(1)}`);
+  // Combined Early -> Endgame (-25% calibrated: 37,500 -> 50,625 LT/wk)
+  assert.ok(combinedEarlyMean >= 36_300 && combinedEarlyMean <= 38_700, `Combined Early mean out of bounds: ${combinedEarlyMean.toFixed(1)}`);
+  assert.ok(combinedEndMean >= 49_000 && combinedEndMean <= 52_250, `Combined Endgame mean out of bounds: ${combinedEndMean.toFixed(1)}`);
   assert.ok(liftPct >= 33.5 && liftPct <= 36.5, `Combined Endgame lift out of bounds: +${liftPct.toFixed(2)}%`);
 
   // Zero external %LT role leakage
