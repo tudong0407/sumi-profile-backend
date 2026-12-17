@@ -128,17 +128,28 @@ function resolveFactionKey(pet) {
   return 'beast';
 }
 
-function resolveTierMeta(rank) {
-  if (rank === 1) {
-    return { tier_key: 'apex_sovereign', tier_label: 'Đỉnh #1 Công Khai' };
-  }
-  if (rank <= 5) {
-    return { tier_key: 'top5_quartet', tier_label: 'Ngũ Đại Tứ Tộc Mới' };
-  }
-  if (rank <= 12) {
-    return { tier_key: 'top12_apex', tier_label: 'Thập Nhị Đỉnh Phong' };
-  }
-  return { tier_key: 'top20_elite', tier_label: 'Top 20 Tinh Anh' };
+function resolveHnTierMeta(rank) {
+  if (rank === 1) return { tier_key: 'apex_sovereign', tier_label: 'Đỉnh #1 Công Khai' };
+  if (rank <= 5) return { tier_key: 'top5_quartet', tier_label: 'Ngũ Đại Tứ Tộc Mới' };
+  if (rank <= 12) return { tier_key: 'top12_apex', tier_label: 'Thập Nhị Đỉnh Phong' };
+  if (rank <= 20) return { tier_key: 'top20_elite', tier_label: 'Top 20 Tinh Anh' };
+  if (rank <= 42) return { tier_key: 'tier_s', tier_label: 'Hạng S (Hồn Nguyên)' };
+  return { tier_key: 'tier_a', tier_label: 'Hạng A (Hồn Nguyên)' };
+}
+
+function resolveEvoTierMeta(rank) {
+  if (rank <= 15) return { tier_key: 'tier_sp', tier_label: 'Hạng S+ (Chân Thần)' };
+  if (rank <= 45) return { tier_key: 'tier_s', tier_label: 'Hạng S (Chân Thần)' };
+  if (rank <= 95) return { tier_key: 'tier_a', tier_label: 'Hạng A (Chân Thần)' };
+  return { tier_key: 'tier_b', tier_label: 'Hạng B (Chân Thần)' };
+}
+
+function resolveBaseTierMeta(rank) {
+  if (rank <= 20) return { tier_key: 'tier_sp', tier_label: 'Hạng S+ (Bản Gốc)' };
+  if (rank <= 60) return { tier_key: 'tier_s', tier_label: 'Hạng S (Bản Gốc)' };
+  if (rank <= 130) return { tier_key: 'tier_a', tier_label: 'Hạng A (Bản Gốc)' };
+  if (rank <= 210) return { tier_key: 'tier_b', tier_label: 'Hạng B (Bản Gốc)' };
+  return { tier_key: 'tier_c', tier_label: 'Hạng C (Bản Gốc)' };
 }
 
 function makeTacticalBrief(pet) {
@@ -149,38 +160,100 @@ function makeTacticalBrief(pet) {
   return parts.join(' • ');
 }
 
+function buildRelicIconMap(equipment = [], domains = []) {
+  const slotOrder = { weapon: 0, gem: 1, soul: 2, domain: 0, sense: 1, realm: 2 };
+  const map = new Map();
+  const pushEntry = (ownerId, rec) => {
+    if (!ownerId || !rec?.icon_url) return;
+    if (!map.has(ownerId)) map.set(ownerId, []);
+    map.get(ownerId).push(rec);
+  };
+
+  for (const eq of equipment) {
+    if (!eq?.owner_pet_id) continue;
+    pushEntry(eq.owner_pet_id, {
+      slot: eq.slot || 'weapon',
+      name: eq.item_name || eq.item_id,
+      icon_url: eq.image_url,
+    });
+  }
+  for (const dm of domains) {
+    if (!dm?.owner_pet_id) continue;
+    pushEntry(dm.owner_pet_id, {
+      slot: dm.kind || 'domain',
+      name: dm.name || dm.id,
+      icon_url: dm.image_url,
+    });
+  }
+  for (const [k, list] of map.entries()) {
+    list.sort((a, b) => (slotOrder[a.slot] ?? 9) - (slotOrder[b.slot] ?? 9));
+    map.set(k, list.slice(0, 3));
+  }
+  return map;
+}
+
 /**
- * Computes deterministic SuMi-ECP v3.0 for all 73 public Hồn Nguyên pets,
- * attaches `ecp_v30` to `pets` array entries in-place, and returns the
- * strictly sanitized public Meta Ver 3.0 dossier payload (ZERO win rates / deltas).
+ * Computes deterministic SuMi-ECP v3.0 across ALL 293 public pets (Hồn Nguyên 73,
+ * Chân Thần 153, Bản Gốc 293), attaches `ecp_v30` to `pets` in-place, and returns
+ * the strictly sanitized public Meta Ver 3.0 dossier payload (ZERO win rates / deltas).
  */
-export async function buildMetaV30Data(pets = []) {
+export async function buildMetaV30Data(pets = [], { equipment = [], domains = [] } = {}) {
   const petByType = new Map(pets.map((p) => [p.pet_type, p]));
+  const relicIconsByPet = buildRelicIconMap(equipment, domains);
   const v30NewIds = new Set([
     ...(cat.V30_VAMPIRE_PETS || []).map((p) => p.pet_type),
     ...(cat.V30_GEN2_PETS || []).map((p) => p.pet_type),
   ]);
+  const publicPets = pets.filter((p) => p.pet_type !== 'cuu_vi_hong_ho' && !p.is_exclusive_fuyumi);
   const publicHnIds = Object.keys(cat.V20_HON_NGUYEN_EVOLUTIONS || {});
-  const rankById = new Map(META_V30_TOP20_ORDER.map((id, idx) => [id, idx + 1]));
+  const publicHnSet = new Set(publicHnIds);
+  const top20RankById = new Map(META_V30_TOP20_ORDER.map((id, idx) => [id, idx + 1]));
 
-  const ecpById = new Map();
-  for (const id of publicHnIds) {
-    const res = await computePetECP(id, { stage: 'hon_nguyen', includeSignatureSet: true });
-    const ecpInt = Math.round(Number(res.totalEcp || 0));
-    ecpById.set(id, {
-      ecp: ecpInt,
+  const ecpHnById = new Map();
+  const ecpEvoById = new Map();
+  const ecpBaseById = new Map();
+
+  for (const p of publicPets) {
+    const id = p.pet_type;
+    const baseRes = await computePetECP(id, { stage: 'base', includeSignatureSet: false });
+    ecpBaseById.set(id, {
+      ecp: Math.round(Number(baseRes.totalEcp || 0)),
       stats_lv100: {
-        atk: Math.round(Number(res.statBreakdown?.compiledAtk || 0)),
-        def: Math.round(Number(res.statBreakdown?.compiledDef || 0)),
-        spd: Math.round(Number(res.statBreakdown?.compiledSpd || 0)),
-        hp: Math.round(Number(res.statBreakdown?.compiledMaxHp || 0)),
+        atk: Math.round(Number(baseRes.statBreakdown?.compiledAtk || 0)),
+        def: Math.round(Number(baseRes.statBreakdown?.compiledDef || 0)),
+        spd: Math.round(Number(baseRes.statBreakdown?.compiledSpd || 0)),
+        hp: Math.round(Number(baseRes.statBreakdown?.compiledMaxHp || 0)),
       },
     });
-    const wikiPet = petByType.get(id);
-    if (wikiPet) {
-      wikiPet.ecp_v30 = ecpInt;
-      wikiPet.meta_v30_rank = rankById.get(id) || null;
-      wikiPet.is_new_v30 = v30NewIds.has(id);
+
+    if (p.evo) {
+      const evoRes = await computePetECP(id, { stage: 'chan_than', includeSignatureSet: false });
+      ecpEvoById.set(id, {
+        ecp: Math.round(Number(evoRes.totalEcp || 0)),
+        stats_lv100: {
+          atk: Math.round(Number(evoRes.statBreakdown?.compiledAtk || 0)),
+          def: Math.round(Number(evoRes.statBreakdown?.compiledDef || 0)),
+          spd: Math.round(Number(evoRes.statBreakdown?.compiledSpd || 0)),
+          hp: Math.round(Number(evoRes.statBreakdown?.compiledMaxHp || 0)),
+        },
+      });
+    }
+
+    if (publicHnSet.has(id)) {
+      const hnRes = await computePetECP(id, { stage: 'hon_nguyen', includeSignatureSet: true });
+      const ecpInt = Math.round(Number(hnRes.totalEcp || 0));
+      ecpHnById.set(id, {
+        ecp: ecpInt,
+        stats_lv100: {
+          atk: Math.round(Number(hnRes.statBreakdown?.compiledAtk || 0)),
+          def: Math.round(Number(hnRes.statBreakdown?.compiledDef || 0)),
+          spd: Math.round(Number(hnRes.statBreakdown?.compiledSpd || 0)),
+          hp: Math.round(Number(hnRes.statBreakdown?.compiledMaxHp || 0)),
+        },
+      });
+      p.ecp_v30 = ecpInt;
+      p.meta_v30_rank = top20RankById.get(id) || null;
+      p.is_new_v30 = v30NewIds.has(id);
     }
   }
 
@@ -190,23 +263,35 @@ export async function buildMetaV30Data(pets = []) {
     if (typeof p.is_new_v30 !== 'boolean') p.is_new_v30 = v30NewIds.has(p.pet_type);
   }
 
-  const top20 = META_V30_TOP20_ORDER.map((id, idx) => {
+  // 1. FULL Hồn Nguyên Tier List (#1..#73: Top 20 exact calibrated Meta order + #21..#73 by SuMi-ECP v3.0)
+  const restHnIds = publicHnIds
+    .filter((id) => !top20RankById.has(id))
+    .sort((a, b) => (ecpHnById.get(b)?.ecp || 0) - (ecpHnById.get(a)?.ecp || 0) || a.localeCompare(b));
+  const fullHnOrder = [...META_V30_TOP20_ORDER, ...restHnIds];
+
+  const tierlistHonNguyen = fullHnOrder.map((id, idx) => {
     const rank = idx + 1;
     const p = petByType.get(id);
-    const ecpRec = ecpById.get(id);
+    const ecpRec = ecpHnById.get(id);
     if (!p || !ecpRec) {
       throw new Error(`buildMetaV30Data: missing public HN pet or ECP for ${id}`);
     }
     const fKey = resolveFactionKey(p);
     const fMeta = FACTION_META[fKey] || FACTION_META.beast;
-    const tier = resolveTierMeta(rank);
+    const tier = resolveHnTierMeta(rank);
+    const splashUrl = p.hn?.image_url || p.evo?.image_url || p.image_url;
+    const medallionUrl = p.hon_nguyen_icon_url || splashUrl;
     return {
       rank,
       tier_key: tier.tier_key,
       tier_label: tier.tier_label,
+      form_key: 'hn',
+      tier_icon_key: 'hon_nguyen',
+      rarity_label: 'Hồn Nguyên',
       pet_type: id,
       pet_name: p.pet_name,
       hon_nguyen_name: p.hn?.hon_nguyen_name || p.pet_name,
+      display_name: p.hn?.hon_nguyen_name || p.pet_name,
       element: p.element,
       faction: fKey,
       faction_label: fMeta.short_label,
@@ -222,12 +307,100 @@ export async function buildMetaV30Data(pets = []) {
       hax_skill: p.hax_skill || '',
       genesis_name: p.genesis?.name || '',
       tactical_brief: makeTacticalBrief(p),
-      image_url: p.hn?.image_url || p.image_url,
-      hn_icon_url: p.hon_nguyen_icon_url || p.hn?.image_url || p.image_url,
+      image_url: splashUrl,
+      splash_url: splashUrl,
+      hn_icon_url: medallionUrl,
+      medallion_url: medallionUrl,
+      relic_icons: relicIconsByPet.get(id) || [],
     };
   });
 
-  const maxEcp = Math.max(...top20.map((r) => r.ecp));
+  // 2. FULL Chân Thần Tier List (#1..#153 by Chân Thần SuMi-ECP v3.0)
+  const evoPetsSorted = publicPets
+    .filter((p) => Boolean(p.evo) && ecpEvoById.has(p.pet_type))
+    .sort((a, b) => (ecpEvoById.get(b.pet_type)?.ecp || 0) - (ecpEvoById.get(a.pet_type)?.ecp || 0) || a.pet_type.localeCompare(b.pet_type));
+
+  const tierlistChanThan = evoPetsSorted.map((p, idx) => {
+    const rank = idx + 1;
+    const ecpRec = ecpEvoById.get(p.pet_type);
+    const fKey = resolveFactionKey(p);
+    const fMeta = FACTION_META[fKey] || FACTION_META.beast;
+    const tier = resolveEvoTierMeta(rank);
+    const splashUrl = p.evo?.image_url || p.image_url;
+    const evoName = p.evo?.evolved_name || p.pet_name;
+    return {
+      rank,
+      tier_key: tier.tier_key,
+      tier_label: tier.tier_label,
+      form_key: 'evo',
+      tier_icon_key: 'evolved_supreme',
+      rarity_label: 'Chân Thần',
+      pet_type: p.pet_type,
+      pet_name: p.pet_name,
+      display_name: evoName,
+      element: p.element,
+      faction: fKey,
+      faction_label: fMeta.short_label,
+      faction_name_vi: fMeta.name_vi,
+      is_new_v30: v30NewIds.has(p.pet_type),
+      has_hn: publicHnSet.has(p.pet_type),
+      gen_label: p.is_vampire ? 'Ver 3.0 Mới' : (v30NewIds.has(p.pet_type) ? 'Gen-2 Mới' : 'Gen-1'),
+      ecp: ecpRec.ecp,
+      stats_lv100: ecpRec.stats_lv100,
+      set_kind: p.evo?.ultimate?.name ? `Tuyệt Kỹ: ${p.evo.ultimate.name}` : 'Chân Thần Cấp 100 • 10 sao',
+      hax_skill: p.hax_skill || '',
+      splash_url: splashUrl,
+      image_url: splashUrl,
+      medallion_url: null,
+      relic_icons: [],
+    };
+  });
+
+  // 3. FULL Bản Gốc Tier List (#1..#293 ALL public pets by Base SuMi-ECP v3.0)
+  const basePetsSorted = [...publicPets]
+    .filter((p) => ecpBaseById.has(p.pet_type))
+    .sort((a, b) => (ecpBaseById.get(b.pet_type)?.ecp || 0) - (ecpBaseById.get(a.pet_type)?.ecp || 0) || a.pet_type.localeCompare(b.pet_type));
+
+  const tierlistBase = basePetsSorted.map((p, idx) => {
+    const rank = idx + 1;
+    const ecpRec = ecpBaseById.get(p.pet_type);
+    const fKey = resolveFactionKey(p);
+    const fMeta = FACTION_META[fKey] || FACTION_META.beast;
+    const tier = resolveBaseTierMeta(rank);
+    const splashUrl = p.image_url;
+    return {
+      rank,
+      tier_key: tier.tier_key,
+      tier_label: tier.tier_label,
+      form_key: 'base',
+      tier_icon_key: p.display_rarity_key || p.rarity_key || 'common',
+      rarity_label: p.rarity_label || 'Phàm Phẩm',
+      pet_type: p.pet_type,
+      pet_name: p.pet_name,
+      display_name: p.pet_name,
+      element: p.element,
+      faction: fKey,
+      faction_label: fMeta.short_label,
+      faction_name_vi: fMeta.name_vi,
+      is_new_v30: v30NewIds.has(p.pet_type),
+      has_evo: Boolean(p.evo),
+      has_hn: publicHnSet.has(p.pet_type),
+      gen_label: p.is_vampire ? 'Ver 3.0 Mới' : (v30NewIds.has(p.pet_type) ? 'Gen-2 Mới' : (p.rarity_label || 'Bản Gốc')),
+      ecp: ecpRec.ecp,
+      stats_lv100: ecpRec.stats_lv100,
+      set_kind: p.role_label || p.species_label || 'Linh Thú Bản Gốc',
+      hax_skill: p.hax_skill || '',
+      splash_url: splashUrl,
+      image_url: splashUrl,
+      medallion_url: null,
+      relic_icons: [],
+    };
+  });
+
+  const top20 = tierlistHonNguyen.slice(0, 20);
+  const maxEcp = Math.max(...tierlistHonNguyen.map((r) => r.ecp));
+  const maxEvoEcp = Math.max(...tierlistChanThan.map((r) => r.ecp));
+  const maxBaseEcp = Math.max(...tierlistBase.map((r) => r.ecp));
 
   const factions = ['angel', 'vampire', 'kemo', 'elf'].map((fKey) => {
     const fMeta = FACTION_META[fKey];
@@ -255,6 +428,7 @@ export async function buildMetaV30Data(pets = []) {
             pet_type: champion.pet_type,
             pet_name: champion.pet_name,
             hon_nguyen_name: champion.hon_nguyen_name,
+            element: champion.element,
             ecp: champion.ecp,
             hn_icon_url: champion.hn_icon_url,
             image_url: champion.image_url,
@@ -263,27 +437,25 @@ export async function buildMetaV30Data(pets = []) {
     };
   });
 
-  const allHonNguyenEcp = publicHnIds
-    .map((id) => {
-      const p = petByType.get(id);
-      const ecpRec = ecpById.get(id);
-      const fKey = resolveFactionKey(p);
-      const fMeta = FACTION_META[fKey] || FACTION_META.beast;
-      return {
-        pet_type: id,
-        pet_name: p?.pet_name || id,
-        hon_nguyen_name: p?.hn?.hon_nguyen_name || p?.pet_name || id,
-        element: p?.element || '',
-        faction: fKey,
-        faction_label: fMeta.short_label,
-        is_new_v30: v30NewIds.has(id),
-        gen_label: p?.is_vampire ? 'Ver 3.0 Mới' : (v30NewIds.has(id) ? 'Gen-2 Mới' : 'Gen-1'),
-        meta_rank: rankById.get(id) || null,
-        ecp: ecpRec.ecp,
-        stats_lv100: ecpRec.stats_lv100,
-        hn_icon_url: p?.hon_nguyen_icon_url || p?.hn?.image_url || p?.image_url || null,
-      };
-    })
+  const allHonNguyenEcp = [...tierlistHonNguyen]
+    .map((r) => ({
+      pet_type: r.pet_type,
+      pet_name: r.pet_name,
+      hon_nguyen_name: r.hon_nguyen_name,
+      element: r.element,
+      faction: r.faction,
+      faction_label: r.faction_label,
+      is_new_v30: r.is_new_v30,
+      gen_label: r.gen_label,
+      meta_rank: r.rank <= 20 ? r.rank : null,
+      full_rank: r.rank,
+      ecp: r.ecp,
+      stats_lv100: r.stats_lv100,
+      image_url: r.splash_url,
+      splash_url: r.splash_url,
+      hn_icon_url: r.hn_icon_url,
+      relic_icons: r.relic_icons,
+    }))
     .sort((a, b) => b.ecp - a.ecp || a.pet_type.localeCompare(b.pet_type));
 
   const fuyumiPet = petByType.get('cuu_vi_hong_ho');
@@ -292,24 +464,39 @@ export async function buildMetaV30Data(pets = []) {
         pet_type: fuyumiPet.pet_type,
         pet_name: fuyumiPet.pet_name,
         hon_nguyen_name: fuyumiPet.hn?.hon_nguyen_name || fuyumiPet.pet_name,
+        element: fuyumiPet.element || 'Hỗn Độn',
         title_vi: 'Độc Bản Tối Thượng — Chủ Nhân Fuyumi (Ngoài Bảng Công Khai)',
         note_vi: 'Sở hữu Đạo Uy Bậc 6 và Hỗn Độn Vực độc bản, đứng tách biệt hoàn toàn phía trên 73 Hồn Nguyên công khai.',
         image_url: fuyumiPet.hn?.image_url || fuyumiPet.image_url,
         hn_icon_url: fuyumiPet.hon_nguyen_icon_url || fuyumiPet.image_url,
+        relic_icons: relicIconsByPet.get('cuu_vi_hong_ho') || [],
       }
     : null;
 
   return {
     version: '3.0',
     ecp_version: ECP_VERSION,
-    title_vi: 'Hồ Sơ Meta Chiến Đấu — SuMi Ver 3.0',
-    subtitle_vi: 'Toàn cảnh cấu trúc Tứ Tộc Đỉnh Phong, Top 20 Hồn Nguyên Công Khai và chỉ số Sức Mạnh tất định SuMi-ECP v3.0.',
-    total_public_hon_nguyen: publicHnIds.length,
+    title_vi: 'Hồ Sơ Meta & Tier List Toàn Bộ — SuMi Ver 3.0',
+    subtitle_vi: 'Xếp hạng đầy đủ toàn bộ Linh Thú theo từng cảnh giới (Hồn Nguyên • Chân Thần • Bản Gốc • Đỉnh Cao) với ảnh Splash tương ứng, đủ icon Tộc/Hệ/Cảnh Giới/Trấn Bảo và điểm SuMi-ECP v3.0.',
+    total_public_hon_nguyen: tierlistHonNguyen.length,
+    total_public_chan_than: tierlistChanThan.length,
+    total_public_pets: tierlistBase.length,
     total_new_v30_pets: v30NewIds.size,
     max_public_ecp: maxEcp,
+    max_ecp_by_form: {
+      hon_nguyen: maxEcp,
+      chan_than: maxEvoEcp,
+      base: maxBaseEcp,
+      all_peak: maxEcp,
+    },
     sovereign,
     factions,
     top20,
+    tierlists: {
+      hon_nguyen: tierlistHonNguyen,
+      chan_than: tierlistChanThan,
+      base: tierlistBase,
+    },
     all_hon_nguyen_ecp: allHonNguyenEcp,
     pillars: META_PILLARS,
   };
@@ -317,6 +504,8 @@ export async function buildMetaV30Data(pets = []) {
 
 export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
   const totalHn = Number(metaSummary.total_public_hon_nguyen || 73);
+  const totalEvo = Number(metaSummary.total_public_chan_than || 153);
+  const totalPets = Number(metaSummary.total_public_pets || 293);
   const totalNew = Number(metaSummary.total_new_v30_pets || 20);
   const maxEcpLabel = Number(metaSummary.max_public_ecp || 204105).toLocaleString('vi-VN');
   return `<!DOCTYPE html>
@@ -325,8 +514,8 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Hồ Sơ Meta Ver 3.0 &amp; SuMi-ECP — SuMi Wiki Ver 3.0</title>
-  <meta name="description" content="Hồ sơ Meta chiến đấu chính thức SuMi Ver 3.0: Top 20 Hồn Nguyên công khai, Ngũ Đại Tứ Tộc Mới (Angel, Vampire, Thú Nhân, Elf), chỉ số sức mạnh tất định SuMi-ECP v3.0 trên toàn bộ ${totalHn} Hồn Nguyên và hệ sinh thái Luật 6-Cứu-Cực.">
+  <title>Tier List Toàn Bộ &amp; Meta Ver 3.0 — SuMi Wiki Ver 3.0</title>
+  <meta name="description" content="Bảng Xếp Hạng Tier List đầy đủ toàn bộ Linh Thú SuMi Ver 3.0 theo từng cảnh giới (Hồn Nguyên ${totalHn}, Chân Thần ${totalEvo}, Bản Gốc ${totalPets}) kèm ảnh Splash tương ứng, biểu tượng Tộc/Hệ/Trấn Bảo và chỉ số Sức Mạnh tất định SuMi-ECP v3.0.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -342,11 +531,11 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
           <span class="meta-kicker-dot" aria-hidden="true"></span>
           <span>HỒ SƠ CHÍNH THỨC • VER 3.0 MEGA EXPANSION</span>
         </div>
-        <h1>Hồ Sơ Meta Chiến Đấu &amp; Sức Mạnh SuMi-ECP v3.0</h1>
-        <p class="meta-hero-lead">Toàn cảnh bảng xếp hạng Top 20 Hồn Nguyên công khai, cấu trúc Ngũ Đại Tứ Tộc Mới (Angel • Vampire • Thú Nhân • Elf) và điểm Sức Mạnh tất định SuMi-ECP v3.0 tại cảnh giới Lv.100 10 sao full Trấn Cứu Cực / Huyết Vực.</p>
+        <h1>Tier List Toàn Bộ &amp; Sức Mạnh SuMi-ECP v3.0</h1>
+        <p class="meta-hero-lead">Bảng xếp hạng đầy đủ toàn bộ Linh Thú công khai theo từng cảnh giới (Hồn Nguyên ${totalHn} • Chân Thần ${totalEvo} • Bản Gốc ${totalPets}), hiển thị đúng ảnh Splash tương ứng, đầy đủ biểu tượng Tộc, Hệ, Cảnh Giới, bộ 3 Trấn Bảo và điểm Sức Mạnh tất định SuMi-ECP v3.0.</p>
         <div class="meta-hero-actions no-print">
-          <a class="btn-primary btn-sm" href="#meta-top20-section">Xem Bảng Top 20</a>
-          <a class="btn-ghost btn-sm" href="#meta-all-ecp-section">Tra Cứu ${totalHn} Hồn Nguyên ECP</a>
+          <a class="btn-primary btn-sm" href="#meta-top20-section">Mở Tier List Đầy Đủ</a>
+          <a class="btn-ghost btn-sm" href="#meta-all-ecp-section">Lưới Ảnh Nhanh (${totalHn} HN)</a>
           <button type="button" id="meta-print-btn" class="btn-ghost btn-sm" title="In hoặc lưu thành file PDF chuẩn khổ A4">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
             <span>In / Lưu PDF</span>
@@ -360,19 +549,19 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
           <small>ECP • Hỗn Độn Sáng Thế Sứ</small>
         </div>
         <div class="meta-kpi-card">
-          <span class="meta-kpi-label">Ngũ Đại Tứ Tộc</span>
-          <strong class="meta-kpi-val num-mono">4 / 4 Tộc</strong>
-          <small>100% Linh Thú Mới Ver 3.0</small>
-        </div>
-        <div class="meta-kpi-card">
-          <span class="meta-kpi-label">Linh Thú Mới V3.0</span>
-          <strong class="meta-kpi-val num-mono">${totalNew} Bé</strong>
-          <small>15 Gen-2 + 5 Huyết Tộc</small>
-        </div>
-        <div class="meta-kpi-card">
-          <span class="meta-kpi-label">Hồn Nguyên Công Khai</span>
+          <span class="meta-kpi-label">Hồn Nguyên</span>
           <strong class="meta-kpi-val num-mono">${totalHn} Pet</strong>
-          <small>Đo chuẩn SuMi-ECP v3.0</small>
+          <small>Full Splash + 3 Trấn/Huyết Vực</small>
+        </div>
+        <div class="meta-kpi-card">
+          <span class="meta-kpi-label">Chân Thần</span>
+          <strong class="meta-kpi-val num-mono">${totalEvo} Pet</strong>
+          <small>Xếp trọn từ #1 đến #${totalEvo}</small>
+        </div>
+        <div class="meta-kpi-card">
+          <span class="meta-kpi-label">Toàn Bộ Codex</span>
+          <strong class="meta-kpi-val num-mono">${totalPets} Pet</strong>
+          <small>Gồm ${totalNew} Pet mới Ver 3.0</small>
         </div>
       </div>
     </section>
@@ -395,33 +584,75 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
       <div class="meta-sec-head">
         <div>
           <span class="meta-sec-index">02</span>
-          <h2 id="meta-top20-heading">Bảng Xếp Hạng Top 20 Hồn Nguyên Ver 3.0</h2>
+          <h2 id="meta-top20-heading">Bảng Tier List Đầy Đủ Toàn Bộ Ver 3.0</h2>
         </div>
-        <p class="meta-sec-note">Đo ở Lv.100 10 sao, full Trấn Cứu Cực Dạng 3 (hoặc bộ 3/3 Huyết Vực Cứu Cực). Chỉ hiển thị điểm Sức Mạnh SuMi-ECP v3.0.</p>
+        <p id="meta-tierlist-note" class="meta-sec-note">Chọn cảnh giới để xem toàn bộ bảng xếp hạng kèm ảnh Splash, biểu tượng Tộc, Hệ, Cảnh Giới và điểm SuMi-ECP v3.0.</p>
       </div>
-      <div class="meta-toolbar no-print" aria-label="Bộ lọc bảng xếp hạng Top 20">
+
+      <div class="meta-form-switcher no-print" id="meta-form-pills" role="tablist" aria-label="Chọn cảnh giới bảng Tier List">
+        <button type="button" class="meta-form-btn active" role="tab" aria-selected="true" data-meta-form="hon_nguyen">
+          <span class="meta-form-ic" data-tier-ic="hon_nguyen" aria-hidden="true"></span>
+          <span class="meta-form-label">Hồn Nguyên</span>
+          <span class="meta-form-count num-mono">${totalHn}</span>
+        </button>
+        <button type="button" class="meta-form-btn" role="tab" aria-selected="false" data-meta-form="chan_than">
+          <span class="meta-form-ic" data-tier-ic="evolved_supreme" aria-hidden="true"></span>
+          <span class="meta-form-label">Chân Thần</span>
+          <span class="meta-form-count num-mono">${totalEvo}</span>
+        </button>
+        <button type="button" class="meta-form-btn" role="tab" aria-selected="false" data-meta-form="base">
+          <span class="meta-form-ic" data-tier-ic="unique_supreme" aria-hidden="true"></span>
+          <span class="meta-form-label">Bản Gốc</span>
+          <span class="meta-form-count num-mono">${totalPets}</span>
+        </button>
+        <button type="button" class="meta-form-btn" role="tab" aria-selected="false" data-meta-form="all_peak">
+          <span class="meta-form-ic" data-tier-ic="mythic" aria-hidden="true"></span>
+          <span class="meta-form-label">Đỉnh Cao</span>
+          <span class="meta-form-count num-mono">${totalPets}</span>
+        </button>
+      </div>
+
+      <div class="meta-toolbar no-print" aria-label="Bộ lọc bảng Tier List">
         <div class="meta-filter-pills" id="meta-faction-pills" role="group" aria-label="Lọc theo Tộc">
-          <button type="button" class="kind-pill active" aria-pressed="true" data-meta-faction="">Tất cả (20)</button>
-          <button type="button" class="kind-pill" aria-pressed="false" data-meta-faction="angel">Angel (5)</button>
-          <button type="button" class="kind-pill" aria-pressed="false" data-meta-faction="vampire">Vampire (5)</button>
-          <button type="button" class="kind-pill" aria-pressed="false" data-meta-faction="kemo">Thú Nhân (5)</button>
-          <button type="button" class="kind-pill" aria-pressed="false" data-meta-faction="elf">Elf (5)</button>
+          <button type="button" class="kind-pill active" aria-pressed="true" data-meta-faction="">Tất cả (${totalHn})</button>
+          <button type="button" class="kind-pill" aria-pressed="false" data-meta-faction="angel">Angel</button>
+          <button type="button" class="kind-pill" aria-pressed="false" data-meta-faction="vampire">Vampire</button>
+          <button type="button" class="kind-pill" aria-pressed="false" data-meta-faction="kemo">Thú Nhân</button>
+          <button type="button" class="kind-pill" aria-pressed="false" data-meta-faction="elf">Elf</button>
+          <button type="button" class="kind-pill" aria-pressed="false" data-meta-faction="beast">Linh Thú</button>
         </div>
         <div class="meta-toolbar-right">
           <label class="meta-toggle-check">
             <input type="checkbox" id="meta-only-new">
             <span>Chỉ Pet mới V3.0</span>
           </label>
-          <select id="meta-sort-mode" class="portal-select" aria-label="Chế độ sắp xếp Top 20">
-            <option value="rank">Hạng Meta (#1 -&gt; #20)</option>
-            <option value="ecp">Điểm ECP (Cao -&gt; Thấp)</option>
+          <select id="meta-element-filter" class="portal-select meta-el-select" aria-label="Lọc theo Hệ Nguyên Tố">
+            <option value="">Tất cả 10 Hệ</option>
+            <option value="Hỗn Độn">Hệ Hỗn Độn</option>
+            <option value="Hư Không">Hệ Hư Không</option>
+            <option value="Quang">Hệ Quang</option>
+            <option value="Ám">Hệ Ám</option>
+            <option value="Lôi">Hệ Lôi</option>
+            <option value="Kim">Hệ Kim</option>
+            <option value="Mộc">Hệ Mộc</option>
+            <option value="Thủy">Hệ Thủy</option>
+            <option value="Hỏa">Hệ Hỏa</option>
+            <option value="Thổ">Hệ Thổ</option>
           </select>
-          <input id="meta-search-input" class="portal-input" type="search" placeholder="Tìm tên Linh Thú, Hệ, kỹ năng..." aria-label="Tìm kiếm trong Top 20">
+          <select id="meta-sort-mode" class="portal-select" aria-label="Chế độ sắp xếp Tier List">
+            <option value="rank">Hạng Tier List (#1 -&gt; Cuối)</option>
+            <option value="ecp">Điểm ECP (Cao -&gt; Thấp)</option>
+            <option value="atk">ATK Cao -&gt; Thấp</option>
+            <option value="def">DEF Cao -&gt; Thấp</option>
+            <option value="spd">SPD Cao -&gt; Thấp</option>
+            <option value="hp">HP Cao -&gt; Thấp</option>
+          </select>
+          <input id="meta-search-input" class="portal-input" type="search" placeholder="Tìm tên Linh Thú, Hệ, kỹ năng..." aria-label="Tìm kiếm trong Tier List">
         </div>
       </div>
-      <div id="meta-top20-summary" class="filter-summary" role="status" aria-live="polite"></div>
+      <div id="meta-top20-summary" class="filter-summary" role="status" aria-live="polite" aria-atomic="true"></div>
       <div id="meta-top20-root" class="meta-top20-root">
-        <div class="portal-loading">Đang dựng bảng Top 20...</div>
+        <div class="portal-loading">Đang dựng bảng Tier List toàn bộ...</div>
       </div>
     </section>
 
@@ -440,9 +671,9 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
       <div class="meta-sec-head">
         <div>
           <span class="meta-sec-index">04</span>
-          <h2 id="meta-all-ecp-heading">Tra Cứu Sức Mạnh SuMi-ECP v3.0 (${totalHn} Hồn Nguyên Công Khai)</h2>
+          <h2 id="meta-all-ecp-heading">Lưới Ảnh Hồn Nguyên &amp; Tra Cứu Nhanh (${totalHn} Pet)</h2>
         </div>
-        <p class="meta-sec-note">Danh bạ toàn bộ ${totalHn} Linh Thú Hồn Nguyên công khai sắp theo điểm Sức Mạnh tất định SuMi-ECP v3.0.</p>
+        <p class="meta-sec-note">Chế độ thẻ trực quan toàn bộ ${totalHn} Linh Thú Hồn Nguyên công khai sắp theo điểm Sức Mạnh tất định SuMi-ECP v3.0.</p>
       </div>
       <div class="meta-toolbar no-print">
         <input id="meta-all-search" class="portal-input" type="search" placeholder="Tìm nhanh trong ${totalHn} Hồn Nguyên (tên, tộc, hệ)..." aria-label="Tìm trong toàn bộ Hồn Nguyên">
@@ -454,7 +685,7 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
           <option value="elf">Tinh Linh (Elf)</option>
           <option value="beast">Thuần Linh Thú</option>
         </select>
-        <button type="button" id="meta-all-toggle-btn" class="btn-ghost btn-sm" aria-expanded="false">Mở danh bạ đầy đủ (${totalHn} Pet)</button>
+        <button type="button" id="meta-all-toggle-btn" class="btn-ghost btn-sm" aria-expanded="false">Mở lưới ảnh đầy đủ (${totalHn} Pet)</button>
       </div>
       <div id="meta-all-ecp-root" class="meta-all-ecp-root hidden"></div>
     </section>

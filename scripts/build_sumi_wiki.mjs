@@ -2223,10 +2223,10 @@ async function main() {
 
   const metaIcons = buildMetaIcons(resolveR2);
   const pets = buildPetsData(resolveR2);
-  const metaV30Data = await buildMetaV30Data(pets);
   const equipment = buildEquipmentData(resolveR2);
   const phapTuongData = buildPhapTuongData(resolveR2);
   const domains = buildDomainsData(resolveR2);
+  const metaV30Data = await buildMetaV30Data(pets, { equipment, domains });
   const { quanliBundle, tastes } = buildQuanliData(resolveR2, pets);
   const fishingData = buildFishingData(resolveR2);
   const portal = buildPortalDatasets(resolveR2, r2Manifest);

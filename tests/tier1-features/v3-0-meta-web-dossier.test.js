@@ -49,12 +49,44 @@ test('1. sumi-wiki/meta/index.html & data/meta_v30.json build cleanly with exact
   assert.equal(meta.version, '3.0');
   assert.equal(meta.ecp_version, '3.0');
   assert.equal(meta.total_public_hon_nguyen, 73);
+  assert.equal(meta.total_public_chan_than, 153);
+  assert.equal(meta.total_public_pets, 293);
   assert.equal(meta.top20.length, 20);
   assert.equal(meta.all_hon_nguyen_ecp.length, 73);
+  assert.equal(meta.tierlists.hon_nguyen.length, 73, 'Full Hồn Nguyên Tier List must include all 73 public HN pets');
+  assert.equal(meta.tierlists.chan_than.length, 153, 'Full Chân Thần Tier List must include all 153 public evolved pets');
+  assert.equal(meta.tierlists.base.length, 293, 'Full Bản Gốc Tier List must include all 293 public pets');
   assert.deepEqual(meta.top20.map((r) => r.pet_type), [...META_V30_TOP20_ORDER]);
+  assert.deepEqual(meta.tierlists.hon_nguyen.slice(0, 20).map((r) => r.pet_type), [...META_V30_TOP20_ORDER]);
   assert.equal(meta.top20[0].pet_type, 'hon_don_so_nguyen_angel');
   assert.equal(meta.top20[1].pet_type, 'xich_hong_cong_chua_vampire');
   assert.equal(meta.top20[2].pet_type, 'co_moc_u_lam_elf');
+
+  // Verify every row across all 3 full Tier Lists carries matching splash art & full icon metadata
+  const petsByIdAll = new Map(pets.map((p) => [p.pet_type, p]));
+  for (const r of meta.tierlists.hon_nguyen) {
+    const p = petsByIdAll.get(r.pet_type);
+    assert.equal(r.form_key, 'hn');
+    assert.equal(r.splash_url, p.hn?.image_url || p.evo?.image_url || p.image_url, `HN splash mismatch on ${r.pet_type}`);
+    assert.ok(r.medallion_url, `Missing HN medallion icon on ${r.pet_type}`);
+    assert.equal(r.tier_icon_key, 'hon_nguyen');
+    assert.equal(Array.isArray(r.relic_icons) && r.relic_icons.length === 3, true, `HN pet ${r.pet_type} must expose 3 Signature Relic/Huyết Vực icons`);
+  }
+  for (const r of meta.tierlists.chan_than) {
+    const p = petsByIdAll.get(r.pet_type);
+    assert.equal(r.form_key, 'evo');
+    assert.equal(r.splash_url, p.evo?.image_url || p.image_url, `Chân Thần splash mismatch on ${r.pet_type}`);
+    assert.equal(r.tier_icon_key, 'evolved_supreme');
+  }
+  for (const r of meta.tierlists.base) {
+    const p = petsByIdAll.get(r.pet_type);
+    assert.equal(r.form_key, 'base');
+    assert.equal(r.splash_url, p.image_url, `Base splash mismatch on ${r.pet_type}`);
+    assert.ok(r.tier_icon_key, `Missing rarity tier icon key on ${r.pet_type}`);
+  }
+  assert.equal(meta.tierlists.hon_nguyen.some((r) => r.pet_type === 'cuu_vi_hong_ho'), false);
+  assert.equal(meta.tierlists.chan_than.some((r) => r.pet_type === 'cuu_vi_hong_ho'), false);
+  assert.equal(meta.tierlists.base.some((r) => r.pet_type === 'cuu_vi_hong_ho'), false);
 
   const top5 = meta.top20.slice(0, 5);
   assert.equal(top5.every((r) => r.is_new_v30 === true), true, 'Top 5 must be 100% Ver 3.0 NEW pets');
