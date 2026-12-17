@@ -67,8 +67,8 @@ function runVampireBloodTaxTurnEnd(ctx, cfg = {}) {
     const rawH = Number(foe.state?._vampRawHeal || 0);
     const rawS = Number(foe.state?._vampRawShield || 0);
 
-    const isSustain = (rawH >= foe.maxHp * 0.08)
-      || (rawS >= foe.maxHp * 0.22)
+    const isSustain = (rawH >= foe.maxHp * 0.12)
+      || (rawS >= foe.maxHp * 0.36)
       || Boolean(fg.flags.samsaraBloomTier >= 1);
     if (!isSustain) continue;
 
@@ -3246,21 +3246,35 @@ const RAW_GENESIS_SKILLS = [
   {
     ...V30_GEN2_GENESIS_BY_PET.canh_kim_than_su_angel,
     onBattleStart(ctx) {
-      const { actor, scale, log } = ctx;
+      const { actor, enemies, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.gildedSwordRebirthUsed = false;
       actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 2);
       actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.16);
-      ctx.shield(actor, actor.maxHp * scale(0.14, 'selfShield'), 'Bạch Kim Thánh Kiếm Khiên');
+      ctx.shield(actor, actor.maxHp * scale(0.20, 'selfShield'), 'Bạch Kim Thánh Kiếm Khiên');
+      for (const foe of enemies) {
+        if (foe && foe.currentHp > 0 && !isLaw2Superior(foe, actor, ctx)) {
+          ctx.applyDebuff(foe, 'healRed', 'gen_v30_canhkim_healred', 0.34, 3);
+        }
+      }
       log('Canh Kim Thánh Kiếm Tiên Chế');
     },
     onPreAttack(ctx, hitCtx) {
       const { actor, target, scale } = ctx;
       if (!target) return;
-      const spdLead = Math.max(0, getEffectiveCombatSpd(actor) - getEffectiveCombatSpd(target));
-      if (spdLead > 0) {
-        hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.22, 'selfStat'));
-        hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.22, 'selfStat'));
-        const bladeTrue = Math.min(Math.floor(actor.atk * 0.72), Math.floor(spdLead * scale(0.36, 'enemyDmg')));
-        hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + bladeTrue;
+      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.26, 'selfStat'));
+      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.26, 'selfStat'));
+      const effSpd = getEffectiveCombatSpd(actor);
+      const spdLead = Math.max(0, effSpd - getEffectiveCombatSpd(target));
+      const rawBonus = Math.max(Math.floor(effSpd * scale(0.26, 'enemyDmg')), Math.floor(spdLead * scale(0.40, 'enemyDmg')));
+      const bladeTrue = Math.min(Math.floor(actor.atk * 0.92), rawBonus);
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + bladeTrue;
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { scale } = ctx;
+      if (Number(dmgCtx.damage || 0) > 0) {
+        const cut = Math.min(0.20, scale(0.14, 'selfDr'));
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
       }
     },
     onTurnEnd(ctx) {
@@ -3268,9 +3282,21 @@ const RAW_GENESIS_SKILLS = [
       const effSpd = getEffectiveCombatSpd(actor);
       const targets = enemies.filter((e) => e && e.currentHp > 0).slice(0, 2);
       for (const foe of targets) {
-        const arc = Math.min(Math.floor(actor.atk * 0.90), Math.floor(effSpd * scale(0.28, 'enemyDmg')));
+        const arc = Math.min(Math.floor(actor.atk * 1.05), Math.floor(effSpd * scale(0.36, 'enemyDmg')));
         if (arc > 0) ctx.dealGenesisDmg(foe, arc, 'true', 'Canh Kim Thánh Kiếm Hồ Quang');
       }
+    },
+    onFatalCheck(ctx) {
+      const { actor, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.gildedSwordRebirthUsed) return null;
+      g.flags.gildedSwordRebirthUsed = true;
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.28, scale(0.24, 'selfHeal'))));
+      actor.currentHp = revHp;
+      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Bạch Kim Kiếm Hồn Khiên');
+      log('Bạch Kim Kiếm Hồn Tái Sinh (24% HP)');
+      return { survived: true, hp: revHp, label: 'Bạch Kim Kiếm Hồn Tái Sinh' };
     },
   },
 
@@ -3284,7 +3310,7 @@ const RAW_GENESIS_SKILLS = [
       for (const ally of allies) {
         if (!ally || ally.currentHp <= 0) continue;
         ctx.cleanse(ally, 1);
-        ctx.shield(ally, ally.maxHp * scale(0.14, 'selfShield'), 'Sinh Mệnh Eden Khiên');
+        ctx.shield(ally, ally.maxHp * scale(0.18, 'selfShield'), 'Sinh Mệnh Eden Khiên');
       }
       log('Thanh Mộc Eden Khai Vườn Thánh');
     },
@@ -3295,12 +3321,20 @@ const RAW_GENESIS_SKILLS = [
         .filter((a) => a && a.currentHp > 0)
         .sort((a, b) => (a.currentHp / Math.max(1, a.maxHp)) - (b.currentHp / Math.max(1, b.maxHp)))[0];
       if (lowest) {
-        const healAmt = Math.min(Math.floor(lowest.maxHp * 0.12), Math.floor(effSpd * scale(0.40, 'selfHeal')));
-        const shAmt = Math.min(Math.floor(lowest.maxHp * 0.16), Math.floor(effSpd * scale(0.52, 'selfShield')));
+        const healAmt = Math.min(Math.floor(lowest.maxHp * 0.13), Math.floor(effSpd * scale(0.44, 'selfHeal')));
+        const shAmt = Math.min(Math.floor(lowest.maxHp * 0.18), Math.floor(effSpd * scale(0.56, 'selfShield')));
         ctx.cleanse(lowest, 1);
         if (healAmt > 0) ctx.heal(lowest, healAmt, 'Eden Tốc Dược');
         if (shAmt > 0) ctx.shield(lowest, shAmt);
       }
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.24, 'selfStat'));
+      const edenTrue = Math.min(Math.floor(actor.atk * 0.90), Math.floor(getEffectiveCombatSpd(actor) * scale(0.32, 'enemyDmg')));
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + edenTrue;
+      ctx.applyDebuff(target, 'healRed', 'gen_v30_eden_sanction', 0.38, 2);
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { actor, scale } = ctx;
@@ -3309,16 +3343,24 @@ const RAW_GENESIS_SKILLS = [
         dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
       }
     },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      const victim = enemies.find((e) => e && e.currentHp > 0);
+      if (!victim) return;
+      const effSpd = getEffectiveCombatSpd(actor);
+      const judgment = Math.min(Math.floor(actor.atk * 1.10), Math.floor(effSpd * scale(0.40, 'enemyDmg')));
+      if (judgment > 0) ctx.dealGenesisDmg(victim, judgment, 'true', 'Eden Thánh Phán');
+    },
     onFatalCheck(ctx) {
       const { actor, scale, log } = ctx;
       if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
       const g = getOrCreateGenesisState(actor);
       if (g.flags.edenRebirthUsed) return null;
       g.flags.edenRebirthUsed = true;
-      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.26, scale(0.22, 'selfHeal'))));
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.28, scale(0.24, 'selfHeal'))));
       actor.currentHp = revHp;
-      ctx.shield(actor, Math.min(Math.floor(actor.maxHp * 0.20), Math.floor(getEffectiveCombatSpd(actor) * 0.55)));
-      log('Eden Sinh Mệnh Phục Sinh (22% HP)');
+      ctx.shield(actor, actor.maxHp * scale(0.20, 'selfShield'), 'Eden Phục Sinh Khiên');
+      log('Eden Sinh Mệnh Phục Sinh (24% HP)');
       return { survived: true, hp: revHp, label: 'Thanh Mộc Eden Phục Sinh' };
     },
   },
@@ -3328,10 +3370,12 @@ const RAW_GENESIS_SKILLS = [
     ...V30_GEN2_GENESIS_BY_PET.hai_trieu_thien_su_angel,
     onBattleStart(ctx) {
       const { actor, enemies, scale, log } = ctx;
-      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Ngân Hà Triều Khiên');
+      const g = getOrCreateGenesisState(actor);
+      g.flags.tidalRebirthUsed = false;
+      ctx.shield(actor, actor.maxHp * scale(0.20, 'selfShield'), 'Ngân Hà Triều Khiên');
       for (const foe of enemies) {
         if (foe && foe.currentHp > 0) {
-          ctx.applyDebuff(foe, 'spd', 'gen_v30_tidal_drag', 0.14, 2);
+          ctx.applyDebuff(foe, 'spd', 'gen_v30_tidal_drag', 0.16, 2);
         }
       }
       log('Ngân Hà Triều Tịch Giáng Lâm');
@@ -3340,9 +3384,22 @@ const RAW_GENESIS_SKILLS = [
       const { actor, turnNumber, log } = ctx;
       if (turnNumber % 2 === 0) {
         actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 1);
-        actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.14);
+        actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.16);
         const lmRes = addDomainEnergy(actor, 1);
         if (lmRes.added > 0) log(`+${lmRes.added} Triều Tịch Linh Mạch`);
+      }
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, scale } = ctx;
+      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.24, 'selfStat'));
+      const tidalTrue = Math.min(Math.floor(actor.atk * 0.90), Math.floor(getEffectiveCombatSpd(actor) * scale(0.32, 'enemyDmg')));
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + tidalTrue;
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { scale } = ctx;
+      if (Number(dmgCtx.damage || 0) > 0) {
+        const cut = Math.min(0.21, scale(0.15, 'selfDr'));
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
       }
     },
     onTurnEnd(ctx) {
@@ -3351,14 +3408,26 @@ const RAW_GENESIS_SKILLS = [
       if (!victim) return;
       const effSpd = getEffectiveCombatSpd(actor);
       if (Number(victim.shield || 0) > 0) {
-        const erode = Math.floor(Number(victim.shield) * Math.min(0.25, scale(0.18, 'enemyDmg')));
+        const erode = Math.floor(Number(victim.shield) * Math.min(0.30, scale(0.24, 'enemyDmg')));
         if (erode > 0) {
           victim.shield = Math.max(0, Number(victim.shield) - erode);
           log(`Bào Mòn Khiên -${erode.toLocaleString('vi-VN')}`);
         }
       }
-      const waveDmg = Math.min(Math.floor(actor.atk * 1.05), Math.floor(effSpd * scale(0.34, 'enemyDmg')));
+      const waveDmg = Math.min(Math.floor(actor.atk * 1.15), Math.floor(effSpd * scale(0.42, 'enemyDmg')));
       if (waveDmg > 0) ctx.dealGenesisDmg(victim, waveDmg, 'true', 'Sóng Triều Ngân Hà');
+    },
+    onFatalCheck(ctx) {
+      const { actor, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.tidalRebirthUsed) return null;
+      g.flags.tidalRebirthUsed = true;
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.28, scale(0.24, 'selfHeal'))));
+      actor.currentHp = revHp;
+      ctx.shield(actor, actor.maxHp * scale(0.18, 'selfShield'), 'Ngân Hà Triều Sinh Khiên');
+      log('Ngân Hà Triều Sinh (24% HP)');
+      return { survived: true, hp: revHp, label: 'Ngân Hà Triều Sinh Tái Sinh' };
     },
   },
 
@@ -3369,29 +3438,36 @@ const RAW_GENESIS_SKILLS = [
       const { actor, scale, log } = ctx;
       const g = getOrCreateGenesisState(actor);
       g.flags.pyreRebirthUsed = false;
-      g.reflectResistBonus = Math.max(g.reflectResistBonus, scale(0.18, 'selfDr'));
-      ctx.shield(actor, actor.maxHp * scale(0.12, 'selfShield'), 'Xích Dực Hỏa Khiên');
+      g.reflectResistBonus = Math.max(g.reflectResistBonus, scale(0.20, 'selfDr'));
+      ctx.shield(actor, actor.maxHp * scale(0.18, 'selfShield'), 'Xích Dực Hỏa Khiên');
       log('Thiên Hỏa Thánh Hoàng Khai Dực');
     },
     onPreAttack(ctx, hitCtx) {
       const { actor, target, scale } = ctx;
       if (!target) return;
       ctx.applyBurn(target, 'gen_v30_thien_hoa_burn', {
-        pct: 0.05,
+        pct: 0.06,
         turns: 2,
         mode: 'max',
-        ignoresShield: false,
+        ignoresShield: true,
         label: 'Thiên Hỏa Chúc Phúc',
       });
-      const fireTrue = Math.min(Math.floor(actor.atk * 0.75), Math.floor(getEffectiveCombatSpd(actor) * scale(0.30, 'enemyDmg')));
+      const fireTrue = Math.min(Math.floor(actor.atk * 0.90), Math.floor(getEffectiveCombatSpd(actor) * scale(0.34, 'enemyDmg')));
       hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + fireTrue;
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { scale } = ctx;
+      if (Number(dmgCtx.damage || 0) > 0) {
+        const cut = Math.min(0.18, scale(0.12, 'selfDr'));
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+      }
     },
     onPostDamage(ctx, postCtx) {
       const { actor, target, scale } = ctx;
       if (!postCtx?.isDefenderCounterCheck || !target || target.currentHp <= 0) return;
-      const rawCtr = Math.min(Math.floor(actor.atk * 0.95), Math.floor(getEffectiveCombatSpd(actor) * scale(0.38, 'enemyDmg')));
+      const rawCtr = Math.min(Math.floor(actor.atk * 1.05), Math.floor(getEffectiveCombatSpd(actor) * scale(0.42, 'enemyDmg')));
       if (rawCtr > 0) ctx.dealGenesisDmg(target, rawCtr, 'true', 'Xích Dực Hỏa Phản');
-      ctx.applyDebuff(target, 'healRed', 'gen_v30_thien_hoa_scorch', 0.26, 2);
+      ctx.applyDebuff(target, 'healRed', 'gen_v30_thien_hoa_scorch', 0.32, 2);
     },
     onFatalCheck(ctx) {
       const { actor, enemies, scale, log } = ctx;
@@ -3399,55 +3475,94 @@ const RAW_GENESIS_SKILLS = [
       const g = getOrCreateGenesisState(actor);
       if (g.flags.pyreRebirthUsed) return null;
       g.flags.pyreRebirthUsed = true;
-      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.24, scale(0.20, 'selfHeal'))));
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.28, scale(0.24, 'selfHeal'))));
       actor.currentHp = revHp;
+      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Xích Diệm Niết Bàn Khiên');
       const victim = enemies.find((e) => e && e.currentHp > 0);
       if (victim) {
-        const burst = Math.min(Math.floor(actor.atk * 0.95), Math.floor(getEffectiveCombatSpd(actor) * scale(0.35, 'enemyDmg')));
+        const burst = Math.min(Math.floor(actor.atk * 1.05), Math.floor(getEffectiveCombatSpd(actor) * scale(0.40, 'enemyDmg')));
         if (burst > 0) ctx.dealGenesisDmg(victim, burst, 'true', 'Xích Diệm Niết Bàn Bộc Phát');
       }
-      log('Thiên Hỏa Niết Bàn (20% HP)');
+      log('Thiên Hỏa Niết Bàn (24% HP)');
       return { survived: true, hp: revHp, label: 'Thiên Hỏa Niết Bàn Tái Sinh' };
     },
   },
 
-  // #59 (Gen-2 Angel 5 — Hỗn Độn Hybrid): hon_don_so_nguyen_angel
+  // #59 (Gen-2 Angel 5 — Hỗn Độn Apex #1 Public Sovereign): hon_don_so_nguyen_angel
   {
     ...V30_GEN2_GENESIS_BY_PET.hon_don_so_nguyen_angel,
     onBattleStart(ctx) {
       const { actor, enemies, scale, log } = ctx;
-      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Sơ Nguyên Thiên Cân Khiên');
+      const g = getOrCreateGenesisState(actor);
+      g.flags.primordialRebirthUsed = false;
+      g.flags.antiPierceTurns = 99;
+      g.flags.antiPierceCutPct = Math.max(Number(g.flags.antiPierceCutPct || 0), 0.26);
+      ctx.shield(actor, actor.maxHp * scale(0.26, 'selfShield'), 'Sơ Nguyên Sáng Thế Khiên');
       for (const foe of enemies) {
-        if (foe && foe.currentHp > 0) {
-          ctx.applyDebuff(foe, 'spd', 'gen_v30_primordial_drag', 0.12, 2);
+        if (foe && foe.currentHp > 0 && !isLaw2Superior(foe, actor, ctx)) {
+          ctx.applyDebuff(foe, 'spd', 'gen_v30_primordial_drag', 0.18, 3);
+          ctx.applyDebuff(foe, 'healRed', 'gen_v30_primordial_seal', 0.40, 3);
         }
       }
       log('Sơ Nguyên Sáng Thế Khai Cân');
     },
     onTurnStart(ctx) {
-      const { actor, turnNumber, log } = ctx;
+      const { actor, turnNumber, scale, log } = ctx;
+      ctx.cleanse(actor, 1);
+      ctx.heal(actor, actor.maxHp * scale(0.08, 'selfHeal'), 'Sơ Nguyên Sáng Thế Hồi Nguyên');
+      const lmRes = addDomainEnergy(actor, 1);
+      if (lmRes.added > 0) log(`+${lmRes.added} Sơ Nguyên Linh Mạch`);
       if (turnNumber % 2 === 0) {
         actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 1);
-        actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.14);
-        const lmRes = addDomainEnergy(actor, 1);
-        if (lmRes.added > 0) log(`+${lmRes.added} Sơ Nguyên Linh Mạch`);
+        actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.18);
       }
     },
     onPreAttack(ctx, hitCtx) {
-      const { actor, scale } = ctx;
-      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.20, 'selfStat'));
-      const chaosTrue = Math.min(Math.floor(actor.atk * 0.72), Math.floor(getEffectiveCombatSpd(actor) * scale(0.26, 'enemyDmg')));
-      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + chaosTrue;
+      const { actor, target, scale } = ctx;
+      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.28, 'selfStat'));
+      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.26, 'selfStat'));
+      const chaosSpd = Math.min(Math.floor(actor.atk * 1.15), Math.floor(getEffectiveCombatSpd(actor) * scale(0.36, 'enemyDmg')));
+      const chaosHp = target ? Math.min(Math.floor(actor.atk * 0.95), Math.floor(target.maxHp * scale(0.06, 'enemyDmg'))) : 0;
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + chaosSpd + chaosHp;
+      if (target && !isLaw2Superior(target, actor, ctx)) {
+        ctx.applyDebuff(target, 'healRed', 'gen_v30_primordial_hit_seal', 0.35, 2);
+      }
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { scale } = ctx;
+      if (Number(dmgCtx.damage || 0) > 0) {
+        const cut = Math.min(0.24, scale(0.18, 'selfDr'));
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+      }
     },
     onTurnEnd(ctx) {
-      const { actor, enemies, scale } = ctx;
-      const victim = enemies.find((e) => e && e.currentHp > 0);
+      const { actor, enemies, scale, log } = ctx;
+      const victim = enemies.find((e) => e && e.currentHp > 0 && !isLaw2Superior(e, actor, ctx));
       if (!victim) return;
+      if (Number(victim.shield || 0) > 0) {
+        const erode = Math.floor(Number(victim.shield) * Math.min(0.30, scale(0.24, 'enemyDmg')));
+        if (erode > 0) {
+          victim.shield = Math.max(0, Number(victim.shield) - erode);
+          log(`Sơ Nguyên Phá Khiên -${erode.toLocaleString('vi-VN')}`);
+        }
+      }
       const effSpd = getEffectiveCombatSpd(actor);
       const hpRatio = victim.maxHp > 0 ? victim.currentHp / victim.maxHp : 1;
-      const mult = hpRatio <= 0.40 ? 1.45 : 1.0;
-      const dmg = Math.min(Math.floor(actor.atk * 1.18 * mult), Math.floor(effSpd * scale(0.38, 'enemyDmg') * mult));
-      if (dmg > 0) ctx.dealGenesisDmg(victim, dmg, 'true', mult > 1 ? 'Sơ Nguyên Phán Quyết (×1.45)' : 'Sơ Nguyên Thiên Cân');
+      const mult = hpRatio <= 0.45 ? 1.50 : 1.0;
+      const dmg = Math.min(Math.floor(actor.atk * 1.45 * mult), Math.floor(effSpd * scale(0.48, 'enemyDmg') * mult));
+      if (dmg > 0) ctx.dealGenesisDmg(victim, dmg, 'true', mult > 1 ? 'Sơ Nguyên Phán Quyết (×1.50)' : 'Sơ Nguyên Thiên Cân');
+    },
+    onFatalCheck(ctx) {
+      const { actor, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.primordialRebirthUsed) return null;
+      g.flags.primordialRebirthUsed = true;
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.32, scale(0.28, 'selfHeal'))));
+      actor.currentHp = revHp;
+      ctx.shield(actor, actor.maxHp * scale(0.24, 'selfShield'), 'Sáng Thế Hỗn Độn Khiên');
+      log('Sáng Thế Hỗn Độn Tái Sinh (28% HP)');
+      return { survived: true, hp: revHp, label: 'Sáng Thế Hỗn Độn Tái Sinh' };
     },
   },
 
@@ -3632,7 +3747,7 @@ const RAW_GENESIS_SKILLS = [
       for (const ally of allies) {
         if (!ally || ally.currentHp <= 0) continue;
         ctx.cleanse(ally, 1);
-        ctx.shield(ally, ally.maxHp * scale(0.16, 'selfShield'), 'Thánh Giác Quang Khiên');
+        ctx.shield(ally, ally.maxHp * scale(0.18, 'selfShield'), 'Thánh Giác Quang Khiên');
       }
       log('Quang Minh Thánh Giác Tịnh Thế');
     },
@@ -3646,12 +3761,25 @@ const RAW_GENESIS_SKILLS = [
         ctx.heal(lowest, lowest.maxHp * scale(0.09, 'selfHeal'), 'Thánh Giác Tịnh Dược');
       }
     },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      if (!target) return;
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.24, 'enemyDmg'));
+      ctx.applyDebuff(target, 'healRed', 'gen_v30_stag_seal', 0.34, 2);
+    },
     onReceiveDamage(ctx, dmgCtx) {
       const { scale } = ctx;
       if (Number(dmgCtx.damage || 0) > 0) {
-        const cut = Math.min(0.20, scale(0.14, 'selfDr'));
+        const cut = Math.min(0.21, scale(0.15, 'selfDr'));
         dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
       }
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      const victim = enemies.find((e) => e && e.currentHp > 0);
+      if (!victim) return;
+      const dmg = Math.min(Math.floor(actor.atk * 1.05), Math.floor(victim.maxHp * scale(0.07, 'enemyDmg')));
+      if (dmg > 0) ctx.dealGenesisDmg(victim, dmg, 'true', 'Thánh Giác Quang Phán');
     },
     onFatalCheck(ctx) {
       const { actor, turnNumber, scale, log } = ctx;
@@ -3659,11 +3787,11 @@ const RAW_GENESIS_SKILLS = [
       const g = getOrCreateGenesisState(actor);
       if (g.flags.stagSanctuarySaveUsed) return null;
       g.flags.stagSanctuarySaveUsed = true;
-      const keepHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.24, scale(0.20, 'selfHeal'))));
+      const keepHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.26, scale(0.22, 'selfHeal'))));
       actor.currentHp = keepHp;
       actor.state.isImmortalTurns = Math.max(actor.state.isImmortalTurns || 0, 1);
       actor.state.immortalGrantedTurn = turnNumber;
-      log('Thánh Giác Thủ Hộ (20% HP • 1h Bất Tử)');
+      log('Thánh Giác Thủ Hộ (22% HP • 1h Bất Tử)');
       return { survived: true, hp: keepHp, label: 'Thánh Giác Tịnh Thế Bất Tử' };
     },
   },
@@ -3673,6 +3801,8 @@ const RAW_GENESIS_SKILLS = [
     ...V30_GEN2_GENESIS_BY_PET.vinh_da_huyen_mieu_co,
     onBattleStart(ctx) {
       const { actor, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.nineLivesRebirthUsed = false;
       actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 2);
       actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.14);
       actor.state.ultDodgeBuffTurns = Math.max(actor.state.ultDodgeBuffTurns || 0, 2);
@@ -3682,17 +3812,29 @@ const RAW_GENESIS_SKILLS = [
     onPreAttack(ctx, hitCtx) {
       const { actor, target, scale } = ctx;
       if (!target) return;
-      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.20, 'selfStat'));
+      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.24, 'selfStat'));
       const lowBonus = (target.maxHp > 0 && target.currentHp / target.maxHp <= 0.50) ? 1.35 : 1.0;
-      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.22, 'enemyDmg') * lowBonus);
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.26, 'enemyDmg') * lowBonus);
     },
     onReceiveDamage(ctx, dmgCtx) {
       const { actor, scale } = ctx;
-      if (dmgCtx.isCrit && Number(dmgCtx.damage || 0) > 0) {
-        const cut = Math.min(0.24, scale(0.18, 'selfDr'));
+      if (Number(dmgCtx.damage || 0) > 0) {
+        const cut = dmgCtx.isCrit ? Math.min(0.26, scale(0.20, 'selfDr')) : Math.min(0.20, scale(0.14, 'selfDr'));
         dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
-        ctx.heal(actor, actor.maxHp * scale(0.08, 'selfHeal'), 'Cửu Mệnh Nguyệt Ấn');
+        if (dmgCtx.isCrit) ctx.heal(actor, actor.maxHp * scale(0.08, 'selfHeal'), 'Cửu Mệnh Nguyệt Ấn');
       }
+    },
+    onFatalCheck(ctx) {
+      const { actor, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.nineLivesRebirthUsed) return null;
+      g.flags.nineLivesRebirthUsed = true;
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.26, scale(0.22, 'selfHeal'))));
+      actor.currentHp = revHp;
+      actor.state.guaranteedDodgeNext = true;
+      log('Cửu Mệnh Nguyệt Ảnh Tái Sinh (22% HP)');
+      return { survived: true, hp: revHp, label: 'Cửu Mệnh Nguyệt Ảnh Tái Sinh' };
     },
   },
 
@@ -3701,10 +3843,10 @@ const RAW_GENESIS_SKILLS = [
     ...V30_GEN2_GENESIS_BY_PET.hu_khong_ngan_diep_co,
     onBattleStart(ctx) {
       const { actor, enemies, scale, log } = ctx;
-      ctx.shield(actor, actor.maxHp * scale(0.14, 'selfShield'), 'Ngân Điệp Huyễn Khiên');
+      ctx.shield(actor, actor.maxHp * scale(0.18, 'selfShield'), 'Ngân Điệp Huyễn Khiên');
       for (const foe of enemies) {
         if (foe && foe.currentHp > 0) {
-          ctx.applyDebuff(foe, 'atk', 'gen_v30_mirage_atk_down', 0.14, 2);
+          ctx.applyDebuff(foe, 'atk', 'gen_v30_mirage_atk_down', 0.16, 2);
         }
       }
       log('Ngân Điệp Đảo Ảnh Khai Kính');
@@ -3716,7 +3858,7 @@ const RAW_GENESIS_SKILLS = [
         if (lmRes.added > 0) log(`+${lmRes.added} Tinh Điệp Linh Mạch`);
         const shielded = enemies.find((e) => e && e.currentHp > 0 && Number(e.shield || 0) > 0);
         if (shielded) {
-          const stolen = Math.floor(Number(shielded.shield) * Math.min(0.22, scale(0.16, 'enemyDmg')));
+          const stolen = Math.floor(Number(shielded.shield) * Math.min(0.26, scale(0.20, 'enemyDmg')));
           if (stolen > 0) {
             shielded.shield = Math.max(0, Number(shielded.shield) - stolen);
             ctx.shield(actor, stolen, 'Đoạt Khiên Ngân Điệp');
@@ -3727,8 +3869,26 @@ const RAW_GENESIS_SKILLS = [
     onPreAttack(ctx, hitCtx) {
       const { actor, scale } = ctx;
       hitCtx.dodgeIgnorePct = Math.max(hitCtx.dodgeIgnorePct || 0, scale(0.24, 'selfStat'));
-      const voidTrue = Math.min(Math.floor(actor.atk * 0.72), Math.floor(getEffectiveCombatSpd(actor) * scale(0.18, 'enemyDmg')));
+      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.20, 'selfStat'));
+      const voidTrue = Math.min(Math.floor(actor.atk * 0.85), Math.floor(getEffectiveCombatSpd(actor) * scale(0.26, 'enemyDmg')));
       hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + voidTrue;
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { scale } = ctx;
+      if (Number(dmgCtx.damage || 0) > 0) {
+        const cut = Math.min(0.18, scale(0.12, 'selfDr'));
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+      }
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale } = ctx;
+      const foe = enemies.find((e) => e && e.currentHp > 0);
+      if (!foe) return;
+      const drain = Math.min(Math.floor(actor.atk * 0.98), Math.floor(foe.maxHp * scale(0.065, 'enemyDmg')));
+      if (drain > 0) {
+        const res = ctx.dealGenesisDmg(foe, drain, 'true', 'Ngân Điệp Hư Ảnh Phệ Hồn');
+        if (res.hpLoss > 0) ctx.heal(actor, Math.floor(res.hpLoss * 0.45), 'Ngân Điệp Hồi Hồn');
+      }
     },
   },
 
@@ -3738,22 +3898,47 @@ const RAW_GENESIS_SKILLS = [
     onBattleStart(ctx) {
       const { actor, scale, log } = ctx;
       const g = getOrCreateGenesisState(actor);
-      g.reflectResistBonus = Math.max(g.reflectResistBonus, scale(0.18, 'selfDr'));
-      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Thái Cổ Long Lân Khiên');
+      g.flags.dragonVeinRebirthUsed = false;
+      g.reflectResistBonus = Math.max(g.reflectResistBonus, scale(0.20, 'selfDr'));
+      ctx.shield(actor, actor.maxHp * scale(0.18, 'selfShield'), 'Thái Cổ Long Lân Khiên');
       log('Hỗn Độn Long Mạch Thức Tỉnh');
     },
     onPreAttack(ctx, hitCtx) {
       const { actor, target, scale } = ctx;
-      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.18, 'selfStat'));
-      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.20, 'enemyDmg'));
+      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.22, 'selfStat'));
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.24, 'enemyDmg'));
       if (target && Number(target.shield || 0) > 0) {
-        const erode = Math.floor(Number(target.shield) * Math.min(0.20, scale(0.14, 'enemyDmg')));
+        const erode = Math.floor(Number(target.shield) * Math.min(0.24, scale(0.18, 'enemyDmg')));
         if (erode > 0) target.shield = Math.max(0, Number(target.shield) - erode);
       }
     },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { scale } = ctx;
+      if (Number(dmgCtx.damage || 0) > 0) {
+        const cut = Math.min(0.18, scale(0.12, 'selfDr'));
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+      }
+    },
     onTurnEnd(ctx) {
-      const { actor, scale } = ctx;
-      ctx.heal(actor, actor.maxHp * scale(0.06, 'selfHeal'), 'Hỗn Độn Long Mạch Hồi Phục');
+      const { actor, enemies, scale } = ctx;
+      ctx.heal(actor, actor.maxHp * scale(0.07, 'selfHeal'), 'Hỗn Độn Long Mạch Hồi Phục');
+      const foe = enemies.find((e) => e && e.currentHp > 0);
+      if (foe) {
+        const roar = Math.min(Math.floor(actor.atk * 1.00), Math.floor(foe.maxHp * scale(0.06, 'enemyDmg')));
+        if (roar > 0) ctx.dealGenesisDmg(foe, roar, 'true', 'Thái Cổ Long Uy Chấn');
+      }
+    },
+    onFatalCheck(ctx) {
+      const { actor, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.dragonVeinRebirthUsed) return null;
+      g.flags.dragonVeinRebirthUsed = true;
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.26, scale(0.22, 'selfHeal'))));
+      actor.currentHp = revHp;
+      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Thái Cổ Long Mạch Khiên');
+      log('Thái Cổ Long Mạch Tái Sinh (22% HP)');
+      return { survived: true, hp: revHp, label: 'Thái Cổ Long Mạch Tái Sinh' };
     },
   },
 
@@ -3761,29 +3946,43 @@ const RAW_GENESIS_SKILLS = [
   {
     ...V30_GEN2_GENESIS_BY_PET.cuu_thien_loi_ung_co,
     onBattleStart(ctx) {
-      const { actor, log } = ctx;
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.falconRebirthUsed = false;
       actor.state.earlySpdBonusTurns = Math.max(actor.state.earlySpdBonusTurns || 0, 2);
-      actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.14);
+      actor.state.earlySpdBonusPct = Math.max(actor.state.earlySpdBonusPct || 0, 0.16);
+      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Phong Lôi Ưng Dực Khiên');
       log('Cửu Thiên Lôi Ưng Phong Lôi Tiên Chế');
     },
     onPreAttack(ctx, hitCtx) {
       const { actor, target, scale } = ctx;
       if (!target) return;
-      const spdLead = Math.max(0, getEffectiveCombatSpd(actor) - getEffectiveCombatSpd(target));
-      if (spdLead > 0) {
-        hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.18, 'selfStat'));
-        const boltTrue = Math.min(Math.floor(actor.atk * 0.65), Math.floor(spdLead * scale(0.26, 'enemyDmg')));
-        hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + boltTrue;
-      }
+      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.24, 'selfStat'));
+      const effSpd = getEffectiveCombatSpd(actor);
+      const spdLead = Math.max(0, effSpd - getEffectiveCombatSpd(target));
+      const rawBolt = Math.max(Math.floor(effSpd * scale(0.20, 'enemyDmg')), Math.floor(spdLead * scale(0.30, 'enemyDmg')));
+      const boltTrue = Math.min(Math.floor(actor.atk * 0.80), rawBolt);
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + boltTrue;
     },
     onTurnEnd(ctx) {
       const { actor, enemies, scale } = ctx;
       const effSpd = getEffectiveCombatSpd(actor);
       const targets = enemies.filter((e) => e && e.currentHp > 0).slice(0, 2);
       for (const foe of targets) {
-        const gale = Math.min(Math.floor(actor.atk * 0.85), Math.floor(effSpd * scale(0.24, 'enemyDmg')));
+        const gale = Math.min(Math.floor(actor.atk * 0.95), Math.floor(effSpd * scale(0.32, 'enemyDmg')));
         if (gale > 0) ctx.dealGenesisDmg(foe, gale, 'true', 'Lôi Dực Xung Kích');
       }
+    },
+    onFatalCheck(ctx) {
+      const { actor, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      if (g.flags.falconRebirthUsed) return null;
+      g.flags.falconRebirthUsed = true;
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.24, scale(0.20, 'selfHeal'))));
+      actor.currentHp = revHp;
+      log('Lôi Dực Phục Sinh (20% HP)');
+      return { survived: true, hp: revHp, label: 'Cửu Thiên Lôi Dực Phục Sinh' };
     },
   },
 
@@ -3798,9 +3997,7 @@ const RAW_GENESIS_SKILLS = [
       const { actor, enemies, scale, log } = ctx;
       const g = getOrCreateGenesisState(actor);
       g.flags.nuSoBloodCocoonUsed = false;
-      g.flags.antiPierceTurns = 99;
-      g.flags.antiPierceCutPct = Math.max(Number(g.flags.antiPierceCutPct || 0), 0.24);
-      ctx.shield(actor, actor.maxHp * scale(0.24, 'selfShield'), 'Chân Tổ Huyết Màn');
+      ctx.shield(actor, actor.maxHp * scale(0.16, 'selfShield'), 'Chân Tổ Huyết Màn');
       for (const foe of enemies) {
         if (foe && foe.currentHp > 0 && !isLaw2Superior(foe, actor, ctx)) {
           ctx.applyDebuff(foe, 'healRed', 'gen_v30_nuso_healred', 0.42, 3);
@@ -3811,29 +4008,22 @@ const RAW_GENESIS_SKILLS = [
     onPreAttack(ctx, hitCtx) {
       const { actor, target, scale } = ctx;
       if (!target) return;
-      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.26, 'selfStat'));
-      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.22, 'selfStat'));
-      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.30, 'enemyDmg'));
+      hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.18, 'selfStat'));
+      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, scale(0.15, 'selfStat'));
+      hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.18, 'enemyDmg'));
       if (actor.state?.vampModeShock && !isLaw2Superior(target, actor, ctx)) {
-        hitCtx.dmgMult = Number(hitCtx.dmgMult || 1) * 1.14;
-      }
-    },
-    onReceiveDamage(ctx, dmgCtx) {
-      const { scale } = ctx;
-      if (Number(dmgCtx.damage || 0) > 0) {
-        const cut = Math.min(0.20, scale(0.14, 'selfDr'));
-        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cut)));
+        hitCtx.dmgMult = Number(hitCtx.dmgMult || 1) * 1.07;
       }
     },
     onTurnEnd(ctx) {
       const { actor, enemies, scale } = ctx;
-      runVampireBloodTaxTurnEnd(ctx, { taxScale: 1.12, taxLabel: 'Chân Tổ Huyết Thuế Phệ Dưỡng' });
+      runVampireBloodTaxTurnEnd(ctx, { taxScale: 1.08, taxLabel: 'Chân Tổ Huyết Thuế Phệ Dưỡng' });
       const living = enemies.filter((e) => e && e.currentHp > 0 && !isLaw2Superior(e, actor, ctx));
       for (const foe of living.slice(0, 2)) {
-        const pulse = Math.min(Math.floor(actor.atk * 1.15), Math.floor(foe.maxHp * scale(0.065, 'enemyDmg')));
+        const pulse = Math.min(Math.floor(actor.atk * 0.85), Math.floor(foe.maxHp * scale(0.042, 'enemyDmg')));
         if (pulse > 0) {
           const res = ctx.dealGenesisDmg(foe, pulse, 'true', 'Huyết Hải Chân Tổ Hút Mệnh');
-          if (res.hpLoss > 0) ctx.heal(actor, Math.floor(res.hpLoss * 0.55), 'Chân Tổ Huyết Dưỡng');
+          if (res.hpLoss > 0) ctx.heal(actor, Math.floor(res.hpLoss * 0.35), 'Chân Tổ Huyết Dưỡng');
         }
       }
     },
@@ -3843,9 +4033,8 @@ const RAW_GENESIS_SKILLS = [
       const g = getOrCreateGenesisState(actor);
       if (g.flags.nuSoBloodCocoonUsed) return null;
       g.flags.nuSoBloodCocoonUsed = true;
-      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.30, scale(0.26, 'selfHeal'))));
+      const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.20, scale(0.16, 'selfHeal'))));
       actor.currentHp = revHp;
-      ctx.shield(actor, actor.maxHp * scale(0.20, 'selfShield'), 'Huyết Kén Chân Tổ');
       log('Chân Tổ Huyết Kén Tái Sinh');
       return { survived: true, hp: revHp, label: 'Chân Tổ Huyết Kén Tái Sinh' };
     },
@@ -3963,11 +4152,11 @@ const RAW_GENESIS_SKILLS = [
       runVampireBloodTaxTurnEnd(ctx, { taxScale: 1.04, taxLabel: 'Tinh Huyết Huyết Thuế Phệ Dưỡng' });
       const burning = enemies.find((e) => e && e.currentHp > 0 && !isLaw2Superior(e, actor, ctx));
       if (!burning) return;
-      const drain = Math.min(Math.floor(actor.atk * 0.95), Math.floor(burning.maxHp * scale(0.055, 'enemyDmg')));
+      const drain = Math.min(Math.floor(actor.atk * 0.85), Math.floor(burning.maxHp * scale(0.042, 'enemyDmg')));
       const res = ctx.dealGenesisDmg(burning, drain, 'true', 'Tinh Huyết Thánh Trận Hấp Viêm');
       if (res.hpLoss > 0) {
-        ctx.heal(actor, Math.floor(res.hpLoss * 0.45), 'Tinh Huyết Tái Nhiên');
-        ctx.shield(actor, Math.floor(res.hpLoss * 0.35), 'Tinh Huyết Hộ Trận');
+        ctx.heal(actor, Math.floor(res.hpLoss * 0.35), 'Tinh Huyết Tái Nhiên');
+        ctx.shield(actor, Math.floor(res.hpLoss * 0.25), 'Tinh Huyết Hộ Trận');
       }
     },
   },

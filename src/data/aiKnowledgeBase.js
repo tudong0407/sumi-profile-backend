@@ -87,7 +87,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
 
   combat: [
     '[CHIẾN ĐẤU, KHẮC ẤN, TIẾN HÓA & ĐÁ] (/battle, /testbuild, /inv, /enchant, /tienhoa):',
-    '• 3 Loadout đồng bộ /inv, /explorer & 3v3; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20%+5% Pity). Xuyên DEF nhân giảm dần trần 72%, Xuyên Khiên 40/46/52% trần 65%, Hỗn Độn ×1.20 ST, Thanh Tẩy 10 Debuff. 10 Thiên Thần/Angel SPD 690–770.',
+    '• 3 Loadout đồng bộ /inv, /explorer & 3v3; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20%+5% Pity). Xuyên DEF nhân giảm dần trần 72%, Xuyên Khiên 40/46/52% trần 65%, Hỗn Độn ×1.20 ST, Thanh Tẩy 10 Debuff. 10 Thiên Thần/Angel SPD 690–770 (Apex v3.0: Angel > Vampire≈Elf≈Thú Nhân; #1 Công Khai: Hỗn Độn - Sơ Nguyên Thiên Sứ).',
     '• /tienhoa 5 tab: (1) Chân Thần Pet (Lv.40 8★+2 Hồng Mông +5k–30k LT); (2) 75 Vũ Khí, 35 Bảo Ngọc & 34 Chiến Hồn Chân Thần (B+ +2 Binh Tinh+20k LT); (3) 74 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+60k LT=70%); (4) Chế Đá (10k/8k LT); (5) Lò Dung Luyện (35 phôi+120k LT, 65%, CD 14d; fail đốt 10+CD 3d; Tẩy Trần 95k LT 1/tuần).',
     '• Đá: Đạo Tinh (F500/750/1000, 3v3 F300, F12 /dungeon 0.2–0.5% Pity 36, /shop_dacbiet 280 TT 1/14d); Hồng Mông (160 TT); Binh Tinh (F510+, /dungeon).',
   ].join('\n'),

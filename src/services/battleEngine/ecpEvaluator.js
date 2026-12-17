@@ -14,10 +14,15 @@ import {
   PET_BY_TYPE,
   ALL_V20_HON_NGUYEN_BY_PET,
   V26_SIGNATURE_BY_PET,
+  EQUIPMENT_BY_ID,
   V27_ANGEL_PETS,
   V27_ELF_PETS,
   V27_KEMO_PETS,
 } from '../../data/catalog.js';
+import {
+  isVampirePetType,
+  V30_VAMPIRE_SIG_DOMAINS_BY_PET,
+} from '../../data/v30VampireCatalog.js';
 import { compileCombatant } from './statsCompiler.js';
 import { computeScaledPetBaseStats } from '../inventoryService.js';
 import { getCombatantV13HaxList } from './v13HaxRegistry.js';
@@ -652,14 +657,29 @@ export async function computePetECP(petType, { stage = 'hon_nguyen', includeSign
   const isHonNguyen = normStage === 'hon_nguyen' && hasHn;
   const sigStage = normStage === 'hon_nguyen' ? 3 : (normStage === 'chan_than' ? 2 : 1);
 
+  const isVamp = isVampirePetType(cleanId);
   const sigSet = includeSignatureSet ? (V26_SIGNATURE_BY_PET[cleanId] || null) : null;
+  const vampDomSet = includeSignatureSet && isVamp ? (V30_VAMPIRE_SIG_DOMAINS_BY_PET[cleanId] || null) : null;
   const equipment = sigSet
     ? {
         weapon: sigSet.weapon ? { ...sigSet.weapon, enchant_grade: 'S', signature_stage: sigStage, signature_refine: 5 } : null,
         gem: sigSet.gem ? { ...sigSet.gem, enchant_grade: 'S', signature_stage: sigStage, signature_refine: 5 } : null,
         soul: sigSet.soul ? { ...sigSet.soul, enchant_grade: 'S', signature_stage: sigStage, signature_refine: 5 } : null,
       }
-    : { weapon: null, gem: null, soul: null };
+    : (vampDomSet
+      ? {
+          weapon: EQUIPMENT_BY_ID.sig_weapon_vinh_da_huyet_tinh_elf ? { ...EQUIPMENT_BY_ID.sig_weapon_vinh_da_huyet_tinh_elf, enchant_grade: 'S', signature_stage: sigStage, signature_refine: 5 } : null,
+          gem: EQUIPMENT_BY_ID.sig_gem_doa_lac_angel ? { ...EQUIPMENT_BY_ID.sig_gem_doa_lac_angel, enchant_grade: 'S', signature_stage: sigStage, signature_refine: 5 } : null,
+          soul: EQUIPMENT_BY_ID.sig_soul_tram_nguyet_elf ? { ...EQUIPMENT_BY_ID.sig_soul_tram_nguyet_elf, enchant_grade: 'S', signature_stage: sigStage, signature_refine: 5 } : null,
+        }
+      : { weapon: null, gem: null, soul: null });
+  const domainLoadout = vampDomSet
+    ? {
+        domain: vampDomSet.domain ? { ...vampDomSet.domain, enchant_grade: 'S', signature_stage: sigStage, signature_refine: 5 } : null,
+        sense: vampDomSet.sense ? { ...vampDomSet.sense, enchant_grade: 'S', signature_stage: sigStage, signature_refine: 5 } : null,
+        realm: vampDomSet.realm ? { ...vampDomSet.realm, enchant_grade: 'S', signature_stage: sigStage, signature_refine: 5 } : null,
+      }
+    : { domain: null, sense: null, realm: null };
 
   const scaled = computeScaledPetBaseStats(catalogPet, 100, 10, isEvolved, isHonNguyen);
   const combatant = await compileCombatant(
@@ -681,6 +701,7 @@ export async function computePetECP(petType, { stage = 'hon_nguyen', includeSign
         hn_stats_applied: isHonNguyen,
       },
       equipment,
+      domain_loadout: domainLoadout,
     },
     'attacker',
     { ignoreDiscontent: true, skipExplorerCheck: true },
@@ -719,14 +740,15 @@ export async function computePetECP(petType, { stage = 'hon_nguyen', includeSign
     * tierRankMult,
   );
 
-  const { haxMult, haxBreakdown } = evaluateHaxAxes(combatant, normStage, Boolean(includeSignatureSet && sigSet));
+  const hasSigBundle = Boolean(includeSignatureSet && (sigSet || vampDomSet));
+  const { haxMult, haxBreakdown } = evaluateHaxAxes(combatant, normStage, hasSigBundle);
   const totalEcp = Math.round(statEcp * haxMult);
 
   return {
     petType: cleanId,
     faction: resolvePetFaction(catalogPet),
     stage: normStage,
-    includeSignatureSet: Boolean(includeSignatureSet && sigSet),
+    includeSignatureSet: hasSigBundle,
     totalEcp,
     statEcp,
     haxMult,
