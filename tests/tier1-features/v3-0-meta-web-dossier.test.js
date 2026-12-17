@@ -98,6 +98,28 @@ test('1. sumi-wiki/meta/index.html & data/meta_v30.json build cleanly with exact
   assert.ok(top12.vampire >= 2 && top12.kemo >= 2 && top12.elf >= 2);
   assert.deepEqual(countBy(meta.top20), { angel: 5, vampire: 5, kemo: 5, elf: 5 });
 
+  // Calibrated SuMi-ECP v3.0 visual-strength parity: strictly descending Top 10, zero crossover with #21..#73,
+  // and 4-faction Top 20 mean ECP strictly reflecting real combat hierarchy (Angel > Vampire > Kemo > Elf)
+  for (let i = 0; i < 9; i += 1) {
+    assert.ok(
+      meta.top20[i].ecp > meta.top20[i + 1].ecp,
+      `Top 10 ECP must strictly descend at #${i + 1}->#${i + 2}: ${meta.top20[i].pet_type} (${meta.top20[i].ecp}) vs ${meta.top20[i + 1].pet_type} (${meta.top20[i + 1].ecp})`,
+    );
+  }
+  const minTop20Ecp = Math.min(...meta.top20.map((r) => r.ecp));
+  const maxOutsideTop20Ecp = Math.max(...meta.tierlists.hon_nguyen.slice(20).map((r) => r.ecp));
+  assert.ok(
+    minTop20Ecp > maxOutsideTop20Ecp,
+    `Every Top 20 pet ECP (min ${minTop20Ecp}) must strictly exceed #21..#73 (max ${maxOutsideTop20Ecp})`,
+  );
+  const factionMeanByKey = Object.fromEntries(meta.factions.map((f) => [f.key, f.mean_ecp_top20]));
+  assert.ok(
+    factionMeanByKey.angel > factionMeanByKey.vampire
+      && factionMeanByKey.vampire > factionMeanByKey.kemo
+      && factionMeanByKey.kemo > factionMeanByKey.elf,
+    `Top 20 faction mean ECP must mirror real strength (Angel > Vampire > Kemo > Elf), got ${JSON.stringify(factionMeanByKey)}`,
+  );
+
   // Live deterministic SuMi-ECP v3.0 1:1 parity check on Top 5 + bottom edge + pets.json
   const petsById = new Map(pets.map((p) => [p.pet_type, p]));
   for (const row of [meta.top20[0], meta.top20[1], meta.top20[2], meta.top20[3], meta.top20[4], meta.top20[19]]) {

@@ -84,7 +84,7 @@ const META_PILLARS = Object.freeze([
     summary: 'Chỉ số sức mạnh SuMi-ECP v3.0 được tính tất định 100% (không RNG) từ 2 tầng: Chỉ số biên dịch thực tế Lv.100 10 sao kèm bộ trang bị chuẩn × Hệ số tổng hợp 5 trục kỹ năng (Công, Thủ, Duy Trì, Khống Chế & Tốc, Cộng Hưởng Sáng Thế).',
     points: [
       'Cùng một Linh Thú và cảnh giới luôn trả về duy nhất một điểm ECP nhất quán, đánh giá công bằng giữa DPS, Tank, Support và Hybrid.',
-      'Mỗi Tộc có cấu trúc chỉ số khác nhau (ví dụ Vampire ưu tiên HP/ATK cao và DEF/SPD thấp nên điểm ECP mang bản sắc riêng), hãy kết hợp cả điểm ECP lẫn lối chơi khắc chế khi xây đội hình.',
+      'Tích hợp trọn vẹn sức mạnh bộ 3/3 Huyết Vực Cứu Cực của Vampire (Bào Mạch, Mode Shock, Huyết Thuế Phệ Dưỡng, Hút máu xuyên Khiên) và định lượng thực chiến Thần Kỹ Sáng Thế nên nhìn trực tiếp vào điểm ECP là thấy ngay tương quan sức mạnh thực chiến giữa các Tộc.',
     ],
   },
   {
@@ -507,7 +507,7 @@ export function buildMetaV30Html(cssHash, jsHash, dataHash, metaSummary = {}) {
   const totalEvo = Number(metaSummary.total_public_chan_than || 153);
   const totalPets = Number(metaSummary.total_public_pets || 293);
   const totalNew = Number(metaSummary.total_new_v30_pets || 20);
-  const maxEcpLabel = Number(metaSummary.max_public_ecp || 204105).toLocaleString('vi-VN');
+  const maxEcpLabel = Number(metaSummary.max_public_ecp || 241868).toLocaleString('vi-VN');
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
