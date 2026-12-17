@@ -14,9 +14,9 @@
  *    defeats 100% of Sustain builds (`thanh_linh_angel`, `hong_mong_dao_lien_co`, `dao_tri_bach_nga_co`, `thanh_thu_angel`)
  *    in <= 16 turns in BOTH 1v1 (`battleService.js`) AND 3v3 (`teamBattleService.js`).
  * 5. Real Lv.100 10-star Round-Robin across all 73 public Hồn Nguyên proves 4-Faction Apex hierarchy:
- *    `hon_don_so_nguyen_angel` = #1 Public (TIER_RANK = 5, >= 95% WR), all 5 Gen-2 Angels occupy Top #1..#5,
- *    clear cliffs at #1->#2 and #5->#6, tight steps across #2..#5 & #6..#20, Top 12 includes all 4 factions (5 Angels, >=2 each rival),
- *    Top 20 balances exact 5A/5V/5E/5K (all 5 Vampires inside #6..#20 led by Nữ Sơ), and Fuyumi Rank 6 wins 10/10 vs all Top 5 Angels + 5 Vampires.
+ *    `hon_don_so_nguyen_angel` = #1 Public (TIER_RANK = 5, >= 95% WR), Top 5 is 100% Ver 3.0 NEW pets with >=1 from every faction (2 Angel + 1 Vampire + 1 Elf + 1 Kemo),
+ *    clear cliffs at #1->#2 and #5->#6, tight steps across #2..#5 & #6..#20, Top 12 includes all 4 factions (all 5 Gen-2 Angels, >=2 each rival),
+ *    Top 20 balances exact 5A/5V/5E/5K (Angel mean WR highest > Vampire ≈ Kemo ≈ Elf; all 5 Vampires inside Top 20 led by Nữ Sơ in Top 5), and Fuyumi Rank 6 wins 10/10 vs all Top 5 + 5 Angels + 5 Vampires.
  * 6. Unified `/quaytran` (73 Wish Pets / 219 Public Cứu Cực Items) + `/autoroll` `pool: 'signature'` routing Vampire drops/refine/awaken into `public.user_domains`,
  *    plus `scripts/migrate_v3_0_vampire_domains.mjs --dry-run`.
  */
@@ -713,8 +713,8 @@ test('4. Domain Vein Burn (<= 2/turn, Fuyumi ∞ immune) -> Permanent Mode Shock
   }
 });
 
-test('5. Real Lv.100 10-star 73-Pet Round-Robin (4-Faction Apex: #1 Hỗn Độn Angel >> #2..#5 Angels >> #6..#20 Vampire=Elf=Kemo, Top 12 all 4 factions w/ 5 Angels, Top 20 5/5/5/5) & Law 2 Fuyumi 10/10', async () => {
-  // 5a. Law 2 Gate: Fuyumi Rank 6 cuu_vi_hong_ho MUST win 100% (10/10) against every Top 5 Gen-2 Angel AND every Vampire
+test('5. Real Lv.100 10-star 73-Pet Round-Robin (4-Faction Apex: #1 Hỗn Độn Angel >> Top 5 All-4-Factions New Pets >> #6..#20 smooth, Top 12 5 Angels + all 4 factions, Top 20 5/5/5/5) & Law 2 Fuyumi 10/10', async () => {
+  // 5a. Law 2 Gate: Fuyumi Rank 6 cuu_vi_hong_ho MUST win 100% (10/10) against all 5 Gen-2 Angels, 5 Vampires, and Top 5 Elf/Kemo champions
   const fuyumiProto = await compileFullHnUnit('cuu_vi_hong_ho', 'attacker');
   assert.equal(getTierRank(fuyumiProto), 6, 'Fuyumi cuu_vi_hong_ho must be Rank 6');
 
@@ -725,7 +725,7 @@ test('5. Real Lv.100 10-star 73-Pet Round-Robin (4-Faction Apex: #1 Hỗn Độn
     'canh_kim_than_su_angel',
     'thien_hoa_chuc_phuc_angel',
   ];
-  for (const targetId of [...gen2AngelIds, ...VAMPIRE_IDS]) {
+  for (const targetId of [...gen2AngelIds, ...VAMPIRE_IDS, 'co_moc_u_lam_elf', 'quang_minh_linh_loc_co']) {
     const tProto = await compileFullHnUnit(targetId, 'defender');
     let fWins = 0;
     for (let s = 1; s <= 10; s += 1) {
@@ -782,9 +782,30 @@ test('5. Real Lv.100 10-star 73-Pet Round-Robin (4-Faction Apex: #1 Hỗn Độn
   assert.equal(kingRow.rank, 1, `hon_don_so_nguyen_angel MUST be Rank #1 Public, got #${kingRow.rank} (WR ${kingRow.wr}%)`);
   assert.ok(kingRow.wr >= 95.0, `hon_don_so_nguyen_angel WR must be >= 95%, got ${kingRow.wr}%`);
 
-  // Top 5 = all 5 Gen-2 Angels, with clear cliffs at #1->#2 and #5->#6 and tight steps inside #2..#5 & #6..#20
+  const countFactions = (slice) => slice.reduce((acc, r) => {
+    acc[r.faction] = (acc[r.faction] || 0) + 1;
+    return acc;
+  }, { angel: 0, vampire: 0, elf: 0, kemo: 0 });
+
+  // Top 5 = 100% Ver 3.0 NEW pets covering ALL 4 factions (2 Angel + 1 Vampire + 1 Elf + 1 Kemo),
+  // with clear cliffs ONLY at #1->#2 and #5->#6 and tight steps inside #2..#5 & #6..#20
+  const allV30NewPetIds = new Set([
+    ...VAMPIRE_IDS,
+    ...Object.keys(cat.V30_GEN2_PET_BY_TYPE || {}),
+    ...(Array.isArray(cat.V30_GEN2_PETS) ? cat.V30_GEN2_PETS.map((p) => p.pet_type) : []),
+  ]);
+  assert.equal(allV30NewPetIds.size, 20, `Expected 20 Ver 3.0 new pets (15 Gen-2 + 5 Vampires), got ${allV30NewPetIds.size}`);
   const top5 = board.slice(0, 5);
-  assert.equal(top5.every((r) => gen2AngelIds.includes(r.id)), true, `Top 5 must be all 5 Gen-2 Angels, got ${top5.map((r) => `${r.rank}:${r.id}(${r.wr}%)`).join(', ')}`);
+  assert.equal(
+    top5.every((r) => allV30NewPetIds.has(r.id)),
+    true,
+    `Top 5 must be 100% Ver 3.0 NEW pets (0 Gen-1), got ${top5.map((r) => `${r.rank}:${r.id}(${r.wr}%)`).join(', ')}`,
+  );
+  const top5Counts = countFactions(top5);
+  assert.equal(top5Counts.angel, 2, `Top 5 must have 2 Angels (#1 + #2/#3), got ${JSON.stringify(top5Counts)}`);
+  assert.equal(top5Counts.vampire, 1, `Top 5 must have 1 Vampire, got ${JSON.stringify(top5Counts)}`);
+  assert.equal(top5Counts.elf, 1, `Top 5 must have 1 Elf, got ${JSON.stringify(top5Counts)}`);
+  assert.equal(top5Counts.kemo, 1, `Top 5 must have 1 Kemo, got ${JSON.stringify(top5Counts)}`);
   assert.ok((board[0].wr - board[1].wr) >= 4.5, `Gap #1->#2 must be >= 4.5% WR, got ${(board[0].wr - board[1].wr).toFixed(1)}%`);
   for (let k = 1; k <= 3; k += 1) {
     assert.ok((board[k].wr - board[k + 1].wr) <= 2.5, `Step #${k + 1}->#${k + 2} inside Top #2..#5 must stay tight <= 2.5%, got ${(board[k].wr - board[k + 1].wr).toFixed(1)}%`);
@@ -794,27 +815,41 @@ test('5. Real Lv.100 10-star 73-Pet Round-Robin (4-Faction Apex: #1 Hỗn Độn
     assert.ok((board[k].wr - board[k + 1].wr) <= 2.5, `Step #${k + 1}->#${k + 2} inside Top #6..#20 must stay smooth <= 2.5%, got ${(board[k].wr - board[k + 1].wr).toFixed(1)}%`);
   }
 
-  // Top 12: all 4 factions present, Angel holds full 5 slots (most), each rival faction >= 2
-  const countFactions = (slice) => slice.reduce((acc, r) => {
-    acc[r.faction] = (acc[r.faction] || 0) + 1;
-    return acc;
-  }, { angel: 0, vampire: 0, elf: 0, kemo: 0 });
+  // Top 12: all 4 factions present, Angel holds full 5 Gen-2 slots (most), each rival faction >= 2
   const top12Counts = countFactions(board.slice(0, 12));
   assert.equal(top12Counts.angel, 5, `Top 12 must have 5 Angels, got ${JSON.stringify(top12Counts)}`);
+  assert.ok(
+    gen2AngelIds.every((aid) => board.slice(0, 12).some((r) => r.id === aid)),
+    `All 5 Gen-2 Angels must sit inside Top 12`,
+  );
   assert.ok(top12Counts.vampire >= 2 && top12Counts.elf >= 2 && top12Counts.kemo >= 2, `Top 12 must include all 4 factions (>=2 each), got ${JSON.stringify(top12Counts)}`);
 
-  // Top 20: balanced exact 5 Angel + 5 Vampire + 5 Elf + 5 Kemo, all 5 Vampires inside Top 20, Nữ Sơ is #1 Vampire
-  const top20Counts = countFactions(board.slice(0, 20));
+  // Top 20: balanced exact 5 Angel + 5 Vampire + 5 Elf + 5 Kemo; Angel mean WR highest > Vampire ≈ Kemo ≈ Elf; Nữ Sơ leads Vampire in Top 5
+  const top20 = board.slice(0, 20);
+  const top20Counts = countFactions(top20);
   assert.equal(top20Counts.angel, 5, `Top 20 Angel count must be 5, got ${JSON.stringify(top20Counts)}`);
   assert.equal(top20Counts.vampire, 5, `Top 20 Vampire count must be 5, got ${JSON.stringify(top20Counts)}`);
   assert.equal(top20Counts.elf, 5, `Top 20 Elf count must be 5, got ${JSON.stringify(top20Counts)}`);
   assert.equal(top20Counts.kemo, 5, `Top 20 Kemo count must be 5, got ${JSON.stringify(top20Counts)}`);
 
+  const meanWr = (faction) => {
+    const rows = top20.filter((r) => r.faction === faction);
+    return rows.reduce((s, r) => s + r.wr, 0) / rows.length;
+  };
+  const angelMeanWr = meanWr('angel');
+  const vampMeanWr = meanWr('vampire');
+  const kemoMeanWr = meanWr('kemo');
+  const elfMeanWr = meanWr('elf');
+  assert.ok(
+    angelMeanWr > Math.max(vampMeanWr, kemoMeanWr, elfMeanWr) + 5.0,
+    `Angel mean WR (${angelMeanWr.toFixed(1)}%) must exceed Vampire (${vampMeanWr.toFixed(1)}%), Kemo (${kemoMeanWr.toFixed(1)}%) & Elf (${elfMeanWr.toFixed(1)}%) by > 5%`,
+  );
+
   const nuSoRow = board.find((r) => r.id === 'huyet_to_nu_so_vampire');
-  assert.ok(nuSoRow.rank >= 6 && nuSoRow.rank <= 10, `huyet_to_nu_so_vampire must lead Vampire tier (#6..#10), got #${nuSoRow.rank} (WR ${nuSoRow.wr}%)`);
+  assert.ok(nuSoRow.rank >= 2 && nuSoRow.rank <= 5, `huyet_to_nu_so_vampire must represent Vampire inside Top 5 (#2..#5), got #${nuSoRow.rank} (WR ${nuSoRow.wr}%)`);
   for (const vId of VAMPIRE_IDS) {
     const row = board.find((r) => r.id === vId);
-    assert.ok(row.rank >= 6 && row.rank <= 20, `${vId} must rank in Top #6..#20, got #${row.rank} (WR ${row.wr}%)`);
+    assert.ok(row.rank >= 2 && row.rank <= 20, `${vId} must rank in Top #2..#20, got #${row.rank} (WR ${row.wr}%)`);
     if (vId !== 'huyet_to_nu_so_vampire') {
       assert.ok(nuSoRow.wr >= row.wr, `Nữ Sơ (${nuSoRow.wr}%) must remain #1 Vampire vs ${vId} (${row.wr}%)`);
     }

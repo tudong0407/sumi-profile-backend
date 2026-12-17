@@ -299,7 +299,7 @@ test('1. 15 Gen-2 Humanoid Pets (5 Angel + 5 Elf + 5 Thú Nhân), 10/10 element 
   }
 });
 
-test('2. SuMi-ECP v3.0 Deterministic Calibration: 15 Gen-2 strictly exceed Gen-1 baselines, Apex #1 hon_don_so_nguyen_angel > #2..#5 Angels > Vampire/Elf/Kemo & Law 2 Fuyumi dominates', async () => {
+test('2. SuMi-ECP v3.0 Deterministic Calibration: 15 Gen-2 strictly exceed Gen-1 baselines, Apex #1 hon_don_so_nguyen_angel >> #2..#5 & Angel mean strictly leads Vampire/Elf/Kemo & Law 2 Fuyumi dominates', async () => {
   assert.equal(ECP_VERSION, '3.0');
 
   const angelBase = await computeFactionBaselineECP('angel');
@@ -384,23 +384,23 @@ test('2. SuMi-ECP v3.0 Deterministic Calibration: 15 Gen-2 strictly exceed Gen-1
     }
   }
 
-  // Apex ECP Hierarchy: hon_don_so_nguyen_angel (#1) >> 4 other Gen-2 Angels (#2..#5) >> Gen-2 Elves / Gen-2 Kemos / 5 Vampires
+  // Apex ECP Hierarchy: hon_don_so_nguyen_angel (#1) >> #2..#5 (all 4 factions represented by new Ver 3.0 pets), Angel mean ECP strictly highest
   const honDonEcp = ecpById.hon_don_so_nguyen_angel.totalEcp;
   const otherAngelEcps = GEN2_ANGEL_IDS.filter((id) => id !== 'hon_don_so_nguyen_angel').map((id) => ecpById[id].totalEcp);
   const maxOtherAngelEcp = Math.max(...otherAngelEcps);
-  const minOtherAngelEcp = Math.min(...otherAngelEcps);
+  const angelMeanEcp = GEN2_ANGEL_IDS.reduce((s, id) => s + ecpById[id].totalEcp, 0) / GEN2_ANGEL_IDS.length;
+  const elfMeanEcp = GEN2_ELF_IDS.reduce((s, id) => s + ecpById[id].totalEcp, 0) / GEN2_ELF_IDS.length;
+  const kemoMeanEcp = GEN2_KEMO_IDS.reduce((s, id) => s + ecpById[id].totalEcp, 0) / GEN2_KEMO_IDS.length;
   assert.ok(
     honDonEcp >= maxOtherAngelEcp * 1.10,
     `Apex #1 hon_don_so_nguyen_angel ECP (${honDonEcp}) must exceed #2 Angel (${maxOtherAngelEcp}) by >= 10%`,
   );
-
-  const nonAngelGen2Max = Math.max(...[...GEN2_ELF_IDS, ...GEN2_KEMO_IDS].map((id) => ecpById[id].totalEcp));
   assert.ok(
-    minOtherAngelEcp >= nonAngelGen2Max * 1.08,
-    `All 5 Gen-2 Angels (min=${minOtherAngelEcp}) must exceed Gen-2 Elf/Kemo band (max=${nonAngelGen2Max}) by >= 8%`,
+    angelMeanEcp >= Math.max(elfMeanEcp, kemoMeanEcp) * 1.12,
+    `Gen-2 Angel mean ECP (${angelMeanEcp.toFixed(0)}) must exceed Gen-2 Elf (${elfMeanEcp.toFixed(0)}) & Kemo (${kemoMeanEcp.toFixed(0)}) means by >= 12%`,
   );
 
-  // Vampire ECP evaluation via 3/3 Huyết Vực Cứu Cực works deterministically & stays strictly below Top 5 Angels
+  // Vampire ECP evaluation via 3/3 Huyết Vực Cứu Cực works deterministically & Angel mean strictly leads Vampire mean
   const vampIds = [
     'huyet_to_nu_so_vampire',
     'huyet_nguyet_ba_tuoc_vampire',
@@ -408,12 +408,19 @@ test('2. SuMi-ECP v3.0 Deterministic Calibration: 15 Gen-2 strictly exceed Gen-1
     'xich_hong_cong_chua_vampire',
     'u_huyet_co_nuong_vampire',
   ];
+  let vampEcpSum = 0;
   for (const vId of vampIds) {
     const vr = await computePetECP(vId, { stage: 'hon_nguyen', includeSignatureSet: true });
+    vampEcpSum += vr.totalEcp;
     assert.equal(vr.includeSignatureSet, true, `Vampire ${vId} must equip 3/3 Huyết Vực Cứu Cực in computePetECP`);
-    assert.ok(vr.totalEcp >= 105000 && vr.totalEcp < minOtherAngelEcp, `Vampire ${vId} ECP (${vr.totalEcp}) must sit cleanly in rival tier below Top 5 Angels (${minOtherAngelEcp})`);
+    assert.ok(vr.totalEcp >= 105000 && vr.totalEcp < honDonEcp, `Vampire ${vId} ECP (${vr.totalEcp}) must sit cleanly below Apex #1 (${honDonEcp})`);
     assert.ok(fuyumiEcp.totalEcp > vr.totalEcp * 10, `Law 2 violation: Fuyumi ECP must overwhelmingly outrank Vampire ${vId}`);
   }
+  const vampMeanEcp = vampEcpSum / vampIds.length;
+  assert.ok(
+    angelMeanEcp >= vampMeanEcp * 1.12,
+    `Gen-2 Angel mean ECP (${angelMeanEcp.toFixed(0)}) must exceed Vampire mean ECP (${vampMeanEcp.toFixed(0)}) by >= 12%`,
+  );
 });
 
 test('3. Angel Gen-2 Universal Off-Owner Relics (1.14x & 2/3 Universal Set), Tier-Cap Compliance & Live 1v1/3v3 Combat + Law 2 Fuyumi Dominance', async () => {
