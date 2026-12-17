@@ -172,8 +172,11 @@ export function resolveTournamentCardVisual(card) {
         resolveDomainLikeAsset(eff.realm_id, 'assets/domains/realm_unique_1.webp'),
       ];
     case 'ascend_chan_than_pet': {
-      const pt = eff.target_pet_type || card.pet_type || parseColonSuffix(card.card_id);
+      const pt = eff.suppressed_hong_ho_evo ? 'cuu_vi_hong_ho' : (eff.target_pet_type || card.pet_type || parseColonSuffix(card.card_id));
       return resolvePetVisualPath(pt, { evolved: true, honNguyen: false });
+    }
+    case 'loosen_hong_ho_seal': {
+      return resolvePetVisualPath('cuu_vi_hong_ho', { evolved: true, honNguyen: false });
     }
     case 'ascend_hon_nguyen_pet': {
       const pt = eff.target_pet_type || card.pet_type || parseColonSuffix(card.card_id);
@@ -306,12 +309,20 @@ function resolveCardVisualMeta(card, contextPet = null) {
       };
     }
     case 'ascend_chan_than_pet': {
-      const petMeta = PET_BY_TYPE[eff.target_pet_type] || {};
+      const petMeta = PET_BY_TYPE[eff.suppressed_hong_ho_evo ? 'cuu_vi_hong_ho' : eff.target_pet_type] || {};
       return {
         rarityKey: 'evolved_supreme',
         categoryLabel: 'CHÂN THẦN',
         element: petMeta.element || contextPet?.element || '',
         enchantGrade: contextPet?.enchant_grade || 'A',
+      };
+    }
+    case 'loosen_hong_ho_seal': {
+      return {
+        rarityKey: 'evolved_supreme',
+        categoryLabel: 'GIẢI ẤN CHÂN THẦN',
+        element: 'Hỗn Độn',
+        enchantGrade: contextPet?.enchant_grade || 'S',
       };
     }
     case 'ascend_hon_nguyen_pet': {

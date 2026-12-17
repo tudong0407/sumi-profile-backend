@@ -459,6 +459,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     dungeonRules: Boolean(opts.dungeonRules),
     suddenDeathEnabled: opts.suddenDeathEnabled,
     suddenDeathStartTurn: opts.suddenDeathStartTurn,
+    symmetricSuddenDeath: Boolean(opts.symmetricSuddenDeath),
   };
 
   initGenesisBattleState(teamA, teamB, gCtxOpts);

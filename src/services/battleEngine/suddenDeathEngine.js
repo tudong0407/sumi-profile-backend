@@ -153,7 +153,7 @@ export function applySuddenDeathTurnEnd(sideA, sideB, turnNumber, opts = {}) {
       const prevHp = Math.max(0, Number(u.currentHp || 0));
       if (prevHp <= 0) continue;
 
-      const isBoss = isSuddenDeathBossUnit(u, side, opts);
+      const isBoss = opts?.symmetricSuddenDeath === true ? false : isSuddenDeathBossUnit(u, side, opts);
       const rate = isBoss ? SUDDEN_DEATH_BOSS_RATE : SUDDEN_DEATH_STANDARD_RATE;
       const baseMax = Math.max(1, Number(u.initialMaxHp || u.maxHp || 1));
 

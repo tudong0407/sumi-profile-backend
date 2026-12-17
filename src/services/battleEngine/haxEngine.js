@@ -865,7 +865,11 @@ export function getDotResistance(target) {
   return Math.min(0.55, resist + genDotRes);
 }
 
-export function applyHeal(combatant, rawHeal) {
+function isTournamentEnemyUnit(combatant) {
+  return Boolean(combatant?.tournamentBoss || combatant?.isTournamentEnemy);
+}
+
+export function applyHeal(combatant, rawHeal, healOpts = null) {
   if (!combatant || combatant.currentHp <= 0) return 0;
   if (rawHeal > 0 && combatant.state) {
     combatant.state._vampRawHeal = (combatant.state._vampRawHeal || 0) + Number(rawHeal);
@@ -876,7 +880,11 @@ export function applyHeal(combatant, rawHeal) {
   const lawHealMult = Math.max(0, Number(g?.lowerHealMult ?? 1));
   const peacockCut = Math.max(0.10, 1 - Number(g?.healGainReductionPct || 0));
   const turnNum = Number(combatant.state?.turnCount || 1);
-  const healFatigueMult = turnNum >= 8 ? Math.max(0.50, 1 - (turnNum - 7) * 0.08) : 1.0;
+  const isTournEnemy = isTournamentEnemyUnit(combatant);
+  const baseFatigueMult = turnNum >= 8 ? Math.max(0.50, 1 - (turnNum - 7) * 0.08) : 1.0;
+  const healFatigueMult = isTournEnemy && turnNum > 15
+    ? Math.max(0.15, 0.50 - (turnNum - 15) * 0.05)
+    : baseFatigueMult;
   const healBonus = 1 + Math.min(0.50, Math.max(0, sumV13Prop(getActiveV13List(combatant), 'healBonusPct')));
   const ptMods = getPhapTuongMods(combatant);
   const ptHealAmp = 1
@@ -885,6 +893,10 @@ export function applyHeal(combatant, rawHeal) {
     + Number(ptMods.antiHealReviveScalePct || 0) * 0.35
     + Number(ptMods.teamBlessingScalePct || 0) * 0.4;
   let heal = Math.max(0, Math.floor(rawHeal * healBonus * ptHealAmp * lawHealMult * peacockCut * healFatigueMult));
+  if (healOpts?.maxPctOfMaxHp > 0) {
+    const hardCap = Math.max(0, Math.floor(Number(combatant.maxHp || 0) * Number(healOpts.maxPctOfMaxHp) * healFatigueMult));
+    if (heal > hardCap) heal = hardCap;
+  }
   const stateRed = (combatant.state?.healReductionTurns > 0 && combatant.state?.healReductionPct > 0)
     ? combatant.state.healReductionPct
     : 0;
@@ -1150,8 +1162,13 @@ export function addShield(target, amount, opts = {}) {
     ? 1.0
     : (1 + Number(targetPtMods.shieldCapacityScalePct || 0) + Number(targetPtMods.teamBlessingScalePct || 0) * 0.5);
   const domCut = Math.max(0.25, 1 - Number(getDomainIncomingDebuffs(target).enemyShieldCapReductionPct || 0));
-  const rawVal = Math.max(0, Math.floor(rawAmt * domBonus * ptShieldMult * domCut * lawShieldMult * peacockCut));
-  const maxShieldCap = Math.max(1000, Math.floor(Number(target.maxHp || 1000) * MAX_SHIELD_RATIO));
+  const isTournEnemy = isTournamentEnemyUnit(target);
+  const tournTurnNum = Number(target.state?.turnCount || 0);
+  const tournShieldFatigue = isTournEnemy && tournTurnNum >= 8
+    ? (tournTurnNum > 15 ? Math.max(0.15, 0.50 - (tournTurnNum - 15) * 0.05) : Math.max(0.50, 1 - (tournTurnNum - 7) * 0.08))
+    : 1.0;
+  const rawVal = Math.max(0, Math.floor(rawAmt * domBonus * ptShieldMult * domCut * lawShieldMult * peacockCut * tournShieldFatigue));
+  const maxShieldCap = Math.max(1000, Math.floor(Number(target.maxHp || 1000) * (isTournEnemy ? 0.85 : MAX_SHIELD_RATIO)));
   const prevShield = Number(target.shield || 0);
   target.shield = Math.max(prevShield, Math.min(maxShieldCap, prevShield + rawVal));
   const val = Math.max(0, target.shield - prevShield);
@@ -1882,15 +1899,18 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
 
   // Strip Buff / Siphon HP / Steal Shield / Periodic Shield định kỳ v1.3–v1.7
   const targetImmortal = isCombatantImmortal(target);
+  const isTournEnemyActor = isTournamentEnemyUnit(actor);
+  let tournTurnStartHealed = 0;
   for (const h of activeV13) {
     if (h.turnShieldInterval && h.turnShieldPct && (turnNumber % h.turnShieldInterval === 0)) {
-      const gained = addShield(actor, actor.maxHp * h.turnShieldPct);
+      const effTurnShieldPct = isTournamentEnemyUnit(actor) ? Math.min(0.06, h.turnShieldPct) : h.turnShieldPct;
+      const gained = addShield(actor, actor.maxHp * effTurnShieldPct);
       if (gained > 0) {
         if (!fastMode) pushEv({ actor: actor.id, action: 'shield', skill: `${h.label || h.source} (+${gained.toLocaleString('vi-VN')} Khiên)` });
       }
     }
     if (h.spdToTurnShieldPct > 0 && (!h.turnShieldInterval || turnNumber % h.turnShieldInterval === 0)) {
-      const maxCap = Math.floor((actor.maxHp || 1000) * 0.25);
+      const maxCap = Math.floor((actor.maxHp || 1000) * (isTournamentEnemyUnit(actor) ? 0.06 : 0.25));
       const rawSpdShield = Math.floor(getEffectiveCombatSpd(actor) * h.spdToTurnShieldPct);
       const gained = addShield(actor, Math.min(maxCap, rawSpdShield));
       if (gained > 0 && !fastMode) {
@@ -1934,7 +1954,14 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
           mode: opts?.mode,
           dungeonRules: opts?.dungeonRules,
         });
-        const healed = drainedRes.appliedLoss > 0 ? applyHeal(actor, drainedRes.appliedLoss) : 0;
+        const healed = drainedRes.appliedLoss > 0
+          ? applyHeal(
+              actor,
+              drainedRes.appliedLoss,
+              isTournEnemyActor ? { maxPctOfMaxHp: Math.max(0, 0.08 - (tournTurnStartHealed / Math.max(1, actor.maxHp || 1))) } : null,
+            )
+          : 0;
+        if (isTournEnemyActor && healed > 0) tournTurnStartHealed += healed;
         if (h.atkDebuffPct && !isControlImmune(target, 'debuff')) {
           applyDebuffSource(target, 'atk', h.id, h.atkDebuffPct, h.atkDebuffTurns || 2);
         }
@@ -2012,9 +2039,18 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
       totalHealPct *= (1 + spdHealBoost);
       if (healSources) healSources.push(`+${Math.round(spdHealBoost * 100)}% Tốc Dược`);
     }
-    const baseCap = actor.bossConfig?.turnHealPct ? 0.35 : 0.22;
-    const healCap = spdHealBoost > 0 ? Math.max(baseCap, 0.30) : baseCap;
-    const healed = applyHeal(actor, actor.maxHp * Math.min(healCap, totalHealPct));
+    const tournRemainPct = isTournEnemyActor
+      ? Math.max(0, 0.08 - (tournTurnStartHealed / Math.max(1, actor.maxHp || 1)))
+      : 0.08;
+    const baseCap = isTournEnemyActor ? tournRemainPct : (actor.bossConfig?.turnHealPct ? 0.35 : 0.22);
+    const healCap = isTournEnemyActor ? tournRemainPct : (spdHealBoost > 0 ? Math.max(baseCap, 0.30) : baseCap);
+    const healed = healCap > 0
+      ? applyHeal(
+          actor,
+          actor.maxHp * Math.min(healCap, totalHealPct),
+          isTournEnemyActor ? { maxPctOfMaxHp: tournRemainPct } : null,
+        )
+      : 0;
     if (healed > 0 && !fastMode) {
       result.events.push({ actor: actor.id, action: 'heal', skill: `Hồi +${healed.toLocaleString('vi-VN')} HP (${healSources.join(' + ')})` });
     }

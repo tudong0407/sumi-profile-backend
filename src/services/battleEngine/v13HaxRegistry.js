@@ -417,6 +417,15 @@ export function getV13EntryReflectCap(entry, combatant = null) {
   return REFLECT_TIER_CAPS[tier] ?? REFLECT_TIER_CAPS.standard;
 }
 
+export const TOURNAMENT_SUPPRESSED_HONG_HO_HAX = Object.freeze({
+  defPiercePct: 0.22,
+  shieldPiercePct: 0.16,
+  lifestealPct: 0.12,
+  dmgRedPct: 0.10,
+  burnOnHitPct: 0.04,
+  label: 'Hồng Hồ Phong Ấn',
+});
+
 /**
  * Thu thập tất cả entry HAX v1.3/v1.7/v2.0 đang hoạt động trên một Combatant (Pet + Weapon + Gem + Soul).
  */
@@ -425,6 +434,7 @@ export function getCombatantV13HaxList(combatant) {
   const pt = combatant.petType || '';
   const pEvo = Boolean(combatant.isEvolved || combatant.is_evolved || combatant.pet?.is_evolved);
   const pHn = Boolean(combatant.isHonNguyen || combatant.is_hon_nguyen || combatant.pet?.is_hon_nguyen);
+  const supFuyumi = Boolean(combatant.suppressFuyumiSupreme || combatant.pet?.suppress_fuyumi_supreme);
   const eq = combatant.equipment;
   const wId = eq?.weapon?.item_id || '';
   const wEvo = Boolean(eq?.weapon?.is_evolved || eq?.weapon?.isEvolved);
@@ -440,6 +450,7 @@ export function getCombatantV13HaxList(combatant) {
     && combatant._v13Pet === pt
     && (combatant._v13PEvo === undefined || combatant._v13PEvo === pEvo)
     && (combatant._v13PHn === undefined || combatant._v13PHn === pHn)
+    && (combatant._v13SupFuyumi === undefined || combatant._v13SupFuyumi === supFuyumi)
     && combatant._v13W === wKey
     && (combatant._v13WEvo === undefined || combatant._v13WEvo === wEvo)
     && combatant._v13G === gKey
@@ -450,14 +461,16 @@ export function getCombatantV13HaxList(combatant) {
     return combatant._v13CacheList;
   }
   const list = [];
-  const petEff = pt ? V13_PET_HAX[pt] : null;
+  const petEff = (pt === 'cuu_vi_hong_ho' && supFuyumi && !pHn)
+    ? TOURNAMENT_SUPPRESSED_HONG_HO_HAX
+    : (pt ? V13_PET_HAX[pt] : null);
   if (petEff) {
     list.push({
       id: pt,
       source: combatant.petName || pt,
       _slot: 'pet',
       _isEvolved: pEvo || pHn,
-      _isUnique: Boolean(combatant.pet?.is_unique || PET_BY_TYPE[pt]?.is_unique),
+      _isUnique: Boolean(supFuyumi || combatant.pet?.is_unique || PET_BY_TYPE[pt]?.is_unique),
       ...petEff,
     });
   }
@@ -494,6 +507,7 @@ export function getCombatantV13HaxList(combatant) {
   combatant._v13Pet = pt;
   combatant._v13PEvo = pEvo;
   combatant._v13PHn = pHn;
+  combatant._v13SupFuyumi = supFuyumi;
   combatant._v13W = wKey;
   combatant._v13WEvo = wEvo;
   combatant._v13G = gKey;

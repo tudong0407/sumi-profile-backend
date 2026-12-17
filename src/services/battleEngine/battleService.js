@@ -2235,6 +2235,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     dungeonRules: Boolean(safeOptions.dungeonRules),
     suddenDeathEnabled: safeOptions.suddenDeathEnabled,
     suddenDeathStartTurn: safeOptions.suddenDeathStartTurn,
+    symmetricSuddenDeath: Boolean(safeOptions.symmetricSuddenDeath),
   };
   if (attacker.state) attacker.state._totalDmgDealt = 0;
   if (defender.state) defender.state._totalDmgDealt = 0;
@@ -3247,6 +3248,7 @@ export function simulateBattleFast(attacker, defender, options = {}) {
     dungeonRules,
     suddenDeathEnabled: options.suddenDeathEnabled,
     suddenDeathStartTurn: options.suddenDeathStartTurn,
+    symmetricSuddenDeath: Boolean(options.symmetricSuddenDeath),
   };
 
   attacker.initialMaxHp = Math.max(1, Number(attacker.maxHp || 1));

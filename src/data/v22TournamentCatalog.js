@@ -28,6 +28,11 @@ import {
   normalizeEnchantGrade,
 } from './catalog.js';
 import { doesDomainMatchElement } from '../services/battleEngine/setBonusEngine.js';
+import {
+  V13_PET_HAX,
+  V13_EQUIP_HAX,
+  ALL_EVOLVED_EQUIP_HAX,
+} from '../services/battleEngine/v13HaxRegistry.js';
 
 export const TOURNAMENT_DAILY_RUNS = 2;
 export const TOURNAMENT_MAX_STAGE = 30;
@@ -140,8 +145,68 @@ export const TOURNAMENT_F1_HONG_HO_SUPPRESSED_STATS = Object.freeze({
   base_spd: 635,
   base_hp: 6400,
 });
+export const TOURNAMENT_SUPPRESSED_HONG_HO_EVO_STAT_MULT = Object.freeze({
+  atk: 1.35,
+  def: 1.35,
+  spd: 1.35,
+  hp: 1.35,
+});
+export const TOURNAMENT_SUPPRESSED_HONG_HO_ULTIMATE = Object.freeze({
+  id: 'ult_tourn_hong_ho_phong_an',
+  name: 'Hồng Hồ Phong Ấn Trảm',
+  trigger: { kind: 'dmgDealtAndTaken', pctMaxHp: 1.8 },
+  cooldownTurns: 4,
+  desc: 'Tích đủ 180% MaxHP tổng ST gây+nhận -> Giáng 165% ATK xuyên 35% DEF & 30% Khiên, hồi máu 20% sát thương gây ra (CD 4, giữ phong ấn Định Luật 2).',
+  effect: {
+    atkDmgPct: 1.65,
+    defPierce: 0.35,
+    shieldPierce: 0.30,
+    lifestealUltPct: 0.20,
+  },
+});
 export const TOURNAMENT_STARTER_HONG_HO_RATE = 0.015;
 export const TOURNAMENT_F25_HONG_HO_RATE = 0.14;
+
+const LEGACY_PET_TURN_HEAL = Object.freeze({
+  thanh_truc_tien_loc: 0.08,
+  thanh_long_au_xa: 0.10,
+  bach_ngoc_thien_nga: 0.06,
+});
+
+const LEGACY_EQUIP_TURN_HEAL = Object.freeze({
+  gem_epic_5: 0.09,
+  gem_rare_2: 0.05,
+  gem_common_1: 0.03,
+  gem_common_4: 0.02,
+  soul_mythic_5: 0.10,
+});
+
+function getTournamentEntityHealProfile(kind, id, isEvolved = false) {
+  if (!id) return { turnHealPct: 0, spdToHealBonusPct: 0, turnShieldPct: 0, spdToTurnShieldPct: 0, startShieldPct: 0, absorbDmgAsShieldPct: 0 };
+  if (kind === 'pet') {
+    const v13 = V13_PET_HAX[id] || {};
+    return {
+      turnHealPct: Number(v13.turnHealPct || 0) + Number(LEGACY_PET_TURN_HEAL[id] || 0),
+      spdToHealBonusPct: Number(v13.spdToHealBonusPct || 0),
+      turnShieldPct: Number(v13.turnShieldPct || 0),
+      spdToTurnShieldPct: Number(v13.spdToTurnShieldPct || 0),
+      startShieldPct: Number(v13.startShieldPct || 0),
+      absorbDmgAsShieldPct: Number(v13.absorbDmgAsShieldPct || 0),
+    };
+  }
+  const v13 = (isEvolved && ALL_EVOLVED_EQUIP_HAX[id])
+    ? ALL_EVOLVED_EQUIP_HAX[id]
+    : (V13_EQUIP_HAX[id] || {});
+  const legacyStartShield = id === 'gem_mythic_3' ? 1.0 : (id === 'gem_mythic_5' ? 0.75 : 0);
+  return {
+    turnHealPct: Number(v13.turnHealPct || 0) + Number(LEGACY_EQUIP_TURN_HEAL[id] || 0),
+    spdToHealBonusPct: Number(v13.spdToHealBonusPct || 0),
+    turnShieldPct: Number(v13.turnShieldPct || 0),
+    spdToTurnShieldPct: Number(v13.spdToTurnShieldPct || 0),
+    startShieldPct: Number(v13.startShieldPct || 0) + legacyStartShield,
+    absorbDmgAsShieldPct: Number(v13.absorbDmgAsShieldPct || 0),
+  };
+}
 
 const PUBLIC_PETS = Object.freeze(
   PET_CATALOG.filter((p) => !isFuyumiExclusiveEntity(p) && !p.is_hon_nguyen_only),
@@ -375,6 +440,34 @@ function buildSingleStageEnemyUnitSpec(stage, unitIdx = 0, isBoss = false) {
     ? petHn.hon_nguyen_name
     : (isEvolvedPet && petEvo ? petEvo.evolved_name : petMeta.pet_name);
 
+  // Anti-double-heal & anti-shield-stall tracking across Pet + Weapon + Gem + Soul (prevents immortal heal/shield walls on Boss & regular stages)
+  const petHealInfo = getTournamentEntityHealProfile('pet', petMeta.pet_type);
+  let unitHasHighHeal = petHealInfo.turnHealPct >= 0.06 || petHealInfo.spdToHealBonusPct > 0;
+  let unitHasHeavyShield = petHealInfo.spdToTurnShieldPct > 0 || petHealInfo.turnShieldPct > 0 || petHealInfo.startShieldPct >= 0.50 || petHealInfo.absorbDmgAsShieldPct > 0;
+  const isExcessiveStackedSustainEquip = (eq, evolved = false) => {
+    if (!eq?.item_id) return false;
+    const h = getTournamentEntityHealProfile('equip', eq.item_id, evolved);
+    if (unitHasHighHeal) {
+      if (eq.item_id === 'soul_unique_9' || h.turnHealPct >= 0.08 || h.spdToHealBonusPct > 0) return true;
+      if (h.spdToTurnShieldPct > 0 || h.turnShieldPct > 0 || h.absorbDmgAsShieldPct > 0 || h.startShieldPct >= 0.50) return true;
+    }
+    if (unitHasHeavyShield) {
+      if (h.spdToTurnShieldPct > 0 || h.turnShieldPct > 0 || h.absorbDmgAsShieldPct > 0 || h.startShieldPct >= 0.50) return true;
+      if (eq.item_id === 'soul_unique_9' || h.turnHealPct >= 0.08 || h.spdToHealBonusPct > 0) return true;
+    }
+    return false;
+  };
+  const pickAntiDoubleHealEquip = (pool, salt, evolved = false) => {
+    const safePool = (unitHasHighHeal || unitHasHeavyShield)
+      ? (() => {
+          const filtered = pool.filter((it) => !isExcessiveStackedSustainEquip(it, evolved));
+          return filtered.length > 0 ? filtered : pool;
+        })()
+      : pool;
+    const elemMatched = safePool.filter((it) => it.element === petMeta.element);
+    return pickSeededFrom(elemMatched.length > 0 ? elemMatched : safePool, s, salt) || safePool[0];
+  };
+
   // 2. Weapon selection
   let weaponPool;
   if (isWeaponEvolved) {
@@ -387,19 +480,26 @@ function buildSingleStageEnemyUnitSpec(stage, unitIdx = 0, isBoss = false) {
   } else {
     weaponPool = filterEquipPool('weapon', ['mythic'], s >= 16 ? 'any' : 'non_unique');
   }
-  const elemWeapons = weaponPool.filter((w) => w.element === petMeta.element);
-  const weaponMeta = pickSeededFrom(elemWeapons.length > 0 ? elemWeapons : weaponPool, s, `enemy_w_${unitIdx}`) || weaponPool[0];
+  const weaponMeta = pickAntiDoubleHealEquip(weaponPool, `enemy_w_${unitIdx}`, isWeaponEvolved);
   const weaponEvo = isWeaponEvolved ? (V20_WEAPON_EVOLUTIONS[weaponMeta.item_id] || null) : null;
+  if (weaponMeta?.item_id) {
+    const wHeal = getTournamentEntityHealProfile('equip', weaponMeta.item_id, Boolean(weaponEvo));
+    if (wHeal.turnHealPct >= 0.06 || wHeal.spdToHealBonusPct > 0) unitHasHighHeal = true;
+    if (wHeal.spdToTurnShieldPct > 0 || wHeal.turnShieldPct > 0 || wHeal.absorbDmgAsShieldPct > 0 || wHeal.startShieldPct >= 0.50) unitHasHeavyShield = true;
+  }
 
   // 3. Gem & Soul selection
   const accRarities = s <= 5 ? ['rare', 'epic'] : s <= 10 ? ['epic', 'mythic'] : ['mythic'];
   const accUniqueMode = s >= 21 ? 'only_unique' : s >= 15 ? 'any' : 'non_unique';
   const gemPool = filterEquipPool('gem', accRarities, accUniqueMode);
   const soulPool = filterEquipPool('soul', accRarities, accUniqueMode);
-  const elemGems = gemPool.filter((g) => g.element === petMeta.element);
-  const elemSouls = soulPool.filter((sl) => sl.element === petMeta.element);
-  const gemMeta = pickSeededFrom(elemGems.length > 0 ? elemGems : gemPool, s, `enemy_g_${unitIdx}`) || gemPool[0];
-  const soulMeta = pickSeededFrom(elemSouls.length > 0 ? elemSouls : soulPool, s, `enemy_s_${unitIdx}`) || soulPool[0];
+  const gemMeta = pickAntiDoubleHealEquip(gemPool, `enemy_g_${unitIdx}`, false);
+  if (gemMeta?.item_id) {
+    const gHeal = getTournamentEntityHealProfile('equip', gemMeta.item_id, false);
+    if (gHeal.turnHealPct >= 0.06 || gHeal.spdToHealBonusPct > 0) unitHasHighHeal = true;
+    if (gHeal.spdToTurnShieldPct > 0 || gHeal.turnShieldPct > 0 || gHeal.absorbDmgAsShieldPct > 0 || gHeal.startShieldPct >= 0.50) unitHasHeavyShield = true;
+  }
+  const soulMeta = pickAntiDoubleHealEquip(soulPool, `enemy_s_${unitIdx}`, false);
 
   // 4. Domain + Sense + Realm (Domain from Stage 10+, Sense 15+, Realm 20+; 100% unique synergy at 25-30)
   let domainMeta = null;
@@ -636,9 +736,9 @@ export function drawTournamentStarterChoices(rng = Math.random, opts = {}) {
 
     const starterEquip = buildStarterEquipmentForElement(petMeta.element, `${petMeta.pet_type}:${picked.length}`);
     const displayRarity = isF1SuppressedHongHo ? 'Tối Thượng Độc Nhất' : petMeta.rarity;
-    const displayHaxSkill = isF1SuppressedHongHo ? 'Hồng Hồ Tàn Ảnh (Phong Ấn Tới Ải 25)' : (petMeta.hax_skill || 'Linh Kỹ Bẩm Sinh');
+    const displayHaxSkill = isF1SuppressedHongHo ? 'Hồng Hồ Phong Ấn (Tới Ải 25)' : (petMeta.hax_skill || 'Linh Kỹ Bẩm Sinh');
     const displayHaxDesc = isF1SuppressedHongHo
-      ? 'Phong ấn Chí Tôn ở dạng Tối Thượng (~36k); vượt qua Ải 24 chạm mốc F25 sẽ thức tỉnh 100% thành Hồng - Nguyên Sơ Thánh Nữ!'
+      ? 'Phong ấn Chí Tôn ở dạng Tối Thượng (~36k): +22% Xuyên DEF, +16% Xuyên Khiên, +12% Hút Máu, +10% Giảm ST, +4% Đốt; có thể đột phá Chân Thần Phong Ấn từ Ải 11 và chạm mốc F25 sẽ thức tỉnh 100% thành Hồng - Nguyên Sơ Thánh Nữ!'
       : (petMeta.hax_description || '');
 
     picked.push({
@@ -1120,9 +1220,55 @@ function buildAscensionCandidates(tierBand, participantState, rng, nextStage = 1
     }
   }
 
+  // Suppressed starter cuu_vi_hong_ho (pre-F25) cannot roll Early HN or Fuyumi Signatures before F25:
+  // allow up to 3 balanced Seal Loosening cards in Stages 16..24 (strictly tierRank 4, ZERO Law 2 / 3-hit immortal / CC immune).
+  if (petType === 'cuu_vi_hong_ho' && !pet.is_hon_nguyen && pet.is_evolved && nextStage >= 16 && nextStage <= 24) {
+    const curSealTier = Math.max(0, Math.floor(Number(pet.suppressed_seal_tier || 0)));
+    if (curSealTier < 3) {
+      const nextSealTier = curSealTier + 1;
+      const loosenChance = nextStage <= 20 ? 0.45 : 0.62;
+      if (rng() < loosenChance) {
+        out.push({
+          card_id: `${tierBand}_asc_hong_ho_seal_t${nextSealTier}`,
+          tier_band: tierBand,
+          category: 'ascension',
+          icon_key: 'tourn_card_ascension',
+          icon_file: TOURNAMENT_CARD_ICONS.ascension,
+          title: `Giải Ấn Hồng Mông (Tầng ${nextSealTier}/3): Hồng Mông Đế Nữ • Phong Ấn`,
+          subtitle: `Chân Thần Phong Ấn Tầng ${nextSealTier} (Giữ Khóa Định Luật 2 Tới F25)`,
+          description: 'Nới lỏng một tầng phong ấn Hồng Mông: +95% ATK, +75% DEF, +80% MaxHP, +55% SPD, +14% Xuyên DEF, +10% Hút Máu và +12% Kháng ST Chuẩn (vẫn khóa Định Luật 2 tới Ải 25).',
+          effect: {
+            kind: 'loosen_hong_ho_seal',
+            seal_tier: nextSealTier,
+            atkPct: 95,
+            defPct: 75,
+            spdPct: 55,
+            hpPct: 80,
+            defPiercePct: 14,
+            lifestealPct: 10,
+            trueDmgResistPct: 12,
+          },
+        });
+        return out;
+      }
+    }
+  }
+
   if (tierBand === 'tier2' || tierBand === 'tier3') {
-    // Keep F1 cuu_vi_hong_ho suppressed in Tối Thượng form until F25!
-    if (!pet.is_evolved && petType !== 'cuu_vi_hong_ho') {
+    // Allow F1 suppressed cuu_vi_hong_ho to evolve to Suppressed Chân Thần in Stages 11-24 while keeping Law 2 / Rank 6 locked until F25!
+    if (!pet.is_evolved && petType === 'cuu_vi_hong_ho' && !pet.is_hon_nguyen) {
+      out.push({
+        card_id: `${tierBand}_asc_pet_evo:hong_ho_phong_an`,
+        tier_band: tierBand,
+        category: 'ascension',
+        icon_key: 'tourn_card_ascension',
+        icon_file: TOURNAMENT_CARD_ICONS.ascension,
+        title: 'Đột Phá Chân Thần: Hồng Mông Đế Nữ • Phong Ấn',
+        subtitle: 'Chân Thần Phong Ấn (Ảo • Giữ Mốc F25) • Mở Khóa Tuyệt Kỹ Phong Ấn',
+        description: 'Thăng hoa Chân Thần tạm thời thành Hồng Mông Đế Nữ • Phong Ấn (~1.35× chỉ số, giữ phong ấn Định Luật 2 tới Ải 25) và mở khóa Tuyệt Kỹ « Hồng Hồ Phong Ấn Trảm »!',
+        effect: { kind: 'ascend_chan_than_pet', suppressed_hong_ho_evo: true },
+      });
+    } else if (!pet.is_evolved && petType !== 'cuu_vi_hong_ho') {
       const targetPetType = pickAscensionTargetPetType(NON_FUYUMI_EVO_PET_TYPES, petType, petEl, rng);
       const targetMeta = targetPetType ? PET_BY_TYPE[targetPetType] : null;
       const evo = targetPetType ? ALL_PET_EVOLUTIONS[targetPetType] : null;
@@ -1562,6 +1708,24 @@ export function applyTournamentCardChoice(participantState, choice) {
     }
     case 'ascend_chan_than_pet': {
       if (next.pet) {
+        if (
+          (eff.suppressed_hong_ho_evo === true || next.pet.pet_type === 'cuu_vi_hong_ho')
+          && next.pet.pet_type === 'cuu_vi_hong_ho'
+          && !next.pet.is_hon_nguyen
+        ) {
+          next.pet.is_evolved = true;
+          next.pet.is_hon_nguyen = false;
+          next.pet.suppress_fuyumi_supreme = true;
+          next.pet.is_unique = true;
+          next.pet.level = Math.max(Number(next.pet.level || 60), 80);
+          next.pet.star = Math.max(Number(next.pet.star || 6), 8);
+          next.pet.pet_name = 'Hồng Mông Đế Nữ • Phong Ấn';
+          next.pet.rarity = 'Tối Thượng Chân Thần (Phong Ấn)';
+          next.pet.rarity_key = 'evolved_supreme';
+          next.pet.hax_skill = 'Hồng Hồ Phong Ấn (Chân Thần Ảo)';
+          next.pet.hax_description = 'Chân Thần Phong Ấn tạm thời (+22% Xuyên DEF, +16% Xuyên Khiên, +12% Hút Máu, +10% Giảm ST, +4% Đốt); chạm mốc Ải 25 sẽ mở khóa 100% Hồn Nguyên Chí Tôn!';
+          break;
+        }
         const preferred = eff.target_pet_type && NON_FUYUMI_EVO_PET_TYPES.includes(eff.target_pet_type)
           ? eff.target_pet_type
           : pet.pet_type;
@@ -1586,6 +1750,23 @@ export function applyTournamentCardChoice(participantState, choice) {
           next.pet.hax_description = targetMeta.hax_description;
           next.pet.rarity = 'Tối Thượng Chân Thần';
           next.pet.rarity_key = 'evolved_supreme';
+        }
+      }
+      break;
+    }
+    case 'loosen_hong_ho_seal': {
+      if (next.pet && next.pet.pet_type === 'cuu_vi_hong_ho' && !next.pet.is_hon_nguyen) {
+        const curTier = Math.max(0, Math.floor(Number(next.pet.suppressed_seal_tier || 0)));
+        const targetTier = Math.min(3, Math.max(curTier + 1, Number(eff.seal_tier || curTier + 1)));
+        if (targetTier > curTier) {
+          next.pet.suppressed_seal_tier = targetTier;
+          next.pet.suppress_fuyumi_supreme = true;
+          next.pet.is_hon_nguyen = false;
+          for (const k of ['atkPct', 'defPct', 'spdPct', 'hpPct', 'critPct', 'lifestealPct', 'startShieldPct', 'defPiercePct', 'trueDmgResistPct', 'haxBonusPct']) {
+            if (Number(eff[k] || 0) !== 0) {
+              next.blessings[k] = Number(next.blessings[k] || 0) + Number(eff[k]);
+            }
+          }
         }
       }
       break;
@@ -1667,6 +1848,7 @@ export function applyTournamentCardChoice(participantState, choice) {
           next.pet.enchant_grade = 'S';
           next.pet.rarity = 'Tối Thượng Thần Thoại';
           next.pet.rarity_key = 'supreme';
+          delete next.pet.suppressed_seal_tier;
           delete next.pet.virtual_hn_stat_mult;
           break;
         }

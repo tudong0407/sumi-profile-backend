@@ -48,6 +48,8 @@ import {
   TOURNAMENT_CREST_FILE,
   TOURNAMENT_GRAND_CHEST_FILE,
   TOURNAMENT_F1_HONG_HO_SUPPRESSED_STATS,
+  TOURNAMENT_SUPPRESSED_HONG_HO_EVO_STAT_MULT,
+  TOURNAMENT_SUPPRESSED_HONG_HO_ULTIMATE,
   getTournamentChapter,
   getTournamentChapterNumber,
   getTournamentPartyScaling,
@@ -78,6 +80,15 @@ export const TOURNAMENT_BATTLE_LOG_TTL_MS = 60 * 60 * 1000;
 export const TOURNAMENT_RESET_MIN_LEVEL = 25;
 export const TOURNAMENT_RESET_MAX_DAILY = 1;
 export const TOURNAMENT_RESET_MAX_WEEKLY = 2;
+
+export function resolveTournamentStageBattleOptions(stage) {
+  const isBoss = isTournamentBossStage(stage);
+  return {
+    maxTurns: isBoss ? 45 : 30,
+    suddenDeathStartTurn: isBoss ? 36 : undefined,
+    symmetricSuddenDeath: isBoss,
+  };
+}
 
 export function resolveTournamentDailyMaxRuns(dailyRow) {
   const resetsUsed = Math.max(0, Math.floor(Number(dailyRow?.resets_used || 0)));
@@ -471,10 +482,13 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
       }
     : catPet;
 
-  const scaled = computeScaledPetBaseStats(statSourceCat, level, star, isEvolved, isHonNguyen);
-  const baseAtk = scaled.atk;
-  const baseDef = scaled.def;
-  const baseSpd = scaled.spd;
+  const scaled = isSuppressedFuyumi
+    ? computeScaledPetBaseStats(statSourceCat, level, star, false, false)
+    : computeScaledPetBaseStats(statSourceCat, level, star, isEvolved, isHonNguyen);
+  const suppressedEvoMult = (isSuppressedFuyumi && isEvolved) ? TOURNAMENT_SUPPRESSED_HONG_HO_EVO_STAT_MULT : null;
+  const baseAtk = suppressedEvoMult ? Math.round(scaled.atk * suppressedEvoMult.atk) : scaled.atk;
+  const baseDef = suppressedEvoMult ? Math.round(scaled.def * suppressedEvoMult.def) : scaled.def;
+  const baseSpd = suppressedEvoMult ? Math.round(scaled.spd * suppressedEvoMult.spd) : scaled.spd;
 
   const equipRaw = pJson.equipment || {};
   const buildEquipPiece = (slot) => {
@@ -527,16 +541,19 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
     },
     pet: {
       pet_type: petType,
-      pet_name: rawPet.pet_name || catPet.pet_name || 'Linh Thú',
-      rarity: isSuppressedFuyumi ? 'Tối Thượng Độc Nhất' : (rawPet.rarity || catPet.rarity || 'Thần Thoại'),
+      pet_name: rawPet.pet_name || (isSuppressedFuyumi && isEvolved ? 'Hồng Mông Đế Nữ • Phong Ấn' : (catPet.pet_name || 'Linh Thú')),
+      rarity: isSuppressedFuyumi
+        ? (isEvolved ? 'Tối Thượng Chân Thần (Phong Ấn)' : 'Tối Thượng Độc Nhất')
+        : (rawPet.rarity || catPet.rarity || 'Thần Thoại'),
       rarity_key: isSuppressedFuyumi
-        ? 'mythic'
+        ? (isEvolved ? 'evolved_supreme' : 'mythic')
         : (isHonNguyen
             ? (petType === 'cuu_vi_hong_ho' ? 'supreme' : 'hon_nguyen')
             : (rawPet.rarity_key || catPet.rarity_key || 'mythic')),
       is_unique: isSuppressedFuyumi ? true : Boolean(rawPet.is_unique ?? catPet.is_unique),
       is_exclusive_fuyumi: isSuppressedFuyumi ? false : Boolean(catPet.is_exclusive_fuyumi),
       suppress_fuyumi_supreme: isSuppressedFuyumi,
+      custom_ultimate_def: (isSuppressedFuyumi && isEvolved) ? TOURNAMENT_SUPPRESSED_HONG_HO_ULTIMATE : null,
       element: rawPet.element || catPet.element || 'Kim',
       level,
       star,
@@ -550,6 +567,7 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
       base_atk: baseAtk,
       base_def: baseDef,
       base_spd: baseSpd,
+      ...(suppressedEvoMult?.hp ? { combat_hp_mult: suppressedEvoMult.hp } : {}),
       hax_skill: rawPet.hax_skill || catPet.hax_skill,
       hax_description: rawPet.hax_description || catPet.hax_description,
       equipment: {
@@ -633,6 +651,7 @@ export async function compileTournamentEnemyWave(stage, partySize = 1) {
       username: spec.title,
       isNpc: true,
       isBoss: false,
+      isTournamentEnemy: true,
       tournamentBoss: isBoss,
       level: spec.level,
       avatar_frame: spec.pet.is_hon_nguyen ? 'frame_van_thu_chi_ton' : 'default',
@@ -688,14 +707,27 @@ export async function compileTournamentEnemyWave(stage, partySize = 1) {
     unit.ownerUserId = spec.unit_id;
     unit.slotIndex = i;
     unit.isBoss = false;
+    unit.isTournamentEnemy = true;
     unit.tournamentBoss = isBoss;
 
     // Apply Party Scaling:
     // Boss stage (1 unit): full hpMult (1.0 / 1.85 / 2.65) & atkMult (1.0 / 1.15 / 1.28) + AoE splash.
     // Multi-unit normal wave (2v2 / 3v3): smooth early ATK/AoE so 2p/3p do not get AoE-wiped in Ch. I-III!
-    const bossHpFactor = isBoss ? (scaling.partySize === 1 ? 1.0 : 1.35) : 1.0;
+    const bossHpFactor = isBoss ? (scaling.partySize === 1 ? 1.0 : 1.12) : 1.0;
     const soloEarlyMult = scaling.partySize === 1
-      ? (stage <= 5 ? 0.56 : (stage <= 15 ? 0.62 : 1.0))
+      ? (stage <= 5
+          ? 0.56
+          : stage <= 10
+            ? 0.62
+            : stage <= 15
+              ? 0.70
+              : stage === 16
+                ? 0.78
+                : stage === 17
+                  ? 0.85
+                  : stage === 18
+                    ? 0.92
+                    : 1.0)
       : 1.0;
     const baseSoloHp = Math.round(unit.maxHp * bossHpFactor);
     const perUnitHpMult = scaling.hpMult / enemyCount;
@@ -2369,6 +2401,8 @@ export async function advanceTournamentStage(userId, opts = {}) {
     let webLogUrl = '';
     const stageDmgByUser = new Map();
 
+    const stageBattleOpts = resolveTournamentStageBattleOptions(targetStage);
+
     if (partySize === 1) {
       const soloPlayer = compiledPartyUnits[0];
       const soloEnemy = enemyWave.units[0];
@@ -2376,7 +2410,9 @@ export async function advanceTournamentStage(userId, opts = {}) {
       const fullRes = await simulateBattle(soloPlayer, soloEnemy, {
         mode: 'tower',
         rng,
-        maxTurns: 30,
+        maxTurns: stageBattleOpts.maxTurns,
+        ...(stageBattleOpts.suddenDeathStartTurn ? { suddenDeathStartTurn: stageBattleOpts.suddenDeathStartTurn } : {}),
+        ...(stageBattleOpts.symmetricSuddenDeath ? { symmetricSuddenDeath: true } : {}),
         defenderWinsOnTimeout: true,
         applyRewards: false,
         skipQuestTracking: true,
@@ -2402,7 +2438,9 @@ export async function advanceTournamentStage(userId, opts = {}) {
       synthesizePartySharedDomainLoadout(compiledPartyUnits);
       const teamRes = simulateTeamBattle(compiledPartyUnits, enemyWave.units, {
         mode: enemyWave.mode,
-        maxTurns: 30,
+        maxTurns: stageBattleOpts.maxTurns,
+        ...(stageBattleOpts.suddenDeathStartTurn ? { suddenDeathStartTurn: stageBattleOpts.suddenDeathStartTurn } : {}),
+        ...(stageBattleOpts.symmetricSuddenDeath ? { symmetricSuddenDeath: true } : {}),
         defenderWinsOnTimeout: true,
         shareLeaderDomainForSetBonus: true,
         veinLabel: `Đấu Trường Vạn Giới — Ải ${targetStage}/${TOURNAMENT_MAX_STAGE}`,

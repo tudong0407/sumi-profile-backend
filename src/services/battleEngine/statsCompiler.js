@@ -324,7 +324,8 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     ? (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION : (ALL_PET_EVOLUTIONS[petType] || null))
     : null;
   const hnEntry = isHonNguyen ? (ALL_V20_HON_NGUYEN_BY_PET[petType] || null) : null;
-  const rawUltDef = evoEntry?.ultimate
+  const rawUltDef = (isEvolved && pet.custom_ultimate_def)
+    || evoEntry?.ultimate
     || (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION.ultimate : null)
     || (id === NHIEM_NHIEM_BOT_ID ? ALL_PET_EVOLUTIONS.thoi_khong_than_tinh_ho?.ultimate : null)
     || null;
@@ -334,12 +335,12 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     ? hnEntry.hon_nguyen_name
     : (isEvolved && evoEntry ? evoEntry.evolved_name : (pet.name || pet.pet_name || catalogPet?.pet_name || 'Hóa Thạch Nham Nham Thú'));
   const petRarity = suppressFuyumiSupreme
-    ? (pet.rarity || 'Tối Thượng Độc Nhất')
+    ? (pet.rarity || (isEvolved ? 'Tối Thượng Chân Thần (Phong Ấn)' : 'Tối Thượng Độc Nhất'))
     : (isHonNguyen
       ? 'Tối Thượng Hồn Nguyên'
       : (isEvolved && evoEntry && !isFuyumiFox ? 'Tối Thượng Chân Thần' : (pet.rarity || pet.pet_rarity || catalogPet?.rarity || 'Phàm Phẩm')));
   const petRarityKey = suppressFuyumiSupreme
-    ? 'mythic'
+    ? (isEvolved ? 'evolved_supreme' : 'mythic')
     : resolveEntityDisplayRarityKey(catalogPet || pet, isEvolved, isHonNguyen);
   const petIcon = pet.icon || petEmoji(petType, em('su_pet_paw'), isEvolved, isHonNguyen);
   const element = pet.element || catalogPet?.element || 'Thổ';
@@ -681,6 +682,7 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
       evolved_at: pet.evolved_at || null,
       is_hon_nguyen: isHonNguyen,
       hon_nguyen_at: honNguyenAt,
+      suppress_fuyumi_supreme: suppressFuyumiSupreme,
       element,
       rarity: petRarity,
       rarity_key: petRarityKey,
