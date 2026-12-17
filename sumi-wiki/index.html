@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="sumi-wiki-v" content="7573df60">
+  <meta name="sumi-wiki-v" content="0efc1085">
   <title>SuMi Codex Ver 3.0 — Thư Viện Linh Thú, Pháp Bảo &amp; Lãnh Địa</title>
   <meta name="description" content="Từ điển tra cứu toàn diện 294 Linh Thú (gồm 5 Vampire Mắt Đỏ, 10 Thiên Thần &amp; 13 Tinh Linh), 601 Pháp Bảo (gồm 207 Chuyên Vũ Cứu Cực &amp; 144 Tiến Hóa Chân Thần), 30 Pháp Tướng &amp; 10 Thái Sơ, 289 Linh Vực / Thần Thức / Thần Cảnh (gồm 15 Huyết Vực Cứu Cực), 65 Role Quyền Năng, /truytinh, /batdiep, /thuongdoan, /tulong và Vạn Giới Chinh Đồ 3.0A/3.0B Tiền Đồn của SuMi Ver 3.0.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=5ba9dff8">
+  <link rel="stylesheet" href="./styles.css?v=ca91fc1d">
 </head>
 <body>
   <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
@@ -25,6 +25,7 @@
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
         <a class="nav-link active" href="./">Từ Điển Codex</a>
+        <a class="nav-link" href="./meta/">Meta Ver 3.0</a>
         <a class="nav-link" href="./guides/">Cẩm Nang</a>
         <a class="nav-link" href="./glossary/">Thuật Ngữ</a>
         <a class="nav-link" href="./commands/">Danh Bạ Lệnh</a>
@@ -58,6 +59,7 @@
         <button type="button" class="hero-pill" data-jump-tab="equipment"><strong>601</strong><span>Pháp Bảo</span></button>
         <button type="button" class="hero-pill" data-jump-tab="phaptuong"><strong>30 Nhánh</strong><span>Pháp Tướng</span></button>
         <button type="button" class="hero-pill" data-jump-tab="domains"><strong>289</strong><span>Lãnh Địa</span></button>
+        <a class="hero-pill hero-pill-accent" href="./meta/"><strong>Top 20</strong><span>Meta Ver 3.0</span></a>
         <a class="hero-pill" href="./quanli/"><strong>12 Quán</strong><span>Phố /quanli</span></a>
         <a class="hero-pill" href="./cauca/"><strong>40 Cá</strong><span>Tiên Hồ /cauca</span></a>
       </div>
@@ -156,6 +158,7 @@
         </select>
         <select id="pet-sort" aria-label="Sắp xếp Linh Thú">
           <option value="rarity">Sắp xếp: Phẩm Cấp</option>
+          <option value="ecp">Sắp xếp: Sức Mạnh ECP v3.0</option>
           <option value="power">Sắp xếp: Lực Chiến</option>
           <option value="atk">Sắp xếp: ATK Cao</option>
           <option value="def">Sắp xếp: DEF Cao</option>
@@ -420,6 +423,6 @@
   </div>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=34563224" defer></script>
+  <script src="./app.js?v=47a2b47a" defer></script>
 </body>
 </html>

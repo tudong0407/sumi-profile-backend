@@ -10,6 +10,8 @@ const STATE = {
   quanli: null,
   tastes: [],
   fishing: null,
+  metaV30: null,
+  metaFilters: { faction: '', onlyNew: false, sort: 'rank', q: '', allQ: '', allFaction: '', allExpanded: false },
   tab: 'pets',
   domKind: '',
   petSpeciesPill: '',
@@ -2024,6 +2026,11 @@ function renderPets() {
         const rd = getPetApexTierOrder(b) - getPetApexTierOrder(a);
         return rd || (stB.power - stA.power);
       }
+      if (sort === 'ecp') {
+        const eA = Number(a.ecp_v30 || 0);
+        const eB = Number(b.ecp_v30 || 0);
+        return (eB - eA) || (getPetApexTierOrder(b) - getPetApexTierOrder(a)) || (stB.power - stA.power);
+      }
       if (sort === 'power') return (stB.power - stA.power) || (getPetApexTierOrder(b) - getPetApexTierOrder(a));
       if (sort === 'atk') return (stB.atk - stA.atk) || (getPetApexTierOrder(b) - getPetApexTierOrder(a));
       if (sort === 'def') return (stB.def - stA.def) || (getPetApexTierOrder(b) - getPetApexTierOrder(a));
@@ -2889,6 +2896,14 @@ function renderPetModal(pet, form) {
             <div class="stat-head"><span>Tổng Lực Chiến</span><strong class="stat-val">${fmtNum(st.power)}${delta(st.power, pet.base_power)}</strong></div>
             <div class="stat-bar"><div class="stat-bar-fill ${isSup ? 'is-supreme' : ''}" style="width:${statBarPct(st.power, pwrMax, isSup)}%"></div></div>
           </div>
+          ${Number(pet.ecp_v30) > 0 ? `
+          <div class="stat-tile full-span stat-tile-ecp">
+            <div class="stat-head">
+              <span>Sức Mạnh SuMi-ECP v3.0 (Lv.100 10 sao • Hồn Nguyên)</span>
+              <strong class="stat-val num-mono">${fmtNum(pet.ecp_v30)} ECP${pet.meta_v30_rank ? ` • Top #${pet.meta_v30_rank}` : ''}</strong>
+            </div>
+            <div class="stat-bar"><div class="stat-bar-fill is-ecp" style="width:${Math.max(8, Math.min(100, Math.round((pet.ecp_v30 / 197000) * 100)))}%"></div></div>
+          </div>` : ''}
         </div>
       </div>
 
@@ -5651,12 +5666,454 @@ function wireGlobalQuickSearch() {
   });
 }
 
+async function ensureMetaV30() {
+  if (STATE.metaV30) return STATE.metaV30;
+  STATE.metaV30 = await fetchJsonOnce('meta_v30', 'meta_v30.json');
+  return STATE.metaV30;
+}
+
+function fmtCompactStat(n) {
+  const v = Number(n || 0);
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(3)}M`;
+  if (v >= 10_000) return `${(v / 1_000).toFixed(1)}k`;
+  return fmtNum(v);
+}
+
+function renderMetaEcpBar(ecp, maxEcp) {
+  const pct = Math.max(8, Math.min(100, Math.round((Number(ecp || 0) / Math.max(1, Number(maxEcp || 197000))) * 100)));
+  return `<div class="meta-ecp-bar" aria-hidden="true"><span style="width:${pct}%"></span></div>`;
+}
+
+function renderMetaV30Top20List() {
+  const data = STATE.metaV30;
+  const root = document.getElementById('meta-top20-root');
+  const summaryEl = document.getElementById('meta-top20-summary');
+  if (!data || !root) return;
+
+  const f = STATE.metaFilters;
+  const qNorm = normText(f.q || '');
+  const qTokens = qNorm ? qNorm.split(' ').filter(Boolean) : [];
+
+  let rows = (data.top20 || []).filter((r) => {
+    if (f.faction && r.faction !== f.faction) return false;
+    if (f.onlyNew && !r.is_new_v30) return false;
+    if (qTokens.length) {
+      const hay = normText(`${r.pet_name} ${r.hon_nguyen_name} ${r.pet_type} ${r.element} ${r.faction_label} ${r.faction_name_vi} ${r.hax_skill} ${r.genesis_name} ${r.archetype}`);
+      if (!qTokens.every((t) => hay.includes(t))) return false;
+    }
+    return true;
+  });
+
+  if (f.sort === 'ecp') {
+    rows = [...rows].sort((a, b) => (b.ecp - a.ecp) || (a.rank - b.rank));
+  } else {
+    rows = [...rows].sort((a, b) => a.rank - b.rank);
+  }
+
+  if (summaryEl) {
+    const modeLabel = f.sort === 'ecp' ? 'theo điểm ECP cao xuống thấp' : 'theo thứ hạng Meta Ver 3.0';
+    summaryEl.textContent = `Hiển thị ${rows.length} / ${(data.top20 || []).length} Linh Thú Top 20 (${modeLabel}).`;
+  }
+
+  if (!rows.length) {
+    root.innerHTML = `
+      <div class="meta-empty-state">
+        <p>Không tìm thấy Linh Thú phù hợp với bộ lọc hiện tại trong Top 20.</p>
+        <button type="button" class="btn-ghost btn-sm" id="meta-reset-filters-btn">Đặt lại bộ lọc</button>
+      </div>`;
+    document.getElementById('meta-reset-filters-btn')?.addEventListener('click', () => {
+      STATE.metaFilters.faction = '';
+      STATE.metaFilters.onlyNew = false;
+      STATE.metaFilters.q = '';
+      const qInp = document.getElementById('meta-search-input');
+      const newChk = document.getElementById('meta-only-new');
+      if (qInp) qInp.value = '';
+      if (newChk) newChk.checked = false;
+      document.querySelectorAll('#meta-faction-pills .kind-pill').forEach((b) => {
+        const isAll = !b.dataset.metaFaction;
+        b.classList.toggle('active', isAll);
+        b.setAttribute('aria-pressed', isAll ? 'true' : 'false');
+      });
+      renderMetaV30Top20List();
+    });
+    return;
+  }
+
+  const maxEcp = Number(data.max_public_ecp || 197000);
+  const showDividers = f.sort === 'rank' && !f.faction && !f.onlyNew && !qTokens.length;
+  const dividerLabels = {
+    1: { key: 'apex_sovereign', title: 'ĐỈNH #1 CÔNG KHAI • SƠ NGUYÊN ĐỆ NHẤT', sub: 'Ngôi vương công khai toàn server Ver 3.0' },
+    2: { key: 'top5_quartet', title: 'NGŨ ĐẠI TỨ TỘC MỚI • TOP #2 ĐẾN #5', sub: '100% Linh Thú mới Ver 3.0 • Đủ cả 4 tộc Angel, Thú Nhân, Vampire, Elf' },
+    6: { key: 'top12_apex', title: 'THẬP NHỊ ĐỈNH PHONG • TOP #6 ĐẾN #12', sub: 'Hoàn thiện 5/5 Thiên Thần Gen-2 cùng lực lượng nòng cốt Tứ Tộc' },
+    13: { key: 'top20_elite', title: 'TOP 20 TINH ANH • TOP #13 ĐẾN #20', sub: 'Cân bằng đối xứng 5 Angel • 5 Vampire • 5 Thú Nhân • 5 Elf' },
+  };
+
+  const tableRowsHtml = rows.map((r) => {
+    const divInfo = showDividers ? dividerLabels[r.rank] : null;
+    const dividerRow = divInfo
+      ? `<tr class="meta-tier-divider meta-tier-${divInfo.key}"><td colspan="6"><div class="meta-tier-divider-inner"><strong>${esc(divInfo.title)}</strong><span>${esc(divInfo.sub)}</span></div></td></tr>`
+      : '';
+    const elIcon = STATE.icons?.elements?.[r.element]
+      ? `<img class="meta-el-ic" src="${esc(STATE.icons.elements[r.element])}" alt="${esc(r.element)}" loading="lazy">`
+      : '';
+    const genBadge = r.is_new_v30
+      ? `<span class="meta-gen-pill is-new">${esc(r.gen_label)}</span>`
+      : `<span class="meta-gen-pill is-g1">${esc(r.gen_label)}</span>`;
+    const rankCls = r.rank === 1 ? 'is-r1' : (r.rank <= 5 ? 'is-r5' : 'is-std');
+    return `${dividerRow}
+      <tr class="meta-row meta-row-${esc(r.faction)} ${r.rank === 1 ? 'is-king-row' : ''}">
+        <td class="meta-col-rank">
+          <span class="meta-rank-badge ${rankCls} num-mono">#${r.rank}</span>
+        </td>
+        <td class="meta-col-pet">
+          <div class="meta-pet-cell">
+            <button type="button" class="meta-pet-thumb" data-zoom-url="${esc(r.image_url)}" data-zoom-title="${esc(r.hon_nguyen_name)}" aria-label="Phóng to ảnh ${esc(r.hon_nguyen_name)}">
+              <img src="${esc(r.hn_icon_url || r.image_url)}" alt="${esc(r.pet_name)}" loading="lazy">
+            </button>
+            <div class="meta-pet-info">
+              <a class="meta-pet-hn-link" href="../#pet=${encodeURIComponent(r.pet_type)}&amp;form=hn">${esc(r.hon_nguyen_name)}</a>
+              <div class="meta-pet-sub">
+                <span>${esc(r.pet_name)}</span>
+                ${genBadge}
+              </div>
+            </div>
+          </div>
+        </td>
+        <td class="meta-col-faction">
+          <span class="meta-faction-chip is-${esc(r.faction)}">${esc(r.faction_label)}</span>
+          <span class="meta-el-chip">${elIcon}<span>${esc(r.element)}</span></span>
+        </td>
+        <td class="meta-col-ecp">
+          <div class="meta-ecp-cell">
+            <strong class="meta-ecp-num num-mono">${fmtNum(r.ecp)}</strong>
+            <span class="meta-ecp-unit">ECP</span>
+          </div>
+          ${renderMetaEcpBar(r.ecp, maxEcp)}
+        </td>
+        <td class="meta-col-stats">
+          <div class="meta-stats-grid num-mono">
+            <span><em>ATK</em><strong>${fmtCompactStat(r.stats_lv100?.atk)}</strong></span>
+            <span><em>DEF</em><strong>${fmtCompactStat(r.stats_lv100?.def)}</strong></span>
+            <span><em>SPD</em><strong>${fmtCompactStat(r.stats_lv100?.spd)}</strong></span>
+            <span><em>HP</em><strong>${fmtCompactStat(r.stats_lv100?.hp)}</strong></span>
+          </div>
+        </td>
+        <td class="meta-col-kit">
+          <div class="meta-kit-set">${esc(r.set_kind)}</div>
+          <div class="meta-kit-skill">${esc(r.hax_skill)}</div>
+        </td>
+      </tr>`;
+  }).join('');
+
+  const mobileCardsHtml = rows.map((r) => {
+    const rankCls = r.rank === 1 ? 'is-r1' : (r.rank <= 5 ? 'is-r5' : 'is-std');
+    const genBadge = r.is_new_v30
+      ? `<span class="meta-gen-pill is-new">${esc(r.gen_label)}</span>`
+      : `<span class="meta-gen-pill is-g1">${esc(r.gen_label)}</span>`;
+    return `
+      <article class="meta-mcard meta-mcard-${esc(r.faction)} ${r.rank === 1 ? 'is-king-card' : ''}">
+        <div class="meta-mcard-head">
+          <span class="meta-rank-badge ${rankCls} num-mono">#${r.rank}</span>
+          <button type="button" class="meta-pet-thumb" data-zoom-url="${esc(r.image_url)}" data-zoom-title="${esc(r.hon_nguyen_name)}" aria-label="Phóng to ảnh ${esc(r.hon_nguyen_name)}">
+            <img src="${esc(r.hn_icon_url || r.image_url)}" alt="${esc(r.pet_name)}" loading="lazy">
+          </button>
+          <div class="meta-pet-info">
+            <a class="meta-pet-hn-link" href="../#pet=${encodeURIComponent(r.pet_type)}&amp;form=hn">${esc(r.hon_nguyen_name)}</a>
+            <div class="meta-pet-sub">
+              <span class="meta-faction-chip is-${esc(r.faction)}">${esc(r.faction_label)}</span>
+              <span class="meta-el-txt">${esc(r.element)}</span>
+              ${genBadge}
+            </div>
+          </div>
+        </div>
+        <div class="meta-mcard-ecp">
+          <div class="meta-mcard-ecp-head">
+            <span>Sức Mạnh SuMi-ECP v3.0</span>
+            <strong class="num-mono">${fmtNum(r.ecp)} ECP</strong>
+          </div>
+          ${renderMetaEcpBar(r.ecp, maxEcp)}
+        </div>
+        <div class="meta-stats-grid num-mono">
+          <span><em>ATK</em><strong>${fmtCompactStat(r.stats_lv100?.atk)}</strong></span>
+          <span><em>DEF</em><strong>${fmtCompactStat(r.stats_lv100?.def)}</strong></span>
+          <span><em>SPD</em><strong>${fmtCompactStat(r.stats_lv100?.spd)}</strong></span>
+          <span><em>HP</em><strong>${fmtCompactStat(r.stats_lv100?.hp)}</strong></span>
+        </div>
+        <div class="meta-mcard-foot">
+          <span>${esc(r.set_kind)}</span>
+          <a class="meta-codex-link" href="../#pet=${encodeURIComponent(r.pet_type)}&amp;form=hn">Xem Codex</a>
+        </div>
+      </article>`;
+  }).join('');
+
+  root.innerHTML = `
+    <div class="meta-table-wrap">
+      <table class="meta-table">
+        <thead>
+          <tr>
+            <th scope="col">Hạng</th>
+            <th scope="col">Linh Thú Hồn Nguyên</th>
+            <th scope="col">Tộc &amp; Hệ</th>
+            <th scope="col">Sức Mạnh ECP</th>
+            <th scope="col">Lv.100 10 sao (Full Bộ)</th>
+            <th scope="col">Trang Bị &amp; HAX</th>
+          </tr>
+        </thead>
+        <tbody>${tableRowsHtml}</tbody>
+      </table>
+    </div>
+    <div class="meta-mobile-cards">${mobileCardsHtml}</div>`;
+
+  bindImageFallback(root);
+  root.querySelectorAll('[data-zoom-url]').forEach((btn) => {
+    btn.addEventListener('click', () => openZoom(btn.dataset.zoomUrl, btn.dataset.zoomTitle));
+  });
+}
+
+function renderMetaAllEcpDirectory() {
+  const data = STATE.metaV30;
+  const root = document.getElementById('meta-all-ecp-root');
+  const toggleBtn = document.getElementById('meta-all-toggle-btn');
+  if (!data || !root) return;
+
+  const f = STATE.metaFilters;
+  const hasFilter = Boolean((f.allQ || '').trim() || f.allFaction);
+  const show = f.allExpanded || hasFilter;
+  root.classList.toggle('hidden', !show);
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-expanded', show ? 'true' : 'false');
+    toggleBtn.textContent = show
+      ? 'Thu gọn danh bạ ECP'
+      : `Mở danh bạ đầy đủ (${(data.all_hon_nguyen_ecp || []).length} Pet)`;
+  }
+  if (!show) return;
+
+  const qTokens = normText(f.allQ || '').split(' ').filter(Boolean);
+  const rows = (data.all_hon_nguyen_ecp || []).filter((r) => {
+    if (f.allFaction && r.faction !== f.allFaction) return false;
+    if (qTokens.length) {
+      const hay = normText(`${r.pet_name} ${r.hon_nguyen_name} ${r.pet_type} ${r.element} ${r.faction_label}`);
+      if (!qTokens.every((t) => hay.includes(t))) return false;
+    }
+    return true;
+  });
+
+  if (!rows.length) {
+    root.innerHTML = `<div class="meta-empty-state"><p>Không có Hồn Nguyên nào khớp bộ lọc tra cứu ECP.</p></div>`;
+    return;
+  }
+
+  const maxEcp = Number(data.max_public_ecp || 197000);
+  root.innerHTML = `
+    <div class="meta-all-grid">
+      ${rows.map((r, idx) => `
+        <a class="meta-all-card" href="../#pet=${encodeURIComponent(r.pet_type)}&amp;form=hn">
+          <div class="meta-all-card-top">
+            <span class="meta-all-idx num-mono">#${idx + 1}</span>
+            <img class="meta-all-thumb" src="${esc(r.hn_icon_url || '')}" alt="${esc(r.pet_name)}" loading="lazy">
+            <div class="meta-all-copy">
+              <strong>${esc(r.hon_nguyen_name)}</strong>
+              <small>${esc(r.faction_label)} • ${esc(r.element)}${r.meta_rank ? ` • Top #${r.meta_rank}` : ''}</small>
+            </div>
+          </div>
+          <div class="meta-all-ecp-row">
+            <span class="meta-all-ecp-val num-mono">${fmtNum(r.ecp)} ECP</span>
+            ${r.is_new_v30 ? `<span class="meta-gen-pill is-new">${esc(r.gen_label)}</span>` : ''}
+          </div>
+          ${renderMetaEcpBar(r.ecp, maxEcp)}
+        </a>`).join('')}
+    </div>`;
+  bindImageFallback(root);
+}
+
+function renderMetaV30Page() {
+  const data = STATE.metaV30;
+  if (!data) return;
+
+  const bentoEl = document.getElementById('meta-apex-bento');
+  const king = (data.top20 || [])[0];
+  if (bentoEl && king) {
+    const factionCardsHtml = (data.factions || []).map((fc) => `
+      <article class="meta-faction-card is-${esc(fc.key)}">
+        <div class="meta-faction-head">
+          <div>
+            <span class="meta-faction-chip is-${esc(fc.key)}">${esc(fc.short_label)}</span>
+            <h3>${esc(fc.name_vi)}</h3>
+          </div>
+          <div class="meta-faction-ecp">
+            <span>ECP TB Top 20</span>
+            <strong class="num-mono">${fmtNum(fc.mean_ecp_top20)}</strong>
+          </div>
+        </div>
+        <div class="meta-faction-counts num-mono">
+          <span><em>Top 5</em><strong>${fc.top5_count}</strong></span>
+          <span><em>Top 12</em><strong>${fc.top12_count}</strong></span>
+          <span><em>Top 20</em><strong>${fc.top20_count}</strong></span>
+        </div>
+        <p class="meta-faction-desc">${esc(fc.identity_vi)}</p>
+        <div class="meta-faction-rule">${esc(fc.signature_rule_vi)}</div>
+        ${fc.champion ? `
+        <div class="meta-faction-champ">
+          <img src="${esc(fc.champion.hn_icon_url || fc.champion.image_url)}" alt="${esc(fc.champion.pet_name)}" loading="lazy">
+          <div class="meta-faction-champ-info">
+            <small>Dẫn đầu tộc (#${fc.champion.rank})</small>
+            <a href="../#pet=${encodeURIComponent(fc.champion.pet_type)}&amp;form=hn">${esc(fc.champion.hon_nguyen_name)}</a>
+          </div>
+          <strong class="num-mono">${fmtNum(fc.champion.ecp)}</strong>
+        </div>` : ''}
+      </article>`).join('');
+
+    bentoEl.innerHTML = `
+      <article class="meta-king-spotlight">
+        <div class="meta-king-badge-row">
+          <span class="meta-rank-badge is-r1 num-mono">#1 CÔNG KHAI</span>
+          <span class="meta-gen-pill is-new">${esc(king.gen_label)}</span>
+        </div>
+        <button type="button" class="meta-king-portrait" data-zoom-url="${esc(king.image_url)}" data-zoom-title="${esc(king.hon_nguyen_name)}" aria-label="Phóng to ảnh ${esc(king.hon_nguyen_name)}">
+          <img src="${esc(king.image_url)}" alt="${esc(king.hon_nguyen_name)}">
+        </button>
+        <div class="meta-king-body">
+          <h3>${esc(king.hon_nguyen_name)}</h3>
+          <p class="meta-king-sub">${esc(king.pet_name)} • ${esc(king.faction_name_vi)} • Hệ ${esc(king.element)}</p>
+          <div class="meta-king-ecp-box">
+            <span>Sức Mạnh SuMi-ECP v3.0</span>
+            <strong class="num-mono">${fmtNum(king.ecp)} ECP</strong>
+          </div>
+          <div class="meta-stats-grid num-mono">
+            <span><em>ATK</em><strong>${fmtCompactStat(king.stats_lv100?.atk)}</strong></span>
+            <span><em>DEF</em><strong>${fmtCompactStat(king.stats_lv100?.def)}</strong></span>
+            <span><em>SPD</em><strong>${fmtCompactStat(king.stats_lv100?.spd)}</strong></span>
+            <span><em>HP</em><strong>${fmtCompactStat(king.stats_lv100?.hp)}</strong></span>
+          </div>
+          <p class="meta-king-kit"><strong>${esc(king.hax_skill)}</strong> — ${esc(king.genesis_name)}</p>
+          <a class="btn-ghost btn-sm meta-king-cta no-print" href="../#pet=${encodeURIComponent(king.pet_type)}&amp;form=hn">Mở Hồ Sơ Chi Tiết Trong Codex</a>
+        </div>
+      </article>
+      <div class="meta-factions-grid">${factionCardsHtml}</div>`;
+
+    bindImageFallback(bentoEl);
+    bentoEl.querySelectorAll('[data-zoom-url]').forEach((btn) => {
+      btn.addEventListener('click', () => openZoom(btn.dataset.zoomUrl, btn.dataset.zoomTitle));
+    });
+  }
+
+  const sovEl = document.getElementById('meta-sovereign-note');
+  if (sovEl && data.sovereign) {
+    const s = data.sovereign;
+    sovEl.classList.remove('hidden');
+    sovEl.innerHTML = `
+      <img class="meta-sov-thumb" src="${esc(s.hn_icon_url || s.image_url)}" alt="${esc(s.pet_name)}" loading="lazy">
+      <div class="meta-sov-copy">
+        <strong>${esc(s.hon_nguyen_name)} — ${esc(s.title_vi)}</strong>
+        <p>${esc(s.note_vi)}</p>
+      </div>
+      <a class="btn-ghost btn-sm no-print" href="../#pet=${encodeURIComponent(s.pet_type)}&amp;form=hn">Xem Độc Bản</a>`;
+    bindImageFallback(sovEl);
+  }
+
+  const pillarsEl = document.getElementById('meta-pillars-root');
+  if (pillarsEl) {
+    pillarsEl.innerHTML = (data.pillars || []).map((pl) => `
+      <article class="meta-pillar-card">
+        <div class="meta-pillar-head">
+          <span class="meta-pillar-code num-mono">${esc(pl.code)}</span>
+          <span class="meta-pillar-badge">${esc(pl.badge)}</span>
+        </div>
+        <h3>${esc(pl.title)}</h3>
+        <p class="meta-pillar-sum">${esc(pl.summary)}</p>
+        <ul class="meta-pillar-list">
+          ${(pl.points || []).map((pt) => `<li>${esc(pt)}</li>`).join('')}
+        </ul>
+      </article>`).join('');
+  }
+
+  // Wire controls once
+  document.querySelectorAll('#meta-faction-pills .kind-pill').forEach((btn) => {
+    btn.onclick = () => {
+      STATE.metaFilters.faction = btn.dataset.metaFaction || '';
+      document.querySelectorAll('#meta-faction-pills .kind-pill').forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      renderMetaV30Top20List();
+    };
+  });
+  const newChk = document.getElementById('meta-only-new');
+  if (newChk) {
+    newChk.onchange = () => {
+      STATE.metaFilters.onlyNew = Boolean(newChk.checked);
+      renderMetaV30Top20List();
+    };
+  }
+  const sortSel = document.getElementById('meta-sort-mode');
+  if (sortSel) {
+    sortSel.onchange = () => {
+      STATE.metaFilters.sort = sortSel.value || 'rank';
+      renderMetaV30Top20List();
+    };
+  }
+  const qInp = document.getElementById('meta-search-input');
+  if (qInp) {
+    let t = null;
+    qInp.oninput = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        STATE.metaFilters.q = qInp.value || '';
+        renderMetaV30Top20List();
+      }, 90);
+    };
+  }
+  const allQ = document.getElementById('meta-all-search');
+  if (allQ) {
+    let t = null;
+    allQ.oninput = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        STATE.metaFilters.allQ = allQ.value || '';
+        renderMetaAllEcpDirectory();
+      }, 90);
+    };
+  }
+  const allFac = document.getElementById('meta-all-faction');
+  if (allFac) {
+    allFac.onchange = () => {
+      STATE.metaFilters.allFaction = allFac.value || '';
+      renderMetaAllEcpDirectory();
+    };
+  }
+  const allBtn = document.getElementById('meta-all-toggle-btn');
+  if (allBtn) {
+    allBtn.onclick = () => {
+      STATE.metaFilters.allExpanded = !STATE.metaFilters.allExpanded;
+      renderMetaAllEcpDirectory();
+    };
+  }
+  const printBtn = document.getElementById('meta-print-btn');
+  if (printBtn) {
+    printBtn.onclick = () => window.print();
+  }
+  document.getElementById('zoom-close')?.addEventListener('click', closeZoom);
+  document.getElementById('hd-zoom-modal')?.addEventListener('click', (e) => {
+    if (e.target?.id === 'hd-zoom-modal') closeZoom();
+  });
+
+  renderMetaV30Top20List();
+  renderMetaAllEcpDirectory();
+}
+
 async function boot() {
   initCursorLightTrail();
   wireGlobalQuickSearch();
   await ensureIcons();
 
   const portalPage = document.body?.dataset?.portalPage || '';
+  if (portalPage === 'meta' || document.getElementById('meta-v30-app')) {
+    initWikiAuth();
+    await ensureMetaV30();
+    renderMetaV30Page();
+    return;
+  }
   if (portalPage === 'me') {
     await initWikiAuth();
     renderMePage();

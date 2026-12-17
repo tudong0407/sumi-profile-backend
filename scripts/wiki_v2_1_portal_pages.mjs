@@ -1,6 +1,7 @@
 export function buildSharedHeader({ active = 'codex', base = '.' } = {}) {
   const navItems = [
     { key: 'codex', label: 'Từ Điển Codex', href: `${base}/` },
+    { key: 'meta', label: 'Meta Ver 3.0', href: `${base}/meta/` },
     { key: 'guides', label: 'Cẩm Nang', href: `${base}/guides/` },
     { key: 'glossary', label: 'Thuật Ngữ', href: `${base}/glossary/` },
     { key: 'commands', label: 'Danh Bạ Lệnh', href: `${base}/commands/` },

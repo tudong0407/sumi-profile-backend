@@ -110,6 +110,10 @@ import {
   buildCommandsHtml,
   buildMeHtml,
 } from './wiki_v2_1_portal_pages.mjs';
+import {
+  buildMetaV30Data,
+  buildMetaV30Html,
+} from './wiki_v3_0_meta_dossier.mjs';
 import { GACHA_DISMANTLE_VALUES } from '../src/services/inventoryService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1483,6 +1487,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash, counts = {}) {
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
         <a class="nav-link active" href="./">Từ Điển Codex</a>
+        <a class="nav-link" href="./meta/">Meta Ver 3.0</a>
         <a class="nav-link" href="./guides/">Cẩm Nang</a>
         <a class="nav-link" href="./glossary/">Thuật Ngữ</a>
         <a class="nav-link" href="./commands/">Danh Bạ Lệnh</a>
@@ -1516,6 +1521,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash, counts = {}) {
         <button type="button" class="hero-pill" data-jump-tab="equipment"><strong>${eqTotal}</strong><span>Pháp Bảo</span></button>
         <button type="button" class="hero-pill" data-jump-tab="phaptuong"><strong>30 Nhánh</strong><span>Pháp Tướng</span></button>
         <button type="button" class="hero-pill" data-jump-tab="domains"><strong>${domTotal}</strong><span>Lãnh Địa</span></button>
+        <a class="hero-pill hero-pill-accent" href="./meta/"><strong>Top 20</strong><span>Meta Ver 3.0</span></a>
         <a class="hero-pill" href="./quanli/"><strong>12 Quán</strong><span>Phố /quanli</span></a>
         <a class="hero-pill" href="./cauca/"><strong>40 Cá</strong><span>Tiên Hồ /cauca</span></a>
       </div>
@@ -1614,6 +1620,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash, counts = {}) {
         </select>
         <select id="pet-sort" aria-label="Sắp xếp Linh Thú">
           <option value="rarity">Sắp xếp: Phẩm Cấp</option>
+          <option value="ecp">Sắp xếp: Sức Mạnh ECP v3.0</option>
           <option value="power">Sắp xếp: Lực Chiến</option>
           <option value="atk">Sắp xếp: ATK Cao</option>
           <option value="def">Sắp xếp: DEF Cao</option>
@@ -2200,8 +2207,9 @@ function buildCaucaHtml(cssHash, jsHash, dataHash) {
 </html>`;
 }
 
-function main() {
+async function main() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(path.join(WIKI_DIR, 'meta'), { recursive: true });
   fs.mkdirSync(path.join(WIKI_DIR, 'quanli'), { recursive: true });
   fs.mkdirSync(path.join(WIKI_DIR, 'cauca'), { recursive: true });
   fs.mkdirSync(path.join(WIKI_DIR, 'guides'), { recursive: true });
@@ -2215,6 +2223,7 @@ function main() {
 
   const metaIcons = buildMetaIcons(resolveR2);
   const pets = buildPetsData(resolveR2);
+  const metaV30Data = await buildMetaV30Data(pets);
   const equipment = buildEquipmentData(resolveR2);
   const phapTuongData = buildPhapTuongData(resolveR2);
   const domains = buildDomainsData(resolveR2);
@@ -2236,6 +2245,7 @@ function main() {
   }
 
   fs.writeFileSync(path.join(DATA_DIR, 'meta_icons.json'), JSON.stringify(metaIcons));
+  fs.writeFileSync(path.join(DATA_DIR, 'meta_v30.json'), JSON.stringify(metaV30Data));
   fs.writeFileSync(path.join(DATA_DIR, 'pets.json'), JSON.stringify(pets));
   fs.writeFileSync(path.join(DATA_DIR, 'equipment.json'), JSON.stringify(equipment));
   fs.writeFileSync(path.join(DATA_DIR, 'phap_tuong.json'), JSON.stringify(phapTuongData));
@@ -2266,6 +2276,7 @@ function main() {
   const jsHash = shortHash(fs.readFileSync(appSrc));
   const dataHashFiles = [
     'meta_icons.json',
+    'meta_v30.json',
     'pets.json',
     'equipment.json',
     'phap_tuong.json',
@@ -2320,6 +2331,7 @@ function main() {
     domRealms: domains.filter((d) => d.kind === 'realm').length,
   };
   fs.writeFileSync(path.join(WIKI_DIR, 'index.html'), buildMainIndexHtml(cssHash, jsHash, dataHash, wikiCounts), 'utf8');
+  fs.writeFileSync(path.join(WIKI_DIR, 'meta', 'index.html'), buildMetaV30Html(cssHash, jsHash, dataHash, metaV30Data), 'utf8');
   fs.writeFileSync(path.join(WIKI_DIR, 'quanli', 'index.html'), buildQuanliHtml(cssHash, jsHash, dataHash, wikiCounts), 'utf8');
   fs.writeFileSync(path.join(WIKI_DIR, 'cauca', 'index.html'), buildCaucaHtml(cssHash, jsHash, dataHash), 'utf8');
   const portalCounts = {
@@ -2355,6 +2367,7 @@ function main() {
     'styles.css',
     'app.js',
     'index.html',
+    'meta/index.html',
     'quanli/index.html',
     'cauca/index.html',
     'guides/index.html',
@@ -2407,10 +2420,15 @@ function main() {
     roadmapStages: Array.isArray(portal.guidesData?.roadmap_stages) ? portal.guidesData.roadmap_stages.length : 0,
     uniqueStaples: uniqueStaples.size,
     uniqueFavs: uniqueFavs.size,
+    metaTop20: metaV30Data.top20.length,
+    metaHnEcp: metaV30Data.all_hon_nguyen_ecp.length,
   }));
 }
 
 const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMainModule) {
-  main();
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
 }
