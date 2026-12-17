@@ -186,6 +186,27 @@ function runTransactionSync(storage, fn) {
   return fn();
 }
 
+function stripLoneSurrogates(str) {
+  let out = '';
+  const s = String(str ?? '');
+  for (let i = 0; i < s.length; i += 1) {
+    const code = s.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += s[i] + s[i + 1];
+        i += 1;
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      continue;
+    }
+    out += s[i];
+  }
+  return out;
+}
+
 function sanitizeChannelId(val, { requireDigits = false } = {}) {
   const clean = sanitizeOptionalBotGhostField(val);
   if (!clean) return null;
@@ -966,7 +987,7 @@ export function createSepayQrEdgeEngine({
     const staffId = sanitizeOptionalBotGhostField(input.staff_id ?? input.staffId ?? input.user_id ?? input.userId) || '0';
     const staffName = sanitizeOptionalBotGhostField(input.staff_name ?? input.staffName);
     const rawNote = sanitizeOptionalBotGhostField(input.ghi_chu ?? input.note);
-    const note = rawNote ? rawNote.slice(0, 200) : null;
+    const note = rawNote ? stripLoneSurrogates(rawNote.slice(0, 200)) : null;
 
     const createdAtIso = new Date(nowMs).toISOString();
     const expiresAtMs = nowMs + ttlMinutes * 60 * 1000;
@@ -1176,28 +1197,61 @@ export function createSepayQrEdgeEngine({
       const nextRetryMs = nowMs + OUTBOX_INITIAL_RETRY_GRACE_MS;
       const nextRetryIso = new Date(nextRetryMs).toISOString();
 
-      // 1. Backfill any pending outbox jobs that still have message_id === null
+      // 1. Backfill any pending outbox jobs that still have message_id === null.
+      // Only attach message_id to the newest pending edit job matching current order status;
+      // clear obsolete older edit payloads so concurrent triggers never overwrite newer card states.
       const pendingWithoutMsg = jobs.filter((j) => j.status === 'pending' && !j.message_id);
+      let backfilledEdit = false;
       for (const job of pendingWithoutMsg) {
-        dbSql.exec(
-          `UPDATE sepay_discord_outbox
-           SET channel_id = ?, message_id = ?, claimable_at_ms = ?, next_retry_at = ?, next_retry_at_ms = ?, updated_at = ?, updated_at_ms = ?
-           WHERE job_id = ? AND status = 'pending'`,
-          effectiveChannelId,
-          cleanMessageId,
-          nowMs,
-          nextRetryIso,
-          nextRetryMs,
-          nowIso,
-          nowMs,
-          job.job_id,
-        );
-        backfilledCount += 1;
-        const coversCurrentCardEdit = Boolean(job.edit_payload)
+        const isCurrentEdit = Boolean(job.edit_payload)
           && (updatedOrder.status === 'pending' || job.event_type === updatedOrder.status);
-        if (coversCurrentCardEdit) {
-          triggeredEdit = true;
+        const shouldKeepEdit = isCurrentEdit && !backfilledEdit;
+        if (job.edit_payload && !shouldKeepEdit) {
+          const hasOtherActions = Boolean(job.channel_notice_payload || job.accounting_payload);
+          if (!hasOtherActions) {
+            dbSql.exec(
+              `UPDATE sepay_discord_outbox
+               SET edit_payload_json = NULL, status = 'done', last_error = NULL, updated_at = ?, updated_at_ms = ?
+               WHERE job_id = ? AND status = 'pending'`,
+              nowIso,
+              nowMs,
+              job.job_id,
+            );
+            continue;
+          }
+          dbSql.exec(
+            `UPDATE sepay_discord_outbox
+             SET edit_payload_json = NULL, channel_id = ?, message_id = ?, claimable_at_ms = ?, next_retry_at = ?, next_retry_at_ms = ?, updated_at = ?, updated_at_ms = ?
+             WHERE job_id = ? AND status = 'pending'`,
+            effectiveChannelId,
+            cleanMessageId,
+            nowMs,
+            nextRetryIso,
+            nextRetryMs,
+            nowIso,
+            nowMs,
+            job.job_id,
+          );
+        } else {
+          dbSql.exec(
+            `UPDATE sepay_discord_outbox
+             SET channel_id = ?, message_id = ?, claimable_at_ms = ?, next_retry_at = ?, next_retry_at_ms = ?, updated_at = ?, updated_at_ms = ?
+             WHERE job_id = ? AND status = 'pending'`,
+            effectiveChannelId,
+            cleanMessageId,
+            nowMs,
+            nextRetryIso,
+            nextRetryMs,
+            nowIso,
+            nowMs,
+            job.job_id,
+          );
+          if (shouldKeepEdit) {
+            backfilledEdit = true;
+            triggeredEdit = true;
+          }
         }
+        backfilledCount += 1;
         triggers.push({
           job_id: job.job_id,
           order_code: code,
@@ -1630,6 +1684,18 @@ export function createSepayQrEdgeEngine({
           dbSql.exec('SELECT * FROM sepay_qr_orders WHERE order_code = ?', order.order_code).toArray()[0],
         ) || { ...order, status: 'paid_late', metadata: lateMetadata };
 
+        // Prevent stale retrying expired/mismatch edits from overwriting this newer paid_late card
+        dbSql.exec(
+          `UPDATE sepay_discord_outbox
+           SET edit_payload_json = NULL,
+               status = CASE WHEN channel_notice_payload_json IS NULL AND accounting_payload_json IS NULL THEN 'done' ELSE status END,
+               updated_at = ?, updated_at_ms = ?
+           WHERE order_code = ? AND status = 'pending' AND edit_payload_json IS NOT NULL`,
+          nowIso,
+          nowMs,
+          order.order_code,
+        );
+
         const triggers = enqueueJob(updatedLateOrder, 'paid_late', {
           includeEdit: true,
           includeNotice: true,
@@ -1718,6 +1784,18 @@ export function createSepayQrEdgeEngine({
 
       const paidOrder = hydrateOrderRow(paidRow);
 
+      // Prevent stale retrying mismatch/expired edits from overwriting this authoritative paid card
+      dbSql.exec(
+        `UPDATE sepay_discord_outbox
+         SET edit_payload_json = NULL,
+             status = CASE WHEN channel_notice_payload_json IS NULL AND accounting_payload_json IS NULL THEN 'done' ELSE status END,
+             updated_at = ?, updated_at_ms = ?
+         WHERE order_code = ? AND status = 'pending' AND edit_payload_json IS NOT NULL`,
+        nowIso,
+        nowMs,
+        order.order_code,
+      );
+
       const triggers = enqueueJob(paidOrder, 'paid', {
         includeEdit: true,
         includeNotice: true,
@@ -1774,7 +1852,11 @@ export function createSepayQrEdgeEngine({
       let candidates = [];
       if (requestedJobId) {
         const row = dbSql
-          .exec("SELECT * FROM sepay_discord_outbox WHERE job_id = ? AND status = 'pending'", requestedJobId)
+          .exec(
+            "SELECT * FROM sepay_discord_outbox WHERE job_id = ? AND status = 'pending' AND claimable_at_ms <= ?",
+            requestedJobId,
+            nowMs,
+          )
           .toArray()[0];
         if (row && isOutboxJobActionable(row)) {
           candidates = [row];
@@ -1828,7 +1910,7 @@ export function createSepayQrEdgeEngine({
     };
   }
 
-  async function ackOutboxJob(jobId, { ok = true, error = null } = {}) {
+  async function ackOutboxJob(jobId, { ok = true, error = null, accountingOnlyRetry = false } = {}) {
     const cleanJobId = sanitizeOptionalBotGhostField(jobId);
     if (!cleanJobId) {
       return {
@@ -1892,19 +1974,53 @@ export function createSepayQrEdgeEngine({
         };
       }
 
-      const attempts = Math.max(1, Number(job.attempts || 1));
-      const safeErr = String(error || 'DELIVERY_FAILED').slice(0, 300);
+      const isAccountingOnlyRetry = accountingOnlyRetry === true
+        || String(accountingOnlyRetry ?? '').trim().toLowerCase() === 'true';
 
-      if (attempts >= OUTBOX_MAX_ATTEMPTS) {
+      if (isAccountingOnlyRetry && !job.accounting_payload_json) {
         dbSql.exec(
           `UPDATE sepay_discord_outbox
-           SET status = 'failed', last_error = ?, updated_at = ?, updated_at_ms = ?
-           WHERE job_id = ? AND status IN ('claimed', 'pending')`,
-          safeErr,
+           SET edit_payload_json = NULL, channel_notice_payload_json = NULL, status = 'done',
+               last_error = NULL, updated_at = ?, updated_at_ms = ?
+           WHERE job_id = ?`,
           nowIso,
           nowMs,
           cleanJobId,
         );
+        return {
+          ok: true,
+          httpStatus: 200,
+          body: { ok: true, job_id: cleanJobId, status: 'done' },
+          mutated: true,
+        };
+      }
+
+      const attempts = Math.max(1, Number(job.attempts || 1));
+      const safeErr = String(error || 'DELIVERY_FAILED').slice(0, 300);
+
+      if (attempts >= OUTBOX_MAX_ATTEMPTS) {
+        if (isAccountingOnlyRetry) {
+          dbSql.exec(
+            `UPDATE sepay_discord_outbox
+             SET edit_payload_json = NULL, channel_notice_payload_json = NULL,
+                 status = 'failed', last_error = ?, updated_at = ?, updated_at_ms = ?
+             WHERE job_id = ? AND status IN ('claimed', 'pending')`,
+            safeErr,
+            nowIso,
+            nowMs,
+            cleanJobId,
+          );
+        } else {
+          dbSql.exec(
+            `UPDATE sepay_discord_outbox
+             SET status = 'failed', last_error = ?, updated_at = ?, updated_at_ms = ?
+             WHERE job_id = ? AND status IN ('claimed', 'pending')`,
+            safeErr,
+            nowIso,
+            nowMs,
+            cleanJobId,
+          );
+        }
         return {
           ok: true,
           httpStatus: 200,
@@ -1917,19 +2033,36 @@ export function createSepayQrEdgeEngine({
       const nextRetryMs = nowMs + backoffSec * 1000;
       const nextRetryIso = new Date(nextRetryMs).toISOString();
 
-      dbSql.exec(
-        `UPDATE sepay_discord_outbox
-         SET status = 'pending', last_error = ?, claimable_at_ms = ?,
-             next_retry_at = ?, next_retry_at_ms = ?, updated_at = ?, updated_at_ms = ?
-         WHERE job_id = ? AND status IN ('claimed', 'pending')`,
-        safeErr,
-        nextRetryMs,
-        nextRetryIso,
-        nextRetryMs,
-        nowIso,
-        nowMs,
-        cleanJobId,
-      );
+      if (isAccountingOnlyRetry) {
+        dbSql.exec(
+          `UPDATE sepay_discord_outbox
+           SET edit_payload_json = NULL, channel_notice_payload_json = NULL,
+               status = 'pending', last_error = ?, claimable_at_ms = ?,
+               next_retry_at = ?, next_retry_at_ms = ?, updated_at = ?, updated_at_ms = ?
+           WHERE job_id = ? AND status IN ('claimed', 'pending')`,
+          safeErr,
+          nextRetryMs,
+          nextRetryIso,
+          nextRetryMs,
+          nowIso,
+          nowMs,
+          cleanJobId,
+        );
+      } else {
+        dbSql.exec(
+          `UPDATE sepay_discord_outbox
+           SET status = 'pending', last_error = ?, claimable_at_ms = ?,
+               next_retry_at = ?, next_retry_at_ms = ?, updated_at = ?, updated_at_ms = ?
+           WHERE job_id = ? AND status IN ('claimed', 'pending')`,
+          safeErr,
+          nextRetryMs,
+          nextRetryIso,
+          nextRetryMs,
+          nowIso,
+          nowMs,
+          cleanJobId,
+        );
+      }
 
       return {
         ok: true,
@@ -1992,6 +2125,9 @@ export function createSepayQrEdgeEngine({
         // Skip inserting non-actionable outbox row for unbound orders (no Discord message to edit);
         // if bindOrderMessage arrives later, Step 2 detects status === 'expired' and creates editbind_expired_...
         if (!expiredOrder.message_id) continue;
+        // Preserve mismatch warning card if customer already transferred a mismatched amount
+        // (QR image was already removed during amount_mismatch; overwriting with expired would hide the received transfer).
+        if (expiredOrder.metadata?.last_amount_mismatch) continue;
 
         const jobId = `expired_${expiredOrder.order_code}`;
         const editPayload = buildEditedOrderMessagePayload(expiredOrder, { event_type: 'expired' });

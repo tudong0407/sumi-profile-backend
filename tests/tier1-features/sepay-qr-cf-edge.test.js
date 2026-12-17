@@ -1077,6 +1077,10 @@ test('handleAlarm manages expiry (bound vs unbound), backoff retries, stale clai
     const a = await engine.ackOutboxJob(failJobId, { ok: false, error: `ERR_${attempt}` });
     if (attempt < 8) {
       assert.equal(a.body.status, 'pending');
+      // Claiming explicitly before backoff expires MUST respect claimable_at_ms <= nowMs
+      const earlyClaim = await engine.claimNextOutboxJob({ jobId: failJobId });
+      assert.equal(earlyClaim.body.has_job, 'false', 'Requested jobId claim must enforce claimable_at_ms backoff');
+      currentNowMs += 300_000;
     } else {
       assert.equal(a.body.status, 'failed');
       assert.equal(a.body.attempts, 8);
@@ -1789,4 +1793,129 @@ test('Final Fix Wave (Minors 5A, 5B, 5D): terminal failed ack guard, alarm faile
   assert.equal(harness.getDeleteAlarmCalls(), deleteAlarmBefore, 'Late fail ack on failed job must not touch alarm');
   const dbRowAfter = harness.sql.exec('SELECT status FROM sepay_discord_outbox WHERE job_id = ?', 'trigger_cap_fail_job').one();
   assert.equal(dbRowAfter.status, 'failed');
+});
+
+// ---------------------------------------------------------------------------
+// 16. Edge-Case Audit Hardening: accounting_only_retry, stale-edit supersede,
+//     preserve amount_mismatch on TTL expiry, single-line subtext & surrogate safety
+// ---------------------------------------------------------------------------
+test('Edge-Case Audit Hardening: accounting_only_retry strips edit/notice, supersedes stale edits, preserves mismatch card at TTL, sanitizes multiline/surrogates', async () => {
+  let currentNowMs = Date.UTC(2026, 11, 17, 5, 0, 0);
+  const harness = createDoSqliteHarness();
+  const engine = createSepayQrEdgeEngine({
+    sql: harness.sql,
+    storage: harness.storage,
+    env: createTestEnv(),
+    nowFn: () => currentNowMs,
+    logger: createCaptureLogger(),
+  });
+  engine.initSchema();
+
+  // 16a. accounting_only_retry clears edit_payload_json & channel_notice_payload_json on failure ack
+  const ord1 = await engine.createOrder({
+    so_tien: '50k',
+    channel_id: '111111111111111111',
+    staff_id: '757091869183311872',
+    ghi_chu: `Line1\n# Heading\n${'a'.repeat(190)}🚀`,
+  });
+  assert.equal(ord1.ok, true);
+  // Ensure multiline note stays single-line in subtext and never leaves lone surrogates
+  assert.equal(ord1.body.discord_message_payload_json.includes('-# Ghi chú: Line1 # Heading'), true);
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(ord1.body.discord_message_payload_json), false);
+
+  await engine.bindOrderMessage(ord1.body.order_code, {
+    channelId: '111111111111111111',
+    messageId: '444444444444444444',
+  });
+  const paid1 = await engine.processWebhook(makeSignedWebhookRequest({
+    id: 99101,
+    gateway: 'MBBank',
+    transactionDate: formatVietnamDateForWebhook(currentNowMs),
+    accountNumber: TEST_ACCOUNT,
+    code: ord1.body.order_code,
+    transferType: 'in',
+    transferAmount: 50_000,
+  }, { nowMs: currentNowMs }));
+  const job1 = paid1.triggers[0].job_id;
+  const c1 = await engine.claimNextOutboxJob({ jobId: job1 });
+  assert.equal(c1.body.has_edit, 'true');
+  assert.equal(c1.body.has_channel_notice, 'true');
+  assert.equal(c1.body.has_accounting_log, 'true');
+
+  const acctRetryAck = await engine.ackOutboxJob(job1, {
+    ok: false,
+    error: 'DISCORD_ACCT_LOG_FAILED:429',
+    accountingOnlyRetry: true,
+  });
+  assert.equal(acctRetryAck.body.status, 'pending');
+  currentNowMs += 20_000;
+  const c1Retry = await engine.claimNextOutboxJob({ jobId: job1 });
+  assert.equal(c1Retry.body.has_job, 'true');
+  assert.equal(c1Retry.body.has_edit, 'false', 'accounting_only_retry must strip edit payload');
+  assert.equal(c1Retry.body.has_channel_notice, 'false', 'accounting_only_retry must strip notice payload');
+  assert.equal(c1Retry.body.has_accounting_log, 'true', 'accounting_only_retry must preserve accounting payload');
+  await engine.ackOutboxJob(job1, { ok: true });
+
+  // 16b. Paid supersedes older pending amount_mismatch edit so stale retry never overwrites Paid card
+  const ord2 = await engine.createOrder({
+    so_tien: '100k',
+    channel_id: '111111111111111111',
+    staff_id: '757091869183311872',
+  });
+  await engine.bindOrderMessage(ord2.body.order_code, {
+    channelId: '111111111111111111',
+    messageId: '555555555555555555',
+  });
+  const mis2 = await engine.processWebhook(makeSignedWebhookRequest({
+    id: 99102,
+    gateway: 'MBBank',
+    transactionDate: formatVietnamDateForWebhook(currentNowMs),
+    accountNumber: TEST_ACCOUNT,
+    code: ord2.body.order_code,
+    transferType: 'in',
+    transferAmount: 80_000,
+  }, { nowMs: currentNowMs }));
+  const misJobId = mis2.triggers[0].job_id;
+  // Paid arrives while mismatch job is still pending retry
+  await engine.processWebhook(makeSignedWebhookRequest({
+    id: 99103,
+    gateway: 'MBBank',
+    transactionDate: formatVietnamDateForWebhook(currentNowMs + 2000),
+    accountNumber: TEST_ACCOUNT,
+    code: ord2.body.order_code,
+    transferType: 'in',
+    transferAmount: 100_000,
+  }, { nowMs: currentNowMs + 2000 }));
+  const misClaim = await engine.claimNextOutboxJob({ jobId: misJobId });
+  assert.equal(misClaim.body.has_edit, 'false', 'Superseded mismatch job must NOT overwrite newer Paid QR card');
+  assert.equal(misClaim.body.has_accounting_log, 'true', 'Superseded mismatch job still preserves its accounting audit log');
+
+  // 16c. Order with last_amount_mismatch preserves mismatch warning card at 30m TTL (still transitions DB status to expired)
+  const ord3 = await engine.createOrder({
+    so_tien: '100k',
+    channel_id: '111111111111111111',
+    staff_id: '757091869183311872',
+  });
+  await engine.bindOrderMessage(ord3.body.order_code, {
+    channelId: '111111111111111111',
+    messageId: '666666666666666666',
+  });
+  await engine.processWebhook(makeSignedWebhookRequest({
+    id: 99104,
+    gateway: 'MBBank',
+    transactionDate: formatVietnamDateForWebhook(currentNowMs + 5000),
+    accountNumber: TEST_ACCOUNT,
+    code: ord3.body.order_code,
+    transferType: 'in',
+    transferAmount: 70_000,
+  }, { nowMs: currentNowMs + 5000 }));
+
+  currentNowMs += 31 * 60 * 1000;
+  const ttlAlarm = await engine.handleAlarm();
+  assert.equal(engine.getOrderPublicStatus(ord3.body.order_code).body.status, 'expired');
+  const expJob3 = harness.sql
+    .exec('SELECT * FROM sepay_discord_outbox WHERE job_id = ?', `expired_${ord3.body.order_code}`)
+    .toArray();
+  assert.equal(expJob3.length, 0, 'TTL alarm must NOT overwrite an existing amount_mismatch warning card');
+  assert.equal(ttlAlarm.triggers.some((t) => t.job_id === `expired_${ord3.body.order_code}`), false);
 });

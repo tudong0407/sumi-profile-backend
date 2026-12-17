@@ -1,4 +1,4 @@
-﻿/**
+/**
  * src/services/sepayQrDiscordPayloads.js
  *
  * Pure Web-Standard (zero `node:*` dependencies) Discord REST API v10 Components V2
@@ -80,13 +80,34 @@ export function formatVnd(amount) {
   return `${sign}${grouped} VND`;
 }
 
+function stripLoneSurrogates(str) {
+  let out = '';
+  const s = String(str ?? '');
+  for (let i = 0; i < s.length; i += 1) {
+    const code = s.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += s[i] + s[i + 1];
+        i += 1;
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      continue;
+    }
+    out += s[i];
+  }
+  return out;
+}
+
 /**
  * Sanitize arbitrary user/bank text before placing into Discord markdown.
- * Neutralizes `@everyone`, `@here`, role/user mentions, and consecutive backticks.
+ * Neutralizes `@everyone`, `@here`, role/user mentions, lone UTF-16 surrogates, and consecutive backticks.
  */
 export function escapeDiscordText(raw, maxLen = 200) {
   if (raw === null || raw === undefined) return '';
-  let text = String(raw)
+  let text = stripLoneSurrogates(String(raw))
     .replace(/\r\n?/g, '\n')
     // Strip ASCII control characters except newline
     .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '')
@@ -102,9 +123,16 @@ export function escapeDiscordText(raw, maxLen = 200) {
     .replace(/`{2,}/g, (match) => match.split('').join('\u200b'));
 
   if (Number.isInteger(maxLen) && maxLen > 0 && text.length > maxLen) {
-    return `${text.slice(0, Math.max(1, maxLen - 1)).trimEnd()}â€¦`;
+    return `${stripLoneSurrogates(text.slice(0, Math.max(1, maxLen - 1))).trimEnd()}…`;
   }
   return text;
+}
+
+/**
+ * Sanitize single-line Discord subtext (`-# ...`) so embedded newlines cannot break out of subtext styling.
+ */
+function escapeSubtextLine(raw, maxLen = 200) {
+  return escapeDiscordText(raw, maxLen).replace(/\n+/g, ' ').replace(/\s{2,}/g, ' ').trim();
 }
 
 /**
@@ -126,11 +154,11 @@ function escapeCodeBlock(raw, maxLen = 80) {
  * Format a Date / ISO string / timestamp in Vietnam time: `HH:mm:ss DD/MM/YYYY (UTC+7)`.
  */
 export function formatVietnamTimeLabel(dateOrIso) {
-  if (dateOrIso === null || dateOrIso === undefined || dateOrIso === '') return 'â€”';
+  if (dateOrIso === null || dateOrIso === undefined || dateOrIso === '') return '—';
   const ms = dateOrIso instanceof Date
     ? dateOrIso.getTime()
     : (typeof dateOrIso === 'number' ? dateOrIso : Date.parse(String(dateOrIso)));
-  if (!Number.isFinite(ms)) return 'â€”';
+  if (!Number.isFinite(ms)) return '—';
 
   const vn = new Date(ms + VN_OFFSET_MS);
   const hh = pad2(vn.getUTCHours());
@@ -144,9 +172,9 @@ export function formatVietnamTimeLabel(dateOrIso) {
 
 function buildDeltaSummary(receivedAmount, expectedAmount) {
   const diff = Math.trunc(Number(receivedAmount || 0)) - Math.trunc(Number(expectedAmount || 0));
-  if (diff === 0) return 'Khá»›p chÃ­nh xÃ¡c';
-  if (diff < 0) return `Thiáº¿u ${formatVnd(Math.abs(diff))}`;
-  return `DÆ° ${formatVnd(diff)}`;
+  if (diff === 0) return 'Khớp chính xác';
+  if (diff < 0) return `Thiếu ${formatVnd(Math.abs(diff))}`;
+  return `Dư ${formatVnd(diff)}`;
 }
 
 /**
@@ -157,33 +185,33 @@ function buildDeltaSummary(receivedAmount, expectedAmount) {
 export function buildPendingQrMessagePayload(order = {}) {
   const ttlMinutes = resolveOrderTtlMinutes(order);
   const bankCode = escapeDiscordText(order.bank_code || 'MBBank', 60);
-  const accountNameBox = escapeCodeBlock(order.account_name || 'LÃª VÄƒn Kiá»‡t', 80);
+  const accountNameBox = escapeCodeBlock(order.account_name || 'Lê Văn Kiệt', 80);
   const accountNumberBox = escapeCodeBlock(order.account_number || '', 40);
   const orderCodeBox = escapeCodeBlock(order.order_code || '', 40);
-  const note = escapeDiscordText(order.note || '', 200);
+  const note = escapeSubtextLine(order.note || '', 200);
   const expiresMs = Date.parse(order.expires_at);
   const expiresUnix = Number.isFinite(expiresMs)
     ? Math.floor(expiresMs / 1000)
     : Math.floor(Date.now() / 1000) + ttlMinutes * 60;
   const staffSuffix = isValidSnowflake(order.staff_id)
-    ? ` â€¢ Táº¡o bá»Ÿi <@${String(order.staff_id).trim()}>`
+    ? ` • Tạo bởi <@${String(order.staff_id).trim()}>`
     : '';
 
   const infoLines = [
-    `## ${SUMI_QR_EMOJIS.SETTING} CHUYá»‚N KHOáº¢N Tá»° Äá»˜NG`,
-    `${SUMI_QR_EMOJIS.BANK} **NgÃ¢n hÃ ng:** ${bankCode}`,
-    `**Chá»§ tÃ i khoáº£n:**\n\`\`\`\n${accountNameBox}\n\`\`\``,
-    `**Sá»‘ tÃ i khoáº£n:**\n\`\`\`\n${accountNumberBox}\n\`\`\``,
-    `**Sá»‘ tiá»n:**\n\`\`\`\n${formatVnd(order.expected_amount)}\n\`\`\``,
-    `**Ná»™i dung chuyá»ƒn khoáº£n:**\n\`\`\`\n${orderCodeBox}\n\`\`\``,
+    `## ${SUMI_QR_EMOJIS.SETTING} CHUYỂN KHOẢN TỰ ĐỘNG`,
+    `${SUMI_QR_EMOJIS.BANK} **Ngân hàng:** ${bankCode}`,
+    `**Chủ tài khoản:**\n\`\`\`\n${accountNameBox}\n\`\`\``,
+    `**Số tài khoản:**\n\`\`\`\n${accountNumberBox}\n\`\`\``,
+    `**Số tiền:**\n\`\`\`\n${formatVnd(order.expected_amount)}\n\`\`\``,
+    `**Nội dung chuyển khoản:**\n\`\`\`\n${orderCodeBox}\n\`\`\``,
   ];
 
   const footerLines = [
-    `${SUMI_QR_EMOJIS.WARN} Vui lÃ²ng chuyá»ƒn **Ä‘Ãºng sá»‘ tiá»n** vÃ  **giá»¯ nguyÃªn ná»™i dung**.`,
-    `-# ${SUMI_QR_EMOJIS.TIMER} Háº¿t háº¡n <t:${expiresUnix}:R> (${formatVietnamTimeLabel(order.expires_at)})${staffSuffix}`,
+    `${SUMI_QR_EMOJIS.WARN} Vui lòng chuyển **đúng số tiền** và **giữ nguyên nội dung**.`,
+    `-# ${SUMI_QR_EMOJIS.TIMER} Hết hạn <t:${expiresUnix}:R> (${formatVietnamTimeLabel(order.expires_at)})${staffSuffix}`,
   ];
   if (note) {
-    footerLines.push(`-# Ghi chÃº: ${note}`);
+    footerLines.push(`-# Ghi chú: ${note}`);
   }
 
   const containerChildren = [
@@ -243,7 +271,7 @@ export function buildEditedOrderMessagePayload(order = {}, eventMeta = {}) {
   const orderCode = escapeInlineCode(order.order_code || '', 40);
   const expectedAmount = Number(order.expected_amount || 0);
   const receivedAmount = Number(eventMeta.transfer_amount ?? order.paid_amount ?? expectedAmount);
-  const note = escapeDiscordText(order.note || '', 200);
+  const note = escapeSubtextLine(order.note || '', 200);
   const txTime = eventMeta.transaction_date_utc || order.paid_at || eventMeta.occurred_at || new Date().toISOString();
   const staffMention = isValidSnowflake(order.staff_id) ? `<@${String(order.staff_id).trim()}>` : 'Staff';
 
@@ -254,46 +282,46 @@ export function buildEditedOrderMessagePayload(order = {}, eventMeta = {}) {
   if (eventType === 'paid') {
     accentColor = COLOR_PAID;
     headerLines = [
-      `## ${SUMI_QR_EMOJIS.VERIFIED} ÄÃƒ THANH TOÃN THÃ€NH CÃ”NG`,
-      `â€¢ **MÃ£ Ä‘Æ¡n:** \`${orderCode}\``,
-      `â€¢ **Sá»‘ tiá»n Ä‘Ã£ nháº­n:** **${formatVnd(receivedAmount)}**`,
-      `â€¢ **Thá»i gian:** ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)}`,
+      `## ${SUMI_QR_EMOJIS.VERIFIED} ĐÃ THANH TOÁN THÀNH CÔNG`,
+      `• **Mã đơn:** \`${orderCode}\``,
+      `• **Số tiền đã nhận:** **${formatVnd(receivedAmount)}**`,
+      `• **Thời gian:** ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)}`,
     ];
-    footerLines.push(`-# MÃ£ QR Ä‘Ã£ Ä‘Æ°á»£c gá»¡ bá» tá»± Ä‘á»™ng â€¢ Phá»¥ trÃ¡ch: ${staffMention}`);
+    footerLines.push(`-# Mã QR đã được gỡ bỏ tự động • Phụ trách: ${staffMention}`);
   } else if (eventType === 'amount_mismatch') {
     accentColor = COLOR_WARN;
     const deltaText = buildDeltaSummary(receivedAmount, expectedAmount);
     headerLines = [
-      `## ${SUMI_QR_EMOJIS.WARN} NHáº¬N Lá»†CH Sá» TIá»€N â€” Cáº¦N KIá»‚M TRA`,
-      `â€¢ **MÃ£ Ä‘Æ¡n:** \`${orderCode}\``,
-      `â€¢ **YÃªu cáº§u:** **${formatVnd(expectedAmount)}**`,
-      `â€¢ **Thá»±c nháº­n:** **${formatVnd(receivedAmount)}** (${deltaText})`,
-      `â€¢ **Thá»i gian:** ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)}`,
+      `## ${SUMI_QR_EMOJIS.WARN} NHẬN LỆCH SỐ TIỀN — CẦN KIỂM TRA`,
+      `• **Mã đơn:** \`${orderCode}\``,
+      `• **Yêu cầu:** **${formatVnd(expectedAmount)}**`,
+      `• **Thực nhận:** **${formatVnd(receivedAmount)}** (${deltaText})`,
+      `• **Thời gian:** ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)}`,
     ];
-    footerLines.push(`-# KhÃ´ng tá»± duyá»‡t do lá»‡ch sá»‘ tiá»n â€¢ MÃ£ QR Ä‘Ã£ gá»¡ â€¢ Phá»¥ trÃ¡ch: ${staffMention}`);
+    footerLines.push(`-# Không tự duyệt do lệch số tiền • Mã QR đã gỡ • Phụ trách: ${staffMention}`);
   } else if (eventType === 'paid_late') {
     accentColor = COLOR_WARN;
     headerLines = [
-      `## ${SUMI_QR_EMOJIS.WARN} THANH TOÃN TRá»„ (SAU ${ttlMinutes} PHÃšT)`,
-      `â€¢ **MÃ£ Ä‘Æ¡n:** \`${orderCode}\``,
-      `â€¢ **Thá»±c nháº­n:** **${formatVnd(receivedAmount)}** (YÃªu cáº§u: ${formatVnd(expectedAmount)})`,
-      `â€¢ **Háº¡n QR:** ${formatVietnamTimeLabel(order.expires_at)}`,
-      `â€¢ **Tiá»n vá»:** ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)}`,
+      `## ${SUMI_QR_EMOJIS.WARN} THANH TOÁN TRỄ (SAU ${ttlMinutes} PHÚT)`,
+      `• **Mã đơn:** \`${orderCode}\``,
+      `• **Thực nhận:** **${formatVnd(receivedAmount)}** (Yêu cầu: ${formatVnd(expectedAmount)})`,
+      `• **Hạn QR:** ${formatVietnamTimeLabel(order.expires_at)}`,
+      `• **Tiền về:** ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)}`,
     ];
-    footerLines.push(`-# Giao dá»‹ch Ä‘áº¿n sau khi QR háº¿t háº¡n ${ttlMinutes} phÃºt â€” vui lÃ²ng chá» Staff xá»­ lÃ½ â€¢ Phá»¥ trÃ¡ch: ${staffMention}`);
+    footerLines.push(`-# Giao dịch đến sau khi QR hết hạn ${ttlMinutes} phút — vui lòng chờ Staff xử lý • Phụ trách: ${staffMention}`);
   } else {
     accentColor = COLOR_DANGER;
     headerLines = [
-      `## ${SUMI_QR_EMOJIS.CANCEL} MÃƒ QR ÄÃƒ Háº¾T Háº N (${ttlMinutes} PHÃšT)`,
-      `â€¢ **MÃ£ Ä‘Æ¡n:** \`${orderCode}\``,
-      `â€¢ **Sá»‘ tiá»n:** **${formatVnd(expectedAmount)}**`,
-      `â€¢ **Háº¿t háº¡n lÃºc:** ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(order.expires_at)}`,
+      `## ${SUMI_QR_EMOJIS.CANCEL} MÃ QR ĐÃ HẾT HẠN (${ttlMinutes} PHÚT)`,
+      `• **Mã đơn:** \`${orderCode}\``,
+      `• **Số tiền:** **${formatVnd(expectedAmount)}**`,
+      `• **Hết hạn lúc:** ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(order.expires_at)}`,
     ];
-    footerLines.push(`-# MÃ£ QR Ä‘Ã£ háº¿t hiá»‡u lá»±c vÃ  Ä‘Æ°á»£c gá»¡ bá» â€” hÃ£y táº¡o lá»‡nh \`/qr\` má»›i â€¢ Táº¡o bá»Ÿi ${staffMention}`);
+    footerLines.push(`-# Mã QR đã hết hiệu lực và được gỡ bỏ — hãy tạo lệnh \`/qr\` mới • Tạo bởi ${staffMention}`);
   }
 
   if (note) {
-    footerLines.push(`-# Ghi chÃº: ${note}`);
+    footerLines.push(`-# Ghi chú: ${note}`);
   }
 
   return {
@@ -351,24 +379,24 @@ export function buildChannelNoticePayload(order = {}, eventMeta = {}) {
   if (eventType === 'paid') {
     accentColor = COLOR_PAID;
     bodyLines = [
-      `### ${SUMI_QR_EMOJIS.VERIFIED} XÃ¡c nháº­n thanh toÃ¡n tá»± Ä‘á»™ng`,
-      `${staffMention} ÄÆ¡n \`${orderCode}\` Ä‘Ã£ nháº­n Ä‘á»§ **${formatVnd(receivedAmount)}**!`,
-      `-# ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)} â€¢ SePay Auto-QR`,
+      `### ${SUMI_QR_EMOJIS.VERIFIED} Xác nhận thanh toán tự động`,
+      `${staffMention} Đơn \`${orderCode}\` đã nhận đủ **${formatVnd(receivedAmount)}**!`,
+      `-# ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)} • SePay Auto-QR`,
     ];
   } else if (eventType === 'amount_mismatch') {
     accentColor = COLOR_WARN;
     const deltaText = buildDeltaSummary(receivedAmount, expectedAmount);
     bodyLines = [
-      `### ${SUMI_QR_EMOJIS.WARN} Nháº­n lá»‡ch sá»‘ tiá»n â€” Cáº§n Staff kiá»ƒm tra`,
-      `${staffMention} ÄÆ¡n \`${orderCode}\` nháº­n **${formatVnd(receivedAmount)}** / yÃªu cáº§u **${formatVnd(expectedAmount)}** (${deltaText}).`,
-      `-# ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)} â€¢ SePay Auto-QR`,
+      `### ${SUMI_QR_EMOJIS.WARN} Nhận lệch số tiền — Cần Staff kiểm tra`,
+      `${staffMention} Đơn \`${orderCode}\` nhận **${formatVnd(receivedAmount)}** / yêu cầu **${formatVnd(expectedAmount)}** (${deltaText}).`,
+      `-# ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)} • SePay Auto-QR`,
     ];
   } else {
     accentColor = COLOR_WARN;
     bodyLines = [
-      `### ${SUMI_QR_EMOJIS.WARN} Thanh toÃ¡n trá»… (sau ${ttlMinutes} phÃºt) â€” Cáº§n xá»­ lÃ½ tay`,
-      `${staffMention} ÄÆ¡n \`${orderCode}\` nháº­n **${formatVnd(receivedAmount)}** sau khi QR háº¿t háº¡n (háº¡n ${formatVietnamTimeLabel(order.expires_at)}).`,
-      `-# ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)} â€¢ SePay Auto-QR`,
+      `### ${SUMI_QR_EMOJIS.WARN} Thanh toán trễ (sau ${ttlMinutes} phút) — Cần xử lý tay`,
+      `${staffMention} Đơn \`${orderCode}\` nhận **${formatVnd(receivedAmount)}** sau khi QR hết hạn (hạn ${formatVietnamTimeLabel(order.expires_at)}).`,
+      `-# ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)} • SePay Auto-QR`,
     ];
   }
 
@@ -410,53 +438,53 @@ export function buildAccountingLogPayload(order = {}, eventMeta = {}) {
   const orderCode = escapeInlineCode(order.order_code || '', 40);
   const expectedAmount = Number(order.expected_amount || 0);
   const receivedAmount = Number(eventMeta.transfer_amount ?? order.paid_amount ?? expectedAmount);
-  const sepayTxId = escapeInlineCode(eventMeta.sepay_tx_id || order.sepay_tx_id || 'â€”', 40) || 'â€”';
-  const note = escapeDiscordText(order.note || '', 200);
+  const sepayTxId = escapeInlineCode(eventMeta.sepay_tx_id || order.sepay_tx_id || '—', 40) || '—';
+  const note = escapeSubtextLine(order.note || '', 200);
   const txTime = eventMeta.transaction_date_utc || order.paid_at || new Date().toISOString();
   const originChannel = isValidSnowflake(order.channel_id)
     ? `<#${String(order.channel_id).trim()}>`
-    : `\`${escapeInlineCode(order.channel_id || 'â€”', 40)}\``;
+    : `\`${escapeInlineCode(order.channel_id || '—', 40)}\``;
   const staffMention = isValidSnowflake(order.staff_id) ? `<@${String(order.staff_id).trim()}>` : 'Staff';
 
   const metaByEvent = {
     paid: {
       color: COLOR_PAID,
-      title: `### ${SUMI_QR_EMOJIS.VERIFIED} [ÄÃƒ THANH TOÃN] Äá»‘i soÃ¡t SePay`,
-      badge: 'ThÃ nh cÃ´ng (Khá»›p 100%)',
+      title: `### ${SUMI_QR_EMOJIS.VERIFIED} [ĐÃ THANH TOÁN] Đối soát SePay`,
+      badge: 'Thành công (Khớp 100%)',
     },
     amount_mismatch: {
       color: COLOR_WARN,
-      title: `### ${SUMI_QR_EMOJIS.WARN} [Lá»†CH Sá» TIá»€N] Cáº£nh bÃ¡o Ä‘á»‘i soÃ¡t SePay`,
-      badge: `Lá»‡ch sá»‘ tiá»n (${buildDeltaSummary(receivedAmount, expectedAmount)})`,
+      title: `### ${SUMI_QR_EMOJIS.WARN} [LỆCH SỐ TIỀN] Cảnh báo đối soát SePay`,
+      badge: `Lệch số tiền (${buildDeltaSummary(receivedAmount, expectedAmount)})`,
     },
     paid_late: {
       color: COLOR_WARN,
-      title: `### ${SUMI_QR_EMOJIS.WARN} [THANH TOÃN TRá»„] Cáº£nh bÃ¡o Ä‘á»‘i soÃ¡t SePay`,
-      badge: `Trá»… sau ${ttlMinutes} phÃºt (ChÆ°a tá»± duyá»‡t)`,
+      title: `### ${SUMI_QR_EMOJIS.WARN} [THANH TOÁN TRỄ] Cảnh báo đối soát SePay`,
+      badge: `Trễ sau ${ttlMinutes} phút (Chưa tự duyệt)`,
     },
     duplicate_payment: {
       color: COLOR_DANGER,
-      title: `### ${SUMI_QR_EMOJIS.CANCEL} [CHUYá»‚N KHOáº¢N TRÃ™NG] Cáº£nh bÃ¡o Ä‘á»‘i soÃ¡t SePay`,
-      badge: 'Giao dá»‹ch trÃ¹ng trÃªn Ä‘Æ¡n Ä‘Ã£ thanh toÃ¡n',
+      title: `### ${SUMI_QR_EMOJIS.CANCEL} [CHUYỂN KHOẢN TRÙNG] Cảnh báo đối soát SePay`,
+      badge: 'Giao dịch trùng trên đơn đã thanh toán',
     },
   };
 
   const visual = metaByEvent[eventType];
   const lines = [
     visual.title,
-    `â€¢ **Káº¿t quáº£:** ${visual.badge}`,
-    `â€¢ **MÃ£ Ä‘Æ¡n:** \`${orderCode}\``,
-    `â€¢ **Thá»±c nháº­n:** **${formatVnd(receivedAmount)}** (YÃªu cáº§u: ${formatVnd(expectedAmount)})`,
-    `â€¢ **MÃ£ GD SePay:** \`${sepayTxId}\``,
-    `â€¢ **Thá»i gian:** ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)}`,
-    `â€¢ **KÃªnh táº¡o Ä‘Æ¡n:** ${originChannel}`,
+    `• **Kết quả:** ${visual.badge}`,
+    `• **Mã đơn:** \`${orderCode}\``,
+    `• **Thực nhận:** **${formatVnd(receivedAmount)}** (Yêu cầu: ${formatVnd(expectedAmount)})`,
+    `• **Mã GD SePay:** \`${sepayTxId}\``,
+    `• **Thời gian:** ${SUMI_QR_EMOJIS.TIMER} ${formatVietnamTimeLabel(txTime)}`,
+    `• **Kênh tạo đơn:** ${originChannel}`,
   ];
 
   const footerLines = [
-    `-# SuMi Accounting â€¢ Phá»¥ trÃ¡ch: ${staffMention}`,
+    `-# SuMi Accounting • Phụ trách: ${staffMention}`,
   ];
   if (note) {
-    footerLines.push(`-# Ghi chÃº: ${note}`);
+    footerLines.push(`-# Ghi chú: ${note}`);
   }
 
   return {

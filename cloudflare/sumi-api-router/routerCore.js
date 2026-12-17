@@ -1981,14 +1981,24 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         bodyRead = await readBoundedRequestBytes(request, SEPAY_MAX_INTERNAL_BODY_BYTES);
       } catch {
         return jsonResponse(
-          { ok: false, success: false, error: 'INVALID_JSON_BODY' },
+          {
+            ok: false,
+            success: false,
+            error: 'INVALID_JSON_BODY',
+            message: 'Dữ liệu yêu cầu không hợp lệ.',
+          },
           400,
           sepayBaseHeaders,
         );
       }
       if (!bodyRead.ok) {
         return jsonResponse(
-          { ok: false, success: false, error: 'PAYLOAD_TOO_LARGE' },
+          {
+            ok: false,
+            success: false,
+            error: 'PAYLOAD_TOO_LARGE',
+            message: 'Dữ liệu yêu cầu quá lớn (vượt giới hạn 128KB).',
+          },
           413,
           sepayBaseHeaders,
         );

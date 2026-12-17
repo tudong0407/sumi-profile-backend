@@ -312,7 +312,15 @@ export class SumiSepayQrDO {
       const parsed = await readBoundedJsonObject(request, SEPAY_MAX_INTERNAL_BODY_BYTES);
       if (!parsed.ok) {
         if (parsed.status === 413) {
-          return jsonRes({ ok: false, success: false, error: 'PAYLOAD_TOO_LARGE' }, 413);
+          return jsonRes(
+            {
+              ok: false,
+              success: false,
+              error: 'PAYLOAD_TOO_LARGE',
+              message: 'Dữ liệu yêu cầu quá lớn (vượt giới hạn 128KB).',
+            },
+            413,
+          );
         }
         return jsonRes(
           {
@@ -365,7 +373,15 @@ export class SumiSepayQrDO {
       const parsed = await readBoundedJsonObject(request, SEPAY_MAX_INTERNAL_BODY_BYTES);
       if (!parsed.ok) {
         if (parsed.status === 413) {
-          return jsonRes({ ok: false, success: false, error: 'PAYLOAD_TOO_LARGE' }, 413);
+          return jsonRes(
+            {
+              ok: false,
+              success: false,
+              error: 'PAYLOAD_TOO_LARGE',
+              message: 'Dữ liệu yêu cầu quá lớn (vượt giới hạn 128KB).',
+            },
+            413,
+          );
         }
         return jsonRes({ ok: false, success: false, error: parsed.error }, isBg ? 200 : 400);
       }
@@ -453,7 +469,10 @@ export class SumiSepayQrDO {
         const b = parsed.body;
         const rawOk = b.ok;
         const ok = rawOk === true || String(rawOk ?? '').trim().toLowerCase() === 'true';
-        const result = await this.engine.ackOutboxJob(jobId, { ok, error: b.error });
+        const rawAcctRetry = b.accounting_only_retry ?? b.accountingOnlyRetry;
+        const accountingOnlyRetry = rawAcctRetry === true
+          || String(rawAcctRetry ?? '').trim().toLowerCase() === 'true';
+        const result = await this.engine.ackOutboxJob(jobId, { ok, error: b.error, accountingOnlyRetry });
         const status = result?.ok ? 200 : (isBg ? 200 : (result?.httpStatus || 400));
         return jsonRes(result?.body || { ok: false, error: 'INTERNAL_ERROR' }, status);
       } catch (err) {

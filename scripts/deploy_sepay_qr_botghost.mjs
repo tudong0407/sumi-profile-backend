@@ -11,18 +11,30 @@
  *      - Verifies numeric snowflake `{qr_send.response.id}` (`^[0-9]+$`), immediately binds
  *        `(channel_id, message_id)` via `PATCH /api/sepay/orders/{order_code}/message?bg=1`
  *        on Cloudflare Edge (zero needless Wait 1s on the 3s Discord interaction path),
- *        and replies ephemerally to staff.
+ *        verifies `{qr_bind.response.ok} == "true"` (with 1x Wait 1s retry + explicit staff
+ *        warning if bind fails so no orphaned QR card is ever falsely confirmed), and replies
+ *        ephemerally to staff.
  *   2. `SePay QR Sync` (`buildSepayQrSyncWebhookEvent()`):
  *      - Verified live BotGhost webhook event schema:
  *        `type: 'webhookExecuted'`, `webhookId: 'v9tnaip4tvv6dbqhpx6sm'`, `guild_id: '1026096141273661450'`.
  *      - Claims pending outbox job via `POST /api/sepay/discord-jobs/claim?bg=1` with `{event_job_id}`.
  *      - Executes Discord REST `PATCH` edit -> `Wait 1s` -> verifies `{sp_edit.response.id}` (`^[0-9]+$`).
- *        If edit fails, checks `{sp_edit.response.code} == "10008"` (deleted QR message):
- *        `10008` proceeds to notice/accounting/ack `ok:true` so customer & accounting alerts are never lost;
- *        transient failures route immediately to `sp_ack_fail_api` (`{"ok":false,"error":"DISCORD_EDIT_FAILED"}`).
- *      - Otherwise continues: `POST` channel notice -> `Wait 1s` -> `POST` accounting log -> `Wait 1s`
- *        -> verifies `{sp_acct.response.id}` (`^[0-9]+$`); if accounting-only job failed, routes to
- *        `sp_ack_acct_fail_api` (`{"ok":false,"error":"DISCORD_ACCT_LOG_FAILED"}`), otherwise `sp_ack_api` (`{"ok":true}`).
+ *        If edit fails, checks `{sp_edit.response.code}`:
+ *        - Permanent message/form errors `^(10008|50005|50035)$`: proceeds to notice/accounting/ack
+ *          so customer & accounting alerts are never lost.
+ *        - Permanent channel/access/archived-thread errors `^(10003|10004|50001|50013|50024|50083)$`:
+ *          skips dead-channel notice and routes straight to accounting log (or immediate ack `ok:true`
+ *          for `expired` with 0 retries).
+ *        - Transient failures route immediately to `sp_ack_fail_api` (`{"ok":false,"error":"DISCORD_EDIT_FAILED:{sp_edit.response.code}"}`).
+ *      - Otherwise continues: `POST` channel notice -> `Wait 1s` -> verifies `{sp_notice.response.id}`
+ *        (with 1x transient retry unless permanent channel/form error) -> `POST` accounting log
+ *        -> `Wait 1s` -> verifies `{sp_acct.response.id}` (`^[0-9]+$`).
+ *      - If accounting log fails, ALWAYS routes to `sp_ack_acct_fail_api` with
+ *        `{"ok":false,"error":"DISCORD_ACCT_LOG_FAILED:{sp_acct.response.code}","accounting_only_retry":true}`
+ *        so Cloudflare DO strips edit/notice payloads and safely retries ONLY `#thanh-toan`
+ *        with zero risk of duplicating origin-channel edits or pings.
+ *      - Otherwise executes `sp_ack_api` (`{"ok":true}`) and verifies `{sp_ack.response.ok} == "true"`
+ *        (with 1x Wait 2s retry `sp_ack_retry_api` to prevent 90s stale-claim duplicate delivery).
  *
  * Usage:
  *   node scripts/deploy_sepay_qr_botghost.mjs --offline-dry-run
@@ -88,6 +100,9 @@ const DEFAULT_OFFLINE_BACKUPS = [
 const CDP_TIMEOUT_MS = 22000;
 const UNICODE_PICTO_RE = /(?:\p{Extended_Pictographic}|\uFE0F)/gu;
 const SNOWFLAKE_DIGITS_REGEX = '^[0-9]+$';
+const DISCORD_PERMANENT_MSG_ERR_REGEX = '^(10008|50005|50035)$';
+const DISCORD_PERMANENT_CH_ERR_REGEX = '^(10003|10004|50001|50013|50024|50083)$';
+const DISCORD_PERMANENT_NOTICE_ERR_REGEX = '^(10003|10004|50001|50013|50024|50083|50035)$';
 
 function stripUnicodePictographs(raw = '') {
   return String(raw || '')
@@ -194,17 +209,21 @@ function discordRestAction(gb, id, resVar, method, url, rawBody, pos = { x: 0, y
   });
 }
 
-function waitOneSecond(gb, id, pos = { x: 0, y: 0 }) {
+function waitSeconds(gb, id, seconds = '1', pos = { x: 0, y: 0 }) {
   return gb.act(
     id,
     'wait_action',
     {
-      seconds: '1',
+      seconds: String(seconds),
       unit: 'seconds',
       success_handles: false,
     },
     pos,
   );
+}
+
+function waitOneSecond(gb, id, pos = { x: 0, y: 0 }) {
+  return waitSeconds(gb, id, '1', pos);
 }
 
 function ephemeralReplyMsg(gb, id, content, pos = { x: 0, y: 0 }) {
@@ -336,17 +355,17 @@ export function buildQrAutoCommand() {
   );
   gb.link(sendApi, condSent.condId);
 
-  // Send failed branch: ephemeral permission guidance
+  // Send failed branch: ephemeral permission / channel-type guidance with exact Discord error code
   const sendErrMsg = ephemeralReplyMsg(
     gb,
     'qr_send_err_msg',
-    '<:ui_warn:1574471892511891537> Không thể gửi thẻ QR đơn `{qr_ord.response.order_code}` vào kênh <#{qr_ord.response.target_channel_id}>. Vui lòng kiểm tra quyền gửi tin nhắn của bot tại kênh đích rồi thử lại.',
+    '<:ui_warn:1574471892511891537> Không thể gửi thẻ QR đơn `{qr_ord.response.order_code}` vào kênh <#{qr_ord.response.target_channel_id}> (Mã lỗi Discord: `{qr_send.response.code}`). Vui lòng kiểm tra quyền gửi tin nhắn / loại kênh đích rồi thử lại.',
     { x: 80, y: 1240 },
   );
   gb.link(condSent.no, sendErrMsg);
 
-  // Send succeeded branch: bind message immediately on Cloudflare Edge -> ephemeral confirmation to staff
-  // (No Wait 1s here: qr_bind_api targets Cloudflare api.thodong.com, not Discord REST, saving 1,000ms on the 3s slash interaction path.)
+  // Send succeeded branch: bind message immediately on Cloudflare Edge -> verify bind ok (1x retry on transient error) -> ephemeral reply
+  // (No Wait 1s on happy path: qr_bind_api targets Cloudflare api.thodong.com, not Discord REST, saving 1,000ms on the 3s slash interaction path.)
   const bindApi = apiAction(
     gb,
     'qr_bind_api',
@@ -357,13 +376,53 @@ export function buildQrAutoCommand() {
     { x: -360, y: 1240 },
     { jsonSafeVariables: true, replaceURL: true, failOnError: false },
   );
+  const condBindOk = gb.cmp(
+    'qr_cond_bind_ok',
+    '{qr_bind.response.ok}',
+    'true',
+    'equal_to',
+    { ignoreCase: true },
+    { x: -360, y: 1420 },
+  );
+  gb.chain([condSent.yes, bindApi, condBindOk.condId]);
+
+  const bindWait1s = waitOneSecond(gb, 'qr_bind_wait_1s', { x: -120, y: 1740 });
+  const bindRetryApi = apiAction(
+    gb,
+    'qr_bind_retry_api',
+    'qr_bind_retry',
+    'PATCH',
+    `${BACKEND_BASE}/api/sepay/orders/{qr_ord.response.order_code}/message?bg=1`,
+    '{"channel_id":"{qr_send.response.channel_id}","message_id":"{qr_send.response.id}"}',
+    { x: -120, y: 1920 },
+    { jsonSafeVariables: true, replaceURL: true, failOnError: false },
+  );
+  const condBindRetryOk = gb.cmp(
+    'qr_cond_bind_retry_ok',
+    '{qr_bind_retry.response.ok}',
+    'true',
+    'equal_to',
+    { ignoreCase: true },
+    { x: -120, y: 2100 },
+  );
+  gb.chain([condBindOk.no, bindWait1s, bindRetryApi, condBindRetryOk.condId]);
+
   const doneMsg = ephemeralReplyMsg(
     gb,
     'qr_done_msg',
     '<a:pink_verified:1517785671836631231> Đã tạo mã QR đơn `{qr_ord.response.order_code}` ({qr_ord.response.amount_formatted}) tại <#{qr_send.response.channel_id}> • Hết hạn <t:{qr_ord.response.expires_at_unix}:R>.',
-    { x: -360, y: 1420 },
+    { x: -520, y: 2420 },
   );
-  gb.chain([condSent.yes, bindApi, doneMsg]);
+  gb.link(condBindOk.yes, doneMsg);
+  gb.link(condBindRetryOk.yes, doneMsg);
+
+  const bindErrMsg = ephemeralReplyMsg(
+    gb,
+    'qr_bind_err_msg',
+    '<:ui_warn:1574471892511891537> Đã gửi thẻ QR đơn `{qr_ord.response.order_code}` tại <#{qr_send.response.channel_id}> nhưng **lỗi liên kết tự động với hệ thống**. Vui lòng **xóa thẻ QR vừa gửi** rồi chạy lại `/qr` để tránh đơn không tự gỡ khi thanh toán/hết hạn!',
+    { x: 120, y: 2420 },
+  );
+  gb.link(condBindRetryOk.no, bindErrMsg);
 
   const elements = stampValidatedAllNodes(gb.elements());
   return {
@@ -445,18 +504,29 @@ export function buildSepayQrSyncWebhookEvent() {
   );
   gb.chain([condEdit.yes, editApi, waitAfterEdit, condEditOk.condId]);
 
-  // If Discord PATCH edit failed: check whether Discord returned 10008 (Unknown Message — Staff deleted QR card).
-  // - 10008 (permanent): proceed to channel notice + accounting log + ack ok:true so notifications are NEVER lost!
-  // - Other errors (transient 5xx/429/network): immediately ack ok:false so backend retries cleanly.
+  // If Discord PATCH edit failed: check permanent Discord error codes before retrying:
+  // - 10008/50005/50035 (deleted/uneditable message, channel still writable): proceed to channel notice + accounting log.
+  // - 10003/10004/50001/50013/50024/50083 (deleted/archived/inaccessible channel): skip dead-channel notice and jump straight to accounting log (or immediate ack ok:true for expired, zero retries).
+  // - Transient errors (5xx/429/network): immediately ack ok:false with Discord code so Cloudflare DO retries cleanly.
   const condEditDeleted = gb.cmp(
     'sp_cond_edit_deleted',
     '{sp_edit.response.code}',
-    '10008',
-    'equal_to',
+    DISCORD_PERMANENT_MSG_ERR_REGEX,
+    'matches_pattern',
     { ignoreCase: false },
     { x: -660, y: 1740 },
   );
   gb.link(condEditOk.no, condEditDeleted.condId);
+
+  const condEditChDeleted = gb.cmp(
+    'sp_cond_edit_ch_deleted',
+    '{sp_edit.response.code}',
+    DISCORD_PERMANENT_CH_ERR_REGEX,
+    'matches_pattern',
+    { ignoreCase: false },
+    { x: -860, y: 2060 },
+  );
+  gb.link(condEditDeleted.no, condEditChDeleted.condId);
 
   const ackFailApi = apiAction(
     gb,
@@ -464,13 +534,13 @@ export function buildSepayQrSyncWebhookEvent() {
     'sp_ack_fail',
     'POST',
     `${BACKEND_BASE}/api/sepay/discord-jobs/{sync_job.response.job_id}/ack?bg=1`,
-    '{"ok":false,"error":"DISCORD_EDIT_FAILED"}',
-    { x: -900, y: 2060 },
+    '{"ok":false,"error":"DISCORD_EDIT_FAILED:{sp_edit.response.code}"}',
+    { x: -1080, y: 2380 },
     { jsonSafeVariables: true, replaceURL: true, failOnError: false },
   );
-  gb.link(condEditDeleted.no, ackFailApi);
+  gb.link(condEditChDeleted.no, ackFailApi);
 
-  // Step 3b: Converging Channel Notice (`POST`)
+  // Step 3b: Converging Channel Notice (`POST`, with 1x transient retry unless permanent channel/form error)
   const condNotice = gb.cmp(
     'sp_cond_notice',
     '{sync_job.response.has_channel_notice}',
@@ -493,7 +563,38 @@ export function buildSepayQrSyncWebhookEvent() {
     { x: -240, y: 2380 },
   );
   const waitAfterNotice = waitOneSecond(gb, 'sp_wait_after_notice', { x: -240, y: 2560 });
-  gb.chain([condNotice.yes, noticeApi, waitAfterNotice]);
+  const condNoticeOk = gb.cmp(
+    'sp_cond_notice_ok',
+    '{sp_notice.response.id}',
+    SNOWFLAKE_DIGITS_REGEX,
+    'matches_pattern',
+    { ignoreCase: false },
+    { x: -240, y: 2740 },
+  );
+  gb.chain([condNotice.yes, noticeApi, waitAfterNotice, condNoticeOk.condId]);
+
+  const condNoticePerm = gb.cmp(
+    'sp_cond_notice_perm',
+    '{sp_notice.response.code}',
+    DISCORD_PERMANENT_NOTICE_ERR_REGEX,
+    'matches_pattern',
+    { ignoreCase: false },
+    { x: -480, y: 3060 },
+  );
+  gb.link(condNoticeOk.no, condNoticePerm.condId);
+
+  const waitNoticeRetry = waitOneSecond(gb, 'sp_wait_notice_retry', { x: -720, y: 3380 });
+  const noticeRetryApi = discordRestAction(
+    gb,
+    'sp_notice_retry_api',
+    'sp_notice_retry',
+    'POST',
+    'https://discord.com/api/v10/channels/{sync_job.response.channel_id}/messages',
+    '{sync_job.response.channel_notice_payload_json}',
+    { x: -720, y: 3560 },
+  );
+  const waitAfterNoticeRetry = waitOneSecond(gb, 'sp_wait_after_notice_retry', { x: -720, y: 3740 });
+  gb.chain([condNoticePerm.no, waitNoticeRetry, noticeRetryApi, waitAfterNoticeRetry]);
 
   // Step 3c: Converging Accounting Log (`POST`)
   const condAcct = gb.cmp(
@@ -502,10 +603,13 @@ export function buildSepayQrSyncWebhookEvent() {
     'true',
     'equal_to',
     { ignoreCase: true },
-    { x: 0, y: 2760 },
+    { x: 0, y: 3960 },
   );
-  gb.link(waitAfterNotice, condAcct.condId);
+  gb.link(condNoticeOk.yes, condAcct.condId);
+  gb.link(condNoticePerm.yes, condAcct.condId);
+  gb.link(waitAfterNoticeRetry, condAcct.condId);
   gb.link(condNotice.no, condAcct.condId);
+  gb.link(condEditChDeleted.yes, condAcct.condId);
 
   const acctApi = discordRestAction(
     gb,
@@ -514,54 +618,35 @@ export function buildSepayQrSyncWebhookEvent() {
     'POST',
     'https://discord.com/api/v10/channels/{sync_job.response.accounting_channel_id}/messages',
     '{sync_job.response.accounting_payload_json}',
-    { x: -240, y: 3080 },
+    { x: -240, y: 4280 },
   );
-  const waitAfterAcct = waitOneSecond(gb, 'sp_wait_after_acct', { x: -240, y: 3260 });
+  const waitAfterAcct = waitOneSecond(gb, 'sp_wait_after_acct', { x: -240, y: 4460 });
   const condAcctOk = gb.cmp(
     'sp_cond_acct_ok',
     '{sp_acct.response.id}',
     SNOWFLAKE_DIGITS_REGEX,
     'matches_pattern',
     { ignoreCase: false },
-    { x: -240, y: 3440 },
+    { x: -240, y: 4640 },
   );
   gb.chain([condAcct.yes, acctApi, waitAfterAcct, condAcctOk.condId]);
 
-  // If accounting log failed on an accounting-only job (has_edit != true AND has_channel_notice != true),
-  // ack ok:false so backend retries with zero risk of duplicating edits or customer channel pings.
-  const condAcctNoEdit = gb.cmp(
-    'sp_cond_acct_no_edit',
-    '{sync_job.response.has_edit}',
-    'true',
-    'not',
-    { ignoreCase: true },
-    { x: -540, y: 3760 },
-  );
-  gb.link(condAcctOk.no, condAcctNoEdit.condId);
-
-  const condAcctNoNotice = gb.cmp(
-    'sp_cond_acct_no_notice',
-    '{sync_job.response.has_channel_notice}',
-    'true',
-    'not',
-    { ignoreCase: true },
-    { x: -780, y: 4080 },
-  );
-  gb.link(condAcctNoEdit.yes, condAcctNoNotice.condId);
-
+  // Whenever #thanh-toan accounting POST fails (429/5xx/network), ALWAYS ack ok:false with
+  // accounting_only_retry:true so Cloudflare DO strips edit/notice payloads on this outbox row
+  // and safely retries ONLY #thanh-toan with exponential backoff (zero duplicate channel pings/edits!).
   const ackAcctFailApi = apiAction(
     gb,
     'sp_ack_acct_fail_api',
     'sp_ack_acct_fail',
     'POST',
     `${BACKEND_BASE}/api/sepay/discord-jobs/{sync_job.response.job_id}/ack?bg=1`,
-    '{"ok":false,"error":"DISCORD_ACCT_LOG_FAILED"}',
-    { x: -980, y: 4400 },
+    '{"ok":false,"error":"DISCORD_ACCT_LOG_FAILED:{sp_acct.response.code}","accounting_only_retry":true}',
+    { x: -640, y: 4960 },
     { jsonSafeVariables: true, replaceURL: true, failOnError: false },
   );
-  gb.link(condAcctNoNotice.yes, ackAcctFailApi);
+  gb.link(condAcctOk.no, ackAcctFailApi);
 
-  // Step 3d: Converging Success Ack (`POST /api/sepay/discord-jobs/{job_id}/ack?bg=1`)
+  // Step 3d: Converging Success Ack (`POST /api/sepay/discord-jobs/{job_id}/ack?bg=1`, with 1x Wait 2s retry to prevent 90s stale-claim duplicates)
   const ackApi = apiAction(
     gb,
     'sp_ack_api',
@@ -569,13 +654,34 @@ export function buildSepayQrSyncWebhookEvent() {
     'POST',
     `${BACKEND_BASE}/api/sepay/discord-jobs/{sync_job.response.job_id}/ack?bg=1`,
     '{"ok":true}',
-    { x: 0, y: 4400 },
+    { x: 0, y: 4960 },
     { jsonSafeVariables: true, replaceURL: true, failOnError: false },
   );
   gb.link(condAcctOk.yes, ackApi);
-  gb.link(condAcctNoEdit.no, ackApi);
-  gb.link(condAcctNoNotice.no, ackApi);
   gb.link(condAcct.no, ackApi);
+
+  const condAckOk = gb.cmp(
+    'sp_cond_ack_ok',
+    '{sp_ack.response.ok}',
+    'true',
+    'equal_to',
+    { ignoreCase: true },
+    { x: 0, y: 5140 },
+  );
+  gb.link(ackApi, condAckOk.condId);
+
+  const waitAckRetry = waitSeconds(gb, 'sp_wait_ack_retry', '2', { x: 240, y: 5460 });
+  const ackRetryApi = apiAction(
+    gb,
+    'sp_ack_retry_api',
+    'sp_ack_retry',
+    'POST',
+    `${BACKEND_BASE}/api/sepay/discord-jobs/{sync_job.response.job_id}/ack?bg=1`,
+    '{"ok":true}',
+    { x: 240, y: 5640 },
+    { jsonSafeVariables: true, replaceURL: true, failOnError: false },
+  );
+  gb.chain([condAckOk.no, waitAckRetry, ackRetryApi]);
 
   const elements = stampValidatedAllNodes(gb.elements());
   return {
@@ -780,6 +886,11 @@ export function verifyPostSaveSepayInventory(postInv) {
   if (!qrBindNode || qrBindNode?.data?.data?.type !== 'api_action') {
     throw new Error('Post-save audit failed: /qr missing qr_bind_api');
   }
+  const qrBindRetryNode = qrEls.find((e) => e.id === 'qr_bind_retry_api');
+  const qrBindErrNode = qrEls.find((e) => e.id === 'qr_bind_err_msg');
+  if (!qrBindRetryNode || !qrBindErrNode) {
+    throw new Error('Post-save audit failed: /qr missing qr_bind_retry_api or qr_bind_err_msg guard');
+  }
 
   const syncRoot = syncEls.find((e) => e.id === 'root');
   const syncEventType = syncRoot?.data?.data?.type || null;
@@ -791,32 +902,51 @@ export function verifyPostSaveSepayInventory(postInv) {
     );
   }
 
-  for (const rawNodeId of ['sp_edit_api', 'sp_notice_api', 'sp_acct_api']) {
+  for (const rawNodeId of ['sp_edit_api', 'sp_notice_api', 'sp_notice_retry_api', 'sp_acct_api']) {
     const node = syncEls.find((e) => e.id === rawNodeId);
     if (node?.data?.data?.request_options?.options?.jsonSafeVariables !== false) {
       throw new Error(`Post-save audit failed: ${rawNodeId} must keep jsonSafeVariables === false`);
     }
   }
-  for (const waitId of ['sp_wait_after_edit', 'sp_wait_after_notice', 'sp_wait_after_acct']) {
+  for (const waitId of ['sp_wait_after_edit', 'sp_wait_after_notice', 'sp_wait_notice_retry', 'sp_wait_after_notice_retry', 'sp_wait_after_acct']) {
     const w = syncEls.find((e) => e.id === waitId);
     if (w?.data?.data?.type !== 'wait_action' || String(w?.data?.data?.seconds) !== '1') {
       throw new Error(`Post-save audit failed: missing 1s Wait block ${waitId}`);
     }
+  }
+  const ackRetryWait = syncEls.find((e) => e.id === 'sp_wait_ack_retry');
+  if (ackRetryWait?.data?.data?.type !== 'wait_action' || String(ackRetryWait?.data?.data?.seconds) !== '2') {
+    throw new Error('Post-save audit failed: missing 2s Wait block sp_wait_ack_retry');
+  }
+  const ackRetryApiNode = syncEls.find((e) => e.id === 'sp_ack_retry_api');
+  if (!ackRetryApiNode || !String(ackRetryApiNode?.data?.data?.request_options?.rawBody || '').includes('"ok":true')) {
+    throw new Error('Post-save audit failed: SePay QR Sync missing sp_ack_retry_api');
   }
   const ackFailNode = syncEls.find((e) => e.id === 'sp_ack_fail_api');
   if (!ackFailNode || !String(ackFailNode?.data?.data?.request_options?.rawBody || '').includes('"ok":false')) {
     throw new Error('Post-save audit failed: SePay QR Sync missing sp_ack_fail_api retry ack');
   }
   const editDeletedYes = syncEls.find((e) => e.id === 'sp_cond_edit_deleted_yes');
-  if (editDeletedYes?.data?.data?.type !== 'equal_to' || String(editDeletedYes?.data?.data?.comparison_value) !== '10008') {
-    throw new Error('Post-save audit failed: SePay QR Sync missing sp_cond_edit_deleted 10008 guard');
+  if (
+    editDeletedYes?.data?.data?.type !== 'matches_pattern'
+    || String(editDeletedYes?.data?.data?.comparison_value) !== DISCORD_PERMANENT_MSG_ERR_REGEX
+  ) {
+    throw new Error('Post-save audit failed: SePay QR Sync missing sp_cond_edit_deleted permanent message-error regex guard');
+  }
+  const editChDeletedYes = syncEls.find((e) => e.id === 'sp_cond_edit_ch_deleted_yes');
+  if (
+    editChDeletedYes?.data?.data?.type !== 'matches_pattern'
+    || String(editChDeletedYes?.data?.data?.comparison_value) !== DISCORD_PERMANENT_CH_ERR_REGEX
+  ) {
+    throw new Error('Post-save audit failed: SePay QR Sync missing sp_cond_edit_ch_deleted permanent channel-error regex guard');
   }
   const ackAcctFailNode = syncEls.find((e) => e.id === 'sp_ack_acct_fail_api');
   if (
     !ackAcctFailNode
-    || !String(ackAcctFailNode?.data?.data?.request_options?.rawBody || '').includes('"DISCORD_ACCT_LOG_FAILED"')
+    || !String(ackAcctFailNode?.data?.data?.request_options?.rawBody || '').includes('"DISCORD_ACCT_LOG_FAILED:')
+    || !String(ackAcctFailNode?.data?.data?.request_options?.rawBody || '').includes('"accounting_only_retry":true')
   ) {
-    throw new Error('Post-save audit failed: SePay QR Sync missing sp_ack_acct_fail_api retry ack');
+    throw new Error('Post-save audit failed: SePay QR Sync missing sp_ack_acct_fail_api accounting_only_retry ack');
   }
 
   let webhooksEnabled = null;

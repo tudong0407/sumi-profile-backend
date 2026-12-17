@@ -80,13 +80,34 @@ export function formatVnd(amount) {
   return `${sign}${grouped} VND`;
 }
 
+function stripLoneSurrogates(str) {
+  let out = '';
+  const s = String(str ?? '');
+  for (let i = 0; i < s.length; i += 1) {
+    const code = s.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += s[i] + s[i + 1];
+        i += 1;
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      continue;
+    }
+    out += s[i];
+  }
+  return out;
+}
+
 /**
  * Sanitize arbitrary user/bank text before placing into Discord markdown.
- * Neutralizes `@everyone`, `@here`, role/user mentions, and consecutive backticks.
+ * Neutralizes `@everyone`, `@here`, role/user mentions, lone UTF-16 surrogates, and consecutive backticks.
  */
 export function escapeDiscordText(raw, maxLen = 200) {
   if (raw === null || raw === undefined) return '';
-  let text = String(raw)
+  let text = stripLoneSurrogates(String(raw))
     .replace(/\r\n?/g, '\n')
     // Strip ASCII control characters except newline
     .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '')
@@ -102,9 +123,16 @@ export function escapeDiscordText(raw, maxLen = 200) {
     .replace(/`{2,}/g, (match) => match.split('').join('\u200b'));
 
   if (Number.isInteger(maxLen) && maxLen > 0 && text.length > maxLen) {
-    return `${text.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+    return `${stripLoneSurrogates(text.slice(0, Math.max(1, maxLen - 1))).trimEnd()}…`;
   }
   return text;
+}
+
+/**
+ * Sanitize single-line Discord subtext (`-# ...`) so embedded newlines cannot break out of subtext styling.
+ */
+function escapeSubtextLine(raw, maxLen = 200) {
+  return escapeDiscordText(raw, maxLen).replace(/\n+/g, ' ').replace(/\s{2,}/g, ' ').trim();
 }
 
 /**
@@ -160,7 +188,7 @@ export function buildPendingQrMessagePayload(order = {}) {
   const accountNameBox = escapeCodeBlock(order.account_name || 'Lê Văn Kiệt', 80);
   const accountNumberBox = escapeCodeBlock(order.account_number || '', 40);
   const orderCodeBox = escapeCodeBlock(order.order_code || '', 40);
-  const note = escapeDiscordText(order.note || '', 200);
+  const note = escapeSubtextLine(order.note || '', 200);
   const expiresMs = Date.parse(order.expires_at);
   const expiresUnix = Number.isFinite(expiresMs)
     ? Math.floor(expiresMs / 1000)
@@ -243,7 +271,7 @@ export function buildEditedOrderMessagePayload(order = {}, eventMeta = {}) {
   const orderCode = escapeInlineCode(order.order_code || '', 40);
   const expectedAmount = Number(order.expected_amount || 0);
   const receivedAmount = Number(eventMeta.transfer_amount ?? order.paid_amount ?? expectedAmount);
-  const note = escapeDiscordText(order.note || '', 200);
+  const note = escapeSubtextLine(order.note || '', 200);
   const txTime = eventMeta.transaction_date_utc || order.paid_at || eventMeta.occurred_at || new Date().toISOString();
   const staffMention = isValidSnowflake(order.staff_id) ? `<@${String(order.staff_id).trim()}>` : 'Staff';
 
@@ -411,7 +439,7 @@ export function buildAccountingLogPayload(order = {}, eventMeta = {}) {
   const expectedAmount = Number(order.expected_amount || 0);
   const receivedAmount = Number(eventMeta.transfer_amount ?? order.paid_amount ?? expectedAmount);
   const sepayTxId = escapeInlineCode(eventMeta.sepay_tx_id || order.sepay_tx_id || '—', 40) || '—';
-  const note = escapeDiscordText(order.note || '', 200);
+  const note = escapeSubtextLine(order.note || '', 200);
   const txTime = eventMeta.transaction_date_utc || order.paid_at || new Date().toISOString();
   const originChannel = isValidSnowflake(order.channel_id)
     ? `<#${String(order.channel_id).trim()}>`

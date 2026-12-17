@@ -331,6 +331,12 @@ test('buildQrAutoCommand() produces valid /qr slash graph preserving 8 roles, op
   const sendErrMsg = nodes.get('qr_send_err_msg');
   assert.equal(sendErrMsg.data.data.ephemeral, true);
   assert.ok(sendErrMsg.data.data.message.content.includes('<#{qr_ord.response.target_channel_id}>'));
+  assert.ok(sendErrMsg.data.data.message.content.includes('{qr_send.response.code}'));
+
+  const bindErrMsg = nodes.get('qr_bind_err_msg');
+  assert.ok(bindErrMsg);
+  assert.equal(bindErrMsg.data.data.ephemeral, true);
+  assert.ok(bindErrMsg.data.data.message.content.includes('{qr_ord.response.order_code}'));
 
   const doneMsg = nodes.get('qr_done_msg');
   assert.equal(doneMsg.data.data.ephemeral, true);
@@ -341,7 +347,7 @@ test('buildQrAutoCommand() produces valid /qr slash graph preserving 8 roles, op
   assert.ok(doneContent.includes('<#{qr_send.response.channel_id}>'));
   assert.ok(doneContent.includes('<t:{qr_ord.response.expires_at_unix}:R>'));
 
-  // Behavioral simulation across all 3 runtime branches
+  // Behavioral simulation across all 5 runtime branches (including bind retry + bind failure guard!)
   assert.deepEqual(
     simulateBotGhostFlow(cmd.elements, { '{qr_ord.response.ok}': 'false' }),
     ['qr_ord_api', 'qr_err_msg'],
@@ -357,8 +363,27 @@ test('buildQrAutoCommand() produces valid /qr slash graph preserving 8 roles, op
     simulateBotGhostFlow(cmd.elements, {
       '{qr_ord.response.ok}': 'true',
       '{qr_send.response.id}': '1582000000000000001',
+      '{qr_bind.response.ok}': 'true',
     }),
     ['qr_ord_api', 'qr_send_api', 'qr_bind_api', 'qr_done_msg'],
+  );
+  assert.deepEqual(
+    simulateBotGhostFlow(cmd.elements, {
+      '{qr_ord.response.ok}': 'true',
+      '{qr_send.response.id}': '1582000000000000001',
+      '{qr_bind.response.ok}': 'false',
+      '{qr_bind_retry.response.ok}': 'true',
+    }),
+    ['qr_ord_api', 'qr_send_api', 'qr_bind_api', 'qr_bind_wait_1s', 'qr_bind_retry_api', 'qr_done_msg'],
+  );
+  assert.deepEqual(
+    simulateBotGhostFlow(cmd.elements, {
+      '{qr_ord.response.ok}': 'true',
+      '{qr_send.response.id}': '1582000000000000001',
+      '{qr_bind.response.ok}': '',
+      '{qr_bind_retry.response.ok}': '',
+    }),
+    ['qr_ord_api', 'qr_send_api', 'qr_bind_api', 'qr_bind_wait_1s', 'qr_bind_retry_api', 'qr_bind_err_msg'],
   );
 });
 
@@ -424,39 +449,44 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
   assert.equal(acctApi.data.data.request_options.options.jsonSafeVariables, false);
   assert.equal(acctApi.data.data.request_options.rawBody, '{sync_job.response.accounting_payload_json}');
 
-  // Mandatory 1s wait blocks between consecutive Discord REST calls & ack
-  for (const waitId of ['sp_wait_after_edit', 'sp_wait_after_notice', 'sp_wait_after_acct']) {
+  // Mandatory Wait blocks for Discord REST pacing and ack retry
+  for (const waitId of ['sp_wait_after_edit', 'sp_wait_after_notice', 'sp_wait_notice_retry', 'sp_wait_after_notice_retry', 'sp_wait_after_acct']) {
     const w = nodes.get(waitId);
     assert.ok(w, `Missing Wait 1s node ${waitId}`);
     assert.equal(w.data.data.type, 'wait_action');
     assert.equal(w.data.data.seconds, '1');
     assert.equal(w.data.data.unit, 'seconds');
   }
+  const ackRetryWait = nodes.get('sp_wait_ack_retry');
+  assert.ok(ackRetryWait);
+  assert.equal(ackRetryWait.data.data.type, 'wait_action');
+  assert.equal(ackRetryWait.data.data.seconds, '2');
+  assert.equal(ackRetryWait.data.data.unit, 'seconds');
 
-  // Edit verification, 10008 deleted-message guard, accounting-only retry guard, & ack nodes (unique names!)
+  // Edit verification, permanent Discord error regex guards, notice retry, accounting_only_retry & ack retry
   const editOkYes = nodes.get('sp_cond_edit_ok_yes');
   assert.equal(editOkYes.data.data.type, 'matches_pattern');
   assert.equal(editOkYes.data.data.comparison_value, '^[0-9]+$');
 
   const editDeletedYes = nodes.get('sp_cond_edit_deleted_yes');
   assert.ok(editDeletedYes);
-  assert.equal(editDeletedYes.data.data.type, 'equal_to');
-  assert.equal(editDeletedYes.data.data.comparison_value, '10008');
+  assert.equal(editDeletedYes.data.data.type, 'matches_pattern');
+  assert.equal(editDeletedYes.data.data.comparison_value, '^(10008|50005|50035)$');
+
+  const editChDeletedYes = nodes.get('sp_cond_edit_ch_deleted_yes');
+  assert.ok(editChDeletedYes);
+  assert.equal(editChDeletedYes.data.data.type, 'matches_pattern');
+  assert.equal(editChDeletedYes.data.data.comparison_value, '^(10003|10004|50001|50013|50024|50083)$');
+
+  const noticePermYes = nodes.get('sp_cond_notice_perm_yes');
+  assert.ok(noticePermYes);
+  assert.equal(noticePermYes.data.data.type, 'matches_pattern');
+  assert.equal(noticePermYes.data.data.comparison_value, '^(10003|10004|50001|50013|50024|50083|50035)$');
 
   const acctOkYes = nodes.get('sp_cond_acct_ok_yes');
   assert.ok(acctOkYes);
   assert.equal(acctOkYes.data.data.type, 'matches_pattern');
   assert.equal(acctOkYes.data.data.comparison_value, '^[0-9]+$');
-
-  const acctNoEditYes = nodes.get('sp_cond_acct_no_edit_yes');
-  assert.ok(acctNoEditYes);
-  assert.equal(acctNoEditYes.data.data.type, 'not');
-  assert.equal(acctNoEditYes.data.data.comparison_value, 'true');
-
-  const acctNoNoticeYes = nodes.get('sp_cond_acct_no_notice_yes');
-  assert.ok(acctNoNoticeYes);
-  assert.equal(acctNoNoticeYes.data.data.type, 'not');
-  assert.equal(acctNoNoticeYes.data.data.comparison_value, 'true');
 
   const ackOk = nodes.get('sp_ack_api');
   assert.equal(ackOk.data.data.name, 'sp_ack');
@@ -470,7 +500,7 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
   assert.equal(ackFail.data.data.request_options.options.jsonSafeVariables, true);
   assert.deepEqual(JSON.parse(ackFail.data.data.request_options.rawBody), {
     ok: false,
-    error: 'DISCORD_EDIT_FAILED',
+    error: 'DISCORD_EDIT_FAILED:{sp_edit.response.code}',
   });
 
   const ackAcctFail = nodes.get('sp_ack_acct_fail_api');
@@ -480,7 +510,8 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
   assert.equal(ackAcctFail.data.data.request_options.options.jsonSafeVariables, true);
   assert.deepEqual(JSON.parse(ackAcctFail.data.data.request_options.rawBody), {
     ok: false,
-    error: 'DISCORD_ACCT_LOG_FAILED',
+    error: 'DISCORD_ACCT_LOG_FAILED:{sp_acct.response.code}',
+    accounting_only_retry: true,
   });
 
   // Behavioral simulation across all runtime DAG paths
@@ -490,15 +521,17 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
     ['sp_claim_api'],
   );
 
-  // 2. Full paid job (edit OK + channel notice + accounting log OK + ack ok:true)
+  // 2. Full paid job (edit OK + notice OK + accounting OK + ack ok:true)
   assert.deepEqual(
     simulateBotGhostFlow(ev.elements, {
       '{sync_job.response.has_job}': 'true',
       '{sync_job.response.has_edit}': 'true',
       '{sp_edit.response.id}': '1582000000000000099',
       '{sync_job.response.has_channel_notice}': 'true',
+      '{sp_notice.response.id}': '1582000000000000100',
       '{sync_job.response.has_accounting_log}': 'true',
       '{sp_acct.response.id}': '1582000000000000101',
+      '{sp_ack.response.ok}': 'true',
     }),
     [
       'sp_claim_api',
@@ -520,6 +553,7 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
       '{sp_edit.response.id}': '1582000000000000099',
       '{sync_job.response.has_channel_notice}': 'false',
       '{sync_job.response.has_accounting_log}': 'false',
+      '{sp_ack.response.ok}': 'true',
     }),
     ['sp_claim_api', 'sp_edit_api', 'sp_wait_after_edit', 'sp_ack_api'],
   );
@@ -532,6 +566,7 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
       '{sync_job.response.has_channel_notice}': 'false',
       '{sync_job.response.has_accounting_log}': 'true',
       '{sp_acct.response.id}': '1582000000000000102',
+      '{sp_ack.response.ok}': 'true',
     }),
     ['sp_claim_api', 'sp_acct_api', 'sp_wait_after_acct', 'sp_ack_api'],
   );
@@ -549,30 +584,34 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
     ['sp_claim_api', 'sp_edit_api', 'sp_wait_after_edit', 'sp_ack_fail_api'],
   );
 
-  // 6. I7c: Permanent Discord 404 code 10008 (Unknown Message — Staff deleted QR card) -> STILL sends notice + accounting + ack ok:true!
-  assert.deepEqual(
-    simulateBotGhostFlow(ev.elements, {
-      '{sync_job.response.has_job}': 'true',
-      '{sync_job.response.has_edit}': 'true',
-      '{sp_edit.response.id}': '',
-      '{sp_edit.response.code}': '10008',
-      '{sync_job.response.has_channel_notice}': 'true',
-      '{sync_job.response.has_accounting_log}': 'true',
-      '{sp_acct.response.id}': '1582000000000000103',
-    }),
-    [
-      'sp_claim_api',
-      'sp_edit_api',
-      'sp_wait_after_edit',
-      'sp_notice_api',
-      'sp_wait_after_notice',
-      'sp_acct_api',
-      'sp_wait_after_acct',
-      'sp_ack_api',
-    ],
-  );
+  // 6. Permanent message/form errors (10008, 50005, 50035) -> channel alive, STILL sends notice + accounting + ack ok:true!
+  for (const msgCode of ['10008', '50005', '50035']) {
+    assert.deepEqual(
+      simulateBotGhostFlow(ev.elements, {
+        '{sync_job.response.has_job}': 'true',
+        '{sync_job.response.has_edit}': 'true',
+        '{sp_edit.response.id}': '',
+        '{sp_edit.response.code}': msgCode,
+        '{sync_job.response.has_channel_notice}': 'true',
+        '{sp_notice.response.id}': '1582000000000000105',
+        '{sync_job.response.has_accounting_log}': 'true',
+        '{sp_acct.response.id}': '1582000000000000103',
+        '{sp_ack.response.ok}': 'true',
+      }),
+      [
+        'sp_claim_api',
+        'sp_edit_api',
+        'sp_wait_after_edit',
+        'sp_notice_api',
+        'sp_wait_after_notice',
+        'sp_acct_api',
+        'sp_wait_after_acct',
+        'sp_ack_api',
+      ],
+    );
+  }
 
-  // 7. I7c: Accounting-only job (duplicate_payment) fails -> routes to sp_ack_acct_fail_api (ok:false) for clean retry!
+  // 7. Accounting failure on ANY job (accounting-only OR after edit/notice succeeded) -> ALWAYS routes to sp_ack_acct_fail_api (accounting_only_retry: true)!
   assert.deepEqual(
     simulateBotGhostFlow(ev.elements, {
       '{sync_job.response.has_job}': 'true',
@@ -583,24 +622,13 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
     }),
     ['sp_claim_api', 'sp_acct_api', 'sp_wait_after_acct', 'sp_ack_acct_fail_api'],
   );
-
-  // 8. I7c: Accounting fails AFTER notice/edit already ran -> completes via sp_ack_api (ok:true) so customer pings are NEVER duplicated!
-  assert.deepEqual(
-    simulateBotGhostFlow(ev.elements, {
-      '{sync_job.response.has_job}': 'true',
-      '{sync_job.response.has_edit}': 'false',
-      '{sync_job.response.has_channel_notice}': 'true',
-      '{sync_job.response.has_accounting_log}': 'true',
-      '{sp_acct.response.id}': '',
-    }),
-    ['sp_claim_api', 'sp_notice_api', 'sp_wait_after_notice', 'sp_acct_api', 'sp_wait_after_acct', 'sp_ack_api'],
-  );
   assert.deepEqual(
     simulateBotGhostFlow(ev.elements, {
       '{sync_job.response.has_job}': 'true',
       '{sync_job.response.has_edit}': 'true',
       '{sp_edit.response.id}': '1582000000000000099',
       '{sync_job.response.has_channel_notice}': 'true',
+      '{sp_notice.response.id}': '1582000000000000100',
       '{sync_job.response.has_accounting_log}': 'true',
       '{sp_acct.response.id}': '',
     }),
@@ -612,7 +640,103 @@ test('buildSepayQrSyncWebhookEvent() uses verified webhookExecuted schema, Wait 
       'sp_wait_after_notice',
       'sp_acct_api',
       'sp_wait_after_acct',
+      'sp_ack_acct_fail_api',
+    ],
+  );
+
+  // 8. Permanent channel/access/archived-thread errors (10003, 10004, 50001, 50013, 50024, 50083):
+  for (const chCode of ['10003', '10004', '50001', '50013', '50024', '50083']) {
+    // (a) Expired job -> skips notice & accounting, immediately acks ok:true (0 retries, 0 wasted POSTs!)
+    assert.deepEqual(
+      simulateBotGhostFlow(ev.elements, {
+        '{sync_job.response.has_job}': 'true',
+        '{sync_job.response.has_edit}': 'true',
+        '{sp_edit.response.id}': '',
+        '{sp_edit.response.code}': chCode,
+        '{sync_job.response.has_channel_notice}': 'false',
+        '{sync_job.response.has_accounting_log}': 'false',
+        '{sp_ack.response.ok}': 'true',
+      }),
+      ['sp_claim_api', 'sp_edit_api', 'sp_wait_after_edit', 'sp_ack_api'],
+    );
+    // (b) Paid/mismatch/late -> skips dead-channel notice, posts accounting log to #thanh-toan, acks ok:true!
+    assert.deepEqual(
+      simulateBotGhostFlow(ev.elements, {
+        '{sync_job.response.has_job}': 'true',
+        '{sync_job.response.has_edit}': 'true',
+        '{sp_edit.response.id}': '',
+        '{sp_edit.response.code}': chCode,
+        '{sync_job.response.has_channel_notice}': 'true',
+        '{sync_job.response.has_accounting_log}': 'true',
+        '{sp_acct.response.id}': '1582000000000000104',
+        '{sp_ack.response.ok}': 'true',
+      }),
+      ['sp_claim_api', 'sp_edit_api', 'sp_wait_after_edit', 'sp_acct_api', 'sp_wait_after_acct', 'sp_ack_api'],
+    );
+  }
+
+  // 9. Notice transient failure retries once (Wait 1s -> sp_notice_retry_api -> Wait 1s -> accounting), whereas permanent notice failure skips retry!
+  assert.deepEqual(
+    simulateBotGhostFlow(ev.elements, {
+      '{sync_job.response.has_job}': 'true',
+      '{sync_job.response.has_edit}': 'false',
+      '{sync_job.response.has_channel_notice}': 'true',
+      '{sp_notice.response.id}': '',
+      '{sp_notice.response.code}': '503',
+      '{sync_job.response.has_accounting_log}': 'true',
+      '{sp_acct.response.id}': '1582000000000000108',
+      '{sp_ack.response.ok}': 'true',
+    }),
+    [
+      'sp_claim_api',
+      'sp_notice_api',
+      'sp_wait_after_notice',
+      'sp_wait_notice_retry',
+      'sp_notice_retry_api',
+      'sp_wait_after_notice_retry',
+      'sp_acct_api',
+      'sp_wait_after_acct',
       'sp_ack_api',
+    ],
+  );
+  assert.deepEqual(
+    simulateBotGhostFlow(ev.elements, {
+      '{sync_job.response.has_job}': 'true',
+      '{sync_job.response.has_edit}': 'false',
+      '{sync_job.response.has_channel_notice}': 'true',
+      '{sp_notice.response.id}': '',
+      '{sp_notice.response.code}': '10003',
+      '{sync_job.response.has_accounting_log}': 'true',
+      '{sp_acct.response.id}': '1582000000000000109',
+      '{sp_ack.response.ok}': 'true',
+    }),
+    [
+      'sp_claim_api',
+      'sp_notice_api',
+      'sp_wait_after_notice',
+      'sp_acct_api',
+      'sp_wait_after_acct',
+      'sp_ack_api',
+    ],
+  );
+
+  // 10. Success ack transient failure triggers Wait 2s -> sp_ack_retry_api to prevent 90s stale-claim duplicates!
+  assert.deepEqual(
+    simulateBotGhostFlow(ev.elements, {
+      '{sync_job.response.has_job}': 'true',
+      '{sync_job.response.has_edit}': 'false',
+      '{sync_job.response.has_channel_notice}': 'false',
+      '{sync_job.response.has_accounting_log}': 'true',
+      '{sp_acct.response.id}': '1582000000000000110',
+      '{sp_ack.response.ok}': '',
+    }),
+    [
+      'sp_claim_api',
+      'sp_acct_api',
+      'sp_wait_after_acct',
+      'sp_ack_api',
+      'sp_wait_ack_retry',
+      'sp_ack_retry_api',
     ],
   );
 });
