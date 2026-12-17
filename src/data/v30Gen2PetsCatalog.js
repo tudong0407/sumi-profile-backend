@@ -329,7 +329,7 @@ export const V30_GEN2_PET_SPECS = [
       genesisId: 'gen_v30_thien_hoa_chuc_phuc_angel',
       name: 'Thiên Hỏa Thánh Hoàng Xích Dực Niết Bàn Luật',
       mechanicTag: 'v30_crimson_flame_seraph_phoenix_sanctification',
-      desc: 'Xích Dực Niết Bàn: Khai trận +20% Kháng Phản & dựng Khiên 18% MaxHP; mỗi đòn đốt Thiên Hỏa 6% MaxHP (xuyên Khiên) & cộng 34% SPD thành Hỏa Chuẩn; nhận đòn giảm 12% ST, phản kích 42% SPD ST Chuẩn & giảm 32% Hồi Máu kẻ đánh (2h); 1 lần/trận hồi sinh 24% HP kèm Khiên 16% & bùng nổ Xích Diệm 40% SPD.',
+      desc: 'Xích Dực Niết Bàn: Khai trận +20% Kháng Phản & dựng Khiên 18% MaxHP; mỗi đòn đốt Thiên Hỏa 6% MaxHP (xuyên 70% Khiên) & cộng 34% SPD thành Hỏa Chuẩn; nhận đòn giảm 12% ST, phản kích 42% SPD ST Chuẩn & giảm 32% Hồi Máu kẻ đánh (2h); 1 lần/trận hồi sinh 24% HP kèm Khiên 16% & bùng nổ Xích Diệm 40% SPD.',
     },
   },
   {

@@ -49,11 +49,11 @@ export const V30_CHANGELOG = {
   },
   ack_reward_summary: '+50.000 LT + 5× Thẻ Reset Tháp Đơn + 5× Thẻ Reset Tháp 3 + 1× Thẻ Reset Tournament',
   summary:
-    'Siêu mở rộng Ver 3.0: ra mắt 5 Huyết Tộc Vampire Mắt Đỏ + 15 Huyết Vực Cứu Cực (Luật 6-Cứu-Cực) & 15 Linh Thú Gen-2 (+5% ECP), mở rộng /quaytran lên 73 Pet / 219 Trấn Cứu Cực, mở khóa 34/34 Chiến Hồn Chân Thần, thêm 90 Vũ Khí & Lãnh Địa +20% (70/30), 4 chế độ kinh tế (/truytinh, /batdiep, /thuongdoan Lv.45+, /tulong Lv.75+), Vạn Giới 3.0A/3.0B Tiền Đồn & gói quà +50.000 LT + 11 Thẻ Reset!',
+    'Siêu mở rộng Ver 3.0: ra mắt 5 Huyết Tộc Vampire Mắt Đỏ + 15 Huyết Vực Cứu Cực (Luật 6-Cứu-Cực) & 15 Linh Thú Gen-2 Apex (Top #1 Công Khai Hỗn Độn - Sơ Nguyên Thiên Sứ), mở rộng /quaytran lên 73 Pet / 219 Trấn Cứu Cực, mở khóa 34/34 Chiến Hồn Chân Thần, thêm 90 Vũ Khí & Lãnh Địa +20% (70/30), 4 chế độ kinh tế (/truytinh, /batdiep, /thuongdoan Lv.45+, /tulong Lv.75+), Vạn Giới 3.0A/3.0B Tiền Đồn & gói quà +50.000 LT + 11 Thẻ Reset!',
   pages: [
     {
       page: 1,
-      subtitle: 'Trang 1/3 — 5 Vampire Mắt Đỏ + 15 Huyết Vực, 15 Pet Gen-2 (+5% ECP) & /quaytran 73 Pet / 219 Trấn',
+      subtitle: 'Trang 1/3 — 5 Vampire Mắt Đỏ + 15 Huyết Vực, 15 Pet Gen-2 Apex (#1 Hỗn Độn Angel) & /quaytran 73 Pet / 219 Trấn',
       sections: [
         {
           heading: `${em('su_realm_star', em('su_sparkle'))} 1. Tộc Vampire Mắt Đỏ (5 Bé), 15 Huyết Vực Cứu Cực & Luật 6-Cứu-Cực`,

@@ -156,7 +156,7 @@ export const V30_VAMPIRE_PET_SPECS = [
       genesisId: 'gen_v30_huyet_to_nu_so_vampire',
       name: 'Chân Tổ Huyết Khế — Phệ Dưỡng Nguyên Sơ',
       mechanicTag: 'v30_vampire_progenitor_blood_tithe',
-      desc: 'Khắc Huyết Ấn Cấm Dưỡng (-50% Hồi Máu & -44% Khiên), xé 35% Khiên địch đầu hiệp thành Huyết Chuẩn 4.8% MaxHP, tích Huyết Thuế Phệ Dưỡng mỗi khi địch hồi máu/dựng khiên để cắt Trần HP & khóa Mode Shock đoạn tuyệt Sustain.',
+      desc: 'Chân Tổ Huyết Khế: Khai trận dựng Khiên 16% MaxHP & giảm 42% Hồi Máu toàn địch (3h); đòn công xuyên 18% DEF, 15% Khiên, cộng 18% ATK Huyết Chuẩn (+7% ST khi Mode Shock); cuối hiệp kích Huyết Thuế Phệ Dưỡng cắt Trần HP Sustain & rút 4.2% MaxHP tối đa 2 địch (hồi 35% lượng rút); 1 lần/trận Huyết Kén Tái Sinh 16% HP.',
     },
   },
   {
@@ -217,7 +217,7 @@ export const V30_VAMPIRE_PET_SPECS = [
       genesisId: 'gen_v30_huyet_nguyet_ba_tuoc_vampire',
       name: 'Huyết Nguyệt Tước Khế — Đoạt Mệnh Hồng Quan',
       mechanicTag: 'v30_vampire_countess_crimson_coffin',
-      desc: 'Khắc Hồng Quan Cấm Dưỡng (-46% Hồi Máu & -40% Khiên), xé 38% Khiên địch đầu hiệp thành Hấp Huyết 5.8% MaxHP, tích Huyết Thuế Hồng Quan cắt Trần HP & bẻ gãy đội hình câu giờ.',
+      desc: 'Vĩnh Dạ Huyết Khế: Khai trận +16% SPD (2h), dựng Khiên 18% MaxHP & giảm 36% Hồi Máu toàn địch (3h); đòn công cộng 22% ATK Huyết Chuẩn (+20% ST khi địch dưới 65% HP); cuối hiệp kích Huyết Thuế Phệ Dưỡng & Đoạt Hồn gây 10% HP đã mất + 3.5% MaxHP (hồi 45% lượng rút); 1 lần/trận Hóa Dơi Tái Sinh 20% HP.',
     },
   },
   {
@@ -280,7 +280,7 @@ export const V30_VAMPIRE_PET_SPECS = [
       genesisId: 'gen_v30_ngan_huyet_thanh_vuong_vampire',
       name: 'Ngân Huyết Đoạn Mạch — Thập Tự Tật Trảm',
       mechanicTag: 'v30_vampire_silver_rapier_sever',
-      desc: 'Khắc Kiếm Ấn Cấm Dưỡng (-44% Hồi Máu & -36% Khiên), khai trận +10% SPD & xé 34% Khiên địch đầu hiệp thành Đoạn Mạch 5.2% MaxHP, tích Huyết Thuế cắt đứt mạch hồi phục.',
+      desc: 'Đoạn Mạch Ngân Huyết: Khai trận +14% SPD (2h), dựng Khiên 16% MaxHP & phá 16% DEF toàn địch (2h); đòn công xuyên 26% DEF, bỏ qua 22% Né & cộng 24% ATK (18% nếu không vượt SPD) Lôi Huyết Chuẩn; cuối hiệp kích Huyết Thuế Phệ Dưỡng & phóng Lôi Kiếm 28% SPD ST Chuẩn.',
     },
   },
   {
@@ -342,7 +342,7 @@ export const V30_VAMPIRE_PET_SPECS = [
       genesisId: 'gen_v30_xich_hong_cong_chua_vampire',
       name: 'Xích Hồng Tinh Huyết — Phần Mạch Hồng Liên',
       mechanicTag: 'v30_vampire_princess_blood_flame',
-      desc: 'Khắc Huyết Viêm Cấm Dưỡng (-44% Hồi Máu & -38% Khiên), xé 36% Khiên địch đầu hiệp thành Thiêu Mạch 5.5% MaxHP, nung chảy lượng hồi phục của địch qua Huyết Thuế thành Huyết Hỏa.',
+      desc: 'Tinh Huyết Tam Hoàn: Khai trận dựng Khiên 18% MaxHP & thiêu 5.5% MaxHP toàn địch (3h, xuyên 70% Khiên); đòn công bỏ qua 18% Giảm ST & kích nổ 6% MaxHP lên địch đang cháy; cuối hiệp kích Huyết Thuế Phệ Dưỡng & rút 4.2% MaxHP chuyển 35% hồi máu / 25% Khiên.',
     },
   },
   {
@@ -402,7 +402,7 @@ export const V30_VAMPIRE_PET_SPECS = [
       genesisId: 'gen_v30_u_huyet_co_nuong_vampire',
       name: 'U Huyết Sương Ngục — Huyễn Vụ Phệ Tâm',
       mechanicTag: 'v30_vampire_mist_maiden_erosion',
-      desc: 'Khắc Sương Máu Cấm Dưỡng (-42% Hồi Máu & -34% Khiên), xé 30% Khiên địch đầu hiệp thành Phệ Sương 4.8% MaxHP, tích Huyết Thuế bào mòn sinh lực các hệ phòng thủ kéo dài.',
+      desc: 'Bỉ Ngạn Sương Ngục: Khai trận dựng Khiên 17% MaxHP, giảm 14% Chính Xác (2h) & gieo Độc 5% MaxHP toàn địch (3h, xuyên 70% Khiên); đòn công cộng 20% ATK (+16% ST lên địch có debuff); bị đánh phản kích 22% ATK Huyết Vụ Chuẩn; cuối hiệp kích Huyết Thuế Phệ Dưỡng & rút 5% MaxHP hồi 45% lượng rút.',
     },
   },
 ];

@@ -3407,7 +3407,7 @@ const RAW_GENESIS_SKILLS = [
       const victim = enemies.find((e) => e && e.currentHp > 0);
       if (!victim) return;
       const effSpd = getEffectiveCombatSpd(actor);
-      if (Number(victim.shield || 0) > 0) {
+      if (Number(victim.shield || 0) > 0 && !isLaw2Superior(victim, actor, ctx)) {
         const erode = Math.floor(Number(victim.shield) * Math.min(0.30, scale(0.24, 'enemyDmg')));
         if (erode > 0) {
           victim.shield = Math.max(0, Number(victim.shield) - erode);
@@ -3832,7 +3832,7 @@ const RAW_GENESIS_SKILLS = [
       g.flags.nineLivesRebirthUsed = true;
       const revHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.26, scale(0.22, 'selfHeal'))));
       actor.currentHp = revHp;
-      actor.state.guaranteedDodgeNext = true;
+      actor.state.guaranteedDodgeHits = Math.max(actor.state.guaranteedDodgeHits || 0, 1);
       log('Cửu Mệnh Nguyệt Ảnh Tái Sinh (22% HP)');
       return { survived: true, hp: revHp, label: 'Cửu Mệnh Nguyệt Ảnh Tái Sinh' };
     },
@@ -3856,7 +3856,7 @@ const RAW_GENESIS_SKILLS = [
       if (turnNumber % 2 === 0) {
         const lmRes = addDomainEnergy(actor, 1);
         if (lmRes.added > 0) log(`+${lmRes.added} Tinh Điệp Linh Mạch`);
-        const shielded = enemies.find((e) => e && e.currentHp > 0 && Number(e.shield || 0) > 0);
+        const shielded = enemies.find((e) => e && e.currentHp > 0 && Number(e.shield || 0) > 0 && !isLaw2Superior(e, actor, ctx));
         if (shielded) {
           const stolen = Math.floor(Number(shielded.shield) * Math.min(0.26, scale(0.20, 'enemyDmg')));
           if (stolen > 0) {
@@ -3907,7 +3907,7 @@ const RAW_GENESIS_SKILLS = [
       const { actor, target, scale } = ctx;
       hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.22, 'selfStat'));
       hitCtx.bonusTrueDmg = (hitCtx.bonusTrueDmg || 0) + Math.floor(actor.atk * scale(0.24, 'enemyDmg'));
-      if (target && Number(target.shield || 0) > 0) {
+      if (target && Number(target.shield || 0) > 0 && !isLaw2Superior(target, actor, ctx)) {
         const erode = Math.floor(Number(target.shield) * Math.min(0.24, scale(0.18, 'enemyDmg')));
         if (erode > 0) target.shield = Math.max(0, Number(target.shield) - erode);
       }

@@ -53,6 +53,7 @@ import {
   initGenesisBattleState,
   triggerGenesisBattleStart,
   triggerGenesisPreAttack,
+  triggerGenesisFatalCheck,
 } from '../../src/services/battleEngine/genesisEngine.js';
 import { simulateBattle, simulateBattleFast } from '../../src/services/battleEngine/battleService.js';
 import { simulateTeamBattle } from '../../src/services/battleEngine/teamBattleService.js';
@@ -608,6 +609,15 @@ test('4. Behavioral Regressions: Damaging Gen-2 Ultimates (incl. hoang_tho_thach
   mieu.state.ultDodgeBuffPct = 0;
   const dodgedWithoutBuff = evaluateTargetDodgePhase(striker, mieu, () => 0.30);
   assert.equal(Boolean(dodgedWithoutBuff?.isDodged), false, 'Without Genesis ultDodgeBuff, base 20% dodge must not dodge at rng=0.30');
+
+  // 4b-bis. #66 vinh_da_huyen_mieu_co onFatalCheck grants live guaranteedDodgeHits >= 1 (NEVER dead guaranteedDodgeNext) and dodges at rng=0.99
+  mieu.currentHp = 0;
+  const rebirthRes = triggerGenesisFatalCheck(mieu, striker, () => 0.5, 3);
+  assert.equal(Boolean(rebirthRes?.survived), true, 'vinh_da_huyen_mieu_co onFatalCheck must trigger Cửu Mệnh rebirth');
+  assert.ok(mieu.state.guaranteedDodgeHits >= 1, `Expected guaranteedDodgeHits >= 1 after rebirth, got ${mieu.state.guaranteedDodgeHits}`);
+  assert.equal(mieu.state.guaranteedDodgeNext, undefined, 'Must NEVER write dead state.guaranteedDodgeNext');
+  const guaranteedDodgeRes = evaluateTargetDodgePhase(striker, mieu, () => 0.99);
+  assert.equal(Boolean(guaranteedDodgeRes?.isDodged), true, 'guaranteedDodgeHits must guarantee dodge even at rng=0.99');
 
   // 4c. #64 thien_quang_doa_lac_elf & #67 hu_khong_ngan_diep_co use dodgeIgnorePct (NOT forcedDodgeIgnore)
   for (const petId of ['thien_quang_doa_lac_elf', 'hu_khong_ngan_diep_co']) {

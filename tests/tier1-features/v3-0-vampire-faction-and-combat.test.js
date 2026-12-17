@@ -13,8 +13,10 @@
  *    -> Permanent Mode Shock (on enemy domain break OR Turn 4 if no enemy domain) + Huyết Thuế Phệ Dưỡng
  *    defeats 100% of Sustain builds (`thanh_linh_angel`, `hong_mong_dao_lien_co`, `dao_tri_bach_nga_co`, `thanh_thu_angel`)
  *    in <= 16 turns in BOTH 1v1 (`battleService.js`) AND 3v3 (`teamBattleService.js`).
- * 5. Real Lv.100 10-star Round-Robin across all 73 public Hồn Nguyên proves `huyet_to_nu_so_vampire` = Top #1 Public (TIER_RANK = 5, >= 88% WR),
- *    other 4 Vampires land in Top #2..#12, and Fuyumi Rank 6 `cuu_vi_hong_ho` wins 100% (10/10) vs every Vampire.
+ * 5. Real Lv.100 10-star Round-Robin across all 73 public Hồn Nguyên proves 4-Faction Apex hierarchy:
+ *    `hon_don_so_nguyen_angel` = #1 Public (TIER_RANK = 5, >= 95% WR), all 5 Gen-2 Angels occupy Top #1..#5,
+ *    clear cliffs at #1->#2 and #5->#6, tight steps across #2..#5 & #6..#20, Top 12 includes all 4 factions (5 Angels, >=2 each rival),
+ *    Top 20 balances exact 5A/5V/5E/5K (all 5 Vampires inside #6..#20 led by Nữ Sơ), and Fuyumi Rank 6 wins 10/10 vs all Top 5 Angels + 5 Vampires.
  * 6. Unified `/quaytran` (73 Wish Pets / 219 Public Cứu Cực Items) + `/autoroll` `pool: 'signature'` routing Vampire drops/refine/awaken into `public.user_domains`,
  *    plus `scripts/migrate_v3_0_vampire_domains.mjs --dry-run`.
  */
@@ -782,8 +784,11 @@ test('5. Real Lv.100 10-star 73-Pet Round-Robin (4-Faction Apex: #1 Hỗn Độn
 
   // Top 5 = all 5 Gen-2 Angels, with clear cliffs at #1->#2 and #5->#6 and tight steps inside #2..#5 & #6..#20
   const top5 = board.slice(0, 5);
-  assert.equal(top5.every((r) => r.faction === 'angel'), true, `Top 5 must be all 5 Gen-2 Angels, got ${top5.map((r) => `${r.rank}:${r.id}(${r.wr}%)`).join(', ')}`);
+  assert.equal(top5.every((r) => gen2AngelIds.includes(r.id)), true, `Top 5 must be all 5 Gen-2 Angels, got ${top5.map((r) => `${r.rank}:${r.id}(${r.wr}%)`).join(', ')}`);
   assert.ok((board[0].wr - board[1].wr) >= 4.5, `Gap #1->#2 must be >= 4.5% WR, got ${(board[0].wr - board[1].wr).toFixed(1)}%`);
+  for (let k = 1; k <= 3; k += 1) {
+    assert.ok((board[k].wr - board[k + 1].wr) <= 2.5, `Step #${k + 1}->#${k + 2} inside Top #2..#5 must stay tight <= 2.5%, got ${(board[k].wr - board[k + 1].wr).toFixed(1)}%`);
+  }
   assert.ok((board[4].wr - board[5].wr) >= 3.5, `Gap #5->#6 must be >= 3.5% WR, got ${(board[4].wr - board[5].wr).toFixed(1)}%`);
   for (let k = 5; k < 19; k += 1) {
     assert.ok((board[k].wr - board[k + 1].wr) <= 2.5, `Step #${k + 1}->#${k + 2} inside Top #6..#20 must stay smooth <= 2.5%, got ${(board[k].wr - board[k + 1].wr).toFixed(1)}%`);
@@ -798,11 +803,12 @@ test('5. Real Lv.100 10-star 73-Pet Round-Robin (4-Faction Apex: #1 Hỗn Độn
   assert.equal(top12Counts.angel, 5, `Top 12 must have 5 Angels, got ${JSON.stringify(top12Counts)}`);
   assert.ok(top12Counts.vampire >= 2 && top12Counts.elf >= 2 && top12Counts.kemo >= 2, `Top 12 must include all 4 factions (>=2 each), got ${JSON.stringify(top12Counts)}`);
 
-  // Top 20: balanced 5 Angel + 5 Vampire + 5 Elf + 5 Kemo, all 5 Vampires inside Top 20, Nữ Sơ is #1 Vampire
+  // Top 20: balanced exact 5 Angel + 5 Vampire + 5 Elf + 5 Kemo, all 5 Vampires inside Top 20, Nữ Sơ is #1 Vampire
   const top20Counts = countFactions(board.slice(0, 20));
   assert.equal(top20Counts.angel, 5, `Top 20 Angel count must be 5, got ${JSON.stringify(top20Counts)}`);
   assert.equal(top20Counts.vampire, 5, `Top 20 Vampire count must be 5, got ${JSON.stringify(top20Counts)}`);
-  assert.ok(top20Counts.elf >= 4 && top20Counts.kemo >= 4, `Top 20 must balance Elf & Kemo alongside Vampire, got ${JSON.stringify(top20Counts)}`);
+  assert.equal(top20Counts.elf, 5, `Top 20 Elf count must be 5, got ${JSON.stringify(top20Counts)}`);
+  assert.equal(top20Counts.kemo, 5, `Top 20 Kemo count must be 5, got ${JSON.stringify(top20Counts)}`);
 
   const nuSoRow = board.find((r) => r.id === 'huyet_to_nu_so_vampire');
   assert.ok(nuSoRow.rank >= 6 && nuSoRow.rank <= 10, `huyet_to_nu_so_vampire must lead Vampire tier (#6..#10), got #${nuSoRow.rank} (WR ${nuSoRow.wr}%)`);
