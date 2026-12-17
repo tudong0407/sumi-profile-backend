@@ -69,6 +69,52 @@ export const SUPPORTER_ROLE_ID = '1495111239125438526';
 export const STATE_BGVAR_REF = 'details_ticket'; // Existing unused channel-scoped text variable in group 1780484036329
 export const VIDEO_GUIDE_URL = 'https://youtu.be/CKl-WLRZvQs?si=KoTlismEA9GmWpn6';
 
+// 100% SuMi Guild & Nhiễm Nhiễm Application Custom Emojis (Zero Unicode pictographs)
+export const LD_EMOJI = Object.freeze({
+  verified: '<a:pink_verified:1517785671836631231>',
+  check: '<:ui_check:1574471868306558976>',
+  warn: '<:ui_warn:1574471892511891537>',
+  warnAnim: '<a:Warning_1:1517795603843645450>',
+  aaWarn: '<a:aawarn:1511576795634204753>',
+  noSign: '<a:b_no:1517790506229432330>',
+  member: '<:MemberIcon:1511383394590789733>',
+  staff: '<:setting_anime:1511385265766273169>',
+  orderType: '<:daily_shop_emblem:1573966019691544616>',
+  product: '<:package:1511255100637843586>',
+  price: '<:ui_coin_gold:1574472345102450699>',
+  moneyWave: '<a:r1k_2252_money_wave:1517798206052761700>',
+  ticketCode: '<:redticket:1511575728301543545>',
+  location: '<:Location:1511576277201457163>',
+  roblox: '<:Roblox:1520713324118020179>',
+  lock: '<:ui_lock:1574471840653377698>',
+  shield: '<:su_shield_def:1573412323543224361>',
+  note: '<:ui_clipboard_log:1574472050922225867>',
+  retry: '<:ui_refresh:1574471918562844832>',
+  youtube: '<:youtube:1512438120589824131>',
+  callStaff: '<:ui_announce_horn:1574472210741985413>',
+  timer: '<:Timer:1511386670736347136>',
+  clock: '<:ui_clock_timer:1574471905568759890>',
+  paimonPing: '<a:paimonping:1511418927937228921>',
+  blueArrow: '<a:pixel_blue_arrow:1511423407768604713>',
+  pinkArrow: '<:33214animatedarrowpink:1510939623717605499>',
+  pinkBounceArrow: '<a:PinkRightArrowBounce:1511257951078318100>',
+  alertRed: '<:Stud_Alert_Red:1511426362072891592>',
+  working: '<:semiworking:1511426911157485698>',
+  scubbaCat: '<a:Scubbacat:1517783842977484992>',
+  boxCat: '<:BoxCat:1511259889224384533>',
+  twinkleStar: '<a:kawaiiTwinkleStar:1511162446507802844>',
+  twoHearts: '<a:Twohearts:1511037094078714098>',
+  bunnyLove: '<a:BunnyLove:1511260316502327490>',
+  flowers: '<a:Flowers:1511260859194933369>',
+  gift: '<:DoodleGift:1511261145292472350>',
+  sparklyHeart: '<a:sparklyheart:1511037445720768593>',
+  cinnamoroll: '<a:CinnamorollStrawberry:1511261707102720150>',
+  pinkMoon: '<:PinkMoon1:1511234339650670752>',
+  kannaWave: '<:kannawave:1269623555071410209>',
+});
+
+const UNICODE_PICTO_RE = /(?:\p{Extended_Pictographic}|\uFE0F)/u;
+
 export const PROCESSING_THUMBNAIL_URL =
   'https://media.discordapp.net/attachments/1510906211145486336/1511237077403177001/columbina_and_sandrone_genshin_impact_drawn_by_yumesaki556__b4febb749a8427169e76ac5623f2e293.png?ex=6a1fb8b4&is=6a1e6734&hm=7456d9d30be5afe33a4637bb492be318a320a606d9c2d85f14c9e22b40b6c8fb&=&format=webp&quality=lossless&width=1420&height=979';
 export const DONE_GALLERY_URL =
@@ -608,7 +654,7 @@ function makeVideoLinkButton(compId) {
     compId,
     label: 'Video hướng dẫn tạo mã',
     style: 'LINK',
-    emoji_id: '📘',
+    emoji_id: LD_EMOJI.youtube,
     url: VIDEO_GUIDE_URL,
   };
 }
@@ -842,7 +888,7 @@ function buildConfirmCardBlocks({
       compId: confirmCompId,
       label: 'Xác nhận từ nhân viên',
       style: 'SUCCESS',
-      emoji_id: '<a:Verify:1162781046903947396>',
+      emoji_id: LD_EMOJI.verified,
       showReplies: 'hide',
     },
   ];
@@ -851,7 +897,7 @@ function buildConfirmCardBlocks({
       compId: retryCompId,
       label: 'Điền lại thông tin',
       style: 'SECONDARY',
-      emoji_id: '✏️',
+      emoji_id: LD_EMOJI.retry,
     });
   }
   buttons.push(makeVideoLinkButton(videoCompId));
@@ -859,23 +905,23 @@ function buildConfirmCardBlocks({
   return [
     {
       type: 'text',
-      content: `**XÁC NHẬN ĐƠN HÀNG** <a:paimonping:1511418927937228921>${retryLabel ? ` ${retryLabel}` : ''}\n`,
+      content: `${LD_EMOJI.verified} **XÁC NHẬN ĐƠN HÀNG** ${LD_EMOJI.paimonPing}${retryLabel ? ` ${retryLabel}` : ''}\n`,
     },
     { type: 'separator' },
     {
       type: 'text',
       content:
-        `<:MemberIcon:1511383394590789733> **Khách hàng:** <@{option_tên_khách_hàng}>\n` +
-        `🛠️ **Nhân viên phục vụ:** <@{ld_staff_id}>\n` +
-        `🔑 **Tài khoản:** \`\` {ld_acc_user} \`\`\n` +
-        `🔒 **Mật khẩu:** \`Không hiển thị tại đây\`\n` +
-        `🛡️ **Mã 2FA:** \`{${maskVar}}\` ({${lenVar}} ký tự — ẩn bớt bảo mật)\n` +
-        `📝 **Ghi chú thêm:** {ld_note_final}\n` +
-        `🏷️ **Loại đơn:** \`{option_loại_đơn}\`\n` +
-        `📦 **Sản phẩm mua:** \`{option_name}\`\n` +
-        `<:Blackglittermoney:1511596196697739327> **Giá đơn:** \`{option_cost}\`\n` +
-        `<:redticket:1511575728301543545> **Mã đơn:** \`{ld_order_code}\`\n` +
-        `<:Location:1511576277201457163> **Ticket:** <#{ld_ticket_ch}>`,
+        `${LD_EMOJI.member} **Khách hàng:** <@{option_tên_khách_hàng}>\n` +
+        `${LD_EMOJI.staff} **Nhân viên phục vụ:** <@{ld_staff_id}>\n` +
+        `${LD_EMOJI.roblox} **Tài khoản:** \`\` {ld_acc_user} \`\`\n` +
+        `${LD_EMOJI.lock} **Mật khẩu:** \`Không hiển thị tại đây\`\n` +
+        `${LD_EMOJI.shield} **Mã 2FA:** \`{${maskVar}}\` ({${lenVar}} ký tự — ẩn bớt bảo mật)\n` +
+        `${LD_EMOJI.note} **Ghi chú thêm:** {ld_note_final}\n` +
+        `${LD_EMOJI.orderType} **Loại đơn:** \`{option_loại_đơn}\`\n` +
+        `${LD_EMOJI.product} **Sản phẩm mua:** \`{option_name}\`\n` +
+        `${LD_EMOJI.price} **Giá đơn:** \`{option_cost}\`\n` +
+        `${LD_EMOJI.ticketCode} **Mã đơn:** \`{ld_order_code}\`\n` +
+        `${LD_EMOJI.location} **Ticket:** <#{ld_ticket_ch}>`,
     },
     { type: 'separator' },
     { type: 'action_row', buttons },
@@ -886,33 +932,33 @@ function buildStaffOrderBlocks({ header, statusLine, actionButton = null }) {
   const blocks = [
     {
       type: 'text',
-      content: `${header} <a:paimonping:1511418927937228921> <@&${SUPPORTER_ROLE_ID}>\n`,
+      content: `${header} ${LD_EMOJI.paimonPing} <@&${SUPPORTER_ROLE_ID}>\n`,
     },
     { type: 'separator' },
     {
       type: 'text',
       content:
-        `<:MemberIcon:1511383394590789733> **Khách hàng:** <@{option_tên_khách_hàng}>\n` +
-        `🔑 **Tài khoản:** \`\` {ld_acc_user} \`\`\n` +
-        `🔒 **Mật khẩu:** \`\` {ld_acc_pass} \`\`\n` +
-        `🛡️ **Mã 2FA:** \`\` {ld_acc_2fa} \`\``,
+        `${LD_EMOJI.member} **Khách hàng:** <@{option_tên_khách_hàng}>\n` +
+        `${LD_EMOJI.roblox} **Tài khoản:** \`\` {ld_acc_user} \`\`\n` +
+        `${LD_EMOJI.lock} **Mật khẩu:** \`\` {ld_acc_pass} \`\`\n` +
+        `${LD_EMOJI.shield} **Mã 2FA:** \`\` {ld_acc_2fa} \`\``,
     },
     { type: 'separator' },
     {
       type: 'text',
       content:
-        `📝 **Ghi chú thêm:** {ld_note_final}\n` +
-        `🛠️ **Nhân viên phục vụ:** <@{ld_staff_id}> \`{BGVAR_ticketorders[{ld_staff_id}]}\``,
+        `${LD_EMOJI.note} **Ghi chú thêm:** {ld_note_final}\n` +
+        `${LD_EMOJI.staff} **Nhân viên phục vụ:** <@{ld_staff_id}> \`{BGVAR_ticketorders[{ld_staff_id}]}\``,
     },
     { type: 'separator' },
     {
       type: 'text',
       content:
-        `🏷️ **Loại đơn:** \`{option_loại_đơn}\`\n` +
-        `📦 **Sản phẩm mua:** \`{option_name}\`\n` +
-        `<:Blackglittermoney:1511596196697739327> **Giá đơn:** \`{option_cost}\`\n` +
-        `<:redticket:1511575728301543545> **Mã đơn:** \`{ld_order_code}\`\n` +
-        `<:Location:1511576277201457163> **Ticket:** <#{ld_ticket_ch}>`,
+        `${LD_EMOJI.orderType} **Loại đơn:** \`{option_loại_đơn}\`\n` +
+        `${LD_EMOJI.product} **Sản phẩm mua:** \`{option_name}\`\n` +
+        `${LD_EMOJI.price} **Giá đơn:** \`{option_cost}\`\n` +
+        `${LD_EMOJI.ticketCode} **Mã đơn:** \`{ld_order_code}\`\n` +
+        `${LD_EMOJI.location} **Ticket:** <#{ld_ticket_ch}>`,
     },
     { type: 'separator' },
     { type: 'text', content: statusLine },
@@ -1099,25 +1145,25 @@ export function buildLendonV2Command() {
       {
         type: 'text',
         content:
-          '<a:Verify:1162781046903947396> **XÁC NHẬN THÔNG TIN ĐƠN HÀNG** <a:Verify:1162781046903947396>\n',
+          `${LD_EMOJI.verified} **XÁC NHẬN THÔNG TIN ĐƠN HÀNG** ${LD_EMOJI.verified}\n`,
       },
       { type: 'separator', spacing: 'LARGE' },
       {
         type: 'text',
         content:
-          `👤 **Khách hàng:** <@{option_tên_khách_hàng}>\n` +
-          `🛠️ **Nhân viên phục vụ:** <@{ld_staff_id}>\n` +
-          `🏷️ **Loại đơn:** \`{option_loại_đơn}\`\n` +
-          `📦 **Sản phẩm mua:** \`{option_name}\`\n` +
-          `💵 **Giá đơn:** \`{option_cost}\`\n` +
-          `<:redticket:1511575728301543545> **Mã đơn:** \`{ld_order_code}\`\n` +
-          `<:Location:1511576277201457163> **Ticket:** <#{ld_ticket_ch}>`,
+          `${LD_EMOJI.member} **Khách hàng:** <@{option_tên_khách_hàng}>\n` +
+          `${LD_EMOJI.staff} **Nhân viên phục vụ:** <@{ld_staff_id}>\n` +
+          `${LD_EMOJI.orderType} **Loại đơn:** \`{option_loại_đơn}\`\n` +
+          `${LD_EMOJI.product} **Sản phẩm mua:** \`{option_name}\`\n` +
+          `${LD_EMOJI.price} **Giá đơn:** \`{option_cost}\`\n` +
+          `${LD_EMOJI.ticketCode} **Mã đơn:** \`{ld_order_code}\`\n` +
+          `${LD_EMOJI.location} **Ticket:** <#{ld_ticket_ch}>`,
       },
       { type: 'separator' },
       {
         type: 'text',
         content:
-          '<a:pixel_blue_arrow:1511423407768604713> *Khách hàng sau khi xác nhận đúng thông tin thì ấn nút gửi tài khoản ở bên dưới:*',
+          `${LD_EMOJI.blueArrow} *Khách hàng sau khi xác nhận đúng thông tin thì ấn nút gửi tài khoản ở bên dưới:*`,
       },
       {
         type: 'action_row',
@@ -1126,6 +1172,7 @@ export function buildLendonV2Command() {
             compId: 'comp_ld_init_btn_acc',
             label: 'Gửi tài khoản',
             style: 'PRIMARY',
+            emoji_id: LD_EMOJI.roblox,
             dx: -160,
           },
           {
@@ -1137,7 +1184,7 @@ export function buildLendonV2Command() {
       {
         type: 'text',
         content:
-          '<a:aawarn:1511576795634204753> Để đảm bảo an toàn, khách hàng **KHÔNG** đưa bất kì thông tin tài khoản nào cho nhân viên trong ticket. **CHỈ ĐƯA** thông qua nút ở trên.',
+          `${LD_EMOJI.aaWarn} Để đảm bảo an toàn, khách hàng **KHÔNG** đưa bất kì thông tin tài khoản nào cho nhân viên trong ticket. **CHỈ ĐƯA** thông qua nút ở trên.`,
       },
     ],
     x: 0,
@@ -1298,25 +1345,25 @@ export function buildLendonV2Command() {
       {
         type: 'text',
         content:
-          '<a:Verify:1162781046903947396> **THÔNG TIN ĐƠN HÀNG (ĐÃ GỬI TÀI KHOẢN)** <a:Verify:1162781046903947396>\n',
+          `${LD_EMOJI.verified} **THÔNG TIN ĐƠN HÀNG (ĐÃ GỬI TÀI KHOẢN)** ${LD_EMOJI.verified}\n`,
       },
       { type: 'separator', spacing: 'LARGE' },
       {
         type: 'text',
         content:
-          `👤 **Khách hàng:** <@{option_tên_khách_hàng}>\n` +
-          `🛠️ **Nhân viên phục vụ:** <@{ld_staff_id}>\n` +
-          `🏷️ **Loại đơn:** \`{option_loại_đơn}\`\n` +
-          `📦 **Sản phẩm mua:** \`{option_name}\`\n` +
-          `💵 **Giá đơn:** \`{option_cost}\`\n` +
-          `<:redticket:1511575728301543545> **Mã đơn:** \`{ld_order_code}\`\n` +
-          `<:Location:1511576277201457163> **Ticket:** <#{ld_ticket_ch}>`,
+          `${LD_EMOJI.member} **Khách hàng:** <@{option_tên_khách_hàng}>\n` +
+          `${LD_EMOJI.staff} **Nhân viên phục vụ:** <@{ld_staff_id}>\n` +
+          `${LD_EMOJI.orderType} **Loại đơn:** \`{option_loại_đơn}\`\n` +
+          `${LD_EMOJI.product} **Sản phẩm mua:** \`{option_name}\`\n` +
+          `${LD_EMOJI.price} **Giá đơn:** \`{option_cost}\`\n` +
+          `${LD_EMOJI.ticketCode} **Mã đơn:** \`{ld_order_code}\`\n` +
+          `${LD_EMOJI.location} **Ticket:** <#{ld_ticket_ch}>`,
       },
       { type: 'separator' },
       {
         type: 'text',
         content:
-          '<a:Verify:1162781046903947396> *Khách hàng đã gửi thông tin tài khoản. Vui lòng kiểm tra bảng xác nhận bên dưới!*',
+          `${LD_EMOJI.check} *Khách hàng đã gửi thông tin tài khoản. Vui lòng kiểm tra bảng xác nhận bên dưới!*`,
       },
       {
         type: 'action_row',
@@ -1391,7 +1438,7 @@ export function buildLendonV2Command() {
       {
         type: 'text',
         content:
-          '<a:Verify:1162781046903947396> Đã cập nhật lại thông tin tài khoản vào bảng xác nhận!',
+          `${LD_EMOJI.verified} Đã cập nhật lại thông tin tài khoản vào bảng xác nhận!`,
       },
     ],
     x: r1X,
@@ -1484,7 +1531,7 @@ export function buildLendonV2Command() {
       {
         type: 'text',
         content:
-          '<a:Verify:1162781046903947396> Đã cập nhật lại thông tin tài khoản vào bảng xác nhận!',
+          `${LD_EMOJI.verified} Đã cập nhật lại thông tin tài khoản vào bảng xác nhận!`,
       },
     ],
     x: r2X,
@@ -1620,7 +1667,7 @@ export function buildLendonV2Command() {
       {
         type: 'text',
         content:
-          '<a:Verify:1162781046903947396> Đã xác nhận đơn hàng & đẩy sang kênh cày thành công!',
+          `${LD_EMOJI.verified} Đã xác nhận đơn hàng & đẩy sang kênh cày thành công!`,
       },
     ],
     x: cfX - 80,
@@ -1643,19 +1690,19 @@ export function buildLendonV2Command() {
         type: 'section_thumb',
         content:
           `### **Đơn hàng của bạn đang được tiến hành xử lý!**\n` +
-          `:hourglass_flowing_sand: *Thời gian hoàn thành dự kiến:* {ld_eta}\n`,
+          `${LD_EMOJI.timer} *Thời gian hoàn thành dự kiến:* {ld_eta}\n`,
         thumbnailUrl: PROCESSING_THUMBNAIL_URL,
       },
       { type: 'separator', spacing: 'SMALL', divider: false },
       {
         type: 'text',
         content:
-          '### :warning: LƯU Ý QUAN TRỌNG KHI CHỜ DUYỆT\n\n' +
+          `### ${LD_EMOJI.warnAnim} LƯU Ý QUAN TRỌNG KHI CHỜ DUYỆT\n\n` +
           '*   **Đối với đơn LOGIN ACC:**\n' +
-          '> Nếu bạn cung cấp **SAI TÀI KHOẢN, MẬT KHẨU hoặc mã 2FA** <:33214animatedarrowpink:1510939623717605499> Đơn hàng sẽ bị **DELAY**. Vui lòng cập nhật và gửi lại đầy đủ thông tin chính xác cho bên mình qua nút gọi nhân viên.\n' +
+          `> Nếu bạn cung cấp **SAI TÀI KHOẢN, MẬT KHẨU hoặc mã 2FA** ${LD_EMOJI.pinkArrow} Đơn hàng sẽ bị **DELAY**. Vui lòng cập nhật và gửi lại đầy đủ thông tin chính xác cho bên mình qua nút gọi nhân viên.\n` +
           '*   **Quy định về thái độ & Hoàn tiền:**\n' +
-          '> :no_entry_sign: **HỐI ĐƠN / PING NHÂN VIÊN NHIỀU** = Tự động **DELAY** đơn hàng.\n' +
-          '> :money_with_wings: Yêu cầu hủy đơn/hoàn tiền (Refund) trước 48h = **Trừ 50% giá trị đơn hàng**.',
+          `> ${LD_EMOJI.noSign} **HỐI ĐƠN / PING NHÂN VIÊN NHIỀU** = Tự động **DELAY** đơn hàng.\n` +
+          `> ${LD_EMOJI.moneyWave} Yêu cầu hủy đơn/hoàn tiền (Refund) trước 48h = **Trừ 50% giá trị đơn hàng**.`,
       },
       { type: 'separator', spacing: 'LARGE' },
       {
@@ -1670,13 +1717,13 @@ export function buildLendonV2Command() {
             compId: 'comp_ld_proc_call_staff',
             label: 'Gọi nhân viên hỗ trợ',
             style: 'PRIMARY',
-            emoji_id: '📞',
+            emoji_id: LD_EMOJI.callStaff,
             showReplies: 'show',
             cooldownEnabled: true,
             cooldownType: 'global',
             cooldownDuration: '120',
             cooldownMessage:
-              '⏳ Bạn vừa gọi nhân viên hỗ trợ rồi! Vui lòng đợi {cooldown_ends} rồi hãy thử lại nhé.',
+              `${LD_EMOJI.clock} Bạn vừa gọi nhân viên hỗ trợ rồi! Vui lòng đợi {cooldown_ends} rồi hãy thử lại nhé.`,
             dx: -160,
             dy: 170,
           },
@@ -1695,7 +1742,7 @@ export function buildLendonV2Command() {
       {
         type: 'text',
         content:
-          `<:PinkMoon1:1511234339650670752>  {user_displayName} đã gọi nhân viên <@&${SUPPORTER_ROLE_ID}>. Vui lòng đợi!`,
+          `${LD_EMOJI.pinkMoon}  {user_displayName} đã gọi nhân viên <@&${SUPPORTER_ROLE_ID}>. Vui lòng đợi!`,
       },
     ],
     x: cfX - 420,
@@ -1719,10 +1766,10 @@ export function buildLendonV2Command() {
         compId: 'comp_ld_staff_btn_wip',
         label: 'Đang xử lí',
         style: 'SECONDARY',
-        emoji_id: '<:Stud_Alert_Red:1511426362072891592>',
+        emoji_id: LD_EMOJI.alertRed,
         pressLimit: true,
         pressLimitTotal: '1',
-        pressLimitMessage: '⚠️ Đơn hàng này đã có nhân viên bấm nhận xử lí rồi!',
+        pressLimitMessage: `${LD_EMOJI.warn} Đơn hàng này đã có nhân viên bấm nhận xử lí rồi!`,
         dx: 0,
         dy: 170,
       },
@@ -1828,10 +1875,10 @@ export function buildLendonV2Command() {
         compId: 'comp_ld_staff_btn_done',
         label: 'Đã hoàn thành ',
         style: 'SUCCESS',
-        emoji_id: '<a:Verify:1162781046903947396>',
+        emoji_id: LD_EMOJI.verified,
         pressLimit: true,
         pressLimitTotal: '1',
-        pressLimitMessage: '⚠️ Đơn hàng này đã được bấm hoàn thành rồi!',
+        pressLimitMessage: `${LD_EMOJI.warn} Đơn hàng này đã được bấm hoàn thành rồi!`,
         dx: 0,
         dy: 170,
       },
@@ -1872,7 +1919,7 @@ export function buildLendonV2Command() {
     commandLabel: 'Đơn đã hoàn thành (Kênh cày)',
     blocks: buildStaffOrderBlocks({
       header: ' **ĐƠN HÀNG ĐÃ HOÀN THÀNH**',
-      statusLine: 'Trạng thái đơn hàng: **Đã hoàn thành bởi {user}** <a:Verify:1162781046903947396>',
+      statusLine: `Trạng thái đơn hàng: **Đã hoàn thành bởi {user}** ${LD_EMOJI.verified}`,
       actionButton: null,
     }),
     x: cfX + 180,
@@ -1924,11 +1971,11 @@ export function buildLendonV2Command() {
       {
         type: 'text',
         content:
-          '📝 Thông Tin Chi Tiết Đơn Hàng\n\n' +
-          '🛠️ **Nhân viên phục vụ:** <@{ld_staff_id}>\n\n' +
-          '<:semiworking:1511426911157485698> **Nhân viên làm đơn**: {user} \n\n' +
-          '**Chi tiết đơn hàng**: `{option_name}`\n\n' +
-          '<:MemberIcon:1511383394590789733> **Khách hàng:** <@{option_tên_khách_hàng}>\n',
+          `${LD_EMOJI.note} Thông Tin Chi Tiết Đơn Hàng\n\n` +
+          `${LD_EMOJI.staff} **Nhân viên phục vụ:** <@{ld_staff_id}>\n\n` +
+          `${LD_EMOJI.working} **Nhân viên làm đơn**: {user} \n\n` +
+          `${LD_EMOJI.product} **Chi tiết đơn hàng**: \`{option_name}\`\n\n` +
+          `${LD_EMOJI.member} **Khách hàng:** <@{option_tên_khách_hàng}>\n`,
       },
       { type: 'separator', spacing: 'LARGE' },
       {
@@ -1961,11 +2008,11 @@ export function buildLendonV2Command() {
       {
         type: 'text',
         content:
-          '📝 Thông Tin Chi Tiết Đơn Hàng\n\n' +
-          '🛠️ **Nhân viên phục vụ:** <@{ld_staff_id}>\n\n' +
-          '<:semiworking:1511426911157485698> **Nhân viên làm đơn**: {user} \n\n' +
-          '**Chi tiết đơn hàng**: `{option_name}`\n\n' +
-          '<:MemberIcon:1511383394590789733> **Khách hàng:** <@{option_tên_khách_hàng}>\n',
+          `${LD_EMOJI.note} Thông Tin Chi Tiết Đơn Hàng\n\n` +
+          `${LD_EMOJI.staff} **Nhân viên phục vụ:** <@{ld_staff_id}>\n\n` +
+          `${LD_EMOJI.working} **Nhân viên làm đơn**: {user} \n\n` +
+          `${LD_EMOJI.product} **Chi tiết đơn hàng**: \`{option_name}\`\n\n` +
+          `${LD_EMOJI.member} **Khách hàng:** <@{option_tên_khách_hàng}>\n`,
       },
       { type: 'separator', spacing: 'LARGE' },
       {
@@ -2379,7 +2426,17 @@ export function validateLendonV2Graph(cmdOrElements) {
     if (!editParents.has(catId)) errors.push(`Missing channel_edit for ${k} category ${catId}`);
   }
 
-  // 13. LZString roundtrip check
+  // 13. Zero Unicode pictograph emojis in any message/button (100% SuMi custom emojis!)
+  for (const n of nodes) {
+    if (n.type === 'advMessageButton' || (n.type === 'action' && n.data?.data?.type === 'advanced_message')) {
+      const s = JSON.stringify(n.data?.data || {});
+      if (UNICODE_PICTO_RE.test(s)) {
+        errors.push(`Unicode pictograph emoji found in ${n.id} (must use SuMi custom emojis only)`);
+      }
+    }
+  }
+
+  // 14. LZString roundtrip check
   const rawJson = JSON.stringify(els);
   const comp = LZString.compressToBase64(rawJson);
   const decomp = JSON.parse(LZString.decompressFromBase64(comp));
