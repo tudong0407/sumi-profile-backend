@@ -125,4 +125,33 @@ test('sumi-wiki local data JSONs include Ver 3.1 changelog, /santhu guide + Tier
   assert.match(qtText, /2\.000 LT/);
   assert.match(qtText, /3\.375 LT/);
   assert.match(qtText, /15 Vé\/ngày/);
+
+  // I4 regression: scan ALL of sumi-wiki/data/guides.json (FAQs, items_guide, categories) for zero stale /quaytran copy
+  const guidesAllText = JSON.stringify(guidesJson);
+  assert.doesNotMatch(
+    guidesAllText,
+    /200 LT\/Vé|1\.800 LT|3\.000 LT|159 Trấn|53 Pet/i,
+    'Stale /quaytran pricing or 159 Trấn / 53 Pet copy found in sumi-wiki/data/guides.json',
+  );
+
+  const qtFaq = (guidesJson.faqs || []).find((f) => f.id === 'faq_quaytran_open_pool');
+  assert.ok(qtFaq, 'Missing faq_quaytran_open_pool in guides.json');
+  assert.match(qtFaq.answer, /219 Trấn/);
+  assert.match(qtFaq.answer, /73 Pet/);
+  assert.match(qtFaq.answer, /225 LT\/Vé/);
+  assert.match(qtFaq.answer, /2\.000 LT/);
+  assert.match(qtFaq.answer, /3\.375 LT/);
+  assert.match(qtFaq.answer, /15 Vé\/ngày/);
+  assert.match(qtFaq.answer, /3 TT = 15 Vé/);
+
+  const veItem = (guidesJson.items_guide || []).find((it) => it.id === 've_cau_tran');
+  assert.ok(veItem, 'Missing ve_cau_tran in guides.json items_guide');
+  const veText = JSON.stringify(veItem);
+  assert.doesNotMatch(veText, /200 LT\/Vé|1\.800 LT|3\.000 LT|53 Pet/i);
+  assert.match(veText, /219 Trấn/);
+  assert.match(veText, /73 Pet/);
+  assert.match(veText, /225 LT\/Vé/);
+  assert.match(veText, /2\.000 LT/);
+  assert.match(veText, /3\.375 LT/);
+  assert.match(veText, /15 Vé\/ngày/);
 });

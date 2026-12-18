@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import LZString from 'lz-string';
 
 import {
+  SANTHU_ALPHA_ACTIONS,
+  SANTHU_TIERS,
+  SANTHU_ZONE_LIST,
+} from '../../src/data/santhuCatalog.js';
+import {
   V31_PROTECTED_COMMANDS,
   V31_DELETE_OFF_COMMANDS,
   V31_TIER1_MERGE_GROUPS,
@@ -130,4 +135,73 @@ test('runOfflineDryRun succeeds with 0 live mutations, 71/100 final ON roster, a
   assert.equal(report.roster.protectedIntactCount, 9);
   assert.ok(report.santhu.elementCount <= 68);
   assert.equal(report.santhu.lzRoundTripOk, true);
+});
+
+test('C1 + I2 + M2 regression: /santhu graph has ZERO undefined strings, binds thumbnail_url on embeds, uses omenText/baseMht/elementLabel, and exposes BOTH normal (3.500 LT) & elite (7.500 LT) bounties', () => {
+  const cmd = buildSanthuV31Command();
+  const jsonStr = JSON.stringify(cmd.elements);
+
+  // Zero stray "undefined" anywhere in serialized BotGhost elements
+  assert.equal(/\bundefined\b/i.test(jsonStr), false, 'Found literal "undefined" in /santhu BotGhost graph');
+
+  // Every non-error advanced_message embed must bind {<resVar>.response.thumbnail_url}
+  const embedMsgs = cmd.elements.filter(
+    (e) =>
+      e &&
+      !e.source &&
+      e.type === 'action' &&
+      e.data?.data?.type === 'advanced_message' &&
+      e.id !== 'err_expired_15m_msg',
+  );
+  assert.ok(embedMsgs.length >= 8, `Expected >= 8 /santhu embedMsg nodes, got ${embedMsgs.length}`);
+  for (const node of embedMsgs) {
+    const thumbUrl = node.data?.data?.message?.embeds?.[0]?.thumbnail?.url || '';
+    assert.match(
+      thumbUrl,
+      /^\{[a-zA-Z0-9_]+\.response\.thumbnail_url\}$/,
+      `Node ${node.id} missing thumbnail_url binding (got "${thumbUrl}")`,
+    );
+  }
+
+  // Zone + Tier select menu uses elementLabel (no undefined), valid emoji_id, baseMht, and non-duplicated tier label
+  const zoneSel = cmd.elements.find((e) => e && !e.source && e.id === 'st_sel_zone');
+  assert.ok(zoneSel, 'Missing st_sel_zone select menu');
+  const zoneOpts = zoneSel.data?.data?.basic_options || [];
+  for (const z of SANTHU_ZONE_LIST) {
+    const opt = zoneOpts.find((o) => o.value === z.key);
+    assert.ok(opt, `Missing zone option ${z.key}`);
+    assert.ok(opt.label.includes(`(${z.elementLabel})`), `Zone ${z.key} label missing elementLabel: ${opt.label}`);
+    assert.ok(opt.description.includes(z.elementLabel), `Zone ${z.key} desc missing elementLabel: ${opt.description}`);
+    assert.ok(opt.emoji_id && /^\d{17,20}$/.test(opt.emoji_id), `Zone ${z.key} missing valid emoji_id`);
+  }
+  for (const t of [1, 2, 3]) {
+    const cfg = SANTHU_TIERS[t];
+    const opt = zoneOpts.find((o) => o.value === `tier:${t}`);
+    assert.ok(opt, `Missing tier option tier:${t}`);
+    assert.equal(opt.label, `${cfg.name} (${cfg.baseLt} LT nền)`);
+    assert.ok(opt.description.includes(`+${cfg.baseMht} Ma Hồn Tinh`), `Tier ${t} desc missing baseMht: ${opt.description}`);
+  }
+
+  // Alpha select menu uses a.omenText
+  const alphaSel = cmd.elements.find((e) => e && !e.source && e.id === 'st_sel_alpha');
+  assert.ok(alphaSel, 'Missing st_sel_alpha select menu');
+  for (const opt of alphaSel.data?.data?.basic_options || []) {
+    const act = SANTHU_ALPHA_ACTIONS[opt.value];
+    assert.ok(act, `Unknown alpha action ${opt.value}`);
+    assert.equal(opt.description, act.omenText);
+  }
+
+  // Both normal (3.500 LT) AND elite (7.500 LT) Truy Nã bounties must be reachable and wired to /api/v31/santhu/bounty
+  const bountySel = cmd.elements.find((e) => e && !e.source && e.id === 'st_sel_bounty');
+  assert.ok(bountySel, 'Missing st_sel_bounty select menu');
+  const bountyOpts = bountySel.data?.data?.basic_options || [];
+  const normalOpt = bountyOpts.find((o) => o.value === 'normal');
+  const eliteOpt = bountyOpts.find((o) => o.value === 'elite');
+  assert.ok(normalOpt && normalOpt.label.includes('3.500 LT'), `Missing normal 3.500 LT bounty option: ${JSON.stringify(normalOpt)}`);
+  assert.ok(eliteOpt && eliteOpt.label.includes('7.500 LT'), `Missing elite 7.500 LT bounty option: ${JSON.stringify(eliteOpt)}`);
+
+  const bountyApi = cmd.elements.find((e) => e && !e.source && e.id === 'st_api_bounty');
+  assert.ok(bountyApi, 'Missing st_api_bounty api_action');
+  assert.ok(bountyApi.data?.data?.request_options?.url?.includes('/api/v31/santhu/bounty'));
+  assert.ok(bountyApi.data?.data?.request_options?.rawBody?.includes('{st_bounty_val}'));
 });

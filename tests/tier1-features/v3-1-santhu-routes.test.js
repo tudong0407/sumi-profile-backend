@@ -160,6 +160,33 @@ function createRoutesMockSupabase(uid) {
           };
           return q;
         },
+        insert(payload) {
+          const runInsert = async () => {
+            const rows = Array.isArray(payload) ? payload : [payload];
+            const inserted = [];
+            for (const row of rows) {
+              if (table === 'santhu_user_state') {
+                if (santhuState.has(String(row.user_id))) {
+                  return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
+                }
+                santhuState.set(String(row.user_id), { ...row });
+              }
+              if (table === 'santhu_codex_progress') {
+                codexProgress.set(`${row.user_id}|${row.zone_key}`, { ...row });
+              }
+              inserted.push({ ...row });
+            }
+            return { data: inserted, error: null };
+          };
+          return {
+            select() {
+              return runInsert();
+            },
+            then(resolve, reject) {
+              return runInsert().then(resolve, reject);
+            },
+          };
+        },
         upsert(payload) {
           const applyOne = (row) => {
             if (table === 'santhu_user_state') santhuState.set(String(row.user_id), { ...row });
@@ -171,9 +198,17 @@ function createRoutesMockSupabase(uid) {
         },
         update(patch) {
           const filters = [];
+          const isFilters = [];
+          const matchRow = (row) =>
+            filters.every(([k, v]) => String(row[k]) === String(v)) &&
+            isFilters.every(([k, v]) => (v === null ? (row[k] === null || row[k] === undefined) : row[k] === v));
           const q = {
             eq(col, val) {
               filters.push([col, val]);
+              return q;
+            },
+            is(col, val) {
+              isFilters.push([col, val]);
               return q;
             },
             select() {
@@ -184,11 +219,40 @@ function createRoutesMockSupabase(uid) {
             },
             async _exec() {
               if (table === 'user_pets') {
-                const matched = filterList(userPets, filters);
+                const matched = userPets.filter(matchRow);
                 matched.forEach((r) => Object.assign(r, patch));
                 return { data: matched, error: null };
               }
+              if (table === 'santhu_user_state') {
+                const matched = [...santhuState.values()].filter(matchRow);
+                const out = matched.map((r) => {
+                  const next = { ...r, ...patch };
+                  santhuState.set(String(next.user_id), next);
+                  return { ...next };
+                });
+                return { data: out, error: null };
+              }
               return { data: [], error: null };
+            },
+          };
+          return q;
+        },
+        delete() {
+          const filters = [];
+          const q = {
+            eq(col, val) {
+              filters.push([col, val]);
+              return q;
+            },
+            then(resolve, reject) {
+              if (table === 'santhu_user_state') {
+                for (const [k, row] of santhuState.entries()) {
+                  if (filters.every(([col, val]) => String(row[col]) === String(val))) {
+                    santhuState.delete(k);
+                  }
+                }
+              }
+              return Promise.resolve({ data: [], error: null }).then(resolve, reject);
             },
           };
           return q;
@@ -375,6 +439,84 @@ test('Mounted /api/v31/santhu/* enforces API key, rejects {var} with 400, and de
     const bountyJson = await bountyRes.json();
     assert.equal(bountyJson.ok, true);
     assert.equal(bountyJson.bounty.costLt, 3500);
+    assert.ok(typeof bountyJson.thumbnail_url === 'string' && bountyJson.thumbnail_url.startsWith('https://'));
+
+    // 10. Combined selection param in POST /api/v31/santhu/hunt (`Hoa` & `tier:3`)
+    const selZoneRes = await fetch(`${base}/api/v31/santhu/hunt`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ userId: uid, selection: 'Hoa' }),
+    });
+    assert.equal(selZoneRes.status, 200);
+    const selZoneJson = await selZoneRes.json();
+    assert.equal(selZoneJson.ok, true);
+    assert.equal(selZoneJson.zone.key, 'Hoa');
+
+    const selTierRes = await fetch(`${base}/api/v31/santhu/hunt`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ userId: uid, selection: 'tier:3' }),
+    });
+    assert.equal(selTierRes.status, 200);
+    const selTierJson = await selTierRes.json();
+    assert.equal(selTierJson.ok, true);
+    assert.equal(selTierJson.tier, 3);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    __resetSanthuTestStore();
+    __resetPetBondTestStore();
+    __resetDecayTestStore();
+    if (prevApiKey === undefined) delete process.env.BACKEND_API_KEY;
+    else process.env.BACKEND_API_KEY = prevApiKey;
+  }
+});
+
+test('I1 regression: GET /api/v31/santhu/hub/12345?bg=1&username={user_displayName} succeeds (200) while unresolved {user_id} returns 400', async () => {
+  const uid = '12345';
+  const prevApiKey = process.env.BACKEND_API_KEY;
+  process.env.BACKEND_API_KEY = 'v31-i1-test-key';
+
+  const db = createRoutesMockSupabase(uid);
+  __setSupabaseMockForDecay(db);
+  __setSupabaseMockForPetBond(db);
+  __setSupabaseMockForSanthu(db);
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  try {
+    const { port } = server.address();
+    const base = `http://127.0.0.1:${port}`;
+    const authHeaders = { 'content-type': 'application/json', 'x-api-key': 'v31-i1-test-key' };
+
+    // Optional unresolved display username MUST be stripped cleanly -> 200 ok: true
+    const okRes = await fetch(
+      `${base}/api/v31/santhu/hub/12345?bg=1&username=%7Buser_displayName%7D`,
+      { headers: authHeaders },
+    );
+    assert.equal(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.success, true);
+    assert.ok(typeof okJson.thumbnail_url === 'string' && okJson.thumbnail_url.startsWith('https://'));
+
+    // Required/action unresolved template vars MUST still strictly fail with 400 UNRESOLVED_BOTGHOST_VAR
+    const badUidRes = await fetch(`${base}/api/v31/santhu/hub/%7Buser_id%7D`, { headers: authHeaders });
+    assert.equal(badUidRes.status, 400);
+    const badUidJson = await badUidRes.json();
+    assert.equal(badUidJson.ok, false);
+    assert.equal(badUidJson.error, 'UNRESOLVED_BOTGHOST_VAR');
+
+    const badActionRes = await fetch(`${base}/api/v31/santhu/hunt`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ userId: uid, selection: '{st_zone_val}' }),
+    });
+    assert.equal(badActionRes.status, 400);
+    const badActionJson = await badActionRes.json();
+    assert.equal(badActionJson.ok, false);
+    assert.equal(badActionJson.error, 'UNRESOLVED_BOTGHOST_VAR');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     __resetSanthuTestStore();

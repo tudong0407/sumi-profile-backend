@@ -752,7 +752,7 @@ export const FAQ_COMBAT_SYSTEMS_SOCIAL = [
     category_label: 'Chiến Đấu, Tháp & Giải Đấu',
     question: 'Đài Quay Trấn /quaytran hoạt động thế nào, đổi Vé ra sao và Pity 8.500/9.580 là gì?',
     answer:
-      'Đài Quay Trấn mở 159 Trấn công khai (53 Pet). Chọn 1/53 Pet Tâm Nguyện, đổi 3 TT = 15 Vé hoặc trả 200 LT/Vé (10x = 9 Vé / 1.800 LT, 15 Vé = 3.000 LT). Tỉ lệ 0.0065% miễn Luck; cận trần 8.500–9.580 chắc chắn trúng Tâm Nguyện.',
+      'Đài Quay Trấn mở 219 Trấn công khai (73 Pet). Chọn 1/73 Pet Tâm Nguyện, đổi 3 TT = 15 Vé (không giới hạn ngày) hoặc trả 225 LT/Vé (10x = 9 Vé / 2.000 LT, 15 Vé = 3.375 LT, tối đa 15 Vé/ngày bằng LT). Tỉ lệ 0.0065% miễn Luck; cận trần 8.500–9.580 chắc chắn trúng Tâm Nguyện.',
     bullets: [
       'Nổ sớm < 8.500: 40% đúng Tâm Nguyện, 60% lệch bể công khai và tích 1/1 Ấn Định Mệnh.',
       'Chặn quay tự động (0 mất Vé/LT) nếu Pet Tâm Nguyện đã đạt 3/3 R5 MAX.',

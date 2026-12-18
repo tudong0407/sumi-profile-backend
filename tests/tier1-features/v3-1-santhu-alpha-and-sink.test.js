@@ -21,7 +21,7 @@ import {
   acceptSanthuBounty,
 } from '../../src/services/santhuService.js';
 
-function createTask3MockSupabase(seed = {}) {
+function createTask3MockSupabase(seed = {}, hooks = {}) {
   const users = new Map((seed.users || []).map((u) => [String(u.user_id), { signature_tickets: 0, ...u }]));
   const userPets = [...(seed.user_pets || [])];
   const userFrames = [...(seed.user_frames || [])];
@@ -39,12 +39,17 @@ function createTask3MockSupabase(seed = {}) {
     inventory.set(`${item.user_id}|${item.item_id}`, { ...item });
   }
 
-  function filterList(list, filters) {
-    return list.filter((row) => filters.every(([k, v]) => String(row[k]) === String(v)));
+  function filterList(list, filters, isFilters = []) {
+    return list.filter(
+      (row) =>
+        filters.every(([k, v]) => String(row[k]) === String(v)) &&
+        isFilters.every(([k, v]) => (v === null ? (row[k] === null || row[k] === undefined) : row[k] === v)),
+    );
   }
 
   return {
     _tables: { users, userPets, activeDaily, santhuState, codexProgress, inventory },
+    _hooks: hooks,
     async rpc(fnName, params) {
       if (fnName === 'rpc_consume_active_pve_fight') {
         const key = `${params.p_user_id}|${params.p_mode_key}|${params.p_vn_date}`;
@@ -59,6 +64,14 @@ function createTask3MockSupabase(seed = {}) {
         return { data: [{ fights_today: cur }], error: null };
       }
       if (fnName === 'rpc_adjust_user_lt') {
+        if (hooks.ltAdjustFailError) {
+          const errCode = typeof hooks.ltAdjustFailError === 'function'
+            ? hooks.ltAdjustFailError(params)
+            : hooks.ltAdjustFailError;
+          if (errCode) {
+            return { data: [{ ok: false, new_balance: null, error: errCode }], error: null };
+          }
+        }
         const u = users.get(String(params.p_user_id));
         if (!u) return { data: [{ ok: false, new_balance: null, error: 'USER_NOT_FOUND' }], error: null };
         const next = Number(u.linh_thach || 0) + Number(params.p_delta);
@@ -148,7 +161,56 @@ function createTask3MockSupabase(seed = {}) {
           };
           return q;
         },
+        insert(payload) {
+          const runInsert = async () => {
+            const rows = Array.isArray(payload) ? payload : [payload];
+            const inserted = [];
+            for (const row of rows) {
+              if (table === 'santhu_user_state') {
+                if (typeof hooks.onBeforeSanthuInsert === 'function') {
+                  hooks.onBeforeSanthuInsert({ row, santhuState });
+                }
+                if (santhuState.has(String(row.user_id))) {
+                  return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "santhu_user_state_pkey"' } };
+                }
+                santhuState.set(String(row.user_id), { ...row });
+                inserted.push({ ...row });
+              } else if (table === 'santhu_codex_progress') {
+                codexProgress.set(`${row.user_id}|${row.zone_key}`, { ...row });
+                inserted.push({ ...row });
+              } else if (table === 'user_active_pve_daily') {
+                activeDaily.set(`${row.user_id}|${row.mode_key}|${row.vn_date}`, { ...row });
+                inserted.push({ ...row });
+              } else {
+                inserted.push({ ...row });
+              }
+            }
+            return { data: inserted, error: null };
+          };
+          return {
+            select() {
+              return runInsert();
+            },
+            then(resolve, reject) {
+              return runInsert().then(resolve, reject);
+            },
+          };
+        },
         upsert(payload) {
+          if (table === 'santhu_codex_progress' && hooks.codexUpsertError) {
+            const errObj = typeof hooks.codexUpsertError === 'string'
+              ? { message: hooks.codexUpsertError }
+              : hooks.codexUpsertError;
+            const errRes = { data: null, error: errObj };
+            return {
+              select() {
+                return Promise.resolve(errRes);
+              },
+              then(resolve, reject) {
+                return Promise.resolve(errRes).then(resolve, reject);
+              },
+            };
+          }
           const applyOne = (row) => {
             if (table === 'santhu_user_state') santhuState.set(String(row.user_id), { ...row });
             if (table === 'santhu_codex_progress') codexProgress.set(`${row.user_id}|${row.zone_key}`, { ...row });
@@ -168,9 +230,14 @@ function createTask3MockSupabase(seed = {}) {
         },
         update(patch) {
           const filters = [];
+          const isFilters = [];
           const q = {
             eq(col, val) {
               filters.push([col, val]);
+              return q;
+            },
+            is(col, val) {
+              isFilters.push([col, val]);
               return q;
             },
             select() {
@@ -181,12 +248,15 @@ function createTask3MockSupabase(seed = {}) {
             },
             async _exec() {
               if (table === 'user_pets') {
-                const matched = filterList(userPets, filters);
+                const matched = filterList(userPets, filters, isFilters);
                 matched.forEach((r) => Object.assign(r, patch));
                 return { data: matched.map((r) => ({ ...r })), error: null };
               }
               if (table === 'santhu_user_state') {
-                const matched = filterList([...santhuState.values()], filters);
+                if (typeof hooks.onBeforeSanthuUpdate === 'function') {
+                  hooks.onBeforeSanthuUpdate({ patch, filters, isFilters, santhuState });
+                }
+                const matched = filterList([...santhuState.values()], filters, isFilters);
                 const out = matched.map((r) => {
                   const next = { ...r, ...patch };
                   santhuState.set(String(next.user_id), next);
@@ -195,6 +265,26 @@ function createTask3MockSupabase(seed = {}) {
                 return { data: out, error: null };
               }
               return { data: [], error: null };
+            },
+          };
+          return q;
+        },
+        delete() {
+          const filters = [];
+          const q = {
+            eq(col, val) {
+              filters.push([col, val]);
+              return q;
+            },
+            then(resolve, reject) {
+              if (table === 'santhu_user_state') {
+                for (const [k, row] of santhuState.entries()) {
+                  if (filters.every(([col, val]) => String(row[col]) === String(val))) {
+                    santhuState.delete(k);
+                  }
+                }
+              }
+              return Promise.resolve({ data: [], error: null }).then(resolve, reject);
             },
           };
           return q;
@@ -556,5 +646,373 @@ test('Lệnh Truy Nã deducts 3,500 (normal) / 7,500 (elite) LT and enforces <=3
     assert.equal(b4.error, 'BOUNTY_DAILY_CAP_EXCEEDED');
   } finally {
     __resetSanthuTestStore();
+  }
+});
+
+test('C2 regression: optimistic CAS blocks cross-node double-claim on resolveAlphaAmbush, rolls back state on LT failure, and guards craftSoulFurnace & acceptSanthuBounty', async () => {
+  const nowMs = Date.UTC(2026, 11, 18, 11, 0, 0);
+  const initialUpdatedAt = '2026-12-18T10:59:00.000Z';
+
+  // 1. Cross-node CAS conflict on resolveAlphaAmbush -> 409 CONCURRENT_STATE_CONFLICT, 0 LT/Bond/MHT/Codex granted
+  let simulatedRivalWin = false;
+  const mockAlphaRace = createTask3MockSupabase(
+    {
+      users: [{ user_id: 'u_cas_alpha', username: 'CasAlpha', linh_thach: 1000, level: 40 }],
+      user_pets: [{
+        pet_id: 401,
+        user_id: 'u_cas_alpha',
+        pet_type: 'hoa_thach_nham_nham',
+        pet_name: 'Nham Nham',
+        level: 40,
+        star: 3,
+        is_active: true,
+        status: 'ready',
+        affection_points: 10,
+        affection_tier: 0,
+      }],
+      santhu_user_state: [{
+        user_id: 'u_cas_alpha',
+        ma_hon_tinh: 100,
+        selected_zone: 'Kim',
+        selected_tier: 2,
+        hunts_since_alpha: 0,
+        next_alpha_threshold: 12,
+        alpha_pending_counter: 'pha_chieu',
+        alpha_pending_zone: 'Kim',
+        alpha_pending_tier: 2,
+        alpha_pending_boss_id: 'alpha_kim',
+        alpha_issued_at_ms: nowMs - 3000,
+        macro_strike_count: 0,
+        soft_cd_until_ms: 0,
+        lure_charges: 0,
+        daily_date: '2026-12-18',
+        bond_pts_today: 0,
+        bounties_today: 0,
+        furnace_week_key: '2026-W51',
+        furnace_weekly_counts: {},
+        updated_at: initialUpdatedAt,
+      }],
+    },
+    {
+      onBeforeSanthuUpdate({ santhuState }) {
+        if (!simulatedRivalWin) {
+          simulatedRivalWin = true;
+          // Rival node commits first and clears alpha_pending_counter + advances updated_at
+          const row = santhuState.get('u_cas_alpha');
+          santhuState.set('u_cas_alpha', {
+            ...row,
+            alpha_pending_counter: null,
+            updated_at: '2026-12-18T11:00:00.500Z',
+          });
+        }
+      },
+    },
+  );
+
+  __setSupabaseMockForDecay(mockAlphaRace);
+  __setSupabaseMockForPetBond(mockAlphaRace);
+  __setSupabaseMockForSanthu(mockAlphaRace);
+
+  try {
+    const res = await resolveAlphaAmbush('u_cas_alpha', { action: 'pha_chieu', responseMs: 2500 }, { nowMs });
+    assert.equal(res.ok, false);
+    assert.equal(res.status, 409);
+    assert.equal(res.error, 'CONCURRENT_STATE_CONFLICT');
+    // Losing node MUST NOT touch LT, pet affection, MHT, or codex
+    assert.equal(mockAlphaRace._tables.users.get('u_cas_alpha').linh_thach, 1000);
+    assert.equal(mockAlphaRace._tables.userPets[0].affection_points, 10);
+    assert.equal(mockAlphaRace._tables.santhuState.get('u_cas_alpha').ma_hon_tinh, 100);
+    assert.equal(mockAlphaRace._tables.codexProgress.size, 0);
+  } finally {
+    __resetSanthuTestStore();
+    __resetPetBondTestStore();
+    __resetDecayTestStore();
+  }
+
+  // 2. LT settlement failure in resolveAlphaAmbush rolls back alpha_pending_counter safely
+  const mockAlphaRollback = createTask3MockSupabase(
+    {
+      users: [{ user_id: 'u_cas_rb', username: 'CasRollback', linh_thach: 1000, level: 40 }],
+      user_pets: [{
+        pet_id: 402,
+        user_id: 'u_cas_rb',
+        pet_type: 'hoa_thach_nham_nham',
+        pet_name: 'Nham Nham',
+        level: 40,
+        star: 3,
+        is_active: true,
+        status: 'ready',
+        affection_points: 10,
+        affection_tier: 0,
+      }],
+      santhu_user_state: [{
+        user_id: 'u_cas_rb',
+        ma_hon_tinh: 100,
+        selected_zone: 'Kim',
+        selected_tier: 1,
+        alpha_pending_counter: 'phan_kich',
+        alpha_pending_zone: 'Kim',
+        alpha_pending_tier: 1,
+        alpha_pending_boss_id: 'alpha_kim',
+        alpha_issued_at_ms: nowMs - 3000,
+        daily_date: '2026-12-18',
+        bond_pts_today: 0,
+        bounties_today: 0,
+        furnace_week_key: '2026-W51',
+        furnace_weekly_counts: {},
+        updated_at: initialUpdatedAt,
+      }],
+    },
+    { ltAdjustFailError: 'LT_SETTLEMENT_FAILED' },
+  );
+  __setSupabaseMockForDecay(mockAlphaRollback);
+  __setSupabaseMockForPetBond(mockAlphaRollback);
+  __setSupabaseMockForSanthu(mockAlphaRollback);
+
+  try {
+    const rbRes = await resolveAlphaAmbush('u_cas_rb', { action: 'phan_kich', responseMs: 2500 }, { nowMs });
+    assert.equal(rbRes.ok, false);
+    assert.equal(rbRes.status, 500);
+    assert.equal(rbRes.error, 'LT_SETTLEMENT_FAILED');
+    const restored = mockAlphaRollback._tables.santhuState.get('u_cas_rb');
+    assert.equal(restored.alpha_pending_counter, 'phan_kich');
+    assert.equal(restored.ma_hon_tinh, 100);
+    assert.equal(restored.updated_at, initialUpdatedAt);
+  } finally {
+    __resetSanthuTestStore();
+    __resetPetBondTestStore();
+    __resetDecayTestStore();
+  }
+
+  // 3. Cross-node CAS conflict on craftSoulFurnace -> 409 CONCURRENT_STATE_CONFLICT, 0 items granted
+  let furnaceRaceFired = false;
+  const mockFurnaceRace = createTask3MockSupabase(
+    {
+      users: [{ user_id: 'u_cas_furnace', username: 'CasSmith', linh_thach: 5000, signature_tickets: 0 }],
+      santhu_user_state: [{
+        user_id: 'u_cas_furnace',
+        ma_hon_tinh: 120,
+        selected_zone: 'Kim',
+        selected_tier: 1,
+        daily_date: '2026-12-18',
+        furnace_week_key: '2026-W51',
+        furnace_weekly_counts: {},
+        updated_at: initialUpdatedAt,
+      }],
+    },
+    {
+      onBeforeSanthuUpdate({ santhuState }) {
+        if (!furnaceRaceFired) {
+          furnaceRaceFired = true;
+          const row = santhuState.get('u_cas_furnace');
+          santhuState.set('u_cas_furnace', {
+            ...row,
+            ma_hon_tinh: 0,
+            furnace_weekly_counts: { linh_nguyen_normal: 1 },
+            updated_at: '2026-12-18T11:00:00.900Z',
+          });
+        }
+      },
+    },
+  );
+  __setSupabaseMockForSanthu(mockFurnaceRace);
+  try {
+    const fRes = await craftSoulFurnace('u_cas_furnace', { recipeId: 'linh_nguyen_tien', qty: 1 }, { nowMs });
+    assert.equal(fRes.ok, false);
+    assert.equal(fRes.status, 409);
+    assert.equal(fRes.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(mockFurnaceRace._tables.inventory.size, 0);
+  } finally {
+    __resetSanthuTestStore();
+  }
+
+  // 4. Cross-node CAS conflict on acceptSanthuBounty -> 409 CONCURRENT_STATE_CONFLICT, 0 LT debited
+  let bountyRaceFired = false;
+  const mockBountyRace = createTask3MockSupabase(
+    {
+      users: [{ user_id: 'u_cas_bounty', username: 'CasBounty', linh_thach: 20000 }],
+      santhu_user_state: [{
+        user_id: 'u_cas_bounty',
+        ma_hon_tinh: 0,
+        selected_zone: 'Kim',
+        selected_tier: 1,
+        daily_date: '2026-12-18',
+        bounties_today: 2,
+        active_bounty: null,
+        updated_at: initialUpdatedAt,
+      }],
+    },
+    {
+      onBeforeSanthuUpdate({ santhuState }) {
+        if (!bountyRaceFired) {
+          bountyRaceFired = true;
+          const row = santhuState.get('u_cas_bounty');
+          santhuState.set('u_cas_bounty', {
+            ...row,
+            bounties_today: 3,
+            updated_at: '2026-12-18T11:00:00.950Z',
+          });
+        }
+      },
+    },
+  );
+  __setSupabaseMockForSanthu(mockBountyRace);
+  try {
+    const bRes = await acceptSanthuBounty('u_cas_bounty', { tier: 'elite' }, { nowMs });
+    assert.equal(bRes.ok, false);
+    assert.equal(bRes.status, 409);
+    assert.equal(bRes.error, 'CONCURRENT_STATE_CONFLICT');
+    assert.equal(mockBountyRace._tables.users.get('u_cas_bounty').linh_thach, 20000);
+  } finally {
+    __resetSanthuTestStore();
+  }
+});
+
+test('M3 regression: 20th-charge Hương Dụ-triggered Alpha preserves 40/day Bond cap even after lure_charges reaches 0', async () => {
+  const nowMs = Date.UTC(2026, 11, 18, 12, 0, 0);
+  const mock = createTask3MockSupabase({
+    users: [{ user_id: 'u_m3_lure', username: 'LureFinisher', linh_thach: 10000, level: 50 }],
+    user_pets: [{
+      pet_id: 403,
+      user_id: 'u_m3_lure',
+      pet_type: 'hoa_thach_nham_nham',
+      pet_name: 'Nham Nham',
+      level: 50,
+      star: 3,
+      is_active: true,
+      status: 'ready',
+      affection_points: 100,
+      affection_tier: 1,
+    }],
+    santhu_user_state: [{
+      user_id: 'u_m3_lure',
+      ma_hon_tinh: 0,
+      selected_zone: 'Kim',
+      selected_tier: 1,
+      hunts_since_alpha: 6,
+      next_alpha_threshold: 7,
+      lure_zone: 'Kim',
+      lure_charges: 1,
+      daily_date: '2026-12-18',
+      bond_pts_today: 36,
+      bounties_today: 0,
+      furnace_week_key: '2026-W51',
+      furnace_weekly_counts: {},
+      updated_at: '2026-12-18T11:59:00.000Z',
+    }],
+  });
+  __setSupabaseMockForDecay(mock);
+  __setSupabaseMockForPetBond(mock);
+  __setSupabaseMockForSanthu(mock);
+
+  try {
+    // 20th lure charge hunt triggers Alpha & drops lure_charges to 0
+    const huntRes = await runSanthuHunt('u_m3_lure', { zoneKey: 'Kim', tier: 1 }, { nowMs, rng: () => 0.0 });
+    assert.equal(huntRes.ok, true);
+    assert.equal(huntRes.alphaTriggered, true);
+    assert.equal(huntRes.rewards.bondGained, 1);
+    assert.equal(huntRes.rewards.bondPtsToday, 37);
+    assert.equal(mock._tables.santhuState.get('u_m3_lure').lure_charges, 0);
+
+    // Resolving that lure-triggered Alpha MUST still honor the 40/day Bond cap (+3 -> 40/40)
+    const alphaRes = await resolveAlphaAmbush('u_m3_lure', {
+      action: huntRes.alphaEvent.requiredAction,
+      responseMs: 2500,
+    }, { nowMs: nowMs + 3000 });
+    assert.equal(alphaRes.ok, true);
+    assert.equal(alphaRes.alphaResult.victory, true);
+    assert.equal(alphaRes.alphaResult.bondDailyCap, 40);
+    assert.equal(alphaRes.alphaResult.bondGained, 3);
+    assert.equal(alphaRes.alphaResult.bondPtsToday, 40);
+  } finally {
+    __resetSanthuTestStore();
+    __resetPetBondTestStore();
+    __resetDecayTestStore();
+  }
+});
+
+test('I3 regression: santhu_codex_progress upsert error is NOT silently swallowed in runSanthuHunt or resolveAlphaAmbush', async () => {
+  const nowMs = Date.UTC(2026, 11, 18, 13, 0, 0);
+  const mockHuntCodexErr = createTask3MockSupabase(
+    {
+      users: [{ user_id: 'u_codex_err_1', username: 'CodexErr1', linh_thach: 1000, level: 30 }],
+      user_pets: [{
+        pet_id: 404,
+        user_id: 'u_codex_err_1',
+        pet_type: 'hoa_thach_nham_nham',
+        pet_name: 'Nham Nham',
+        level: 30,
+        star: 2,
+        is_active: true,
+        status: 'ready',
+        affection_points: 0,
+        affection_tier: 0,
+      }],
+    },
+    { codexUpsertError: 'CODEX_UPSERT_DB_FAILURE_HUNT' },
+  );
+  __setSupabaseMockForDecay(mockHuntCodexErr);
+  __setSupabaseMockForPetBond(mockHuntCodexErr);
+  __setSupabaseMockForSanthu(mockHuntCodexErr);
+
+  try {
+    await assert.rejects(
+      () => runSanthuHunt('u_codex_err_1', { zoneKey: 'Kim', tier: 1 }, { nowMs }),
+      /CODEX_UPSERT_DB_FAILURE_HUNT/,
+    );
+  } finally {
+    __resetSanthuTestStore();
+    __resetPetBondTestStore();
+    __resetDecayTestStore();
+  }
+
+  const mockAlphaCodexErr = createTask3MockSupabase(
+    {
+      users: [{ user_id: 'u_codex_err_2', username: 'CodexErr2', linh_thach: 1000, level: 30 }],
+      user_pets: [{
+        pet_id: 405,
+        user_id: 'u_codex_err_2',
+        pet_type: 'hoa_thach_nham_nham',
+        pet_name: 'Nham Nham',
+        level: 30,
+        star: 2,
+        is_active: true,
+        status: 'ready',
+        affection_points: 0,
+        affection_tier: 0,
+      }],
+      santhu_user_state: [{
+        user_id: 'u_codex_err_2',
+        ma_hon_tinh: 50,
+        selected_zone: 'Kim',
+        selected_tier: 1,
+        alpha_pending_counter: 'pha_chieu',
+        alpha_pending_zone: 'Kim',
+        alpha_pending_tier: 1,
+        alpha_pending_boss_id: 'alpha_kim',
+        alpha_issued_at_ms: nowMs - 3000,
+        daily_date: '2026-12-18',
+        bond_pts_today: 0,
+        bounties_today: 0,
+        furnace_week_key: '2026-W51',
+        furnace_weekly_counts: {},
+        updated_at: '2026-12-18T12:59:00.000Z',
+      }],
+    },
+    { codexUpsertError: 'CODEX_UPSERT_DB_FAILURE_ALPHA' },
+  );
+  __setSupabaseMockForDecay(mockAlphaCodexErr);
+  __setSupabaseMockForPetBond(mockAlphaCodexErr);
+  __setSupabaseMockForSanthu(mockAlphaCodexErr);
+
+  try {
+    await assert.rejects(
+      () => resolveAlphaAmbush('u_codex_err_2', { action: 'pha_chieu', responseMs: 2500 }, { nowMs }),
+      /CODEX_UPSERT_DB_FAILURE_ALPHA/,
+    );
+  } finally {
+    __resetSanthuTestStore();
+    __resetPetBondTestStore();
+    __resetDecayTestStore();
   }
 });

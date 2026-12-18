@@ -34,6 +34,7 @@ const PUBLIC_DB_ERROR_FALLBACK = 'Hệ thống dữ liệu đang đồng bộ ho
 const INTERNAL_DB_ERR_RE = /(?:violates foreign key|duplicate key value|relation\s+(?:"[^"]+"|[\w.]+)\s+does not exist|column\s+(?:"[^"]+"|[\w.]+)|PGRST\d+|invalid input syntax|syntax error at or near|ReferenceError:|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|rpc_adjust_user_lt)/i;
 const SAFE_HTTP_5XX_ERROR_CODE_RE = /^[A-Z0-9_]{3,48}$/;
 const GENERIC_TEMPLATE_VAR_RE = /^\{[a-zA-Z0-9_.-]+\}$/;
+const OPTIONAL_DISPLAY_PARAM_KEYS = new Set(['username', 'displayName', 'display_name']);
 
 function sanitizeMsg(raw) {
   if (typeof raw !== 'string') return '';
@@ -56,6 +57,7 @@ function findUnresolvedTemplateVar(req) {
   for (const [scope, obj] of buckets) {
     if (!obj || typeof obj !== 'object') continue;
     for (const [key, val] of Object.entries(obj)) {
+      if (scope !== 'params' && OPTIONAL_DISPLAY_PARAM_KEYS.has(key)) continue;
       if (typeof val === 'string' && isUnresolvedTemplateScalar(val)) {
         return `${scope}.${key}`;
       }
@@ -201,6 +203,9 @@ function sendV31BotGhostJson(req, res, result, defaults = {}) {
     description: safeDesc,
     message: safeMsg || safeDesc,
     footer: safeFooter,
+    thumbnail_url: typeof safeRes.thumbnail_url === 'string'
+      ? safeRes.thumbnail_url
+      : (safeEmbed?.thumbnail?.url || ''),
     top_text: sanitizeMsg(safeRes.top_text || `## ${safeTitle}`),
     body_text: sanitizeMsg(safeRes.body_text || safeDesc || safeMsg || safeTitle),
     color: safeColor,
@@ -272,8 +277,16 @@ export function createV31SanthuRouter({ requireUpdateAck } = {}) {
     try {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const uid = pickParam(b.userId, b.user_id);
-      const zoneKey = pickParam(b.zoneKey, b.zone_key, b.zone, b.khu_vuc);
-      const tier = pickParam(b.tier, b.tang);
+      let zoneKey = pickParam(b.zoneKey, b.zone_key, b.zone, b.khu_vuc);
+      let tier = pickParam(b.tier, b.tang);
+      const selection = pickParam(b.selection, b.huntSelection, b.hunt_selection);
+      if (selection) {
+        if (/^tier:[123]$/i.test(selection)) {
+          if (!tier) tier = selection.slice(5);
+        } else if (!zoneKey) {
+          zoneKey = selection;
+        }
+      }
       const result = await runSanthuHunt(uid, { zoneKey, tier });
       return sendV31BotGhostJson(req, res, result, {
         ok: `${em('ma_hon_tinh', '*')} SĂN THÚ THÀNH CÔNG`,

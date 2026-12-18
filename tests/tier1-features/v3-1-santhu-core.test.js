@@ -134,25 +134,42 @@ function createSanthuMockSupabase(seed = {}) {
           return q;
         },
         insert(payload) {
+          const runInsert = async () => {
+            const rows = Array.isArray(payload) ? payload : [payload];
+            const inserted = [];
+            for (const row of rows) {
+              if (table === 'santhu_user_state') {
+                if (santhuState.has(String(row.user_id))) {
+                  return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "santhu_user_state_pkey"' } };
+                }
+                santhuState.set(String(row.user_id), { ...row });
+                inserted.push({ ...row });
+              } else if (table === 'santhu_codex_progress') {
+                codexProgress.set(`${row.user_id}|${row.zone_key}`, { ...row });
+                inserted.push({ ...row });
+              } else if (table === 'user_active_pve_daily') {
+                activeDaily.set(`${row.user_id}|${row.mode_key}|${row.vn_date}`, { ...row });
+                inserted.push({ ...row });
+              } else {
+                inserted.push({ ...row });
+              }
+            }
+            return { data: inserted, error: null };
+          };
           return {
             select() {
               return {
                 async maybeSingle() {
-                  if (table === 'santhu_user_state') {
-                    santhuState.set(String(payload.user_id), { ...payload });
-                    return { data: { ...payload }, error: null };
-                  }
-                  if (table === 'santhu_codex_progress') {
-                    codexProgress.set(`${payload.user_id}|${payload.zone_key}`, { ...payload });
-                    return { data: { ...payload }, error: null };
-                  }
-                  if (table === 'user_active_pve_daily') {
-                    activeDaily.set(`${payload.user_id}|${payload.mode_key}|${payload.vn_date}`, { ...payload });
-                    return { data: { ...payload }, error: null };
-                  }
-                  return { data: { ...payload }, error: null };
+                  const res = await runInsert();
+                  return { data: res.data ? res.data[0] : null, error: res.error };
+                },
+                then(resolve, reject) {
+                  return runInsert().then(resolve, reject);
                 },
               };
+            },
+            then(resolve, reject) {
+              return runInsert().then(resolve, reject);
             },
           };
         },
@@ -183,9 +200,17 @@ function createSanthuMockSupabase(seed = {}) {
         },
         update(patch) {
           const filters = [];
+          const isFilters = [];
+          const matchRow = (row) =>
+            filters.every(([k, v]) => String(row[k]) === String(v)) &&
+            isFilters.every(([k, v]) => (v === null ? (row[k] === null || row[k] === undefined) : row[k] === v));
           const q = {
             eq(col, val) {
               filters.push([col, val]);
+              return q;
+            },
+            is(col, val) {
+              isFilters.push([col, val]);
               return q;
             },
             select() {
@@ -196,7 +221,7 @@ function createSanthuMockSupabase(seed = {}) {
             },
             async _exec() {
               if (table === 'santhu_user_state') {
-                const matched = filterList([...santhuState.values()], filters);
+                const matched = [...santhuState.values()].filter(matchRow);
                 const out = matched.map((r) => {
                   const next = { ...r, ...patch };
                   santhuState.set(String(next.user_id), next);
@@ -205,7 +230,7 @@ function createSanthuMockSupabase(seed = {}) {
                 return { data: out, error: null };
               }
               if (table === 'santhu_codex_progress') {
-                const matched = filterList([...codexProgress.values()], filters);
+                const matched = [...codexProgress.values()].filter(matchRow);
                 const out = matched.map((r) => {
                   const next = { ...r, ...patch };
                   codexProgress.set(`${next.user_id}|${next.zone_key}`, next);
@@ -214,11 +239,31 @@ function createSanthuMockSupabase(seed = {}) {
                 return { data: out, error: null };
               }
               if (table === 'user_pets') {
-                const matched = filterList(userPets, filters);
+                const matched = userPets.filter(matchRow);
                 matched.forEach((r) => Object.assign(r, patch));
                 return { data: matched.map((r) => ({ ...r })), error: null };
               }
               return { data: [], error: null };
+            },
+          };
+          return q;
+        },
+        delete() {
+          const filters = [];
+          const q = {
+            eq(col, val) {
+              filters.push([col, val]);
+              return q;
+            },
+            then(resolve, reject) {
+              if (table === 'santhu_user_state') {
+                for (const [k, row] of santhuState.entries()) {
+                  if (filters.every(([col, val]) => String(row[col]) === String(val))) {
+                    santhuState.delete(k);
+                  }
+                }
+              }
+              return Promise.resolve({ data: [], error: null }).then(resolve, reject);
             },
           };
           return q;

@@ -36,11 +36,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import LZString from 'lz-string';
 
-import { getEmojiEntry } from '../src/config/emojiHelper.js';
+import { getEmojiEntry, elementEmojiKey } from '../src/config/emojiHelper.js';
 import {
   SANTHU_ZONE_LIST,
   SANTHU_ALPHA_ACTION_LIST,
   SANTHU_FURNACE_RECIPES,
+  SANTHU_ITEMS,
   SANTHU_TIERS,
 } from '../src/data/santhuCatalog.js';
 import {
@@ -180,8 +181,12 @@ function stripUnicodePictographs(raw = '') {
     .trim();
 }
 
+function formatViDots(n) {
+  return Math.round(Number(n) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
 function emojiMeta(key, fallbackKey = 'su_sparkle') {
-  const entry = getEmojiEntry(key) || getEmojiEntry(fallbackKey);
+  const entry = getEmojiEntry(key) || getEmojiEntry(fallbackKey) || getEmojiEntry('su_sparkle');
   if (!entry?.id) return null;
   return {
     id: String(entry.id),
@@ -360,8 +365,10 @@ function addSelectMenu(
 
 /**
  * Builds the official Ver 3.1 `/santhu` BotGhost V8 slash command graph:
- *  - Total elements: 62 (<= 68 budget)
+ *  - Total elements: 55 (<= 68 budget)
  *  - Calls all 7 `/api/v31/santhu/*` routes (`hub`, `hunt`, `alpha-reply`, `codex`, `furnace`, `lure`, `bounty`)
+ *  - Exposes BOTH `normal` (`3.500 LT`) & `elite` (`7.500 LT`) Truy Nã via `st_sel_bounty`
+ *  - Binds `{<resVar>.response.thumbnail_url}` on all embed messages
  *  - Uses `editId: 'st_msg_0'` with `messageType: 'basic'` on all interactive updates
  *  - Full 15-minute shield (`error_mode: 'simple'`, `err_expired_15m_msg` on all `editId` error handles)
  *  - Strict author-only interaction guard (`who_can_press: 'user'`)
@@ -392,6 +399,7 @@ export function buildSanthuV31Command() {
       title: '{st_hub_res.response.title}',
       description: '{st_hub_res.response.description}',
       color: '#6366f1',
+      thumbnailUrl: '{st_hub_res.response.thumbnail_url}',
       footer: '{st_hub_res.response.footer}',
       actionId: 'st_msg_0',
       messageType: 'advanced',
@@ -425,6 +433,7 @@ export function buildSanthuV31Command() {
         title: `{${resVar}.response.title}`,
         description: `{${resVar}.response.description}`,
         color,
+        thumbnailUrl: `{${resVar}.response.thumbnail_url}`,
         footer: `{${resVar}.response.footer}`,
         editId: mainMsg,
         messageType: 'basic',
@@ -434,7 +443,7 @@ export function buildSanthuV31Command() {
     gb.chain([btn, api, msg]);
   };
 
-  // Row 1 (4 quick action buttons): Săn Ngay, Đồ Giám, Hương Dụ, Truy Nã
+  // Row 1 (3 quick action buttons): Săn Ngay, Đồ Giám Ma Thú, Hương Dụ
   attachBtnBranch({
     btnId: 'st_btn_hunt',
     apiId: 'st_api_hunt',
@@ -485,118 +494,109 @@ export function buildSanthuV31Command() {
     x: -300,
   });
 
-  attachBtnBranch({
-    btnId: 'st_btn_bounty',
-    apiId: 'st_api_bounty',
-    resVar: 'st_res_bounty',
-    msgId: 'st_msg_bounty',
-    label: 'Truy Nã (3.500 LT)',
-    style: 'DANGER',
-    row: '1',
-    weight: '4',
-    emojiKey: 'su_shield_def',
-    method: 'POST',
-    url: `${BACKEND_BASE}/api/v31/santhu/bounty?bg=1`,
-    rawBody: JSON.stringify({ userId: '{user_id}', tier: 'normal' }),
-    color: '#d97706',
-    x: 0,
+  // Row 2: Select Menu — 3 Difficulty Tiers + 10 Elemental Zones -> POST /api/v31/santhu/hunt
+  const tierOptions = [1, 2, 3].map((t) => {
+    const cfg = SANTHU_TIERS[t];
+    return {
+      label: `${cfg.name} (${cfg.baseLt} LT nền)`,
+      description: `Khuyến nghị CP ${formatViDots(cfg.recommendedCp)} • +${cfg.baseMht} Ma Hồn Tinh`,
+      emoji_id: emojiId('su_linhthach', 'su_sparkle'),
+      value: `tier:${t}`,
+    };
   });
-
-  // Row 2: Select Menu — 10 Elemental Zones -> POST /api/v31/santhu/hunt
   const zoneOptions = SANTHU_ZONE_LIST.map((z) => ({
-    label: `${z.name} (${z.elementVi})`,
-    description: `Săn Ma Thú hệ ${z.elementVi} — tự động cộng điểm Đồ Giám`,
-    emoji_id: emojiId(z.emojiKey, 'su_sparkle'),
+    label: `${z.name} (${z.elementLabel})`,
+    description: `Săn Ma Thú hệ ${z.elementLabel} — tự động cộng điểm Đồ Giám`,
+    emoji_id: emojiId(z.alphaBoss?.emojiKey || '', elementEmojiKey(z.elementLabel)),
     value: z.key,
   }));
-  const selZone = addSelectMenu(
+  const selZoneTier = addSelectMenu(
     gb,
     'st_sel_zone',
     mainMsg,
     {
-      placeholder: 'Chọn 1 trong 10 Khu Nguyên Tố để Săn...',
+      placeholder: 'Chọn Tầng Khó (T1–T3) hoặc 10 Khu Nguyên Tố để Săn...',
       customVariableName: 'st_zone_val',
-      basic_options: zoneOptions,
+      basic_options: [...tierOptions, ...zoneOptions],
       row: '2',
       weight: '1',
     },
-    { x: 300, y: 580 },
+    { x: 0, y: 580 },
   );
-  const zoneApi = apiAction(
+  const zoneTierApi = apiAction(
     gb,
     'st_api_zone',
     'st_res_zone',
     'POST',
     `${BACKEND_BASE}/api/v31/santhu/hunt?bg=1`,
-    JSON.stringify({ userId: '{user_id}', zoneKey: '{st_zone_val}' }),
-    { x: 300, y: 740 },
+    JSON.stringify({ userId: '{user_id}', selection: '{st_zone_val}' }),
+    { x: 0, y: 740 },
   );
-  const zoneMsg = embedMsg(
+  const zoneTierMsg = embedMsg(
     gb,
     'st_msg_zone',
     {
       title: '{st_res_zone.response.title}',
       description: '{st_res_zone.response.description}',
       color: '#6366f1',
+      thumbnailUrl: '{st_res_zone.response.thumbnail_url}',
       footer: '{st_res_zone.response.footer}',
+      editId: mainMsg,
+      messageType: 'basic',
+    },
+    { x: 0, y: 900 },
+  );
+  gb.chain([selZoneTier, zoneTierApi, zoneTierMsg]);
+
+  // Row 3: Select Menu — Lệnh Truy Nã (Normal 3.500 LT & Elite 7.500 LT) -> POST /api/v31/santhu/bounty
+  const bountyOptions = Object.values(SANTHU_ITEMS.santhu_bounty.tiers).map((bt) => ({
+    label: `${bt.name} (${formatViDots(bt.costLt)} LT)`,
+    description: `Hạ ${bt.targetKills} Ma Thú${bt.targetAlpha > 0 ? ` + ${bt.targetAlpha} Alpha` : ''} • +${bt.rewardMht} MHT & +${bt.rewardCodexPoints} điểm Đồ Giám`,
+    emoji_id: emojiId('santhu_bounty', 'su_shield_def'),
+    value: bt.id,
+  }));
+  const selBounty = addSelectMenu(
+    gb,
+    'st_sel_bounty',
+    mainMsg,
+    {
+      placeholder: 'Nhận Lệnh Truy Nã (Thường 3.500 LT / Tinh Anh 7.500 LT)...',
+      customVariableName: 'st_bounty_val',
+      basic_options: bountyOptions,
+      row: '3',
+      weight: '1',
+    },
+    { x: 300, y: 580 },
+  );
+  const bountyApi = apiAction(
+    gb,
+    'st_api_bounty',
+    'st_res_bounty',
+    'POST',
+    `${BACKEND_BASE}/api/v31/santhu/bounty?bg=1`,
+    JSON.stringify({ userId: '{user_id}', tier: '{st_bounty_val}' }),
+    { x: 300, y: 740 },
+  );
+  const bountyMsg = embedMsg(
+    gb,
+    'st_msg_bounty',
+    {
+      title: '{st_res_bounty.response.title}',
+      description: '{st_res_bounty.response.description}',
+      color: '#d97706',
+      thumbnailUrl: '{st_res_bounty.response.thumbnail_url}',
+      footer: '{st_res_bounty.response.footer}',
       editId: mainMsg,
       messageType: 'basic',
     },
     { x: 300, y: 900 },
   );
-  gb.chain([selZone, zoneApi, zoneMsg]);
-
-  // Row 3: Select Menu — 3 Difficulty Tiers -> POST /api/v31/santhu/hunt
-  const tierOptions = [1, 2, 3].map((t) => {
-    const cfg = SANTHU_TIERS[t];
-    return {
-      label: `Tầng ${t}: ${cfg.name} (${cfg.baseLt} LT nền)`,
-      description: `Khuyến nghị CP ${Number(cfg.recommendedCp || 0).toLocaleString('vi-VN')} • +${cfg.mhtBase} Ma Hồn Tinh`,
-      emoji_id: emojiId('su_linhthach', 'su_sparkle'),
-      value: String(t),
-    };
-  });
-  const selTier = addSelectMenu(
-    gb,
-    'st_sel_tier',
-    mainMsg,
-    {
-      placeholder: 'Chọn Tầng Khó (T1 100 LT / T2 130 LT / T3 150 LT)...',
-      customVariableName: 'st_tier_val',
-      basic_options: tierOptions,
-      row: '3',
-      weight: '1',
-    },
-    { x: 600, y: 580 },
-  );
-  const tierApi = apiAction(
-    gb,
-    'st_api_tier',
-    'st_res_tier',
-    'POST',
-    `${BACKEND_BASE}/api/v31/santhu/hunt?bg=1`,
-    JSON.stringify({ userId: '{user_id}', tier: '{st_tier_val}' }),
-    { x: 600, y: 740 },
-  );
-  const tierMsg = embedMsg(
-    gb,
-    'st_msg_tier',
-    {
-      title: '{st_res_tier.response.title}',
-      description: '{st_res_tier.response.description}',
-      color: '#6366f1',
-      footer: '{st_res_tier.response.footer}',
-      editId: mainMsg,
-      messageType: 'basic',
-    },
-    { x: 600, y: 900 },
-  );
-  gb.chain([selTier, tierApi, tierMsg]);
+  gb.chain([selBounty, bountyApi, bountyMsg]);
 
   // Row 4: Select Menu — Alpha Đột Kích Anti-Macro Counter -> POST /api/v31/santhu/alpha-reply
   const alphaOptions = SANTHU_ALPHA_ACTION_LIST.map((a) => ({
     label: `Alpha: ${a.label}`,
-    description: a.desc || `Khắc chế chiêu thức Alpha Đột Kích bằng ${a.label}`,
+    description: a.omenText || `Khắc chế chiêu thức Alpha Đột Kích bằng ${a.label}`,
     emoji_id: emojiId('su_sword_atk', 'su_sparkle'),
     value: a.id,
   }));
@@ -611,7 +611,7 @@ export function buildSanthuV31Command() {
       row: '4',
       weight: '1',
     },
-    { x: 900, y: 580 },
+    { x: 600, y: 580 },
   );
   const alphaApi = apiAction(
     gb,
@@ -620,7 +620,7 @@ export function buildSanthuV31Command() {
     'POST',
     `${BACKEND_BASE}/api/v31/santhu/alpha-reply?bg=1`,
     JSON.stringify({ userId: '{user_id}', action: '{st_alpha_val}' }),
-    { x: 900, y: 740 },
+    { x: 600, y: 740 },
   );
   const alphaMsg = embedMsg(
     gb,
@@ -629,11 +629,12 @@ export function buildSanthuV31Command() {
       title: '{st_res_alpha.response.title}',
       description: '{st_res_alpha.response.description}',
       color: '#10b981',
+      thumbnailUrl: '{st_res_alpha.response.thumbnail_url}',
       footer: '{st_res_alpha.response.footer}',
       editId: mainMsg,
       messageType: 'basic',
     },
-    { x: 900, y: 900 },
+    { x: 600, y: 900 },
   );
   gb.chain([selAlpha, alphaApi, alphaMsg]);
 
@@ -655,7 +656,7 @@ export function buildSanthuV31Command() {
       row: '5',
       weight: '1',
     },
-    { x: 1200, y: 580 },
+    { x: 900, y: 580 },
   );
   const furnaceApi = apiAction(
     gb,
@@ -664,7 +665,7 @@ export function buildSanthuV31Command() {
     'POST',
     `${BACKEND_BASE}/api/v31/santhu/furnace?bg=1`,
     JSON.stringify({ userId: '{user_id}', recipeId: '{st_furnace_val}', qty: 1 }),
-    { x: 1200, y: 740 },
+    { x: 900, y: 740 },
   );
   const furnaceMsg = embedMsg(
     gb,
@@ -673,11 +674,12 @@ export function buildSanthuV31Command() {
       title: '{st_res_furnace.response.title}',
       description: '{st_res_furnace.response.description}',
       color: '#10b981',
+      thumbnailUrl: '{st_res_furnace.response.thumbnail_url}',
       footer: '{st_res_furnace.response.footer}',
       editId: mainMsg,
       messageType: 'basic',
     },
-    { x: 1200, y: 900 },
+    { x: 900, y: 900 },
   );
   gb.chain([selFurnace, furnaceApi, furnaceMsg]);
 

@@ -2,20 +2,20 @@
  * src/services/signatureRelicService.js
  * Đài Quay Trấn Bể Mở (Open-Pool Signature Gacha), Tâm Nguyện Định Hướng (PA A),
  * Trọng Số 4:1:0 & Tự Động Tinh Luyện R1-R5, ACID RPC & Thức Tỉnh Trấn Bảo 3 Dạng (SuMi Ver 2.7):
- * - Quy đổi 2 chiều thanh toán linh hoạt (không bị trần 200 TT Chủ Nhật cản trở):
- *   + Từ TT đã tích (`users.red_gold_crystals`): 3 TT = 15 Vé Cầu Trấn (1 chiều TT -> Vé).
- *   + Từ LT trực tiếp (`users.linh_thach`) theo đúng ~1.50x giá /roll 135/1.200 LT:
- *     1 Vé = 200 LT • 10x (9 Vé) = 1.800 LT • Gói 15 Vé = 3.000 LT.
+ * - Quy đổi 2 chiều thanh toán linh hoạt (PA B2 Ver 3.1, không bị trần 200 TT Chủ Nhật cản trở):
+ *   + Từ TT đã tích (`users.red_gold_crystals`): 3 TT = 15 Vé Cầu Trấn (1 chiều TT -> Vé, không giới hạn ngày).
+ *   + Từ LT trực tiếp (`users.linh_thach`) theo PA B2 (tối đa 15 Vé/ngày bằng LT):
+ *     1 Vé = 225 LT • 10x (9 Vé) = 2.000 LT • Gói 15 Vé = 3.375 LT.
  * - Tỉ lệ & Bảo hiểm:
  *   + Pool Thần Thoại 1.00% (0.015% Độc Nhất + 0.985% Thần Thoại thường).
  *   + Cứu Cực Trấn Bảo: 0.0065% / lượt (TUYỆT ĐỐI miễn nhiễm mọi buff Luck!).
  *   + Bảo hiểm cận trần (Soft Guarantee): 8.500 - 9.580 lượt -> 100% đúng Pet Tâm Nguyện & GIỮ NGUYÊN Ấn Định Mệnh (PA A).
  *   + Bảo hiểm cứng (Hard Pity): 9.580 lượt (chắc chắn nổ Cứu Cực ở lượt 9.580 và reset pity = 0).
- *   + Nổ sớm (< 8.500 lượt): 40% đúng Pet Tâm Nguyện / 60% lệch bể 156 món công khai còn lại (nhận 1/1 Ấn Định Mệnh).
- * - Bể Mở 159 món công khai & Trọng số 4 : 1 : 0:
- *   + Ai cũng có thể quay (không khóa sở hữu Pet). Chỉ cần chọn 1 trong 53 Pet Tâm Nguyện công khai (loại trừ cuu_vi_hong_ho).
+ *   + Nổ sớm (< 8.500 lượt): 40% đúng Pet Tâm Nguyện / 60% lệch bể công khai còn lại (nhận 1/1 Ấn Định Mệnh).
+ * - Bể Mở 219 món công khai (73 Pet) & Trọng số 4 : 1 : 0:
+ *   + Ai cũng có thể quay (không khóa sở hữu Pet). Chỉ cần chọn 1 trong 73 Pet Tâm Nguyện công khai (loại trừ cuu_vi_hong_ho).
  *   + Trọng số chọn món: Chưa sở hữu = 4 • Đã có R1-R4 = 1 (tự động Tinh Luyện +1, giữ bậc Khắc Ấn cao nhất, quantity=1) • R5 MAX = 0.
- *   + Chặn quay nếu Pet Tâm Nguyện đã đạt 3/3 R5 hoặc toàn bộ 159/159 món công khai đạt R5 (0 mất Vé/LT/TT).
+ *   + Chặn quay nếu Pet Tâm Nguyện đã đạt 3/3 R5 hoặc toàn bộ 219/219 món công khai đạt R5 (0 mất Vé/LT/TT).
  * - Thức Tỉnh 3 Dạng:
  *   + Dạng 1 (0 TT / 0 LT): Nguyên Bản Cứu Cực.
  *   + Dạng 2 (80 TT + 80.000 LT, cần Pet chủ nhân Chân Thần+): Thức Tỉnh Chân Thần (mở Tuyệt Kỹ Trấn Bảo v1).
@@ -461,7 +461,7 @@ export function rollSingleSignatureTier(rng = Math.random, nextPity = 1) {
 }
 
 /**
- * Tính hoàn trả pro-rata khi quay 10x (9 Vé hoặc 1.800 LT) nhưng dừng sớm ở lượt k < 10.
+ * Tính hoàn trả pro-rata khi quay 10x (9 Vé hoặc 2.000 LT theo PA B2) nhưng dừng sớm ở lượt k < 10.
  */
 export function computeMid10xUnusedRefund(rollsExecuted, { paidWith = 'tickets', totalPaidTickets = SIGNATURE_TICKET_COST_10X, totalPaidLt = SIGNATURE_LT_10X_COST } = {}) {
   const k = Math.max(0, Math.min(10, Math.floor(Number(rollsExecuted) || 0)));

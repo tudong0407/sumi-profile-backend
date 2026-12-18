@@ -162,6 +162,139 @@ function resolveAlphaActionId(raw) {
   return null;
 }
 
+function parseAlphaPendingCounter(raw) {
+  if (raw === undefined || raw === null) return { action: null, lureActive: false };
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const action = resolveAlphaActionId(raw.action ?? raw.counter ?? raw.id);
+    return { action, lureActive: Boolean(raw.lure_active ?? raw.lureActive) };
+  }
+  const s = String(raw).trim();
+  if (!s) return { action: null, lureActive: false };
+  if (s.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(s);
+      const action = resolveAlphaActionId(parsed?.action ?? parsed?.counter ?? parsed?.id);
+      return { action, lureActive: Boolean(parsed?.lure_active ?? parsed?.lureActive) };
+    } catch {
+      return { action: null, lureActive: false };
+    }
+  }
+  if (s.endsWith('|lure')) {
+    const base = s.slice(0, -5);
+    return { action: resolveAlphaActionId(base) || base, lureActive: true };
+  }
+  return { action: resolveAlphaActionId(s) || s, lureActive: false };
+}
+
+function serializeAlphaPendingCounter(actionId, lureActive = false) {
+  const clean = resolveAlphaActionId(actionId);
+  if (!clean) return null;
+  return lureActive ? `${clean}|lure` : clean;
+}
+
+function isUniqueConflictError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').trim();
+  if (code === '23505') return true;
+  return /duplicate key|unique constraint|23505/i.test(String(err.message || ''));
+}
+
+function computeNextCasUpdatedAt(prevUpdatedAt, nowMs) {
+  const nowIso = new Date(nowMs).toISOString();
+  const prevMs = prevUpdatedAt ? Date.parse(prevUpdatedAt) : NaN;
+  if (Number.isFinite(prevMs) && (!Number.isFinite(nowMs) || nowMs <= prevMs)) {
+    return new Date(prevMs + 1).toISOString();
+  }
+  if (prevUpdatedAt && String(nowIso) === String(prevUpdatedAt)) {
+    return new Date((Number.isFinite(nowMs) ? nowMs : Date.now()) + 1).toISOString();
+  }
+  return nowIso;
+}
+
+const SAFE_PRECOMMIT_LEDGER_ERRORS = new Set([
+  'INSUFFICIENT_LT',
+  'USER_NOT_FOUND',
+  'INVALID_INPUT',
+  'DB_UNAVAILABLE',
+  'CONCURRENT_BALANCE_MODIFICATION',
+  'LT_SETTLEMENT_FAILED',
+]);
+
+function isAmbiguousNetworkError(errOrMsg) {
+  const raw = typeof errOrMsg === 'string'
+    ? errOrMsg
+    : `${errOrMsg?.code || ''} ${errOrMsg?.message || ''} ${errOrMsg?.details || ''}`;
+  return /timeout|timed out|etimedout|econnreset|econnrefused|epipe|08006|08001|57p01|524|504|502|503|fetch failed|network|socket hang up|aborted/i.test(raw);
+}
+
+async function shouldRestoreSanthuAfterPayoutFailure(db, uid, prevBalance, payoutDelta, ltRes) {
+  const rawErr = String(ltRes?.error || '').trim();
+  if (isAmbiguousNetworkError(rawErr)) return false;
+  if (SAFE_PRECOMMIT_LEDGER_ERRORS.has(rawErr)) return true;
+  try {
+    const { data: row, error } = await db
+      .from('users')
+      .select('linh_thach')
+      .eq('user_id', uid)
+      .maybeSingle();
+    if (error || !row) return false;
+    const liveBal = Number(row.linh_thach);
+    if (!Number.isFinite(liveBal)) return false;
+    if (payoutDelta > 0 && liveBal >= prevBalance + payoutDelta) return false;
+    if (payoutDelta < 0 && liveBal <= prevBalance + payoutDelta) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildSanthuDbPayload(state, updatedAt) {
+  return {
+    user_id: state.user_id,
+    ma_hon_tinh: Math.max(0, Math.floor(Number(state.ma_hon_tinh || 0))),
+    selected_zone: state.selected_zone,
+    selected_tier: state.selected_tier,
+    hunts_since_alpha: Math.max(0, Math.floor(Number(state.hunts_since_alpha || 0))),
+    next_alpha_threshold: Math.max(1, Math.floor(Number(state.next_alpha_threshold || SANTHU_ALPHA_CONFIG.normalMinHunts))),
+    alpha_pending_counter: state.alpha_pending_counter ?? null,
+    alpha_pending_zone: state.alpha_pending_zone ?? null,
+    alpha_pending_tier: state.alpha_pending_tier ?? null,
+    alpha_pending_boss_id: state.alpha_pending_boss_id ?? null,
+    alpha_issued_at_ms: state.alpha_issued_at_ms ?? null,
+    macro_strike_count: Math.max(0, Math.floor(Number(state.macro_strike_count || 0))),
+    soft_cd_until_ms: Math.max(0, Math.floor(Number(state.soft_cd_until_ms || 0))),
+    lure_zone: state.lure_zone ?? null,
+    lure_charges: Math.max(0, Math.floor(Number(state.lure_charges || 0))),
+    daily_date: state.daily_date ?? null,
+    bond_pts_today: Math.max(0, Math.floor(Number(state.bond_pts_today || 0))),
+    bounties_today: Math.max(0, Math.floor(Number(state.bounties_today || 0))),
+    active_bounty: state.active_bounty ?? null,
+    furnace_week_key: state.furnace_week_key ?? null,
+    furnace_weekly_counts: state.furnace_weekly_counts ?? {},
+    unlocked_titles: state.unlocked_titles ?? [],
+    lifetime_hunts: Math.max(0, Math.floor(Number(state.lifetime_hunts || 0))),
+    lifetime_alpha_wins: Math.max(0, Math.floor(Number(state.lifetime_alpha_wins || 0))),
+    lifetime_lt: Math.max(0, Math.floor(Number(state.lifetime_lt || 0))),
+    lifetime_mht: Math.max(0, Math.floor(Number(state.lifetime_mht || 0))),
+    ...(updatedAt !== undefined ? { updated_at: updatedAt } : {}),
+  };
+}
+
+function buildSanthuConcurrentConflictResponse() {
+  const conflictMsg = 'Thao tác Săn Thú vừa được xử lý ở tiến trình khác — vui lòng thử lại!';
+  return buildSanthuResponse({
+    success: false,
+    status: 409,
+    error: 'CONCURRENT_STATE_CONFLICT',
+    title: `${uiEm('ui_warn', '[!]')} XUNG ĐỘT DỮ LIỆU ĐỒNG THỜI`,
+    description: `• ${conflictMsg}`,
+    color: '#f59e0b',
+    extra: {
+      message: conflictMsg,
+    },
+  });
+}
+
 function santhuEm(key, fallback = '*') {
   return em(key, fallback);
 }
@@ -249,6 +382,18 @@ function normalizeSanthuState(row, userId, nowMs, rng = Math.random, runtimeCfg 
   const zoneKey = SANTHU_ZONES[row.selected_zone] ? row.selected_zone : getActiveVeinZone(nowMs);
   const tierNum = [1, 2, 3].includes(Number(row.selected_tier)) ? Number(row.selected_tier) : 1;
 
+  const rawPending = row.alpha_pending_counter;
+  let normalizedPendingCounter = null;
+  if (rawPending !== undefined && rawPending !== null) {
+    if (typeof rawPending === 'object' && !Array.isArray(rawPending)) {
+      const parsed = parseAlphaPendingCounter(rawPending);
+      normalizedPendingCounter = serializeAlphaPendingCounter(parsed.action, parsed.lureActive);
+    } else {
+      const str = String(rawPending).trim();
+      normalizedPendingCounter = str || null;
+    }
+  }
+
   return {
     user_id: userId,
     ma_hon_tinh: Math.max(0, Math.floor(Number(row.ma_hon_tinh || 0))),
@@ -256,7 +401,7 @@ function normalizeSanthuState(row, userId, nowMs, rng = Math.random, runtimeCfg 
     selected_tier: tierNum,
     hunts_since_alpha: Math.max(0, Math.floor(Number(row.hunts_since_alpha || 0))),
     next_alpha_threshold: Math.max(1, Math.floor(Number(row.next_alpha_threshold || SANTHU_ALPHA_CONFIG.normalMinHunts))),
-    alpha_pending_counter: row.alpha_pending_counter ? String(row.alpha_pending_counter) : null,
+    alpha_pending_counter: normalizedPendingCounter,
     alpha_pending_zone: row.alpha_pending_zone && SANTHU_ZONES[row.alpha_pending_zone] ? row.alpha_pending_zone : null,
     alpha_pending_tier: row.alpha_pending_tier ? Number(row.alpha_pending_tier) : null,
     alpha_pending_boss_id: row.alpha_pending_boss_id ? String(row.alpha_pending_boss_id) : null,
@@ -314,6 +459,7 @@ function buildSanthuResponse({
     message: cleanDesc,
     color,
     footer,
+    thumbnail_url: thumbnailUrl || '',
     embed,
     embeds: [embed],
     components,
@@ -342,27 +488,115 @@ async function fetchUserAndActivePetForSanthu(db, userId) {
   return { user, pet: activePet, error: null };
 }
 
-async function loadSanthuState(db, userId, nowMs, rng = Math.random, runtimeCfg = null) {
-  const { data } = await db
+async function loadSanthuStateWithMeta(db, userId, nowMs, rng = Math.random, runtimeCfg = null) {
+  const { data, error } = await db
     .from('santhu_user_state')
     .select('*')
     .eq('user_id', userId)
     .maybeSingle();
-  return normalizeSanthuState(data, userId, nowMs, rng, runtimeCfg);
+  if (error) {
+    throw new Error(error.message || 'SANTHU_STATE_QUERY_FAILED');
+  }
+  const state = normalizeSanthuState(data, userId, nowMs, rng, runtimeCfg);
+  return {
+    state,
+    isNew: !data,
+    prevUpdatedAt: data ? (data.updated_at ?? null) : null,
+    prevRow: data ? { ...data } : null,
+  };
 }
 
-async function saveSanthuState(db, state, nowMs) {
-  const payload = {
-    ...state,
-    updated_at: new Date(nowMs).toISOString(),
-  };
-  const { error } = await db
-    .from('santhu_user_state')
-    .upsert(payload, { onConflict: 'user_id' });
-  if (error) {
-    throw new Error(error.message || 'SANTHU_STATE_SAVE_FAILED');
+async function loadSanthuState(db, userId, nowMs, rng = Math.random, runtimeCfg = null) {
+  const { state } = await loadSanthuStateWithMeta(db, userId, nowMs, rng, runtimeCfg);
+  return state;
+}
+
+async function saveSanthuState(db, state, nowMs, { isNew = false, prevUpdatedAt = null } = {}) {
+  const nextUpdatedAt = computeNextCasUpdatedAt(prevUpdatedAt, nowMs);
+  const payload = buildSanthuDbPayload(state, nextUpdatedAt);
+
+  if (isNew) {
+    const { error } = await db
+      .from('santhu_user_state')
+      .insert(payload);
+    if (error) {
+      if (isUniqueConflictError(error)) {
+        return { ok: false, conflict: true, payload: null };
+      }
+      throw new Error(error.message || 'SANTHU_STATE_INSERT_FAILED');
+    }
+    return { ok: true, conflict: false, payload };
   }
-  return payload;
+
+  let updQuery = db
+    .from('santhu_user_state')
+    .update(payload)
+    .eq('user_id', state.user_id);
+
+  if (prevUpdatedAt === null || prevUpdatedAt === undefined) {
+    if (typeof updQuery.is === 'function') {
+      updQuery = updQuery.is('updated_at', null);
+    }
+  } else {
+    updQuery = updQuery.eq('updated_at', prevUpdatedAt);
+  }
+
+  let attachedSelect = false;
+  if (typeof updQuery.select === 'function') {
+    updQuery = updQuery.select('user_id');
+    attachedSelect = true;
+  }
+
+  const { data: rows, error } = await updQuery;
+  if (error) {
+    throw new Error(error.message || 'SANTHU_STATE_UPDATE_FAILED');
+  }
+  if (attachedSelect && (!Array.isArray(rows) || rows.length === 0)) {
+    return { ok: false, conflict: true, payload: null };
+  }
+  return { ok: true, conflict: false, payload };
+}
+
+async function restoreSanthuStateSafe(
+  db,
+  uid,
+  { isNew = false, prevRow = null, committedUpdatedAt = null } = {},
+  actionLabel = 'restore',
+) {
+  try {
+    if (isNew) {
+      const tbl = db.from('santhu_user_state');
+      if (tbl && typeof tbl.delete === 'function') {
+        let delQuery = tbl.delete().eq('user_id', uid);
+        if (committedUpdatedAt !== null && committedUpdatedAt !== undefined) {
+          delQuery = delQuery.eq('updated_at', committedUpdatedAt);
+        }
+        const { error: delErr } = await delQuery;
+        if (delErr) {
+          console.error(`[SanThu] CRITICAL state delete rollback failed (${actionLabel}):`, uid, delErr.message || delErr);
+        }
+      }
+      return;
+    }
+    if (!prevRow) return;
+    const restorePayload = buildSanthuDbPayload(
+      prevRow,
+      prevRow.updated_at !== undefined && prevRow.updated_at !== null ? prevRow.updated_at : undefined,
+    );
+    let updQuery = db
+      .from('santhu_user_state')
+      .update(restorePayload)
+      .eq('user_id', uid);
+    if (committedUpdatedAt !== null && committedUpdatedAt !== undefined) {
+      updQuery = updQuery.eq('updated_at', committedUpdatedAt);
+    }
+    const { error: updErr } = await updQuery;
+    if (updErr) {
+      console.error(`[SanThu] CRITICAL state restore rollback failed (${actionLabel}):`, uid, updErr.message || updErr);
+    }
+  } catch (rbErr) {
+    console.error(`[SanThu] CRITICAL state restore rollback threw (${actionLabel}):`, uid, rbErr?.message || rbErr);
+  }
 }
 
 async function loadCodexRows(db, userId) {
@@ -560,7 +794,8 @@ export async function getSanthuHub(userId, opts = {}) {
   const selectedTier = SANTHU_TIERS[state.selected_tier] || SANTHU_TIERS[1];
   const petElemLabel = resolvePetElementLabel(pet);
   const matchup = describeElementMatchup(petElemLabel, selectedZone.elementLabel);
-  const bondDailyCap = state.lure_charges > 0
+  const { lureActive: pendingAlphaLure } = parseAlphaPendingCounter(state.alpha_pending_counter);
+  const bondDailyCap = (state.lure_charges > 0 || pendingAlphaLure)
     ? SANTHU_ALPHA_CONFIG.lureDailyBondCap
     : SANTHU_ALPHA_CONFIG.baseDailyBondCap;
 
@@ -702,7 +937,7 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       });
     }
 
-    const state = await loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg);
+    const { state, isNew, prevUpdatedAt, prevRow } = await loadSanthuStateWithMeta(db, cleanId, nowMs, rng, runtimeCfg);
 
     // Block hunt if an Alpha Ambush is pending resolution
     if (state.alpha_pending_counter) {
@@ -805,19 +1040,6 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
     const codexMult = 1 + (codexBefore.pveEfficiencyBonusPct / 100);
     const mhtEarned = Math.max(1, Math.round(baseMht * veinMult * codexMult));
 
-    // Settle LT atomically
-    const ltRes = await adjustUserLinhThachAtomic(cleanId, ltEarned, { client: db });
-    if (!ltRes.ok) {
-      return buildSanthuResponse({
-        success: false,
-        status: 500,
-        error: ltRes.error || 'LT_SETTLEMENT_FAILED',
-        title: `${uiEm('ui_warn', '[!]')} CHƯA THỂ QUYẾT TOÁN LINH THẠCH`,
-        description: '• Giao dịch cộng Linh Thạch tạm thời gián đoạn, vui lòng thử lại.',
-        color: '#ef4444',
-      });
-    }
-
     // Hương Dụ active state & Bond +1 gain (+25/day normal, +40/day with Hương Dụ)
     const usedLure = state.lure_charges > 0;
     const nextLureCharges = usedLure ? state.lure_charges - 1 : 0;
@@ -829,16 +1051,14 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       SANTHU_ALPHA_CONFIG.normalBondGain,
       Math.max(0, bondDailyCap - state.bond_pts_today),
     );
-    const bondAward = await awardSanthuBond(db, cleanId, pet, allowedBond, nowMs);
-    const bondGained = bondAward.gainedPoints;
-    const nextBondPtsToday = state.bond_pts_today + bondGained;
+    const plannedBondGain = pet ? allowedBond : 0;
 
     // Active Bounty kill progress
     const bountyStep = advanceActiveBounty(state.active_bounty, { addKills: 1 });
     const bonusBountyMht = bountyStep.completedNow ? bountyStep.rewardMht : 0;
     const bonusBountyCodex = bountyStep.completedNow ? bountyStep.rewardCodexPoints : 0;
 
-    // Update Đồ Giám progress for this zone
+    // Prepare Đồ Giám progress for this zone
     const prevZoneCodex = codexBefore.byZone.get(zone.key) || {
       zone_key: zone.key,
       kills: 0,
@@ -859,9 +1079,6 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       discovered_species: nextDiscovered,
       updated_at: new Date(nowMs).toISOString(),
     };
-    await db
-      .from('santhu_codex_progress')
-      .upsert(nextZoneCodex, { onConflict: 'user_id,zone_key' });
 
     const newTotalCodexPoints = codexBefore.totalCodexPoints + codexGainTotal;
     const codexAfter = computeSanthuCodexBonus(newTotalCodexPoints);
@@ -882,7 +1099,8 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       const actIdx = Math.floor(Math.min(0.999999, Math.max(0, Number(rng()) || 0)) * SANTHU_ALPHA_ACTION_LIST.length);
       const chosenAction = SANTHU_ALPHA_ACTION_LIST[actIdx] || SANTHU_ALPHA_ACTION_LIST[0];
       const boss = zone.alphaBoss;
-      alphaPendingCounter = chosenAction.id;
+      // Preserve usedLure flag so a 20th-charge lure-triggered Alpha keeps the 40/day Bond cap
+      alphaPendingCounter = serializeAlphaPendingCounter(chosenAction.id, usedLure);
       alphaPendingZone = zone.key;
       alphaPendingTier = tierNum;
       alphaPendingBossId = boss.id;
@@ -894,6 +1112,7 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
         requiredAction: chosenAction.id,
         omenText: chosenAction.omenText,
         issuedAtMs: nowMs,
+        lureActive: usedLure,
         actions: SANTHU_ALPHA_ACTION_LIST.map((a) => ({ id: a.id, label: a.label })),
       };
     }
@@ -913,14 +1132,53 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       alpha_issued_at_ms: alphaIssuedAtMs,
       lure_zone: nextLureZone,
       lure_charges: nextLureCharges,
-      bond_pts_today: nextBondPtsToday,
+      bond_pts_today: state.bond_pts_today + plannedBondGain,
       active_bounty: bountyStep.nextBounty,
       unlocked_titles: codexAfter.unlockedTitles,
       lifetime_hunts: state.lifetime_hunts + 1,
       lifetime_lt: state.lifetime_lt + ltEarned,
       lifetime_mht: state.lifetime_mht + totalMhtGain,
     };
-    await saveSanthuState(db, nextState, nowMs);
+
+    // Commit state via strict cross-node optimistic CAS BEFORE settling LT/Bond/Codex
+    const casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
+    if (!casRes.ok || casRes.conflict) {
+      return buildSanthuConcurrentConflictResponse();
+    }
+    const committedUpdatedAt = casRes.payload?.updated_at ?? null;
+
+    // Settle LT atomically (rollback state safely if LT adjustment deterministically fails)
+    const prevLtBalance = Number(user.linh_thach || 0);
+    const ltRes = await adjustUserLinhThachAtomic(cleanId, ltEarned, { client: db });
+    if (!ltRes.ok) {
+      const canRestore = await shouldRestoreSanthuAfterPayoutFailure(db, cleanId, prevLtBalance, ltEarned, ltRes);
+      if (canRestore) {
+        await restoreSanthuStateSafe(db, cleanId, { isNew, prevRow, committedUpdatedAt }, 'runSanthuHunt:lt_failed');
+      }
+      return buildSanthuResponse({
+        success: false,
+        status: 500,
+        error: ltRes.error || 'LT_SETTLEMENT_FAILED',
+        title: `${uiEm('ui_warn', '[!]')} CHƯA THỂ QUYẾT TOÁN LINH THẠCH`,
+        description: '• Giao dịch cộng Linh Thạch tạm thời gián đoạn, vui lòng thử lại.',
+        color: '#ef4444',
+      });
+    }
+
+    const bondAward = await awardSanthuBond(db, cleanId, pet, allowedBond, nowMs);
+    const bondGained = bondAward.gainedPoints;
+    const nextBondPtsToday = state.bond_pts_today + bondGained;
+    if (bondGained !== plannedBondGain) {
+      nextState.bond_pts_today = nextBondPtsToday;
+      await saveSanthuState(db, nextState, nowMs, { isNew: false, prevUpdatedAt: committedUpdatedAt }).catch(() => {});
+    }
+
+    const { error: codexErr } = await db
+      .from('santhu_codex_progress')
+      .upsert(nextZoneCodex, { onConflict: 'user_id,zone_key' });
+    if (codexErr) {
+      throw new Error(codexErr.message || 'SANTHU_CODEX_SAVE_FAILED');
+    }
 
     const enemyThumb = alphaTriggered ? alphaEvent.boss.thumbnailUrl : publicAssetUrl(enemyMob.image_file);
     const descLines = [
@@ -1047,7 +1305,7 @@ export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, op
       });
     }
 
-    const state = await loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg);
+    const { state, isNew, prevUpdatedAt, prevRow } = await loadSanthuStateWithMeta(db, cleanId, nowMs, rng, runtimeCfg);
     if (!state.alpha_pending_counter) {
       return buildSanthuResponse({
         success: false,
@@ -1062,7 +1320,17 @@ export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, op
     const pendingZone = SANTHU_ZONES[state.alpha_pending_zone] || SANTHU_ZONES[state.selected_zone];
     const pendingTier = SANTHU_TIERS[state.alpha_pending_tier] || SANTHU_TIERS[1];
     const boss = SANTHU_ALPHA_BOSSES[state.alpha_pending_boss_id] || pendingZone.alphaBoss;
-    const expectedAction = state.alpha_pending_counter;
+    const { action: expectedAction, lureActive: alphaLureActive } = parseAlphaPendingCounter(state.alpha_pending_counter);
+    if (!expectedAction) {
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: 'NO_ALPHA_PENDING',
+        title: `${uiEm('ui_warn', '[!]')} KHÔNG CÓ ALPHA ĐỘT KÍCH`,
+        description: '• Hiện không có Alpha Ma Vương nào đang chặn đường đạo hữu.',
+        color: '#f59e0b',
+      });
+    }
 
     const hasExplicitMs = responseMs !== undefined && responseMs !== null && Number.isFinite(Number(responseMs)) && Number(responseMs) >= 0;
     const serverElapsedMs = state.alpha_issued_at_ms !== null && state.alpha_issued_at_ms !== undefined
@@ -1089,7 +1357,10 @@ export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, op
         macro_strike_count: nextStrikes,
         soft_cd_until_ms: nextCdUntil,
       };
-      await saveSanthuState(db, nextState, nowMs);
+      const casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
+      if (!casRes.ok || casRes.conflict) {
+        return buildSanthuConcurrentConflictResponse();
+      }
 
       return buildSanthuResponse({
         success: true,
@@ -1136,7 +1407,10 @@ export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, op
         macro_strike_count: triggerSoftCd ? 0 : nextStrikes,
         soft_cd_until_ms: nextCdUntil,
       };
-      await saveSanthuState(db, nextState, nowMs);
+      const casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
+      if (!casRes.ok || casRes.conflict) {
+        return buildSanthuConcurrentConflictResponse();
+      }
 
       const expectedLabel = SANTHU_ALPHA_ACTIONS[expectedAction]?.label || expectedAction;
       return buildSanthuResponse({
@@ -1187,36 +1461,22 @@ export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, op
     const codexMult = 1 + (codexBefore.pveEfficiencyBonusPct / 100);
     const mhtEarned = Math.max(2, Math.round(pendingTier.baseMht * veinMult * codexMult * SANTHU_ALPHA_CONFIG.mhtMult));
 
-    const ltRes = await adjustUserLinhThachAtomic(cleanId, ltEarned, { client: db });
-    if (!ltRes.ok) {
-      return buildSanthuResponse({
-        success: false,
-        status: 500,
-        error: ltRes.error || 'LT_SETTLEMENT_FAILED',
-        title: `${uiEm('ui_warn', '[!]')} CHƯA THỂ QUYẾT TOÁN THƯỞNG ALPHA`,
-        description: '• Giao dịch cộng Linh Thạch tạm thời gián đoạn, vui lòng thử lại.',
-        color: '#ef4444',
-      });
-    }
-
-    // Bond +3 capped by daily limit (+25/day normal, +40/day with Hương Dụ)
-    const bondDailyCap = state.lure_charges > 0
+    // Bond +3 capped by daily limit (+25/day normal, +40/day with Hương Dụ or lure-triggered Alpha)
+    const bondDailyCap = (state.lure_charges > 0 || alphaLureActive)
       ? SANTHU_ALPHA_CONFIG.lureDailyBondCap
       : SANTHU_ALPHA_CONFIG.baseDailyBondCap;
     const allowedBond = Math.min(
       SANTHU_ALPHA_CONFIG.alphaBondGain,
       Math.max(0, bondDailyCap - state.bond_pts_today),
     );
-    const bondAward = await awardSanthuBond(db, cleanId, pet, allowedBond, nowMs);
-    const bondGained = bondAward.gainedPoints;
-    const nextBondPtsToday = state.bond_pts_today + bondGained;
+    const plannedBondGain = pet ? allowedBond : 0;
 
     // Advance active Bounty alpha kill if any
     const bountyStep = advanceActiveBounty(state.active_bounty, { addAlpha: 1 });
     const bonusBountyMht = bountyStep.completedNow ? bountyStep.rewardMht : 0;
     const bonusBountyCodex = bountyStep.completedNow ? bountyStep.rewardCodexPoints : 0;
 
-    // Update Đồ Giám alpha_kills + codex_points
+    // Prepare Đồ Giám alpha_kills + codex_points
     const prevZoneCodex = codexBefore.byZone.get(pendingZone.key) || {
       zone_key: pendingZone.key,
       kills: 0,
@@ -1225,18 +1485,6 @@ export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, op
       discovered_species: [],
     };
     const codexGainTotal = SANTHU_ALPHA_CONFIG.alphaCodexPoints + bonusBountyCodex;
-    await db
-      .from('santhu_codex_progress')
-      .upsert({
-        user_id: cleanId,
-        zone_key: pendingZone.key,
-        kills: prevZoneCodex.kills,
-        alpha_kills: prevZoneCodex.alpha_kills + 1,
-        codex_points: prevZoneCodex.codex_points + codexGainTotal,
-        discovered_species: prevZoneCodex.discovered_species,
-        updated_at: new Date(nowMs).toISOString(),
-      }, { onConflict: 'user_id,zone_key' });
-
     const codexAfter = computeSanthuCodexBonus(codexBefore.totalCodexPoints + codexGainTotal);
     const totalMhtGain = mhtEarned + bonusBountyMht;
 
@@ -1249,14 +1497,60 @@ export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, op
       alpha_pending_boss_id: null,
       alpha_issued_at_ms: null,
       macro_strike_count: 0,
-      bond_pts_today: nextBondPtsToday,
+      bond_pts_today: state.bond_pts_today + plannedBondGain,
       active_bounty: bountyStep.nextBounty,
       unlocked_titles: codexAfter.unlockedTitles,
       lifetime_alpha_wins: state.lifetime_alpha_wins + 1,
       lifetime_lt: state.lifetime_lt + ltEarned,
       lifetime_mht: state.lifetime_mht + totalMhtGain,
     };
-    await saveSanthuState(db, nextState, nowMs);
+
+    // Claim/clear alpha_pending_counter via strict optimistic CAS BEFORE settling LT/Bond/Codex
+    const casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
+    if (!casRes.ok || casRes.conflict) {
+      return buildSanthuConcurrentConflictResponse();
+    }
+    const committedUpdatedAt = casRes.payload?.updated_at ?? null;
+
+    const prevLtBalance = Number(user.linh_thach || 0);
+    const ltRes = await adjustUserLinhThachAtomic(cleanId, ltEarned, { client: db });
+    if (!ltRes.ok) {
+      const canRestore = await shouldRestoreSanthuAfterPayoutFailure(db, cleanId, prevLtBalance, ltEarned, ltRes);
+      if (canRestore) {
+        await restoreSanthuStateSafe(db, cleanId, { isNew, prevRow, committedUpdatedAt }, 'resolveAlphaAmbush:lt_failed');
+      }
+      return buildSanthuResponse({
+        success: false,
+        status: 500,
+        error: ltRes.error || 'LT_SETTLEMENT_FAILED',
+        title: `${uiEm('ui_warn', '[!]')} CHƯA THỂ QUYẾT TOÁN THƯỞNG ALPHA`,
+        description: '• Giao dịch cộng Linh Thạch tạm thời gián đoạn, vui lòng thử lại.',
+        color: '#ef4444',
+      });
+    }
+
+    const bondAward = await awardSanthuBond(db, cleanId, pet, allowedBond, nowMs);
+    const bondGained = bondAward.gainedPoints;
+    const nextBondPtsToday = state.bond_pts_today + bondGained;
+    if (bondGained !== plannedBondGain) {
+      nextState.bond_pts_today = nextBondPtsToday;
+      await saveSanthuState(db, nextState, nowMs, { isNew: false, prevUpdatedAt: committedUpdatedAt }).catch(() => {});
+    }
+
+    const { error: codexErr } = await db
+      .from('santhu_codex_progress')
+      .upsert({
+        user_id: cleanId,
+        zone_key: pendingZone.key,
+        kills: prevZoneCodex.kills,
+        alpha_kills: prevZoneCodex.alpha_kills + 1,
+        codex_points: prevZoneCodex.codex_points + codexGainTotal,
+        discovered_species: prevZoneCodex.discovered_species,
+        updated_at: new Date(nowMs).toISOString(),
+      }, { onConflict: 'user_id,zone_key' });
+    if (codexErr) {
+      throw new Error(codexErr.message || 'SANTHU_CODEX_SAVE_FAILED');
+    }
 
     return buildSanthuResponse({
       success: true,
@@ -1393,7 +1687,7 @@ export async function craftSoulFurnace(userId, { recipeId, qty = 1 } = {}, opts 
       });
     }
 
-    const state = await loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg);
+    const { state, isNew, prevUpdatedAt, prevRow } = await loadSanthuStateWithMeta(db, cleanId, nowMs, rng, runtimeCfg);
     const usedThisWeek = Math.max(0, Math.floor(Number(state.furnace_weekly_counts?.[recipe.capGroup] || 0)));
     const remainingThisWeek = Math.max(0, recipe.weeklyCap - usedThisWeek);
 
@@ -1422,7 +1716,7 @@ export async function craftSoulFurnace(userId, { recipeId, qty = 1 } = {}, opts 
       });
     }
 
-    // Write-ahead deduct MHT & increment weekly count BEFORE granting item
+    // Write-ahead deduct MHT & increment weekly count via strict CAS BEFORE granting item
     const nextCounts = {
       ...state.furnace_weekly_counts,
       [recipe.capGroup]: usedThisWeek + safeQty,
@@ -1432,7 +1726,11 @@ export async function craftSoulFurnace(userId, { recipeId, qty = 1 } = {}, opts 
       ma_hon_tinh: state.ma_hon_tinh - totalCostMht,
       furnace_weekly_counts: nextCounts,
     };
-    await saveSanthuState(db, nextState, nowMs);
+    const casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
+    if (!casRes.ok || casRes.conflict) {
+      return buildSanthuConcurrentConflictResponse();
+    }
+    const committedUpdatedAt = casRes.payload?.updated_at ?? null;
 
     let grantRes;
     if (recipe.rewardType === 'signature_ticket') {
@@ -1449,8 +1747,8 @@ export async function craftSoulFurnace(userId, { recipeId, qty = 1 } = {}, opts 
     }
 
     if (!grantRes?.ok) {
-      // Rollback state cleanly on grant failure (e.g. MAX_STACK_EXCEEDED)
-      await saveSanthuState(db, state, nowMs).catch(() => {});
+      // Rollback state safely on grant failure (e.g. MAX_STACK_EXCEEDED)
+      await restoreSanthuStateSafe(db, cleanId, { isNew, prevRow, committedUpdatedAt }, 'craftSoulFurnace:grant_failed');
       return buildSanthuResponse({
         success: false,
         status: 400,
@@ -1535,7 +1833,7 @@ export async function buySanthuLure(userId, { zoneKey } = {}, opts = {}) {
       });
     }
 
-    const state = await loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg);
+    const { state, isNew, prevUpdatedAt, prevRow } = await loadSanthuStateWithMeta(db, cleanId, nowMs, rng, runtimeCfg);
     let targetZoneKey = state.selected_zone;
     if (zoneKey !== undefined && zoneKey !== null && String(zoneKey).trim() !== '') {
       const parsed = resolveSanthuZoneKey(zoneKey);
@@ -1553,12 +1851,12 @@ export async function buySanthuLure(userId, { zoneKey } = {}, opts = {}) {
     }
 
     const lureCfg = SANTHU_ITEMS.santhu_lure;
-    const debit = await adjustUserLinhThachAtomic(cleanId, -lureCfg.costLt, { client: db });
-    if (!debit.ok) {
+    const prevLtBalance = Number(user.linh_thach || 0);
+    if (prevLtBalance < lureCfg.costLt) {
       return buildSanthuResponse({
         success: false,
         status: 400,
-        error: debit.error || 'INSUFFICIENT_LT',
+        error: 'INSUFFICIENT_LT',
         title: `${uiEm('ui_warn', '[!]')} KHÔNG ĐỦ LINH THẠCH MUA HƯƠNG DỤ`,
         description: `• Cần **${lureCfg.costLt.toLocaleString('en-US')} LT** để đốt **${lureCfg.name}** (${lureCfg.charges} trận).`,
         color: '#f59e0b',
@@ -1575,11 +1873,26 @@ export async function buySanthuLure(userId, { zoneKey } = {}, opts = {}) {
       next_alpha_threshold: Math.min(state.next_alpha_threshold, rolledLureThreshold),
     };
 
-    try {
-      await saveSanthuState(db, nextState, nowMs);
-    } catch (err) {
-      await adjustUserLinhThachAtomic(cleanId, lureCfg.costLt, { client: db }).catch(() => {});
-      throw err;
+    const casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
+    if (!casRes.ok || casRes.conflict) {
+      return buildSanthuConcurrentConflictResponse();
+    }
+    const committedUpdatedAt = casRes.payload?.updated_at ?? null;
+
+    const debit = await adjustUserLinhThachAtomic(cleanId, -lureCfg.costLt, { client: db });
+    if (!debit.ok) {
+      const canRestore = await shouldRestoreSanthuAfterPayoutFailure(db, cleanId, prevLtBalance, -lureCfg.costLt, debit);
+      if (canRestore) {
+        await restoreSanthuStateSafe(db, cleanId, { isNew, prevRow, committedUpdatedAt }, 'buySanthuLure:lt_debit_failed');
+      }
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: debit.error || 'INSUFFICIENT_LT',
+        title: `${uiEm('ui_warn', '[!]')} KHÔNG ĐỦ LINH THẠCH MUA HƯƠNG DỤ`,
+        description: `• Cần **${lureCfg.costLt.toLocaleString('en-US')} LT** để đốt **${lureCfg.name}** (${lureCfg.charges} trận).`,
+        color: '#f59e0b',
+      });
     }
 
     const zone = SANTHU_ZONES[targetZoneKey];
@@ -1667,7 +1980,7 @@ export async function acceptSanthuBounty(userId, { tier = 'normal' } = {}, opts 
       });
     }
 
-    const state = await loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg);
+    const { state, isNew, prevUpdatedAt, prevRow } = await loadSanthuStateWithMeta(db, cleanId, nowMs, rng, runtimeCfg);
     if (state.bounties_today >= bountyCfg.dailyMax) {
       return buildSanthuResponse({
         success: false,
@@ -1689,12 +2002,12 @@ export async function acceptSanthuBounty(userId, { tier = 'normal' } = {}, opts 
       });
     }
 
-    const debit = await adjustUserLinhThachAtomic(cleanId, -tierDef.costLt, { client: db });
-    if (!debit.ok) {
+    const prevLtBalance = Number(user.linh_thach || 0);
+    if (prevLtBalance < tierDef.costLt) {
       return buildSanthuResponse({
         success: false,
         status: 400,
-        error: debit.error || 'INSUFFICIENT_LT',
+        error: 'INSUFFICIENT_LT',
         title: `${uiEm('ui_warn', '[!]')} KHÔNG ĐỦ LINH THẠCH NHẬN TRUY NÃ`,
         description: `• Cần **${tierDef.costLt.toLocaleString('en-US')} LT** để nhận **${tierDef.name}**.`,
         color: '#f59e0b',
@@ -1721,13 +2034,30 @@ export async function acceptSanthuBounty(userId, { tier = 'normal' } = {}, opts 
       active_bounty: activeBounty,
     };
 
-    try {
-      await saveSanthuState(db, nextState, nowMs);
-    } catch (err) {
-      await adjustUserLinhThachAtomic(cleanId, tierDef.costLt, { client: db }).catch(() => {});
-      throw err;
+    // Claim daily bounty slot & active_bounty via strict CAS BEFORE debiting LT
+    const casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
+    if (!casRes.ok || casRes.conflict) {
+      return buildSanthuConcurrentConflictResponse();
+    }
+    const committedUpdatedAt = casRes.payload?.updated_at ?? null;
+
+    const debit = await adjustUserLinhThachAtomic(cleanId, -tierDef.costLt, { client: db });
+    if (!debit.ok) {
+      const canRestore = await shouldRestoreSanthuAfterPayoutFailure(db, cleanId, prevLtBalance, -tierDef.costLt, debit);
+      if (canRestore) {
+        await restoreSanthuStateSafe(db, cleanId, { isNew, prevRow, committedUpdatedAt }, 'acceptSanthuBounty:lt_debit_failed');
+      }
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: debit.error || 'INSUFFICIENT_LT',
+        title: `${uiEm('ui_warn', '[!]')} KHÔNG ĐỦ LINH THẠCH NHẬN TRUY NÃ`,
+        description: `• Cần **${tierDef.costLt.toLocaleString('en-US')} LT** để nhận **${tierDef.name}**.`,
+        color: '#f59e0b',
+      });
     }
 
+    const bountyZoneThumb = SANTHU_ZONES[state.selected_zone]?.thumbnailUrl || null;
     return buildSanthuResponse({
       success: true,
       status: 200,
@@ -1739,6 +2069,7 @@ export async function acceptSanthuBounty(userId, { tier = 'normal' } = {}, opts 
         `\u00A0\u00A0↳ Lượt Truy Nã hôm nay: **${nextState.bounties_today}/${bountyCfg.dailyMax}**`,
       ].join('\n'),
       color: tierDef.id === 'elite' ? '#dc2626' : '#d97706',
+      thumbnailUrl: bountyZoneThumb,
       extra: {
         bounty: {
           ...activeBounty,
