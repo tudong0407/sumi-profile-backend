@@ -7,18 +7,31 @@
  *  - Zone & Tier Hunt loop (`runSanthuHunt`) — 10 Elemental Zones x 3 Tiers (`100/130/150 LT`),
  *    4h Địa Mạch rotation (`+25% Ma Hồn Tinh`), 220 Thuần Linh Thú pools, Soft-Decay (`0%` external Role `%LT`)
  *  - Đồ Giám Ma Thú (`getSanthuCodex`) — `+1%..+15%` PvE efficiency + Titles, strictly `0%` PvP
+ *
+ * Part 2 (Task 3):
+ *  - Alpha Đột Kích Anti-Macro (`resolveAlphaAmbush`) — `Phá Chiêu / Phản Kích / Né Tránh`,
+ *    triggers every `12–15` hunts (`6–8` with Hương Dụ), `1.5x` LT + `2x MHT` + `+3` Bond,
+ *    `3` consecutive misses or `<1200ms` robotic click -> soft `+8s` CD (NEVER bans/freezes account)
+ *  - Bond Gain (`+1` hunt / `+3` Alpha, hard cap `+25/ngày`, `+40/ngày` with Hương Dụ)
+ *  - `Lò Hồn Tinh` (`craftSoulFurnace`) — weekly caps (`3` Reset Tháp, `1` Linh Nguyên thường, `5` Vé Cầu Trấn),
+ *    explicitly FORBIDS `linh_nguyen_hon_nguyen`
+ *  - Hương Dụ (`buySanthuLure` — `1.500 LT / 20 fights`) & Lệnh Truy Nã (`acceptSanthuBounty` — `3.500 / 7.500 LT`, `<=3/ngày`)
  */
 
 import { supabase as _supabase } from '../config/supabase.js';
-import { withGlobalUserLock } from '../utils/userMutex.js';
-import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
+import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
+import {
+  adjustUserLinhThachAtomic,
+  adjustInventoryQtyAtomic,
+  adjustUserSignatureTicketsAtomic,
+} from '../utils/atomicLedger.js';
 import { sanitizeUserId } from './profileService.js';
+import { grantCombatBondPoints } from './petBondService.js';
 import { em, uiEm, elementEmoji, petEmoji } from '../config/emojiHelper.js';
 import { PET_BY_TYPE, publicAssetUrl } from '../data/catalog.js';
 import { RUNTIME_CONFIG_SCHEMA, getRuntimeConfig } from './runtimeConfigService.js';
 import {
   ELEMENTS_10,
-  normalizeElement10,
   getElementalAdvantage,
   getElementalMultiplier,
 } from './battleEngine/elementalMatrix.js';
@@ -35,11 +48,16 @@ import {
   SANTHU_ZONES,
   SANTHU_ZONE_LIST,
   SANTHU_TIERS,
+  SANTHU_ITEMS,
   SANTHU_ALPHA_BOSSES,
+  SANTHU_ALPHA_ACTIONS,
   SANTHU_ALPHA_ACTION_LIST,
   SANTHU_ALPHA_CONFIG,
   SANTHU_PURE_PET_POOL,
   SANTHU_VEIN_MHT_BONUS_PCT,
+  SANTHU_FURNACE_RECIPES,
+  SANTHU_FURNACE_RECIPE_ALIASES,
+  FORBIDDEN_FURNACE_ITEMS,
   getActiveVeinZone,
   getVeinWindowInfo,
   resolveSanthuZoneKey,
@@ -114,6 +132,36 @@ function resolveVeinBonusPct(runtimeCfg) {
   return SANTHU_VEIN_MHT_BONUS_PCT;
 }
 
+function rollAlphaThreshold(hasLure, rng = Math.random, runtimeCfg = null) {
+  let minH = hasLure ? SANTHU_ALPHA_CONFIG.lureMinHunts : SANTHU_ALPHA_CONFIG.normalMinHunts;
+  let maxH = hasLure ? SANTHU_ALPHA_CONFIG.lureMaxHunts : SANTHU_ALPHA_CONFIG.normalMaxHunts;
+  if (!hasLure && runtimeCfg) {
+    if (Number.isFinite(Number(runtimeCfg.alphaMinFights))) minH = Math.max(1, Math.floor(Number(runtimeCfg.alphaMinFights)));
+    if (Number.isFinite(Number(runtimeCfg.alphaMaxFights))) maxH = Math.max(minH, Math.floor(Number(runtimeCfg.alphaMaxFights)));
+  }
+  const span = Math.max(1, maxH - minH + 1);
+  const r = Math.min(0.999999, Math.max(0, Number(rng()) || 0));
+  return minH + Math.floor(r * span);
+}
+
+function resolveAlphaActionId(raw) {
+  if (raw === undefined || raw === null) return null;
+  const s = String(raw).trim().toLowerCase();
+  if (!s) return null;
+  if (SANTHU_ALPHA_ACTIONS[s]) return s;
+  const folded = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[\s-]+/g, '_');
+  if (folded === 'pha_chieu' || folded.includes('phachieu') || folded.includes('pha_chieu') || folded === 'break') {
+    return 'pha_chieu';
+  }
+  if (folded === 'phan_kich' || folded.includes('phankich') || folded.includes('phan_kich') || folded === 'counter') {
+    return 'phan_kich';
+  }
+  if (folded === 'ne_tranh' || folded.includes('netranh') || folded.includes('ne_tranh') || folded === 'dodge') {
+    return 'ne_tranh';
+  }
+  return null;
+}
+
 function santhuEm(key, fallback = '*') {
   return em(key, fallback);
 }
@@ -155,19 +203,17 @@ function parseJsonObject(raw) {
   return {};
 }
 
-function buildDefaultSanthuState(userId, nowMs, rng = Math.random) {
+function buildDefaultSanthuState(userId, nowMs, rng = Math.random, runtimeCfg = null) {
   const todayKey = getVnDateKey(nowMs);
   const weekKey = getVnWeekKey(nowMs);
   const activeVein = getActiveVeinZone(nowMs);
-  const span = SANTHU_ALPHA_CONFIG.normalMaxHunts - SANTHU_ALPHA_CONFIG.normalMinHunts + 1;
-  const threshold = SANTHU_ALPHA_CONFIG.normalMinHunts + Math.floor(Math.min(0.999999, Math.max(0, Number(rng()) || 0)) * span);
   return {
     user_id: userId,
     ma_hon_tinh: 0,
     selected_zone: activeVein,
     selected_tier: 1,
     hunts_since_alpha: 0,
-    next_alpha_threshold: threshold,
+    next_alpha_threshold: rollAlphaThreshold(false, rng, runtimeCfg),
     alpha_pending_counter: null,
     alpha_pending_zone: null,
     alpha_pending_tier: null,
@@ -192,11 +238,11 @@ function buildDefaultSanthuState(userId, nowMs, rng = Math.random) {
   };
 }
 
-function normalizeSanthuState(row, userId, nowMs, rng = Math.random) {
+function normalizeSanthuState(row, userId, nowMs, rng = Math.random, runtimeCfg = null) {
   const todayKey = getVnDateKey(nowMs);
   const weekKey = getVnWeekKey(nowMs);
   if (!row || typeof row !== 'object') {
-    return buildDefaultSanthuState(userId, nowMs, rng);
+    return buildDefaultSanthuState(userId, nowMs, rng, runtimeCfg);
   }
   const sameDay = String(row.daily_date || '') === todayKey;
   const sameWeek = String(row.furnace_week_key || '') === weekKey;
@@ -296,13 +342,13 @@ async function fetchUserAndActivePetForSanthu(db, userId) {
   return { user, pet: activePet, error: null };
 }
 
-async function loadSanthuState(db, userId, nowMs, rng = Math.random) {
+async function loadSanthuState(db, userId, nowMs, rng = Math.random, runtimeCfg = null) {
   const { data } = await db
     .from('santhu_user_state')
     .select('*')
     .eq('user_id', userId)
     .maybeSingle();
-  return normalizeSanthuState(data, userId, nowMs, rng);
+  return normalizeSanthuState(data, userId, nowMs, rng, runtimeCfg);
 }
 
 async function saveSanthuState(db, state, nowMs) {
@@ -402,6 +448,44 @@ function pickMobFromZone(zone, rng = Math.random) {
   return pool[Math.floor(r * pool.length)] || pool[0];
 }
 
+async function awardSanthuBond(db, userId, pet, allowedBond, nowMs) {
+  if (!pet || allowedBond <= 0) return { gainedPoints: 0 };
+  try {
+    const res = await grantCombatBondPoints(userId, 'santhu', allowedBond, {
+      now: new Date(nowMs),
+      client: db,
+      petId: pet.pet_id,
+    });
+    return { gainedPoints: Math.max(0, Math.floor(Number(res?.gainedPoints || 0))), detail: res };
+  } catch (err) {
+    console.warn('[SanThu] grantCombatBondPoints warning:', err?.message || err);
+    return { gainedPoints: 0 };
+  }
+}
+
+function advanceActiveBounty(activeBounty, { addKills = 0, addAlpha = 0 } = {}) {
+  if (!activeBounty || activeBounty.completed) {
+    return { nextBounty: activeBounty || null, completedNow: false, rewardMht: 0, rewardCodexPoints: 0 };
+  }
+  const updated = {
+    ...activeBounty,
+    currentKills: Math.max(0, Number(activeBounty.currentKills || 0)) + Math.max(0, addKills),
+    currentAlpha: Math.max(0, Number(activeBounty.currentAlpha || 0)) + Math.max(0, addAlpha),
+  };
+  const killsMet = updated.currentKills >= Math.max(0, Number(updated.targetKills || 0));
+  const alphaMet = updated.currentAlpha >= Math.max(0, Number(updated.targetAlpha || 0));
+  if (killsMet && alphaMet) {
+    return {
+      nextBounty: null,
+      completedNow: true,
+      completedBounty: { ...updated, completed: true },
+      rewardMht: Math.max(0, Number(updated.rewardMht || 0)),
+      rewardCodexPoints: Math.max(0, Number(updated.rewardCodexPoints || 0)),
+    };
+  }
+  return { nextBounty: updated, completedNow: false, rewardMht: 0, rewardCodexPoints: 0 };
+}
+
 function buildHubComponentsMeta(state, veinInfo, fightsToday, nextDecay) {
   return {
     selected_zone: state.selected_zone,
@@ -463,7 +547,7 @@ export async function getSanthuHub(userId, opts = {}) {
   }
 
   const [state, codexRows, fightsToday] = await Promise.all([
-    loadSanthuState(db, cleanId, nowMs, rng),
+    loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg),
     loadCodexRows(db, cleanId),
     getActivePveDailyCount(cleanId, SANTHU_MODE_KEY, { nowMs, supabase: db }),
   ]);
@@ -476,6 +560,9 @@ export async function getSanthuHub(userId, opts = {}) {
   const selectedTier = SANTHU_TIERS[state.selected_tier] || SANTHU_TIERS[1];
   const petElemLabel = resolvePetElementLabel(pet);
   const matchup = describeElementMatchup(petElemLabel, selectedZone.elementLabel);
+  const bondDailyCap = state.lure_charges > 0
+    ? SANTHU_ALPHA_CONFIG.lureDailyBondCap
+    : SANTHU_ALPHA_CONFIG.baseDailyBondCap;
 
   const lines = [
     `• **Địa Mạch 4 Giờ (+${veinBonusPct}% Ma Hồn Tinh):** ${elementEmoji(veinInfo.zone.elementLabel, '*')} **${veinInfo.zone.name}** *(đổi sau ${formatDurationShortVi(veinInfo.remainingMs)})*`,
@@ -483,12 +570,17 @@ export async function getSanthuHub(userId, opts = {}) {
     `\u00A0\u00A0↳ Tương khắc Pet chính (${pet ? `${petEmoji(pet.pet_type, '*')} ${pet.pet_name}` : 'Chưa chọn Pet'} • Hệ ${petElemLabel}): **${matchup.label}**`,
     `• **Soft-Decay Hôm Nay:** Trận #${fightsToday + 1} -> **${Math.round(nextDecay.mult * 100)}% LT** *(Tầng ${nextDecay.tier} • 0% Role %LT • sàn 15% vĩnh viễn)*`,
     `• **Kho Ma Hồn Tinh:** ${santhuEm('ma_hon_tinh', '*')} **${state.ma_hon_tinh.toLocaleString('en-US')} MHT** • Linh Thạch: **${Number(user.linh_thach || 0).toLocaleString('en-US')} LT**`,
+    `• **Thiện Cảm Săn Thú Hôm Nay:** **${state.bond_pts_today}/${bondDailyCap}** điểm • Truy Nã: **${state.bounties_today}/${SANTHU_ITEMS.santhu_bounty.dailyMax}** lệnh`,
     `• **Đồ Giám Ma Thú:** Cấp **${codex.level}/${codex.maxLevel}** (+**${codex.pveEfficiencyBonusPct}%** hiệu suất PvE • **0%** PvP • ${codex.discoveredSpeciesCount}/${codex.totalPureSpecies} loài)`,
   ];
 
   if (state.lure_charges > 0) {
     const lureZoneName = state.lure_zone && SANTHU_ZONES[state.lure_zone] ? SANTHU_ZONES[state.lure_zone].name : selectedZone.name;
     lines.push(`• **Hương Dụ Đang Cháy:** ${santhuEm('santhu_lure', '*')} Còn **${state.lure_charges}** trận tại **${lureZoneName}** *(Alpha 6–8 trận • trần Bond +40/ngày)*`);
+  }
+  if (state.active_bounty) {
+    const b = state.active_bounty;
+    lines.push(`• **Lệnh Truy Nã Đang Chạy:** ${santhuEm('santhu_bounty', '*')} **${b.name}** (${b.currentKills}/${b.targetKills} diệt${b.targetAlpha ? ` • ${b.currentAlpha}/${b.targetAlpha} Alpha` : ''})`);
   }
   if (state.alpha_pending_counter) {
     const boss = SANTHU_ALPHA_BOSSES[state.alpha_pending_boss_id] || selectedZone.alphaBoss;
@@ -517,6 +609,8 @@ export async function getSanthuHub(userId, opts = {}) {
         linhThach: Number(user.linh_thach || 0),
         lureZone: state.lure_zone,
         lureCharges: state.lure_charges,
+        bondPtsToday: state.bond_pts_today,
+        bondDailyCap,
         bountiesToday: state.bounties_today,
         activeBounty: state.active_bounty,
         alphaPending: Boolean(state.alpha_pending_counter),
@@ -543,7 +637,8 @@ export async function getSanthuHub(userId, opts = {}) {
 /**
  * Executes a single `/santhu` hunt inside one of the 10 Elemental Zones x 3 Tiers.
  * Enforces Soft-Decay (atomic CAS counter), 0% external Role %LT, 4h Địa Mạch +25% MHT,
- * and increments Đồ Giám Ma Thú progress.
+ * Bond +1 (capped +25/+40/day), Alpha Đột Kích trigger cadence (12-15 / 6-8 with Hương Dụ),
+ * active Bounty progress, and Đồ Giám Ma Thú progress.
  */
 export async function runSanthuHunt(userId, params = {}, opts = {}) {
   const cleanId = sanitizeUserId(userId);
@@ -607,7 +702,7 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       });
     }
 
-    const state = await loadSanthuState(db, cleanId, nowMs, rng);
+    const state = await loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg);
 
     // Block hunt if an Alpha Ambush is pending resolution
     if (state.alpha_pending_counter) {
@@ -723,6 +818,26 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       });
     }
 
+    // Hương Dụ active state & Bond +1 gain (+25/day normal, +40/day with Hương Dụ)
+    const usedLure = state.lure_charges > 0;
+    const nextLureCharges = usedLure ? state.lure_charges - 1 : 0;
+    const nextLureZone = nextLureCharges > 0 ? state.lure_zone : null;
+    const bondDailyCap = usedLure
+      ? SANTHU_ALPHA_CONFIG.lureDailyBondCap
+      : SANTHU_ALPHA_CONFIG.baseDailyBondCap;
+    const allowedBond = Math.min(
+      SANTHU_ALPHA_CONFIG.normalBondGain,
+      Math.max(0, bondDailyCap - state.bond_pts_today),
+    );
+    const bondAward = await awardSanthuBond(db, cleanId, pet, allowedBond, nowMs);
+    const bondGained = bondAward.gainedPoints;
+    const nextBondPtsToday = state.bond_pts_today + bondGained;
+
+    // Active Bounty kill progress
+    const bountyStep = advanceActiveBounty(state.active_bounty, { addKills: 1 });
+    const bonusBountyMht = bountyStep.completedNow ? bountyStep.rewardMht : 0;
+    const bonusBountyCodex = bountyStep.completedNow ? bountyStep.rewardCodexPoints : 0;
+
     // Update Đồ Giám progress for this zone
     const prevZoneCodex = codexBefore.byZone.get(zone.key) || {
       zone_key: zone.key,
@@ -734,12 +849,13 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
     const nextDiscovered = prevZoneCodex.discovered_species.includes(enemyMob.pet_type)
       ? prevZoneCodex.discovered_species
       : [...prevZoneCodex.discovered_species, enemyMob.pet_type];
+    const codexGainTotal = tierDef.codexPoints + bonusBountyCodex;
     const nextZoneCodex = {
       user_id: cleanId,
       zone_key: zone.key,
       kills: prevZoneCodex.kills + 1,
       alpha_kills: prevZoneCodex.alpha_kills,
-      codex_points: prevZoneCodex.codex_points + tierDef.codexPoints,
+      codex_points: prevZoneCodex.codex_points + codexGainTotal,
       discovered_species: nextDiscovered,
       updated_at: new Date(nowMs).toISOString(),
     };
@@ -747,24 +863,66 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       .from('santhu_codex_progress')
       .upsert(nextZoneCodex, { onConflict: 'user_id,zone_key' });
 
-    const newTotalCodexPoints = codexBefore.totalCodexPoints + tierDef.codexPoints;
+    const newTotalCodexPoints = codexBefore.totalCodexPoints + codexGainTotal;
     const codexAfter = computeSanthuCodexBonus(newTotalCodexPoints);
 
-    // Update santhu_user_state
+    // Alpha Đột Kích cadence check (12-15 hunts normally, 6-8 hunts with Hương Dụ)
+    let huntsSinceAlpha = state.hunts_since_alpha + 1;
+    let nextAlphaThreshold = state.next_alpha_threshold;
+    let alphaTriggered = false;
+    let alphaEvent = null;
+    let alphaPendingCounter = null;
+    let alphaPendingZone = null;
+    let alphaPendingTier = null;
+    let alphaPendingBossId = null;
+    let alphaIssuedAtMs = null;
+
+    if (huntsSinceAlpha >= nextAlphaThreshold) {
+      alphaTriggered = true;
+      const actIdx = Math.floor(Math.min(0.999999, Math.max(0, Number(rng()) || 0)) * SANTHU_ALPHA_ACTION_LIST.length);
+      const chosenAction = SANTHU_ALPHA_ACTION_LIST[actIdx] || SANTHU_ALPHA_ACTION_LIST[0];
+      const boss = zone.alphaBoss;
+      alphaPendingCounter = chosenAction.id;
+      alphaPendingZone = zone.key;
+      alphaPendingTier = tierNum;
+      alphaPendingBossId = boss.id;
+      alphaIssuedAtMs = nowMs;
+      huntsSinceAlpha = 0;
+      nextAlphaThreshold = rollAlphaThreshold(nextLureCharges > 0, rng, runtimeCfg);
+      alphaEvent = {
+        boss,
+        requiredAction: chosenAction.id,
+        omenText: chosenAction.omenText,
+        issuedAtMs: nowMs,
+        actions: SANTHU_ALPHA_ACTION_LIST.map((a) => ({ id: a.id, label: a.label })),
+      };
+    }
+
+    const totalMhtGain = mhtEarned + bonusBountyMht;
     const nextState = {
       ...state,
       selected_zone: zone.key,
       selected_tier: tierNum,
-      ma_hon_tinh: state.ma_hon_tinh + mhtEarned,
-      hunts_since_alpha: state.hunts_since_alpha + 1,
+      ma_hon_tinh: state.ma_hon_tinh + totalMhtGain,
+      hunts_since_alpha: huntsSinceAlpha,
+      next_alpha_threshold: nextAlphaThreshold,
+      alpha_pending_counter: alphaPendingCounter,
+      alpha_pending_zone: alphaPendingZone,
+      alpha_pending_tier: alphaPendingTier,
+      alpha_pending_boss_id: alphaPendingBossId,
+      alpha_issued_at_ms: alphaIssuedAtMs,
+      lure_zone: nextLureZone,
+      lure_charges: nextLureCharges,
+      bond_pts_today: nextBondPtsToday,
+      active_bounty: bountyStep.nextBounty,
       unlocked_titles: codexAfter.unlockedTitles,
       lifetime_hunts: state.lifetime_hunts + 1,
       lifetime_lt: state.lifetime_lt + ltEarned,
-      lifetime_mht: state.lifetime_mht + mhtEarned,
+      lifetime_mht: state.lifetime_mht + totalMhtGain,
     };
     await saveSanthuState(db, nextState, nowMs);
 
-    const enemyThumb = publicAssetUrl(enemyMob.image_file);
+    const enemyThumb = alphaTriggered ? alphaEvent.boss.thumbnailUrl : publicAssetUrl(enemyMob.image_file);
     const descLines = [
       `• **Khu Vực:** ${elementEmoji(zone.elementLabel, '*')} **${zone.name}** • **${tierDef.name}**${isActiveVein ? ` *(Địa Mạch +${veinBonusPct}% MHT!)*` : ''}`,
       `• **Mục Tiêu Hạ Gục:** ${petEmoji(enemyMob.pet_type, '*')} **${enemyMob.pet_name}** *(Hệ ${enemyMob.element})*`,
@@ -772,15 +930,26 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       `• **Chiến Lợi Phẩm (Trận #${decay.fightIndex} • Tầng Decay ${decay.tier} — ${Math.round(decay.mult * 100)}%):**`,
       `\u00A0\u00A0↳ Linh Thạch: **+${ltEarned.toLocaleString('en-US')} LT** *(0% Role %LT • Tổng ví: ${Number(ltRes.newBalance ?? 0).toLocaleString('en-US')} LT)*`,
       `\u00A0\u00A0↳ Ma Hồn Tinh: ${santhuEm('ma_hon_tinh', '*')} **+${mhtEarned} MHT** *(Tổng kho: ${nextState.ma_hon_tinh.toLocaleString('en-US')} MHT)*`,
-      `\u00A0\u00A0↳ Đồ Giám Ma Thú: **+${tierDef.codexPoints} điểm** *(Cấp ${codexAfter.level}/${codexAfter.maxLevel} • +${codexAfter.pveEfficiencyBonusPct}% PvE)*`,
+      `\u00A0\u00A0↳ Thiện Cảm Linh Thú: **+${bondGained}** *(Hôm nay: ${nextBondPtsToday}/${bondDailyCap})*`,
+      `\u00A0\u00A0↳ Đồ Giám Ma Thú: **+${codexGainTotal} điểm** *(Cấp ${codexAfter.level}/${codexAfter.maxLevel} • +${codexAfter.pveEfficiencyBonusPct}% PvE)*`,
     ];
+
+    if (bountyStep.completedNow) {
+      descLines.push(`• **Hoàn Thành Truy Nã:** ${santhuEm('santhu_bounty', '*')} Nhận thưởng **+${bonusBountyMht} MHT** & **+${bonusBountyCodex} điểm Đồ Giám**!`);
+    }
+    if (alphaTriggered) {
+      descLines.push(`• **ALPHA ĐỘT KÍCH:** ${santhuEm('santhu_omen', '[!]')} **${alphaEvent.boss.name}** xuất hiện! ${alphaEvent.omenText}`);
+      descLines.push(`\u00A0\u00A0↳ Chọn nhanh đúng 1 trong 3 chiêu: **Phá Chiêu** • **Phản Kích** • **Né Tránh** *(Thắng nhận 1.5x LT + 2x MHT + 3 Bond!)*`);
+    }
 
     return buildSanthuResponse({
       success: true,
       status: 200,
-      title: `${elementEmoji(zone.elementLabel, '*')} SĂN THÚ THÀNH CÔNG — ${enemyMob.pet_name.toUpperCase()}`,
+      title: alphaTriggered
+        ? `${santhuEm('santhu_omen', '[!]')} ALPHA ĐỘT KÍCH — ${alphaEvent.boss.name.toUpperCase()}`
+        : `${elementEmoji(zone.elementLabel, '*')} SĂN THÚ THÀNH CÔNG — ${enemyMob.pet_name.toUpperCase()}`,
       description: descLines.join('\n'),
-      color: zone.color,
+      color: alphaTriggered ? '#dc2626' : zone.color,
       thumbnailUrl: enemyThumb,
       componentsMeta: buildHubComponentsMeta(nextState, veinInfo, decay.fightIndex, computeDecayMultiplier(decay.fightIndex + 1, runtimeCfg)),
       extra: {
@@ -788,6 +957,9 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
         zone: { key: zone.key, name: zone.name, element: zone.elementLabel },
         tier: tierNum,
         matchup,
+        alphaTriggered,
+        alphaEvent,
+        bountyCompleted: bountyStep.completedNow,
         rewards: {
           fightIndex: decay.fightIndex,
           decayTier: decay.tier,
@@ -802,10 +974,778 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
           codexPveBonusPct: codexBefore.pveEfficiencyBonusPct,
           pvpBonusPct: 0,
           mhtEarned,
+          bountyBonusMht: bonusBountyMht,
           totalMht: nextState.ma_hon_tinh,
-          codexPointsGained: tierDef.codexPoints,
+          bondGained,
+          bondPtsToday: nextBondPtsToday,
+          bondDailyCap,
+          codexPointsGained: codexGainTotal,
           totalCodexPoints: newTotalCodexPoints,
           codexLevel: codexAfter.level,
+        },
+      },
+    });
+  });
+}
+
+/**
+ * Resolves a pending Alpha Đột Kích anti-macro ambush (`Phá Chiêu / Phản Kích / Né Tránh`).
+ *  - Correct counter at human speed (>=1200ms): 1.5x LT burst + 2x MHT + +3 Bond (within daily cap) + Codex alpha kill
+ *  - Robotic click (<1200ms) OR 3 consecutive misses: soft +8s cooldown ONLY (NEVER bans/freezes account!)
+ */
+export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return buildSanthuResponse({
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      title: `${uiEm('ui_warn', '[!]')} THIẾU ĐỊNH DANH TU SĨ`,
+      description: '• Không xác định được `userId` hợp lệ.',
+      color: '#ef4444',
+    });
+  }
+
+  const canonicalAction = resolveAlphaActionId(action);
+  if (!canonicalAction) {
+    return buildSanthuResponse({
+      success: false,
+      status: 400,
+      error: 'INVALID_ALPHA_ACTION',
+      title: `${uiEm('ui_warn', '[!]')} CHIÊU PHẢN XẠ KHÔNG HỢP LỆ`,
+      description: '• Vui lòng chọn một trong 3 chiêu: `pha_chieu`, `phan_kich`, hoặc `ne_tranh`.',
+      color: '#ef4444',
+    });
+  }
+
+  const db = getDb(opts);
+  if (!db) {
+    return buildSanthuResponse({
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      title: `${uiEm('ui_warn', '[!]')} HỆ THỐNG ĐANG ĐỒNG BỘ`,
+      description: '• Cơ sở dữ liệu tạm thời chưa sẵn sàng.',
+      color: '#ef4444',
+    });
+  }
+
+  return withGlobalUserLock(cleanId, async () => {
+    const nowMs = resolveNowMs(opts);
+    const rng = resolveRng(opts);
+    const runtimeCfg = readRuntimeSanthuCfg();
+
+    const { user, pet } = await fetchUserAndActivePetForSanthu(db, cleanId);
+    if (!user) {
+      return buildSanthuResponse({
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        title: `${uiEm('ui_warn', '[!]')} CHƯA KHỞI TẠO HỒ SƠ TU TIÊN`,
+        description: '• Đạo hữu chưa có hồ sơ tu tiên.',
+        color: '#f59e0b',
+      });
+    }
+
+    const state = await loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg);
+    if (!state.alpha_pending_counter) {
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: 'NO_ALPHA_PENDING',
+        title: `${uiEm('ui_warn', '[!]')} KHÔNG CÓ ALPHA ĐỘT KÍCH`,
+        description: '• Hiện không có Alpha Ma Vương nào đang chặn đường đạo hữu.',
+        color: '#f59e0b',
+      });
+    }
+
+    const pendingZone = SANTHU_ZONES[state.alpha_pending_zone] || SANTHU_ZONES[state.selected_zone];
+    const pendingTier = SANTHU_TIERS[state.alpha_pending_tier] || SANTHU_TIERS[1];
+    const boss = SANTHU_ALPHA_BOSSES[state.alpha_pending_boss_id] || pendingZone.alphaBoss;
+    const expectedAction = state.alpha_pending_counter;
+
+    const hasExplicitMs = responseMs !== undefined && responseMs !== null && Number.isFinite(Number(responseMs)) && Number(responseMs) >= 0;
+    const serverElapsedMs = state.alpha_issued_at_ms !== null && state.alpha_issued_at_ms !== undefined
+      ? Math.max(0, nowMs - Number(state.alpha_issued_at_ms))
+      : null;
+    const effectiveResponseMs = hasExplicitMs && serverElapsedMs !== null
+      ? Math.min(Number(responseMs), serverElapsedMs)
+      : (hasExplicitMs ? Number(responseMs) : (serverElapsedMs ?? SANTHU_ALPHA_CONFIG.roboticClickMs));
+
+    const isRobotic = effectiveResponseMs < SANTHU_ALPHA_CONFIG.roboticClickMs;
+    const actionMatched = canonicalAction === expectedAction;
+
+    // 1. Robotic click (<1200ms) -> soft +8s cooldown, 0 reward, never ban/freeze
+    if (isRobotic) {
+      const nextStrikes = state.macro_strike_count + 1;
+      const nextCdUntil = nowMs + SANTHU_ALPHA_CONFIG.softCooldownMs;
+      const nextState = {
+        ...state,
+        alpha_pending_counter: null,
+        alpha_pending_zone: null,
+        alpha_pending_tier: null,
+        alpha_pending_boss_id: null,
+        alpha_issued_at_ms: null,
+        macro_strike_count: nextStrikes,
+        soft_cd_until_ms: nextCdUntil,
+      };
+      await saveSanthuState(db, nextState, nowMs);
+
+      return buildSanthuResponse({
+        success: true,
+        status: 200,
+        title: `${uiEm('ui_clock_timer', '[CD]')} PHẢN XẠ QUÁ NHANH — HỒI KHÍ NHẸ 8S`,
+        description: [
+          `• **${boss.name}** đã kịp thoát đi do thao tác phản xạ quá nhanh (**${effectiveResponseMs}ms** < ${SANTHU_ALPHA_CONFIG.roboticClickMs}ms).`,
+          `• Áp dụng hồi khí nhẹ **+8s** *(không khóa hay phạt tài khoản)*. Sau 8s đạo hữu tiếp tục săn bình thường.`,
+        ].join('\n'),
+        color: '#f59e0b',
+        thumbnailUrl: boss.thumbnailUrl,
+        extra: {
+          alphaResult: {
+            victory: false,
+            isRobotic: true,
+            responseMs: effectiveResponseMs,
+            expectedAction,
+            submittedAction: canonicalAction,
+            ltEarned: 0,
+            mhtEarned: 0,
+            bondGained: 0,
+            macroStrikeCount: nextStrikes,
+            softCooldownApplied: true,
+            softCooldownMs: SANTHU_ALPHA_CONFIG.softCooldownMs,
+            accountBanned: false,
+            accountFrozen: false,
+          },
+        },
+      });
+    }
+
+    // 2. Wrong counter at human speed -> increment strike; 3rd consecutive miss adds soft +8s cooldown
+    if (!actionMatched) {
+      const nextStrikes = state.macro_strike_count + 1;
+      const triggerSoftCd = nextStrikes >= SANTHU_ALPHA_CONFIG.macroStrikeThreshold;
+      const nextCdUntil = triggerSoftCd ? nowMs + SANTHU_ALPHA_CONFIG.softCooldownMs : state.soft_cd_until_ms;
+      const nextState = {
+        ...state,
+        alpha_pending_counter: null,
+        alpha_pending_zone: null,
+        alpha_pending_tier: null,
+        alpha_pending_boss_id: null,
+        alpha_issued_at_ms: null,
+        macro_strike_count: triggerSoftCd ? 0 : nextStrikes,
+        soft_cd_until_ms: nextCdUntil,
+      };
+      await saveSanthuState(db, nextState, nowMs);
+
+      const expectedLabel = SANTHU_ALPHA_ACTIONS[expectedAction]?.label || expectedAction;
+      return buildSanthuResponse({
+        success: true,
+        status: 200,
+        title: `${uiEm('ui_warn', '[!]')} ĐỌC SAI CHIÊU ALPHA — ${boss.name.toUpperCase()} RÚT LUI`,
+        description: [
+          `• Chiêu chuẩn để khắc chế là **${expectedLabel}**.`,
+          triggerSoftCd
+            ? `• Sai liên tiếp **3/3** lần — áp dụng hồi khí nhẹ **+8s** *(không khóa tài khoản)*.`
+            : `• Số lần sai liên tiếp: **${nextStrikes}/${SANTHU_ALPHA_CONFIG.macroStrikeThreshold}** *(3 lần liên tiếp mới áp dụng hồi khí nhẹ +8s)*.`,
+        ].join('\n'),
+        color: '#f59e0b',
+        thumbnailUrl: boss.thumbnailUrl,
+        extra: {
+          alphaResult: {
+            victory: false,
+            isRobotic: false,
+            responseMs: effectiveResponseMs,
+            expectedAction,
+            submittedAction: canonicalAction,
+            ltEarned: 0,
+            mhtEarned: 0,
+            bondGained: 0,
+            macroStrikeCount: triggerSoftCd ? 0 : nextStrikes,
+            softCooldownApplied: triggerSoftCd,
+            softCooldownMs: triggerSoftCd ? SANTHU_ALPHA_CONFIG.softCooldownMs : 0,
+            accountBanned: false,
+            accountFrozen: false,
+          },
+        },
+      });
+    }
+
+    // 3. Victory! Correct counter at human speed -> 1.5x LT burst + 2x MHT + +3 Bond + Codex Alpha Kill
+    const fightsToday = Math.max(1, await getActivePveDailyCount(cleanId, SANTHU_MODE_KEY, { nowMs, supabase: db }));
+    const veinInfo = getVeinWindowInfo(nowMs);
+    const isActiveVein = veinInfo.zoneKey === pendingZone.key;
+    const veinBonusPct = resolveVeinBonusPct(runtimeCfg);
+    const codexRows = await loadCodexRows(db, cleanId);
+    const codexBefore = summarizeCodexRows(codexRows);
+
+    const baseLt = resolveTierBaseLt(pendingTier.tier, runtimeCfg);
+    const decayedNormalLt = applySoftDecayLt(baseLt, fightsToday, { cfg: runtimeCfg });
+    const ltEarned = Math.max(1, Math.round(decayedNormalLt * SANTHU_ALPHA_CONFIG.ltBurstMult));
+
+    const veinMult = isActiveVein ? (1 + veinBonusPct / 100) : 1;
+    const codexMult = 1 + (codexBefore.pveEfficiencyBonusPct / 100);
+    const mhtEarned = Math.max(2, Math.round(pendingTier.baseMht * veinMult * codexMult * SANTHU_ALPHA_CONFIG.mhtMult));
+
+    const ltRes = await adjustUserLinhThachAtomic(cleanId, ltEarned, { client: db });
+    if (!ltRes.ok) {
+      return buildSanthuResponse({
+        success: false,
+        status: 500,
+        error: ltRes.error || 'LT_SETTLEMENT_FAILED',
+        title: `${uiEm('ui_warn', '[!]')} CHƯA THỂ QUYẾT TOÁN THƯỞNG ALPHA`,
+        description: '• Giao dịch cộng Linh Thạch tạm thời gián đoạn, vui lòng thử lại.',
+        color: '#ef4444',
+      });
+    }
+
+    // Bond +3 capped by daily limit (+25/day normal, +40/day with Hương Dụ)
+    const bondDailyCap = state.lure_charges > 0
+      ? SANTHU_ALPHA_CONFIG.lureDailyBondCap
+      : SANTHU_ALPHA_CONFIG.baseDailyBondCap;
+    const allowedBond = Math.min(
+      SANTHU_ALPHA_CONFIG.alphaBondGain,
+      Math.max(0, bondDailyCap - state.bond_pts_today),
+    );
+    const bondAward = await awardSanthuBond(db, cleanId, pet, allowedBond, nowMs);
+    const bondGained = bondAward.gainedPoints;
+    const nextBondPtsToday = state.bond_pts_today + bondGained;
+
+    // Advance active Bounty alpha kill if any
+    const bountyStep = advanceActiveBounty(state.active_bounty, { addAlpha: 1 });
+    const bonusBountyMht = bountyStep.completedNow ? bountyStep.rewardMht : 0;
+    const bonusBountyCodex = bountyStep.completedNow ? bountyStep.rewardCodexPoints : 0;
+
+    // Update Đồ Giám alpha_kills + codex_points
+    const prevZoneCodex = codexBefore.byZone.get(pendingZone.key) || {
+      zone_key: pendingZone.key,
+      kills: 0,
+      alpha_kills: 0,
+      codex_points: 0,
+      discovered_species: [],
+    };
+    const codexGainTotal = SANTHU_ALPHA_CONFIG.alphaCodexPoints + bonusBountyCodex;
+    await db
+      .from('santhu_codex_progress')
+      .upsert({
+        user_id: cleanId,
+        zone_key: pendingZone.key,
+        kills: prevZoneCodex.kills,
+        alpha_kills: prevZoneCodex.alpha_kills + 1,
+        codex_points: prevZoneCodex.codex_points + codexGainTotal,
+        discovered_species: prevZoneCodex.discovered_species,
+        updated_at: new Date(nowMs).toISOString(),
+      }, { onConflict: 'user_id,zone_key' });
+
+    const codexAfter = computeSanthuCodexBonus(codexBefore.totalCodexPoints + codexGainTotal);
+    const totalMhtGain = mhtEarned + bonusBountyMht;
+
+    const nextState = {
+      ...state,
+      ma_hon_tinh: state.ma_hon_tinh + totalMhtGain,
+      alpha_pending_counter: null,
+      alpha_pending_zone: null,
+      alpha_pending_tier: null,
+      alpha_pending_boss_id: null,
+      alpha_issued_at_ms: null,
+      macro_strike_count: 0,
+      bond_pts_today: nextBondPtsToday,
+      active_bounty: bountyStep.nextBounty,
+      unlocked_titles: codexAfter.unlockedTitles,
+      lifetime_alpha_wins: state.lifetime_alpha_wins + 1,
+      lifetime_lt: state.lifetime_lt + ltEarned,
+      lifetime_mht: state.lifetime_mht + totalMhtGain,
+    };
+    await saveSanthuState(db, nextState, nowMs);
+
+    return buildSanthuResponse({
+      success: true,
+      status: 200,
+      title: `${santhuEm(boss.emojiKey, '*')} HẠ GỤC ALPHA — ${boss.name.toUpperCase()}`,
+      description: [
+        `• Phản xạ chuẩn **${SANTHU_ALPHA_ACTIONS[canonicalAction].label}** trong **${effectiveResponseMs}ms** — đánh bại **${boss.name}**!`,
+        `• **Thưởng Bùng Nổ Alpha (1.5x LT • 2x Ma Hồn Tinh):**`,
+        `\u00A0\u00A0↳ Linh Thạch: **+${ltEarned.toLocaleString('en-US')} LT** *(0% Role %LT • Tổng ví: ${Number(ltRes.newBalance ?? 0).toLocaleString('en-US')} LT)*`,
+        `\u00A0\u00A0↳ Ma Hồn Tinh: ${santhuEm('ma_hon_tinh', '*')} **+${mhtEarned} MHT** *(Tổng kho: ${nextState.ma_hon_tinh.toLocaleString('en-US')} MHT)*`,
+        `\u00A0\u00A0↳ Thiện Cảm Linh Thú: **+${bondGained}** *(Hôm nay: ${nextBondPtsToday}/${bondDailyCap})*`,
+        `\u00A0\u00A0↳ Đồ Giám Ma Thú: **+${codexGainTotal} điểm** *(+1 Alpha Kill)*`,
+      ].join('\n'),
+      color: '#10b981',
+      thumbnailUrl: boss.thumbnailUrl,
+      componentsMeta: buildHubComponentsMeta(nextState, veinInfo, fightsToday, computeDecayMultiplier(fightsToday + 1, runtimeCfg)),
+      extra: {
+        alphaResult: {
+          victory: true,
+          isRobotic: false,
+          responseMs: effectiveResponseMs,
+          expectedAction,
+          submittedAction: canonicalAction,
+          boss,
+          ltEarned,
+          mhtEarned,
+          bountyBonusMht: bonusBountyMht,
+          bondGained,
+          bondPtsToday: nextBondPtsToday,
+          bondDailyCap,
+          codexPointsGained: codexGainTotal,
+          macroStrikeCount: 0,
+          softCooldownApplied: false,
+          softCooldownMs: 0,
+          accountBanned: false,
+          accountFrozen: false,
+        },
+      },
+    });
+  });
+}
+
+/**
+ * Lò Hồn Tinh — Exchange Ma Hồn Tinh for weekly-capped progression items.
+ * Weekly caps (VN Monday 00:00 reset):
+ *  - `tower_reset_card`: 3 / tuần
+ *  - `linh_nguyen_*` (thường): 1 / tuần (shared cap group `linh_nguyen_normal`)
+ *  - `ve_cau_tran`: 5 / tuần (credits `users.signature_tickets`)
+ * EXPLICITLY FORBIDS `linh_nguyen_hon_nguyen`!
+ */
+export async function craftSoulFurnace(userId, { recipeId, qty = 1 } = {}, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return buildSanthuResponse({
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      title: `${uiEm('ui_warn', '[!]')} THIẾU ĐỊNH DANH TU SĨ`,
+      description: '• Không xác định được `userId` hợp lệ.',
+      color: '#ef4444',
+    });
+  }
+
+  const rawRecipe = String(recipeId || '').trim().toLowerCase();
+  if (
+    !rawRecipe ||
+    FORBIDDEN_FURNACE_ITEMS.includes(rawRecipe) ||
+    rawRecipe.includes('hon_nguyen')
+  ) {
+    const isForbidden = FORBIDDEN_FURNACE_ITEMS.includes(rawRecipe) || rawRecipe.includes('hon_nguyen');
+    return buildSanthuResponse({
+      success: false,
+      status: 400,
+      error: isForbidden ? 'FORBIDDEN_FURNACE_RECIPE' : 'INVALID_FURNACE_RECIPE',
+      title: `${uiEm('ui_warn', '[!]')} ${isForbidden ? 'CÔNG THỨC BỊ CẤM TẠI LÒ HỒN TINH' : 'CÔNG THỨC KHÔNG HỢP LỆ'}`,
+      description: isForbidden
+        ? '• Lò Hồn Tinh **tuyệt đối không cho phép** chế tác `linh_nguyen_hon_nguyen`.'
+        : '• Công thức hợp lệ: `tower_reset_card` (3/tuần), `linh_nguyen_than_thoai` / `linh_nguyen_tien` (1/tuần), `ve_cau_tran` (5/tuần).',
+      color: '#ef4444',
+    });
+  }
+
+  const canonicalId = SANTHU_FURNACE_RECIPE_ALIASES[rawRecipe] || rawRecipe;
+  const recipe = SANTHU_FURNACE_RECIPES[canonicalId];
+  if (!recipe || FORBIDDEN_FURNACE_ITEMS.includes(recipe.itemId)) {
+    return buildSanthuResponse({
+      success: false,
+      status: 400,
+      error: 'INVALID_FURNACE_RECIPE',
+      title: `${uiEm('ui_warn', '[!]')} CÔNG THỨC KHÔNG TỒN TẠI`,
+      description: '• Công thức Lò Hồn Tinh không tồn tại hoặc không được hỗ trợ.',
+      color: '#ef4444',
+    });
+  }
+
+  const safeQty = parsePositiveSafeInt(qty, { min: 1, max: 10 });
+  if (!safeQty) {
+    return buildSanthuResponse({
+      success: false,
+      status: 400,
+      error: 'INVALID_QUANTITY',
+      title: `${uiEm('ui_warn', '[!]')} SỐ LƯỢNG KHÔNG HỢP LỆ`,
+      description: '• Số lượng đổi tại Lò Hồn Tinh phải là số nguyên dương hợp lệ.',
+      color: '#ef4444',
+    });
+  }
+
+  const db = getDb(opts);
+  if (!db) {
+    return buildSanthuResponse({
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      title: `${uiEm('ui_warn', '[!]')} HỆ THỐNG ĐANG ĐỒNG BỘ`,
+      description: '• Cơ sở dữ liệu tạm thời chưa sẵn sàng.',
+      color: '#ef4444',
+    });
+  }
+
+  return withGlobalUserLock(cleanId, async () => {
+    const nowMs = resolveNowMs(opts);
+    const rng = resolveRng(opts);
+    const runtimeCfg = readRuntimeSanthuCfg();
+
+    const { user } = await fetchUserAndActivePetForSanthu(db, cleanId);
+    if (!user) {
+      return buildSanthuResponse({
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        title: `${uiEm('ui_warn', '[!]')} CHƯA KHỞI TẠO HỒ SƠ TU TIÊN`,
+        description: '• Đạo hữu chưa có hồ sơ tu tiên.',
+        color: '#f59e0b',
+      });
+    }
+
+    const state = await loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg);
+    const usedThisWeek = Math.max(0, Math.floor(Number(state.furnace_weekly_counts?.[recipe.capGroup] || 0)));
+    const remainingThisWeek = Math.max(0, recipe.weeklyCap - usedThisWeek);
+
+    if (usedThisWeek + safeQty > recipe.weeklyCap) {
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: 'FURNACE_WEEKLY_CAP_EXCEEDED',
+        title: `${uiEm('ui_warn', '[!]')} ĐẠT TRẦN ĐỔI TUẦN LÒ HỒN TINH`,
+        description: `• **${recipe.name}** giới hạn **${recipe.weeklyCap}/tuần** *(đã đổi ${usedThisWeek}/${recipe.weeklyCap}, còn lại ${remainingThisWeek})*.`,
+        color: '#f59e0b',
+        extra: { usedThisWeek, weeklyCap: recipe.weeklyCap, remainingThisWeek },
+      });
+    }
+
+    const totalCostMht = recipe.costMht * safeQty;
+    if (state.ma_hon_tinh < totalCostMht) {
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: 'INSUFFICIENT_MA_HON_TINH',
+        title: `${uiEm('ui_warn', '[!]')} KHÔNG ĐỦ MA HỒN TINH`,
+        description: `• Cần ${santhuEm('ma_hon_tinh', '*')} **${totalCostMht.toLocaleString('en-US')} MHT** (hiện có **${state.ma_hon_tinh.toLocaleString('en-US')} MHT**).`,
+        color: '#f59e0b',
+        extra: { requiredMht: totalCostMht, currentMht: state.ma_hon_tinh },
+      });
+    }
+
+    // Write-ahead deduct MHT & increment weekly count BEFORE granting item
+    const nextCounts = {
+      ...state.furnace_weekly_counts,
+      [recipe.capGroup]: usedThisWeek + safeQty,
+    };
+    const nextState = {
+      ...state,
+      ma_hon_tinh: state.ma_hon_tinh - totalCostMht,
+      furnace_weekly_counts: nextCounts,
+    };
+    await saveSanthuState(db, nextState, nowMs);
+
+    let grantRes;
+    if (recipe.rewardType === 'signature_ticket') {
+      grantRes = await adjustUserSignatureTicketsAtomic(cleanId, safeQty, { client: db });
+    } else {
+      grantRes = await adjustInventoryQtyAtomic(
+        cleanId,
+        recipe.itemId,
+        recipe.itemCategory || 'consumable',
+        safeQty,
+        recipe.maxStack ?? null,
+        { client: db },
+      );
+    }
+
+    if (!grantRes?.ok) {
+      // Rollback state cleanly on grant failure (e.g. MAX_STACK_EXCEEDED)
+      await saveSanthuState(db, state, nowMs).catch(() => {});
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: grantRes?.error || 'FURNACE_GRANT_FAILED',
+        title: `${uiEm('ui_warn', '[!]')} KHÔNG THỂ NHẬN VẬT PHẨM LÒ HỒN TINH`,
+        description: grantRes?.error === 'MAX_STACK_EXCEEDED'
+          ? `• Túi đã đầy giới hạn trữ **${recipe.name}** (tối đa ${recipe.maxStack}). Ma Hồn Tinh đã được giữ nguyên.`
+          : '• Không thể trao vật phẩm lúc này — Ma Hồn Tinh đã được hoàn lại nguyên vẹn.',
+        color: '#ef4444',
+      });
+    }
+
+    return buildSanthuResponse({
+      success: true,
+      status: 200,
+      title: `${santhuEm('ma_hon_tinh', '*')} TINH LUYỆN LÒ HỒN TINH THÀNH CÔNG`,
+      description: [
+        `• Nhận **+${safeQty}x ${recipe.name}**`,
+        `\u00A0\u00A0↳ Tiêu hao: ${santhuEm('ma_hon_tinh', '*')} **-${totalCostMht.toLocaleString('en-US')} MHT** *(Còn lại: ${nextState.ma_hon_tinh.toLocaleString('en-US')} MHT)*`,
+        `\u00A0\u00A0↳ Hạn mức tuần (${state.furnace_week_key}): **${usedThisWeek + safeQty}/${recipe.weeklyCap}**`,
+      ].join('\n'),
+      color: '#10b981',
+      extra: {
+        furnace: {
+          recipeId: recipe.id,
+          itemId: recipe.itemId,
+          qty: safeQty,
+          costMht: totalCostMht,
+          remainingMht: nextState.ma_hon_tinh,
+          usedThisWeek: usedThisWeek + safeQty,
+          weeklyCap: recipe.weeklyCap,
+          weekKey: state.furnace_week_key,
+          newItemQty: grantRes.newQty ?? grantRes.newBalance ?? safeQty,
+        },
+      },
+    });
+  });
+}
+
+/**
+ * Hương Dụ Thú Linh — 1,500 LT for 20 hunts (Alpha cadence 6-8 hunts + daily Bond cap +40/day).
+ */
+export async function buySanthuLure(userId, { zoneKey } = {}, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return buildSanthuResponse({
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      title: `${uiEm('ui_warn', '[!]')} THIẾU ĐỊNH DANH TU SĨ`,
+      description: '• Không xác định được `userId` hợp lệ.',
+      color: '#ef4444',
+    });
+  }
+
+  const db = getDb(opts);
+  if (!db) {
+    return buildSanthuResponse({
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      title: `${uiEm('ui_warn', '[!]')} HỆ THỐNG ĐANG ĐỒNG BỘ`,
+      description: '• Cơ sở dữ liệu tạm thời chưa sẵn sàng.',
+      color: '#ef4444',
+    });
+  }
+
+  return withGlobalUserLock(cleanId, async () => {
+    const nowMs = resolveNowMs(opts);
+    const rng = resolveRng(opts);
+    const runtimeCfg = readRuntimeSanthuCfg();
+
+    const { user } = await fetchUserAndActivePetForSanthu(db, cleanId);
+    if (!user) {
+      return buildSanthuResponse({
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        title: `${uiEm('ui_warn', '[!]')} CHƯA KHỞI TẠO HỒ SƠ TU TIÊN`,
+        description: '• Đạo hữu chưa có hồ sơ tu tiên.',
+        color: '#f59e0b',
+      });
+    }
+
+    const state = await loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg);
+    let targetZoneKey = state.selected_zone;
+    if (zoneKey !== undefined && zoneKey !== null && String(zoneKey).trim() !== '') {
+      const parsed = resolveSanthuZoneKey(zoneKey);
+      if (!parsed) {
+        return buildSanthuResponse({
+          success: false,
+          status: 400,
+          error: 'INVALID_ZONE',
+          title: `${uiEm('ui_warn', '[!]')} KHU VỰC KHÔNG HỢP LỆ`,
+          description: `• Vui lòng chọn 1 trong 10 khu nguyên tố hợp lệ.`,
+          color: '#ef4444',
+        });
+      }
+      targetZoneKey = parsed;
+    }
+
+    const lureCfg = SANTHU_ITEMS.santhu_lure;
+    const debit = await adjustUserLinhThachAtomic(cleanId, -lureCfg.costLt, { client: db });
+    if (!debit.ok) {
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: debit.error || 'INSUFFICIENT_LT',
+        title: `${uiEm('ui_warn', '[!]')} KHÔNG ĐỦ LINH THẠCH MUA HƯƠNG DỤ`,
+        description: `• Cần **${lureCfg.costLt.toLocaleString('en-US')} LT** để đốt **${lureCfg.name}** (${lureCfg.charges} trận).`,
+        color: '#f59e0b',
+      });
+    }
+
+    const nextCharges = state.lure_charges + lureCfg.charges;
+    const rolledLureThreshold = rollAlphaThreshold(true, rng, runtimeCfg);
+    const nextState = {
+      ...state,
+      selected_zone: targetZoneKey,
+      lure_zone: targetZoneKey,
+      lure_charges: nextCharges,
+      next_alpha_threshold: Math.min(state.next_alpha_threshold, rolledLureThreshold),
+    };
+
+    try {
+      await saveSanthuState(db, nextState, nowMs);
+    } catch (err) {
+      await adjustUserLinhThachAtomic(cleanId, lureCfg.costLt, { client: db }).catch(() => {});
+      throw err;
+    }
+
+    const zone = SANTHU_ZONES[targetZoneKey];
+    return buildSanthuResponse({
+      success: true,
+      status: 200,
+      title: `${santhuEm('santhu_lure', '*')} ĐỐT HƯƠNG DỤ THÚ LINH THÀNH CÔNG`,
+      description: [
+        `• Đã kích hoạt **${lureCfg.name}** tại ${elementEmoji(zone.elementLabel, '*')} **${zone.name}**!`,
+        `\u00A0\u00A0↳ Chi phí: **-${lureCfg.costLt.toLocaleString('en-US')} LT** *(Còn lại: ${Number(debit.newBalance ?? 0).toLocaleString('en-US')} LT)*`,
+        `\u00A0\u00A0↳ Hiệu lực: **${nextCharges} trận** *(Alpha xuất hiện sau 6–8 trận • Trần Thiện Cảm +40/ngày)*`,
+      ].join('\n'),
+      color: zone.color,
+      thumbnailUrl: zone.thumbnailUrl,
+      extra: {
+        lure: {
+          zoneKey: targetZoneKey,
+          costLt: lureCfg.costLt,
+          chargesAdded: lureCfg.charges,
+          charges: nextCharges,
+          newLtBalance: debit.newBalance,
+          dailyBondCap: lureCfg.dailyBondCap,
+        },
+      },
+    });
+  });
+}
+
+/**
+ * Lệnh Truy Nã Ma Thú — LT sink (`3,500 LT` normal / `7,500 LT` elite, `<= 3/ngày`).
+ */
+export async function acceptSanthuBounty(userId, { tier = 'normal' } = {}, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return buildSanthuResponse({
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      title: `${uiEm('ui_warn', '[!]')} THIẾU ĐỊNH DANH TU SĨ`,
+      description: '• Không xác định được `userId` hợp lệ.',
+      color: '#ef4444',
+    });
+  }
+
+  const tierKey = String(tier || 'normal').trim().toLowerCase();
+  const bountyCfg = SANTHU_ITEMS.santhu_bounty;
+  const tierDef = bountyCfg.tiers[tierKey];
+  if (!tierDef) {
+    return buildSanthuResponse({
+      success: false,
+      status: 400,
+      error: 'INVALID_BOUNTY_TIER',
+      title: `${uiEm('ui_warn', '[!]')} HẠNG TRUY NÃ KHÔNG HỢP LỆ`,
+      description: '• Hạng Truy Nã chỉ nhận `normal` (3.500 LT) hoặc `elite` (7.500 LT).',
+      color: '#ef4444',
+    });
+  }
+
+  const db = getDb(opts);
+  if (!db) {
+    return buildSanthuResponse({
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      title: `${uiEm('ui_warn', '[!]')} HỆ THỐNG ĐANG ĐỒNG BỘ`,
+      description: '• Cơ sở dữ liệu tạm thời chưa sẵn sàng.',
+      color: '#ef4444',
+    });
+  }
+
+  return withGlobalUserLock(cleanId, async () => {
+    const nowMs = resolveNowMs(opts);
+    const rng = resolveRng(opts);
+    const runtimeCfg = readRuntimeSanthuCfg();
+
+    const { user } = await fetchUserAndActivePetForSanthu(db, cleanId);
+    if (!user) {
+      return buildSanthuResponse({
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        title: `${uiEm('ui_warn', '[!]')} CHƯA KHỞI TẠO HỒ SƠ TU TIÊN`,
+        description: '• Đạo hữu chưa có hồ sơ tu tiên.',
+        color: '#f59e0b',
+      });
+    }
+
+    const state = await loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg);
+    if (state.bounties_today >= bountyCfg.dailyMax) {
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: 'BOUNTY_DAILY_CAP_EXCEEDED',
+        title: `${uiEm('ui_warn', '[!]')} ĐÃ ĐẠT GIỚI HẠN TRUY NÃ HÔM NAY`,
+        description: `• Mỗi ngày nhận tối đa **${bountyCfg.dailyMax} Lệnh Truy Nã** *(hôm nay đã nhận ${state.bounties_today}/${bountyCfg.dailyMax})*.`,
+        color: '#f59e0b',
+      });
+    }
+    if (state.active_bounty && !state.active_bounty.completed) {
+      return buildSanthuResponse({
+        success: false,
+        status: 409,
+        error: 'BOUNTY_ALREADY_ACTIVE',
+        title: `${uiEm('ui_warn', '[!]')} ĐANG CÓ LỆNH TRUY NÃ CHƯA XONG`,
+        description: `• Đạo hữu hãy hoàn tất **${state.active_bounty.name}** hiện tại trước khi nhận lệnh mới.`,
+        color: '#f59e0b',
+      });
+    }
+
+    const debit = await adjustUserLinhThachAtomic(cleanId, -tierDef.costLt, { client: db });
+    if (!debit.ok) {
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: debit.error || 'INSUFFICIENT_LT',
+        title: `${uiEm('ui_warn', '[!]')} KHÔNG ĐỦ LINH THẠCH NHẬN TRUY NÃ`,
+        description: `• Cần **${tierDef.costLt.toLocaleString('en-US')} LT** để nhận **${tierDef.name}**.`,
+        color: '#f59e0b',
+      });
+    }
+
+    const activeBounty = {
+      tier: tierDef.id,
+      name: tierDef.name,
+      zoneKey: state.selected_zone,
+      targetKills: tierDef.targetKills,
+      currentKills: 0,
+      targetAlpha: tierDef.targetAlpha,
+      currentAlpha: 0,
+      rewardMht: tierDef.rewardMht,
+      rewardCodexPoints: tierDef.rewardCodexPoints,
+      acceptedAtMs: nowMs,
+      completed: false,
+    };
+
+    const nextState = {
+      ...state,
+      bounties_today: state.bounties_today + 1,
+      active_bounty: activeBounty,
+    };
+
+    try {
+      await saveSanthuState(db, nextState, nowMs);
+    } catch (err) {
+      await adjustUserLinhThachAtomic(cleanId, tierDef.costLt, { client: db }).catch(() => {});
+      throw err;
+    }
+
+    return buildSanthuResponse({
+      success: true,
+      status: 200,
+      title: `${santhuEm('santhu_bounty', '*')} NHẬN ${tierDef.name.toUpperCase()} THÀNH CÔNG`,
+      description: [
+        `• Chi phí: **-${tierDef.costLt.toLocaleString('en-US')} LT** *(Còn lại: ${Number(debit.newBalance ?? 0).toLocaleString('en-US')} LT)*`,
+        `• **Mục Tiêu Hoàn Thành:** Hạ **${tierDef.targetKills}** Ma Thú${tierDef.targetAlpha > 0 ? ` + **${tierDef.targetAlpha}** Alpha Ma Vương` : ''}`,
+        `\u00A0\u00A0↳ Thưởng hoàn tất: ${santhuEm('ma_hon_tinh', '*')} **+${tierDef.rewardMht} MHT** • **+${tierDef.rewardCodexPoints} điểm Đồ Giám**`,
+        `\u00A0\u00A0↳ Lượt Truy Nã hôm nay: **${nextState.bounties_today}/${bountyCfg.dailyMax}**`,
+      ].join('\n'),
+      color: tierDef.id === 'elite' ? '#dc2626' : '#d97706',
+      extra: {
+        bounty: {
+          ...activeBounty,
+          costLt: tierDef.costLt,
+          bountiesToday: nextState.bounties_today,
+          dailyMax: bountyCfg.dailyMax,
+          newLtBalance: debit.newBalance,
         },
       },
     });
