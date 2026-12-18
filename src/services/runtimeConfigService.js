@@ -289,6 +289,11 @@ export const RUNTIME_CONFIG_SCHEMA = {
       darkHandBaseProb: { type: 'number', default: 0.35, min: 0, max: 1, step: 0.01, visibility: 'hidden', label: 'Xác Suất Nền Tay Hắc Ám' },
       darkHandStepProb: { type: 'number', default: 0.125, min: 0, max: 1, step: 0.005, visibility: 'hidden', label: 'Bước Tăng Tay Hắc Ám' },
       darkHandMaxProb: { type: 'number', default: 0.6, min: 0, max: 1, step: 0.01, visibility: 'public', label: 'Xác Suất Tối Đa Tay Hắc Ám' },
+      ltPerTicket: { type: 'integer', default: 225, min: 50, max: 5000, step: 5, strictBounds: true, visibility: 'public', label: 'Giá 1 Vé Cầu Trấn (/quaytran PA B2)', unit: 'LT' },
+      lt10xCost: { type: 'integer', default: 2000, min: 400, max: 50000, step: 50, strictBounds: true, visibility: 'public', label: 'Giá Quay Trấn 10× (9 Vé PA B2)', unit: 'LT' },
+      lt15BundleCost: { type: 'integer', default: 3375, min: 750, max: 75000, step: 25, strictBounds: true, visibility: 'public', label: 'Giá Gói 15 Vé Cầu Trấn (PA B2)', unit: 'LT' },
+      dailyLtTicketCap: { type: 'integer', default: 15, min: 1, max: 100, step: 1, strictBounds: true, visibility: 'public', label: 'Trần Mua Vé Cầu Trấn Bằng LT / Ngày', unit: 'Vé' },
+      autoRollSurchargeRate: { type: 'number', default: 0.10, min: 0, max: 0.5, step: 0.01, strictBounds: true, visibility: 'public', label: 'Phụ Phí Auto-Roll Bằng LT' },
     },
   },
 
@@ -631,6 +636,90 @@ export const RUNTIME_CONFIG_SCHEMA = {
       },
     },
   },
+
+  santhu: {
+    label: 'Săn Thú Active PvE (/santhu)',
+    group: 'activities',
+    fields: {
+      tier1Lt: {
+        type: 'integer',
+        default: 100,
+        min: 20,
+        max: 1000,
+        step: 5,
+        strictBounds: true,
+        visibility: 'public',
+        label: 'LT Nền Tầng 1 (Tân Thủ)',
+        unit: 'LT',
+      },
+      tier2Lt: {
+        type: 'integer',
+        default: 130,
+        min: 20,
+        max: 1500,
+        step: 5,
+        strictBounds: true,
+        visibility: 'public',
+        label: 'LT Nền Tầng 2 (Trung Cấp)',
+        unit: 'LT',
+      },
+      tier3Lt: {
+        type: 'integer',
+        default: 150,
+        min: 20,
+        max: 2000,
+        step: 5,
+        strictBounds: true,
+        visibility: 'public',
+        label: 'LT Nền Tầng 3 (Tinh Anh)',
+        unit: 'LT',
+      },
+      decayMults: {
+        type: 'number_array',
+        length: 4,
+        default: [1, 0.6, 0.3, 0.15],
+        min: 0.05,
+        max: 2.0,
+        step: 0.05,
+        strictBounds: true,
+        visibility: 'public',
+        label: 'Hệ Số Soft-Decay 4 Bậc (1..20 / 21..50 / 51..100 / 101+)',
+      },
+      alphaMinFights: {
+        type: 'integer',
+        default: 12,
+        min: 3,
+        max: 50,
+        step: 1,
+        strictBounds: true,
+        visibility: 'public',
+        label: 'Số Trận Tối Thiểu Gặp Alpha Đột Kích',
+        unit: 'trận',
+      },
+      alphaMaxFights: {
+        type: 'integer',
+        default: 15,
+        min: 3,
+        max: 60,
+        step: 1,
+        strictBounds: true,
+        visibility: 'public',
+        label: 'Số Trận Tối Đa Gặp Alpha Đột Kích',
+        unit: 'trận',
+      },
+      veinBonusPct: {
+        type: 'integer',
+        default: 25,
+        min: 0,
+        max: 200,
+        step: 5,
+        strictBounds: true,
+        visibility: 'public',
+        label: 'Thưởng Ma Hồn Tinh Địa Mạch 4h',
+        unit: '%',
+      },
+    },
+  },
 };
 
 function deepClone(val) {
@@ -799,6 +888,17 @@ function validateScalarNumber(pathLabel, val, meta, errors, clampedFields) {
     return val;
   }
   const isInt = meta.type === 'integer' || meta.integer === true;
+  if (meta.strictBounds === true) {
+    if (isInt && !Number.isInteger(val)) {
+      errors.push(`${pathLabel} must be an integer (${val})`);
+      return val;
+    }
+    if (val < meta.min || val > meta.max) {
+      errors.push(`${pathLabel} (${val}) out of bounds [${meta.min}, ${meta.max}]`);
+      return val;
+    }
+    return isInt ? Math.round(val) : Number(val.toFixed(6));
+  }
   const clamped = clampNum(val, meta.min, meta.max, isInt);
   if (clamped !== val) {
     clampedFields.push({ field: pathLabel, from: val, to: clamped });
@@ -869,6 +969,12 @@ function validateCrossFieldInvariants(moduleKey, cfg, errors) {
     if (cfg.darkHandBaseProb > cfg.darkHandMaxProb) {
       errors.push('gacha.darkHandBaseProb cannot exceed darkHandMaxProb');
     }
+    if (cfg.lt10xCost < cfg.ltPerTicket) {
+      errors.push(`gacha.lt10xCost (${cfg.lt10xCost}) cannot be less than ltPerTicket (${cfg.ltPerTicket})`);
+    }
+    if (cfg.lt15BundleCost < cfg.ltPerTicket) {
+      errors.push(`gacha.lt15BundleCost (${cfg.lt15BundleCost}) cannot be less than ltPerTicket (${cfg.ltPerTicket})`);
+    }
   }
 
   if (moduleKey === 'luck') {
@@ -924,6 +1030,21 @@ function validateCrossFieldInvariants(moduleKey, cfg, errors) {
     if (cfg.teaBaseLtMin > cfg.teaBaseLtMax) errors.push('economy_misc.teaBaseLtMin > teaBaseLtMax');
     if (cfg.chatExpMin > cfg.chatExpMax) errors.push('economy_misc.chatExpMin > chatExpMax');
     if (cfg.voiceExpMin > cfg.voiceExpMax) errors.push('economy_misc.voiceExpMin > voiceExpMax');
+  }
+
+  if (moduleKey === 'santhu') {
+    if (cfg.tier1Lt > cfg.tier2Lt || cfg.tier2Lt > cfg.tier3Lt) {
+      errors.push(`santhu tier LT payouts must be non-decreasing (${cfg.tier1Lt} <= ${cfg.tier2Lt} <= ${cfg.tier3Lt})`);
+    }
+    if (cfg.alphaMinFights > cfg.alphaMaxFights) {
+      errors.push(`santhu.alphaMinFights (${cfg.alphaMinFights}) cannot exceed alphaMaxFights (${cfg.alphaMaxFights})`);
+    }
+    for (let i = 1; i < cfg.decayMults.length; i++) {
+      if (cfg.decayMults[i] > cfg.decayMults[i - 1] + EPS) {
+        errors.push(`santhu.decayMults must be monotonic non-increasing at index ${i}`);
+        break;
+      }
+    }
   }
 }
 
@@ -1111,9 +1232,18 @@ export function validateAndClampModulePatch(moduleKey, patch, baseOverride = nul
   return { ok: true, value: candidate, clampedFields };
 }
 
+export const RUNTIME_CONFIG_DEFAULTS = Object.freeze(
+  Object.fromEntries(
+    Object.keys(RUNTIME_CONFIG_SCHEMA).map((moduleKey) => [
+      moduleKey,
+      Object.freeze(buildModuleDefaults(moduleKey)),
+    ])
+  )
+);
+
 export const RUNTIME_CONFIG_PRESETS = {
   default: {
-    label: 'Mặc Định Chuẩn (v2.5)',
+    label: 'Mặc Định Chuẩn (v3.1)',
     description: 'Khôi phục toàn bộ thông số cân bằng gốc đã kiểm toán.',
     modules: {
       minigames: buildModuleDefaults('minigames'),
@@ -1130,6 +1260,7 @@ export const RUNTIME_CONFIG_PRESETS = {
       economy_misc: buildModuleDefaults('economy_misc'),
       canvas_render: buildModuleDefaults('canvas_render'),
       shop_street: buildModuleDefaults('shop_street'),
+      santhu: buildModuleDefaults('santhu'),
     },
   },
   event_x2: {
