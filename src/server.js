@@ -4757,6 +4757,7 @@ app.post('/api/signature-gacha/buy-tickets', requireBackendApiKey, requireUpdate
       method: body.method || body.currency || 'tt',
       bundles: body.bundles ?? body.quantity,
       tickets: body.tickets,
+      amount: body.amount,
     });
     return sendBotGhostCompatibleJson(req, res, result, {
       ok: `${tierEmoji('cuu_cuc')} ĐỔI VÉ CẦU TRẤN THÀNH CÔNG`,

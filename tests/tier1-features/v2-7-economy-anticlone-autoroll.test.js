@@ -450,7 +450,7 @@ test('1. Autoroll Cứu Cực aliases + 10% Autoroll tax on BOTH normal and Cứ
     const sigAutoRes = await autoRollGacha(uid, {
       pool: 'cuu_cuc',
       maxRolls: 100,
-      reserveLt: 3000, // 5000 - 3000 = 2000 available -> affords 10x (1800 + 180 = 1980 <= 2000), stops on hit!
+      reserveLt: 2700, // 5000 - 2700 = 2300 available -> affords 10x PA B2 (2000 + 200 = 2200 <= 2300), stops on hit!
       skipCooldown: true,
       rng: () => 0.5,
     });
@@ -459,9 +459,9 @@ test('1. Autoroll Cứu Cực aliases + 10% Autoroll tax on BOTH normal and Cứ
     assert.equal(sigAutoRes.pool, 'signature');
     assert.equal(sigAutoRes.target, 'cuu_cuc');
     assert.equal(sigAutoRes.target_hit, true);
-    assert.equal(sigAutoRes.base_lt_spent, SIGNATURE_LT_10X_COST); // 1800 LT (1.50x)
-    assert.equal(sigAutoRes.surcharge_lt, Math.ceil(SIGNATURE_LT_10X_COST * 0.10)); // 180 LT (10%)
-    assert.equal(sigAutoRes.total_lt_spent, 1980);
+    assert.equal(sigAutoRes.base_lt_spent, SIGNATURE_LT_10X_COST); // 2000 LT (PA B2)
+    assert.equal(sigAutoRes.surcharge_lt, Math.ceil(SIGNATURE_LT_10X_COST * 0.10)); // 200 LT (10%)
+    assert.equal(sigAutoRes.total_lt_spent, 2200);
     assert.equal(sigAutoRes.cuu_cuc_drops, 1);
     assert.equal(sigAutoRes.signature_fate_points, 1); // Near-pity (8500+) preserves Ấn Định Mệnh = 1!
 
@@ -470,7 +470,7 @@ test('1. Autoroll Cứu Cực aliases + 10% Autoroll tax on BOTH normal and Cứ
     assert.ok(refinedRow);
     assert.equal(refinedRow.signature_refine, 2);
     assert.equal(refinedRow.quantity, 1);
-    assert.ok(sigAutoRes.linh_thach >= 3000, 'reserveLt must be strictly respected');
+    assert.ok(sigAutoRes.linh_thach >= 2700, 'reserveLt must be strictly respected');
 
     // Verify reserveLt stops 0-roll cleanly when balance - reserveLt < 120 + 12 = 132
     mockDb.tables.users[0].linh_thach = 3100;
@@ -490,11 +490,11 @@ test('1. Autoroll Cứu Cực aliases + 10% Autoroll tax on BOTH normal and Cứ
   }
 });
 
-test('2. Signature Gacha (/quaytran) pricing raised ~1.50x (200 / 1.800 / 3.000 LT & 3 TT = 15 Vé anti-arbitrage)', async () => {
+test('2. Signature Gacha (/quaytran) PA B2 pricing (225 / 2.000 / 3.375 LT, 15/day cap & 3 TT = 15 Vé)', async () => {
   assert.equal(SIGNATURE_TT_PER_BUNDLE, 3);
-  assert.equal(SIGNATURE_LT_PER_TICKET, 200);
-  assert.equal(SIGNATURE_LT_10X_COST, 1800);
-  assert.equal(SIGNATURE_LT_15_BUNDLE_COST, 3000);
+  assert.equal(SIGNATURE_LT_PER_TICKET, 225);
+  assert.equal(SIGNATURE_LT_10X_COST, 2000);
+  assert.equal(SIGNATURE_LT_15_BUNDLE_COST, 3375);
   assert.equal(SIGNATURE_SOFT_GUARANTEE_PITY, 8500);
   assert.equal(SIGNATURE_HARD_PITY, 9580);
 
@@ -506,20 +506,20 @@ test('2. Signature Gacha (/quaytran) pricing raised ~1.50x (200 / 1.800 / 3.000 
   try {
     const hub = await getSignatureGachaHub(uid);
     assert.equal(hub.success, true);
-    assert.equal(hub.pricing.lt_per_ticket, 200);
-    assert.equal(hub.pricing.lt_10x_cost, 1800);
-    assert.equal(hub.pricing.lt_15_bundle_cost, 3000);
-    assert.match(hub.message, /1\.50×/);
-    assert.match(hub.message, /200 LT/);
-    assert.match(hub.message, /1\.800 LT/);
-    assert.match(hub.message, /3\.000 LT/);
+    assert.equal(hub.pricing.lt_per_ticket, 225);
+    assert.equal(hub.pricing.lt_10x_cost, 2000);
+    assert.equal(hub.pricing.lt_15_bundle_cost, 3375);
+    assert.match(hub.message, /PA B2/);
+    assert.match(hub.message, /225 LT/);
+    assert.match(hub.message, /2\.000 LT/);
+    assert.match(hub.message, /3\.375 LT/);
     assert.match(hub.message, /3 TT = 15 Vé/);
 
     const buyRes = await buySignatureTickets(uid, { method: 'lt', bundles: 1 });
     assert.equal(buyRes.success, true);
     assert.equal(buyRes.tickets_gained, 15);
-    assert.equal(buyRes.spent_lt, 3000);
-    assert.equal(buyRes.linh_thach, 2000);
+    assert.equal(buyRes.spent_lt, 3375);
+    assert.equal(buyRes.linh_thach, 1625);
   } finally {
     __setSupabaseMockForSignatureRelics(undefined);
   }

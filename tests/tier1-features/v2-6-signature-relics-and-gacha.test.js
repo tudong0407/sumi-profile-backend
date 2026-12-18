@@ -609,14 +609,14 @@ test('4. 1/3, 2/3, 3/3 Signature Set Bonus (+15% / +28% / +45%, DEF Pierce <= 72
 });
 
 test('5. Đài Quay Trấn math, 0.0065% Luck immunity, Hard Pity 9,580, owned-pet 0%-dupe filter, 0-loss blocks & mid-10x refund', async () => {
-  // Exact pricing & rate constants (Ver 2.7B)
+  // Exact pricing & rate constants (Ver 3.1 PA B2)
   assert.equal(SIGNATURE_TT_PER_BUNDLE, 3);
   assert.equal(SIGNATURE_TICKETS_PER_TT_BUNDLE, 15);
   assert.equal(SIGNATURE_TICKET_COST_1X, 1);
   assert.equal(SIGNATURE_TICKET_COST_10X, 9);
-  assert.equal(SIGNATURE_LT_PER_TICKET, 200);
-  assert.equal(SIGNATURE_LT_10X_COST, 1800);
-  assert.equal(SIGNATURE_LT_15_BUNDLE_COST, 3000);
+  assert.equal(SIGNATURE_LT_PER_TICKET, 225);
+  assert.equal(SIGNATURE_LT_10X_COST, 2000);
+  assert.equal(SIGNATURE_LT_15_BUNDLE_COST, 3375);
   assert.equal(SIGNATURE_HARD_PITY, 9580);
   assert.equal(SIGNATURE_RATES.cuuCuc, 0.000065);
   assert.equal(SIGNATURE_RATES.uniqueMythic, 0.00015);
@@ -661,9 +661,9 @@ test('5. Đài Quay Trấn math, 0.0065% Luck immunity, Hard Pity 9,580, owned-p
 
     const buyLt = await buySignatureTickets(uid, { method: 'lt', bundles: 1 });
     assert.equal(buyLt.success, true);
-    assert.equal(buyLt.spent_lt, 3000);
+    assert.equal(buyLt.spent_lt, 3375);
     assert.equal(buyLt.tickets_gained, 15);
-    assert.equal(db.tables.users[0].linh_thach, 50000 - 3000);
+    assert.equal(db.tables.users[0].linh_thach, 50000 - 3375);
     assert.equal(db.tables.users[0].signature_tickets, 30);
 
     // 5b. No Wishlist Pet selected yet -> WISHLIST_PET_REQUIRED block with 0 ticket/LT/TT loss!

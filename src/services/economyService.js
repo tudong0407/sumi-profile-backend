@@ -80,6 +80,7 @@ import { withGlobalUserLock, isUserLocked, parsePositiveSafeInt } from '../utils
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import {
   rollSignatureGacha,
+  getEffectiveSignaturePricing,
   SIGNATURE_LT_PER_TICKET,
   SIGNATURE_LT_10X_COST,
 } from './signatureRelicService.js';
@@ -3071,13 +3072,17 @@ export async function autoRollGacha(userId, options = {}) {
         })));
 
     const gachaCfg = getRuntimeConfig('gacha');
+    const sigPricing = getEffectiveSignaturePricing();
+    const effectiveSurchargeRate = Number.isFinite(Number(gachaCfg.autoRollSurchargeRate))
+      ? Number(gachaCfg.autoRollSurchargeRate)
+      : AUTO_ROLL_SURCHARGE_RATE;
     const singleCost = isSignaturePool
-      ? SIGNATURE_LT_PER_TICKET
+      ? sigPricing.ltPerTicket
       : (pool === 'domain'
         ? Number(gachaCfg.domainSingleCost ?? DOMAIN_SINGLE_COST)
         : Number(gachaCfg.rollSingleCost ?? ROLL_SINGLE_COST));
     const tenCost = isSignaturePool
-      ? SIGNATURE_LT_10X_COST
+      ? sigPricing.lt10xCost
       : (pool === 'domain'
         ? Number(gachaCfg.domainTenCost ?? DOMAIN_TEN_COST)
         : Number(gachaCfg.rollTenCost ?? ROLL_TEN_COST));
@@ -3141,7 +3146,7 @@ export async function autoRollGacha(userId, options = {}) {
       const canAffordBatch = (batchLt, alreadyDiscounted = false) => {
         const effectiveBatchLt = alreadyDiscounted ? batchLt : applyDiscount(batchLt);
         const nextTotalBase = baseLtSpent + effectiveBatchLt;
-        const nextAccruedSurcharge = nextTotalBase > 0 ? Math.ceil(nextTotalBase * AUTO_ROLL_SURCHARGE_RATE) : 0;
+        const nextAccruedSurcharge = nextTotalBase > 0 ? Math.ceil(nextTotalBase * effectiveSurchargeRate) : 0;
         return (finalBalance - reserveLt) >= (effectiveBatchLt + nextAccruedSurcharge);
       };
 
@@ -3250,7 +3255,7 @@ export async function autoRollGacha(userId, options = {}) {
           ? Number(batchRes.spent_lt ?? batchRes.cost ?? 0)
           : Number(batchRes.cost || 0);
         baseLtSpent += Math.max(0, spent);
-        accruedSurcharge = baseLtSpent > 0 ? Math.ceil(baseLtSpent * AUTO_ROLL_SURCHARGE_RATE) : 0;
+        accruedSurcharge = baseLtSpent > 0 ? Math.ceil(baseLtSpent * effectiveSurchargeRate) : 0;
       }
       ticketsSpent += Number(batchRes.spent_tickets || 0);
       refundLt += Number(batchRes.refund_linh_thach ?? batchRes.refunded_lt ?? 0);
@@ -3330,7 +3335,7 @@ export async function autoRollGacha(userId, options = {}) {
     const totalLtSpent = baseLtSpent + surchargeLt;
     const roleIdsList = [...roleIdSet];
     const hitNames = hitItems.slice(0, 5).map((h) => h.name || h.item_name || h.pet_name || h.domain_name || h.role_name || target).join(', ');
-    const surchargePctLabel = Math.round(AUTO_ROLL_SURCHARGE_RATE * 100);
+    const surchargePctLabel = Math.round(effectiveSurchargeRate * 100);
     const poolLabel = isSignaturePool ? 'ĐÀI QUAY TRẤN — BỂ TỔNG ROLL' : pool.toUpperCase();
     const title = `${em('su_sparkle')} KẾT QUẢ AUTO-ROLL (${poolLabel})`;
     const partialCompletion = stoppedCode === 'time_budget' || stoppedCode === 'batch_error' || (stoppedCode === 'aborted' && rollsExecuted > 0);
@@ -3357,7 +3362,7 @@ export async function autoRollGacha(userId, options = {}) {
       partial_completion: partialCompletion,
       rolls_executed: rollsExecuted,
       base_lt_spent: baseLtSpent,
-      surcharge_rate: AUTO_ROLL_SURCHARGE_RATE,
+      surcharge_rate: effectiveSurchargeRate,
       surcharge_lt: surchargeLt,
       total_lt_spent: totalLtSpent,
       tickets_spent: ticketsSpent,

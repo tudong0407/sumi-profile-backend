@@ -68,6 +68,8 @@ import {
 import { invalidateInventoryCache } from './inventoryService.js';
 import { invalidateUniqueOwnersMapCache } from './wikiService.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
+import { getVnDateKey } from './activePveDecayService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 let supabase = _supabase;
 
@@ -79,9 +81,40 @@ export const SIGNATURE_TT_PER_BUNDLE = 3;
 export const SIGNATURE_TICKETS_PER_TT_BUNDLE = 15;
 export const SIGNATURE_TICKET_COST_1X = 1;
 export const SIGNATURE_TICKET_COST_10X = 9;
-export const SIGNATURE_LT_PER_TICKET = 200; // ~1.50x giá 135 LT
-export const SIGNATURE_LT_10X_COST = 1800; // 1.50x giá 1.200 LT = 9 * 200
-export const SIGNATURE_LT_15_BUNDLE_COST = 3000; // 200 * 15
+export const SIGNATURE_LT_PER_TICKET = 225; // Ver 3.1 PA B2: 225 LT / Vé
+export const SIGNATURE_LT_10X_COST = 2000; // Ver 3.1 PA B2: 2.000 LT / 10× (9 Vé)
+export const SIGNATURE_LT_15_BUNDLE_COST = 3375; // Ver 3.1 PA B2: 15 * 225 = 3.375 LT
+export const SIGNATURE_LT_TICKET_DAILY_CAP = 15; // Ver 3.1 PA B2: Hard daily cap 15 Vé/ngày when buying with LT (TT uncapped)
+
+export function getEffectiveSignaturePricing() {
+  let gachaCfg = null;
+  try {
+    gachaCfg = getRuntimeConfig('gacha');
+  } catch {
+    gachaCfg = null;
+  }
+  const toPosInt = (val, fallback) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+  };
+  const ltPerTicket = toPosInt(gachaCfg?.ltPerTicket, SIGNATURE_LT_PER_TICKET);
+  const lt10xCost = toPosInt(gachaCfg?.lt10xCost, SIGNATURE_LT_10X_COST);
+  const lt15BundleCost = toPosInt(gachaCfg?.lt15BundleCost, SIGNATURE_LT_15_BUNDLE_COST);
+  const dailyLtTicketCap = toPosInt(gachaCfg?.dailyLtTicketCap, SIGNATURE_LT_TICKET_DAILY_CAP);
+  const rawSurcharge = Number(gachaCfg?.autoRollSurchargeRate);
+  const autoRollSurchargeRate = Number.isFinite(rawSurcharge) && rawSurcharge >= 0 ? rawSurcharge : 0.10;
+  return {
+    ltPerTicket,
+    lt10xCost,
+    lt15BundleCost,
+    dailyLtTicketCap,
+    autoRollSurchargeRate,
+    ttPerBundle: SIGNATURE_TT_PER_BUNDLE,
+    ticketsPerTtBundle: SIGNATURE_TICKETS_PER_TT_BUNDLE,
+    tickets1x: SIGNATURE_TICKET_COST_1X,
+    tickets10x: SIGNATURE_TICKET_COST_10X,
+  };
+}
 
 export const SIGNATURE_HARD_PITY = 9580;
 export const SIGNATURE_SOFT_GUARANTEE_PITY = 8500;
@@ -686,9 +719,13 @@ export async function getSignatureGachaHub(userId) {
     .join(', ');
 
   const stdPools = buildSignatureStandardPools();
+  const pricing = getEffectiveSignaturePricing();
+  const vnDate = getVnDateKey();
+  const ltBoughtToday = await getSignatureLtTicketBoughtToday(cleanId, vnDate);
+  const ltRemainingToday = Math.max(0, pricing.dailyLtTicketCap - ltBoughtToday);
 
   const lines = [
-    `${tierEmoji('cuu_cuc')} **ĐÀI QUAY TRẤN — BỂ TỔNG ROLL TOÀN BỘ (VER 3.0)**`,
+    `${tierEmoji('cuu_cuc')} **ĐÀI QUAY TRẤN — BỂ TỔNG ROLL TOÀN BỘ (VER 3.1 • PA B2)**`,
     `• **Tài sản hiện có:** **${tickets.toLocaleString('vi-VN')} Vé Cầu Trấn** • **${crystals.toLocaleString('vi-VN')} TT** ${em('red_gold_crystal')} • **${linhThach.toLocaleString('vi-VN')} LT** ${em('su_linhthach')}`,
     `• **Bể Tổng Roll (${stdPools.counts.public_total_all.toLocaleString('vi-VN')} món công khai):** **${stdPools.counts.cuu_cuc_public}** Cứu Cực + **${stdPools.counts.equipment_total}** Pháp Bảo + **${stdPools.counts.all_domains_total}** Lãnh Địa *(${stdPools.counts.domain_total} Linh Vực • ${stdPools.counts.sense_total} Thần Thức • ${stdPools.counts.realm_total} Thần Cảnh)*`,
     `• **Pet Tâm Nguyện (Bể Mở ${PUBLIC_UNIFIED_SIGNATURE_ITEMS.length} món Cứu Cực):** ${wishHeader}`,
@@ -700,10 +737,10 @@ export async function getSignatureGachaHub(userId) {
     `• **Tỉ lệ rớt Bể Tổng Roll (\`/quaytran\`):**`,
     `\u00A0\u00A0↳ Cứu Cực Chuyên Vũ & Huyết Vực: **0.0065%** *(miễn nhiễm hoàn toàn buff Luck)*`,
     `\u00A0\u00A0↳ Bể Tổng Pháp Bảo & Lãnh Địa (**50%** Pháp Bảo / **50%** Lãnh Địa): **1.00%** Thần Thoại *(0.015% Độc Nhất + 0.985% thường)* • **14%** Tiên • **25%** Linh • **59.9935%** Phàm`,
-    `• **Quy đổi Vé & Thanh toán (không bị trần 200 TT Chủ Nhật cản trở):**`,
-    `\u00A0\u00A0↳ Từ TT tích trữ (1 chiều): **${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé Cầu Trấn**`,
-    `\u00A0\u00A0↳ Trả thẳng LT (1.50× giá /roll): **1 Vé = ${SIGNATURE_LT_PER_TICKET} LT** • **10× (9 Vé) = ${SIGNATURE_LT_10X_COST.toLocaleString('vi-VN')} LT** • **Gói 15 Vé = ${SIGNATURE_LT_15_BUNDLE_COST.toLocaleString('vi-VN')} LT**`,
-    `• **Auto-Roll Cứu Cực:** Bấm nút **Auto-Roll Cứu Cực** bên dưới hoặc dùng \`/autoroll loai:signature muc_tieu:cuu_cuc\` *(+10% phí LT • 0% phí khi dùng Vé Cầu Trấn)*`,
+    `• **Quy đổi Vé & Thanh toán PA B2 (không bị trần 200 TT Chủ Nhật cản trở):**`,
+    `\u00A0\u00A0↳ Từ TT tích trữ (1 chiều, không giới hạn ngày): **${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé Cầu Trấn**`,
+    `\u00A0\u00A0↳ Trả thẳng LT (PA B2): **1 Vé = ${pricing.ltPerTicket.toLocaleString('vi-VN')} LT** • **10× (9 Vé) = ${pricing.lt10xCost.toLocaleString('vi-VN')} LT** • **Gói 15 Vé = ${pricing.lt15BundleCost.toLocaleString('vi-VN')} LT** *(mua Vé bằng LT tối đa **${pricing.dailyLtTicketCap} Vé/ngày** — hôm nay còn **${ltRemainingToday}/${pricing.dailyLtTicketCap} Vé**)*`,
+    `• **Auto-Roll Cứu Cực:** Bấm nút **Auto-Roll Cứu Cực** bên dưới hoặc dùng \`/autoroll loai:signature muc_tieu:cuu_cuc\` *(+${Math.round(pricing.autoRollSurchargeRate * 100)}% phí LT = ${(pricing.lt10xCost + Math.ceil(pricing.lt10xCost * pricing.autoRollSurchargeRate)).toLocaleString('vi-VN')} LT/10× • 0% phí khi dùng Vé Cầu Trấn)*`,
     ...(ownedPreview ? [`• **Linh Thú đang sở hữu (ghim đầu danh sách):** ${ownedPreview}`] : []),
   ];
 
@@ -739,9 +776,13 @@ export async function getSignatureGachaHub(userId) {
     pricing: {
       tt_per_bundle: SIGNATURE_TT_PER_BUNDLE,
       tickets_per_tt_bundle: SIGNATURE_TICKETS_PER_TT_BUNDLE,
-      lt_per_ticket: SIGNATURE_LT_PER_TICKET,
-      lt_10x_cost: SIGNATURE_LT_10X_COST,
-      lt_15_bundle_cost: SIGNATURE_LT_15_BUNDLE_COST,
+      lt_per_ticket: pricing.ltPerTicket,
+      lt_10x_cost: pricing.lt10xCost,
+      lt_15_bundle_cost: pricing.lt15BundleCost,
+      daily_lt_ticket_cap: pricing.dailyLtTicketCap,
+      lt_tickets_bought_today: ltBoughtToday,
+      lt_tickets_remaining_today: ltRemainingToday,
+      auto_roll_surcharge_rate: pricing.autoRollSurchargeRate,
       tickets_1x: SIGNATURE_TICKET_COST_1X,
       tickets_10x: SIGNATURE_TICKET_COST_10X,
     },
@@ -749,18 +790,156 @@ export async function getSignatureGachaHub(userId) {
   };
 }
 
+function isMissingSignatureCapRpcError(error) {
+  if (!error) return false;
+  const code = String(error.code || '').trim().toUpperCase();
+  if (code === 'PGRST202' || code === '42883') return true;
+  const msg = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`;
+  return /could not find the function|unknown mock rpc/i.test(msg);
+}
+
+async function getSignatureLtTicketBoughtToday(cleanId, vnDate) {
+  if (!supabase) return 0;
+  try {
+    const tbl = supabase.from('signature_lt_ticket_daily');
+    if (!tbl || typeof tbl.select !== 'function') return 0;
+    const { data, error } = await tbl
+      .select('bought_today')
+      .eq('user_id', cleanId)
+      .eq('vn_date', vnDate)
+      .maybeSingle();
+    if (error || !data) return 0;
+    return Math.max(0, Math.floor(Number(data.bought_today || 0)));
+  } catch {
+    return 0;
+  }
+}
+
+async function consumeSignatureLtTicketDailyAtomic(cleanId, vnDate, qty, cap) {
+  if (typeof supabase.rpc === 'function') {
+    const { data, error } = await supabase.rpc('rpc_consume_signature_lt_ticket_daily', {
+      p_user_id: cleanId,
+      p_vn_date: vnDate,
+      p_qty: qty,
+      p_cap: cap,
+    });
+    if (!error) {
+      const row = Array.isArray(data) ? data[0] : data;
+      return {
+        ok: Boolean(row?.ok),
+        boughtToday: Math.max(0, Math.floor(Number(row?.bought_today ?? 0))),
+        remaining: Math.max(0, Math.floor(Number(row?.remaining ?? 0))),
+        error: row?.error || null,
+      };
+    }
+    if (!isMissingSignatureCapRpcError(error)) {
+      return {
+        ok: false,
+        boughtToday: 0,
+        remaining: 0,
+        error: error.message || 'DAILY_CAP_RPC_FAILED',
+        systemError: true,
+      };
+    }
+  }
+
+  // Fallback atomic CAS on signature_lt_ticket_daily
+  const MAX_ATTEMPTS = 8;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const { data: existing, error: readErr } = await supabase
+      .from('signature_lt_ticket_daily')
+      .select('bought_today')
+      .eq('user_id', cleanId)
+      .eq('vn_date', vnDate)
+      .maybeSingle();
+    if (readErr) {
+      return { ok: false, boughtToday: 0, remaining: 0, error: readErr.message || 'DAILY_CAP_READ_FAILED', systemError: true };
+    }
+
+    if (!existing) {
+      if (qty > cap) {
+        return { ok: false, boughtToday: 0, remaining: Math.max(0, cap), error: 'DAILY_LT_TICKET_CAP_EXCEEDED' };
+      }
+      const { data: inserted, error: insErr } = await supabase
+        .from('signature_lt_ticket_daily')
+        .insert({
+          user_id: cleanId,
+          vn_date: vnDate,
+          bought_today: qty,
+          updated_at: new Date().toISOString(),
+        })
+        .select('bought_today')
+        .maybeSingle();
+      if (!insErr) {
+        const row = Array.isArray(inserted) ? inserted[0] : inserted;
+        const bought = Math.max(qty, Math.floor(Number(row?.bought_today ?? qty)));
+        return { ok: true, boughtToday: bought, remaining: Math.max(0, cap - bought), error: null };
+      }
+      if (isUniqueConflictError(insErr)) continue;
+      return { ok: false, boughtToday: 0, remaining: 0, error: insErr.message || 'DAILY_CAP_INSERT_FAILED', systemError: true };
+    }
+
+    const cur = Math.max(0, Math.floor(Number(existing.bought_today || 0)));
+    if (cur + qty > cap) {
+      return { ok: false, boughtToday: cur, remaining: Math.max(0, cap - cur), error: 'DAILY_LT_TICKET_CAP_EXCEEDED' };
+    }
+
+    const nextVal = cur + qty;
+    const { data: updated, error: updErr } = await supabase
+      .from('signature_lt_ticket_daily')
+      .update({ bought_today: nextVal, updated_at: new Date().toISOString() })
+      .eq('user_id', cleanId)
+      .eq('vn_date', vnDate)
+      .eq('bought_today', cur)
+      .select('bought_today')
+      .maybeSingle();
+    if (updErr) {
+      return { ok: false, boughtToday: cur, remaining: Math.max(0, cap - cur), error: updErr.message || 'DAILY_CAP_UPDATE_FAILED', systemError: true };
+    }
+    const updRow = Array.isArray(updated) ? updated[0] : updated;
+    if (updRow) {
+      const bought = Math.max(nextVal, Math.floor(Number(updRow.bought_today ?? nextVal)));
+      return { ok: true, boughtToday: bought, remaining: Math.max(0, cap - bought), error: null };
+    }
+  }
+  return { ok: false, boughtToday: 0, remaining: 0, error: 'DAILY_CAP_CAS_CONFLICT', systemError: true };
+}
+
+async function rollbackSignatureLtTicketDaily(cleanId, vnDate, qty) {
+  try {
+    const { data: existing } = await supabase
+      .from('signature_lt_ticket_daily')
+      .select('bought_today')
+      .eq('user_id', cleanId)
+      .eq('vn_date', vnDate)
+      .maybeSingle();
+    if (!existing) return;
+    const cur = Math.max(0, Math.floor(Number(existing.bought_today || 0)));
+    const nextVal = Math.max(0, cur - qty);
+    await supabase
+      .from('signature_lt_ticket_daily')
+      .update({ bought_today: nextVal, updated_at: new Date().toISOString() })
+      .eq('user_id', cleanId)
+      .eq('vn_date', vnDate)
+      .eq('bought_today', cur);
+  } catch (err) {
+    console.error('[SignatureRelicService] Daily LT ticket cap rollback failed:', err?.message || err);
+  }
+}
+
 export async function buySignatureTickets(userId, payload = {}) {
   const cleanId = String(userId || '').trim();
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'Thiếu userId hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Không thể kết nối cơ sở dữ liệu.' };
 
+  const pricing = getEffectiveSignaturePricing();
   const method = String(payload.method || payload.currency || 'tt').trim().toLowerCase();
   if (method !== 'tt' && method !== 'lt') {
     return {
       success: false,
       status: 400,
       error: 'INVALID_PAYMENT_METHOD',
-      message: `Chỉ hỗ trợ quy đổi Vé Cầu Trấn bằng \`tt\` (${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé) hoặc \`lt\` (1 Vé = ${SIGNATURE_LT_PER_TICKET} LT • ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé = ${SIGNATURE_LT_15_BUNDLE_COST.toLocaleString('vi-VN')} LT).`,
+      message: `Chỉ hỗ trợ quy đổi Vé Cầu Trấn bằng \`tt\` (${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé) hoặc \`lt\` (1 Vé = ${pricing.ltPerTicket} LT • ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé = ${pricing.lt15BundleCost.toLocaleString('vi-VN')} LT • tối đa ${pricing.dailyLtTicketCap} Vé/ngày).`,
     };
   }
 
@@ -773,7 +952,7 @@ export async function buySignatureTickets(userId, payload = {}) {
     if (userErr) return { success: false, status: 500, error: 'USER_LOOKUP_FAILED', message: userErr.message };
     if (!user) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Chưa có hồ sơ người chơi.' };
 
-    // [RT2-10] Block ticket purchases when ALL 120/120 public Signature Relics are already R5 MAX!
+    // [RT2-10] Block ticket purchases when ALL public Signature Relics are already R5 MAX!
     const ownedItems = await fetchUserSignatureItems(cleanId);
     const publicPool = computeSignatureWishlistPool(null, ownedItems);
     if (publicPool.isAllPublicMaxed) {
@@ -825,38 +1004,89 @@ export async function buySignatureTickets(userId, payload = {}) {
         tickets_gained: ticketsGain,
         red_gold_crystals: Number(ttRes.newBalance ?? (Number(user.red_gold_crystals || 0) - ttCost)),
         signature_tickets: Number(tktRes.newBalance ?? (Number(user.signature_tickets || 0) + ticketsGain)),
-        message: `${tierEmoji('cuu_cuc')} Đổi thành công **+${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** từ **-${ttCost.toLocaleString('vi-VN')} TT** ${em('red_gold_crystal')} *(tỉ lệ ${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé)*!`,
+        message: `${tierEmoji('cuu_cuc')} Đổi thành công **+${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** từ **-${ttCost.toLocaleString('vi-VN')} TT** ${em('red_gold_crystal')} *(tỉ lệ ${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé — không giới hạn ngày)*!`,
       };
     }
 
-    // Direct unbounded LT conversion (1 Vé = 200 LT; 15 Vé bundle = 3,000 LT)
+    // PA B2 LT->Ticket conversion (225 LT/Vé • 15 Vé = 3,375 LT • hard daily cap 15 Vé/ngày)
     let ticketsGain = 0;
     if (payload.tickets !== undefined && payload.tickets !== null) {
       ticketsGain = parsePositiveSafeInt(payload.tickets);
+    } else if (payload.amount !== undefined && payload.amount !== null) {
+      ticketsGain = parsePositiveSafeInt(payload.amount);
     } else {
       const bundles = parsePositiveSafeInt(payload.bundles ?? 1);
       ticketsGain = bundles ? bundles * SIGNATURE_TICKETS_PER_TT_BUNDLE : 0;
     }
     if (!ticketsGain || ticketsGain > 15000) {
-      return { success: false, status: 400, error: 'INVALID_TICKET_COUNT', message: 'Số lượng Vé mua bằng LT phải là số nguyên dương (1..15.000).' };
+      return { success: false, status: 400, error: 'INVALID_TICKET_COUNT', message: 'Số lượng Vé mua bằng LT phải là số nguyên dương.' };
     }
-    const ltCost = ticketsGain * SIGNATURE_LT_PER_TICKET;
+
+    const ltCost = ticketsGain === SIGNATURE_TICKETS_PER_TT_BUNDLE
+      ? pricing.lt15BundleCost
+      : ticketsGain * pricing.ltPerTicket;
+    const curLt = Number(user.linh_thach || 0);
+
+    // Pre-check LT before reserving daily cap so insufficient LT never burns daily quota
+    if (curLt < ltCost) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INSUFFICIENT_LT',
+        spent_tt: 0,
+        spent_lt: 0,
+        linh_thach: curLt,
+        signature_tickets: Number(user.signature_tickets || 0),
+        message: `Cần **${ltCost.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} để mua **${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** *(${pricing.ltPerTicket.toLocaleString('vi-VN')} LT/Vé — hiện có: **${curLt.toLocaleString('vi-VN')} LT**)*.`,
+      };
+    }
+
+    // Atomic daily LT->Ticket cap check & reservation (UTC+7 day key)
+    const vnDate = getVnDateKey(payload.nowMs);
+    const capRes = await consumeSignatureLtTicketDailyAtomic(cleanId, vnDate, ticketsGain, pricing.dailyLtTicketCap);
+    if (!capRes.ok) {
+      if (capRes.systemError) {
+        return {
+          success: false,
+          status: 500,
+          error: capRes.error || 'DAILY_CAP_CHECK_FAILED',
+          spent_tt: 0,
+          spent_lt: 0,
+          message: 'Lỗi kiểm tra hạn mức mua Vé Cầu Trấn bằng LT hôm nay. Vui lòng thử lại sau ít giây.',
+        };
+      }
+      return {
+        success: false,
+        status: 400,
+        error: 'DAILY_LT_TICKET_CAP_EXCEEDED',
+        spent_tt: 0,
+        spent_lt: 0,
+        bought_today: capRes.boughtToday,
+        remaining_today: capRes.remaining,
+        daily_cap: pricing.dailyLtTicketCap,
+        linh_thach: curLt,
+        signature_tickets: Number(user.signature_tickets || 0),
+        message: `${uiEm('ui_lock')} Vượt hạn mức mua Vé Cầu Trấn bằng LT trong ngày (**${pricing.dailyLtTicketCap} Vé/ngày**)! Hôm nay bạn đã mua **${capRes.boughtToday}/${pricing.dailyLtTicketCap} Vé**, chỉ còn mua thêm được **${capRes.remaining} Vé** bằng LT *(đổi bằng TT \`${SIGNATURE_TT_PER_BUNDLE} TT = ${SIGNATURE_TICKETS_PER_TT_BUNDLE} Vé\` không giới hạn ngày)*.`,
+      };
+    }
 
     const ltRes = await adjustUserLinhThachAtomic(cleanId, -ltCost, { client: supabase });
     if (!ltRes.ok) {
+      await rollbackSignatureLtTicketDaily(cleanId, vnDate, ticketsGain);
       return {
         success: false,
         status: 400,
         error: ltRes.error || 'INSUFFICIENT_LT',
         spent_tt: 0,
         spent_lt: 0,
-        message: `Cần **${ltCost.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} để mua **${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** *(${SIGNATURE_LT_PER_TICKET} LT/Vé — hiện có: **${Number(user.linh_thach || 0).toLocaleString('vi-VN')} LT**)*.`,
+        message: `Cần **${ltCost.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} để mua **${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** *(${pricing.ltPerTicket.toLocaleString('vi-VN')} LT/Vé — hiện có: **${curLt.toLocaleString('vi-VN')} LT**)*.`,
       };
     }
 
     const tktRes = await adjustUserSignatureTicketsAtomic(cleanId, ticketsGain, { client: supabase });
     if (!tktRes.ok) {
       await adjustUserLinhThachAtomic(cleanId, ltCost, { client: supabase }).catch(() => {});
+      await rollbackSignatureLtTicketDaily(cleanId, vnDate, ticketsGain);
       return { success: false, status: 500, error: tktRes.error || 'TICKET_CREDIT_FAILED', message: 'Lỗi cộng Vé Cầu Trấn, đã hoàn trả LT.' };
     }
 
@@ -866,9 +1096,13 @@ export async function buySignatureTickets(userId, payload = {}) {
       spent_tt: 0,
       spent_lt: ltCost,
       tickets_gained: ticketsGain,
-      linh_thach: Number(ltRes.newBalance ?? (Number(user.linh_thach || 0) - ltCost)),
+      bought_today: capRes.boughtToday,
+      remaining_today: capRes.remaining,
+      daily_cap: pricing.dailyLtTicketCap,
+      vn_date: vnDate,
+      linh_thach: Number(ltRes.newBalance ?? (curLt - ltCost)),
       signature_tickets: Number(tktRes.newBalance ?? (Number(user.signature_tickets || 0) + ticketsGain)),
-      message: `${tierEmoji('cuu_cuc')} Mua thành công **+${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** với giá **-${ltCost.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} *(${SIGNATURE_LT_PER_TICKET} LT/Vé)*!`,
+      message: `${tierEmoji('cuu_cuc')} Mua thành công **+${ticketsGain.toLocaleString('vi-VN')} Vé Cầu Trấn** với giá **-${ltCost.toLocaleString('vi-VN')} LT** ${em('su_linhthach')} *(${pricing.ltPerTicket.toLocaleString('vi-VN')} LT/Vé • Hôm nay: **${capRes.boughtToday}/${pricing.dailyLtTicketCap} Vé**, còn **${capRes.remaining} Vé**)*!`,
     };
   });
 }
@@ -1304,10 +1538,11 @@ export async function rollSignatureGacha(userId, payload = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'Thiếu userId hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Không thể kết nối cơ sở dữ liệu.' };
 
+  const pricing = getEffectiveSignaturePricing();
   const rawCount = Number(payload.count ?? 1);
   const count = rawCount === 10 ? 10 : (rawCount === 1 ? 1 : 0);
   if (!count) {
-    return { success: false, status: 400, error: 'INVALID_ROLL_COUNT', message: `Đài Quay Trấn chỉ hỗ trợ quay \`1\` lượt (1 Vé / ${SIGNATURE_LT_PER_TICKET} LT) hoặc \`10\` lượt (9 Vé / ${SIGNATURE_LT_10X_COST.toLocaleString('vi-VN')} LT).` };
+    return { success: false, status: 400, error: 'INVALID_ROLL_COUNT', message: `Đài Quay Trấn chỉ hỗ trợ quay \`1\` lượt (1 Vé / ${pricing.ltPerTicket.toLocaleString('vi-VN')} LT) hoặc \`10\` lượt (9 Vé / ${pricing.lt10xCost.toLocaleString('vi-VN')} LT).` };
   }
   const payWithPref = String(payload.payWith || payload.payment || 'auto').trim().toLowerCase();
   if (!['auto', 'tickets', 'lt'].includes(payWithPref)) {
@@ -1430,7 +1665,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
 
     // 2. Payment resolution & atomic deduction
     const ticketNeed = count === 10 ? SIGNATURE_TICKET_COST_10X : SIGNATURE_TICKET_COST_1X;
-    const ltNeed = count === 10 ? SIGNATURE_LT_10X_COST : SIGNATURE_LT_PER_TICKET;
+    const ltNeed = count === 10 ? pricing.lt10xCost : pricing.ltPerTicket;
 
     let paidWith = payWithPref;
     if (paidWith === 'auto') {

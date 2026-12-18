@@ -209,12 +209,12 @@ export const VE_CAU_TRAN_CONSUMABLE = Object.freeze({
   rarity: 'Cứu Cực Thần Khí',
   rarity_key: 'cuu_cuc',
   stage: 'Thần Phù Đặc Biệt',
-  price: 116,
+  price: 225,
   max_stack: 9999,
   target_asset_path: 'assets/consumables/ve_cau_tran.webp',
   file: 'assets/consumables/ve_cau_tran.webp',
   emoji_key: 've_cau_tran',
-  description: 'Thần phù triệu hồi tại Đài Quay Trấn (2 TT = 15 Vé hoặc 116 LT/Vé • 10× = 9 Vé = 1.044 LT).',
+  description: 'Thần phù triệu hồi tại Đài Quay Trấn PA B2 (3 TT = 15 Vé không giới hạn ngày, hoặc 225 LT/Vé • 10× = 9 Vé = 2.000 LT • Gói 15 Vé = 3.375 LT, tối đa 15 Vé/ngày bằng LT).',
 });
 
 export function buildV26PhapTuongConsumables() {
