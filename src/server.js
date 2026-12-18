@@ -433,6 +433,7 @@ import {
   stopSePayQrBackgroundLoops,
 } from './services/sepayQrService.js';
 import { createV30EconomyRouter } from './routes/v30EconomyRoutes.js';
+import { createV31SanthuRouter } from './routes/v31SanthuRoutes.js';
 
 dotenv.config();
 
@@ -6613,6 +6614,7 @@ mountSepayQrRoutes(app, {
   projectRoot: PROJECT_ROOT,
 });
 app.use('/api/v30', createV30EconomyRouter({ requireUpdateAck }));
+app.use('/api/v31', createV31SanthuRouter({ requireUpdateAck }));
 
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám
