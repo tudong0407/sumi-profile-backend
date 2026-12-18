@@ -16,6 +16,10 @@ import {
   sanitizeText,
   drawAutoFitSingleLineText,
   drawStarSparkle,
+  resolveHonNguyenPalette,
+  fillSilkyVelvetSurface,
+  drawHonNguyenPetFrame,
+  getCuuCucStageVisualStyle,
   resolveAssetPath,
   resolvePetSplashAsset,
   resolveEquipItemAsset,
@@ -660,35 +664,84 @@ export async function renderTournamentDeckCard(deckPayload = {}, options = {}) {
       }
 
       const meta = resolveCardVisualMeta(card, contextPet);
-      const rarityStyle = RARITY_STYLES[meta.rarityKey] || RARITY_STYLES.rare;
+      const eff = card?.effect || {};
+      const effKind = String(eff.kind || '').trim();
+      const isCuuCucCard = meta.rarityKey.startsWith('cuu_cuc')
+        || ['equip_signature', 'awaken_signature', 'equip_signature_domain', 'awaken_signature_domain'].includes(effKind);
+      const isHnCard = meta.rarityKey === 'hon_nguyen' || effKind === 'ascend_hon_nguyen_pet';
+      const c1Stage = Math.min(3, Math.max(1, Number(eff.next_stage || eff.signature_stage || (meta.rarityKey === 'cuu_cuc_s3' ? 3 : meta.rarityKey === 'cuu_cuc_s2' ? 2 : 1))));
+      const c1PaletteHint = (isHnCard || isCuuCucCard)
+        ? {
+          pet_type: eff.target_pet_type || card.pet_type || contextPet?.pet_type,
+          item_id: eff.item_id,
+          entity_id: eff.entity_id,
+          domain_id: eff.domain_id,
+          element: meta.element || contextPet?.element,
+          is_signature_domain: effKind === 'equip_signature_domain' || effKind === 'awaken_signature_domain',
+          is_exclusive_fuyumi: eff.target_pet_type === 'cuu_vi_hong_ho' || Boolean(eff.allow_fuyumi_hon_nguyen),
+        }
+        : null;
+      const c1Pal = c1PaletteHint ? resolveHonNguyenPalette(c1PaletteHint) : null;
+      const c1CuuStyle = (isCuuCucCard && c1Pal) ? getCuuCucStageVisualStyle(c1Stage, c1Pal) : null;
+      const baseRarityStyle = RARITY_STYLES[meta.rarityKey] || RARITY_STYLES.rare;
+      const rarityStyle = c1CuuStyle
+        ? {
+          label: c1CuuStyle.label,
+          primary: c1CuuStyle.primary,
+          secondary: c1CuuStyle.secondary,
+          glow: c1CuuStyle.glow,
+          bgTint: c1CuuStyle.bgTint,
+          badgeBg: c1CuuStyle.badgeBg,
+        }
+        : (c1Pal
+          ? {
+            label: baseRarityStyle.label,
+            primary: c1Pal.frameBorder[0],
+            secondary: c1Pal.highlight,
+            glow: c1Pal.slotGlow,
+            bgTint: c1Pal.halo,
+            badgeBg: c1Pal.petBadgeBg[1],
+          }
+          : baseRarityStyle);
       const isChosen = Boolean(deckPayload.picked) && Number(deckPayload.picked_index) === idx;
 
       ctx.save();
-      drawRoundRect(ctx, cx, cy, CARD_W, CARD_H, 14);
-      const cardGrad = ctx.createLinearGradient(cx, cy, cx, cy + CARD_H);
-      cardGrad.addColorStop(0, 'rgba(22, 16, 44, 0.93)');
-      cardGrad.addColorStop(0.55, 'rgba(15, 11, 30, 0.95)');
-      cardGrad.addColorStop(1, 'rgba(11, 8, 22, 0.97)');
-      ctx.fillStyle = cardGrad;
-      ctx.fill();
+      if (c1Pal) {
+        fillSilkyVelvetSurface(ctx, cx, cy, CARD_W, CARD_H, 14, isCuuCucCard ? c1Stage : 3, c1Pal);
+        drawRoundRect(ctx, cx, cy, CARD_W, CARD_H, 14);
+        ctx.strokeStyle = isChosen ? '#4ade80' : rarityStyle.primary;
+        ctx.lineWidth = isChosen ? 2.4 : 1.8;
+        ctx.shadowColor = isChosen ? 'rgba(74, 222, 128, 0.72)' : rarityStyle.glow;
+        ctx.shadowBlur = 10;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      } else {
+        drawRoundRect(ctx, cx, cy, CARD_W, CARD_H, 14);
+        const cardGrad = ctx.createLinearGradient(cx, cy, cx, cy + CARD_H);
+        cardGrad.addColorStop(0, 'rgba(22, 16, 44, 0.93)');
+        cardGrad.addColorStop(0.55, 'rgba(15, 11, 30, 0.95)');
+        cardGrad.addColorStop(1, 'rgba(11, 8, 22, 0.97)');
+        ctx.fillStyle = cardGrad;
+        ctx.fill();
 
-      ctx.strokeStyle = isChosen ? '#4ade80' : rarityStyle.primary;
-      ctx.lineWidth = isChosen ? 2.4 : 1.8;
-      ctx.shadowColor = isChosen ? 'rgba(74, 222, 128, 0.72)' : rarityStyle.glow;
-      ctx.shadowBlur = 12;
-      ctx.stroke();
-      ctx.shadowBlur = 0;
+        ctx.strokeStyle = isChosen ? '#4ade80' : rarityStyle.primary;
+        ctx.lineWidth = isChosen ? 2.4 : 1.8;
+        ctx.shadowColor = isChosen ? 'rgba(74, 222, 128, 0.72)' : rarityStyle.glow;
+        ctx.shadowBlur = 12;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
 
-      // Subtle rarity top tint inside card
-      ctx.save();
-      drawRoundRect(ctx, cx + 1, cy + 1, CARD_W - 2, CARD_H - 2, 13);
-      ctx.clip();
-      const tintGrad = ctx.createLinearGradient(cx, cy, cx, cy + 160);
-      tintGrad.addColorStop(0, rarityStyle.bgTint);
-      tintGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = tintGrad;
-      ctx.fillRect(cx, cy, CARD_W, 160);
-      ctx.restore();
+        // Subtle rarity top tint inside card
+        ctx.save();
+        drawRoundRect(ctx, cx + 1, cy + 1, CARD_W - 2, CARD_H - 2, 13);
+        ctx.clip();
+        const tintGrad = ctx.createLinearGradient(cx, cy, cx, cy + 160);
+        tintGrad.addColorStop(0, rarityStyle.bgTint);
+        tintGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = tintGrad;
+        ctx.fillRect(cx, cy, CARD_W, 160);
+        ctx.restore();
+      }
 
       // Top-left high-contrast #1 / #2 / #3 badge
       const numLabel = `#${idx + 1}`;
@@ -726,21 +779,25 @@ export async function renderTournamentDeckCard(deckPayload = {}, options = {}) {
       const frameCx = frameX + ART_FRAME_SIZE / 2;
       const frameCy = frameY + ART_FRAME_SIZE / 2;
 
-      drawRoundRect(ctx, frameX, frameY, ART_FRAME_SIZE, ART_FRAME_SIZE, 14);
-      ctx.fillStyle = 'rgba(10, 7, 22, 0.72)';
-      ctx.fill();
-      ctx.strokeStyle = rarityStyle.secondary;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
+      if (c1Pal) {
+        drawHonNguyenPetFrame(ctx, frameX, frameY, ART_FRAME_SIZE, ART_FRAME_SIZE, 14, c1Pal, { allowShadowBlur: false });
+      } else {
+        drawRoundRect(ctx, frameX, frameY, ART_FRAME_SIZE, ART_FRAME_SIZE, 14);
+        ctx.fillStyle = 'rgba(10, 7, 22, 0.72)';
+        ctx.fill();
+        ctx.strokeStyle = rarityStyle.secondary;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
 
-      const artAura = ctx.createRadialGradient(frameCx, frameCy, 10, frameCx, frameCy, 100);
-      artAura.addColorStop(0, rarityStyle.glow);
-      artAura.addColorStop(0.65, rarityStyle.bgTint);
-      artAura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = artAura;
-      ctx.beginPath();
-      ctx.arc(frameCx, frameCy, 98, 0, Math.PI * 2);
-      ctx.fill();
+        const artAura = ctx.createRadialGradient(frameCx, frameCy, 10, frameCx, frameCy, 100);
+        artAura.addColorStop(0, rarityStyle.glow);
+        artAura.addColorStop(0.65, rarityStyle.bgTint);
+        artAura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = artAura;
+        ctx.beginPath();
+        ctx.arc(frameCx, frameCy, 98, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       const loadedAsset = cardImagesList[idx];
       ctx.save();
@@ -753,7 +810,10 @@ export async function renderTournamentDeckCard(deckPayload = {}, options = {}) {
       }
       ctx.restore();
 
-      if (meta.rarityKey === 'hon_nguyen' || meta.rarityKey === 'evolved_supreme' || meta.rarityKey === 'unique_supreme') {
+      if (c1Pal) {
+        drawStarSparkle(ctx, frameX + 16, frameY + 16, 4.5, c1Pal.sparkleCore, c1Pal.sparkleRim);
+        drawStarSparkle(ctx, frameX + ART_FRAME_SIZE - 16, frameY + 16, 4.5, c1Pal.sparkleCore, c1Pal.sparkleRim);
+      } else if (meta.rarityKey === 'evolved_supreme' || meta.rarityKey === 'unique_supreme') {
         drawStarSparkle(ctx, frameX + 16, frameY + 16, 6, '#fef08a', rarityStyle.primary);
         drawStarSparkle(ctx, frameX + ART_FRAME_SIZE - 16, frameY + 16, 6, '#fef08a', rarityStyle.primary);
       }

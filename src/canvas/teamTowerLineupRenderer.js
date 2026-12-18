@@ -15,7 +15,9 @@ import {
   loadImageSafe,
   drawImageCrisp,
   drawRoundRect,
+  drawHonNguyenPetFrame,
   drawHonNguyenPortraitCrest,
+  resolveHonNguyenPalette,
   resolveCuuCucStage,
   getCuuCucStageVisualStyle,
   drawCuuCucSlotBox,
@@ -48,7 +50,7 @@ const GRADE_COLORS = {
 };
 
 const RARITY_ACCENT = {
-  hon_nguyen: '#f43f5e',
+  hon_nguyen: '#D8B778',
   unique_supreme: '#f43f5e',
   supreme: '#f59e0b',
   mythic: '#fbbf24',
@@ -59,14 +61,16 @@ const RARITY_ACCENT = {
 };
 
 const ELEMENT_FILL = {
-  Kim: '#f59e0b',
-  'Mộc': '#10b981',
-  'Thủy': '#38bdf8',
-  'Hỏa': '#ef4444',
-  'Thổ': '#d97706',
-  'Ám': '#a855f7',
-  Quang: '#fde047',
-  'Hỗn Độn': '#f43f5e',
+  Kim: '#D9A64A',
+  'Mộc': '#10B981',
+  'Thủy': '#38BDF8',
+  'Hỏa': '#EA580C',
+  'Thổ': '#C28240',
+  'Lôi': '#A78BFA',
+  'Ám': '#9333EA',
+  Quang: '#E5C17B',
+  'Hư Không': '#6366F1',
+  'Hỗn Độn': '#D8B778',
 };
 
 async function safeLoadImage(pathOrUrl) {
@@ -109,16 +113,19 @@ function drawPill(ctx, x, y, w, h, fillStyle, strokeStyle = null, radius = 12) {
   ctx.restore();
 }
 
-function resolveDomainVisualAsset(entityKind, entityId) {
-  if (!entityId) return null;
-  const clean = String(entityId).trim();
+function resolveDomainVisualAsset(entityKind, entityId, piece = null) {
+  if (!entityId && !piece) return null;
+  const clean = String(entityId || piece?.domain_id || piece?.sense_id || piece?.realm_id || piece?.entity_id || piece?.id || '').trim();
   const meta = entityKind === 'domain'
     ? DOMAIN_BY_ID[clean]
     : entityKind === 'sense'
       ? DIVINE_SENSE_BY_ID[clean]
       : DIVINE_REALM_BY_ID[clean];
-  if (meta?.file) return meta.file;
-  return `domains/${clean}.webp`;
+  const st = resolveCuuCucStage(piece || meta);
+  if (st > 0 && clean) return `domains/${clean}_s${st}.webp`;
+  if (piece?.file) return String(piece.file).replace(/^\/?assets\//i, '');
+  if (meta?.file) return String(meta.file).replace(/^\/?assets\//i, '');
+  return clean ? `domains/${clean}.webp` : null;
 }
 
 /**
@@ -300,9 +307,9 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
     );
 
     const [domImg, senseImg, realmImg] = await Promise.all([
-      safeLoadImage(domainInfo ? resolveDomainVisualAsset('domain', domainInfo.domain_id || data.domain_id) : null),
-      safeLoadImage(senseInfo ? resolveDomainVisualAsset('sense', senseInfo.sense_id || data.sense_id) : null),
-      safeLoadImage(realmInfo ? resolveDomainVisualAsset('realm', realmInfo.realm_id || data.realm_id) : null),
+      safeLoadImage(domainInfo ? resolveDomainVisualAsset('domain', domainInfo.domain_id || data.domain_id, domainInfo) : null),
+      safeLoadImage(senseInfo ? resolveDomainVisualAsset('sense', senseInfo.sense_id || data.sense_id, senseInfo) : null),
+      safeLoadImage(realmInfo ? resolveDomainVisualAsset('realm', realmInfo.realm_id || data.realm_id, realmInfo) : null),
     ]);
 
     for (let idx = 0; idx < 3; idx++) {
@@ -311,21 +318,24 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
       const { slotData, pet, gearList = [null, null, null], petImg, gearImgs = [null, null, null] } = slotAssets[idx];
 
       const catPet = pet?.pet_type ? (PET_BY_TYPE[pet.pet_type] || {}) : {};
+      const mergedPet = pet ? { ...catPet, ...pet } : null;
+      const isHn = Boolean(pet && (pet.is_hon_nguyen || pet.isHonNguyen || pet.hon_nguyen_at));
+      const hnPal = isHn ? resolveHonNguyenPalette(mergedPet) : null;
       const rarityKey = normalizeRarityKey(
-        pet?.rarity_key || pet?.pet_rarity || catPet.rarity_key || (pet?.is_hon_nguyen ? 'hon_nguyen' : 'common'),
+        pet?.rarity_key || pet?.pet_rarity || catPet.rarity_key || (isHn ? 'hon_nguyen' : 'common'),
       );
-      const accent = isLeader ? '#f59e0b' : (RARITY_ACCENT[rarityKey] || '#60a5fa');
+      const accent = hnPal ? hnPal.frameBorder[0] : (isLeader ? '#f59e0b' : (RARITY_ACCENT[rarityKey] || '#60a5fa'));
 
       // Card container
       ctx.save();
       drawRoundRect(ctx, cx, CARD_Y, CARD_W, CARD_H, 20);
       const cardGrad = ctx.createLinearGradient(cx, CARD_Y, cx, CARD_Y + CARD_H);
-      cardGrad.addColorStop(0, isLeader ? 'rgba(34, 21, 52, 0.92)' : 'rgba(18, 22, 42, 0.90)');
+      cardGrad.addColorStop(0, hnPal ? hnPal.slotBg[0] : (isLeader ? 'rgba(34, 21, 52, 0.92)' : 'rgba(18, 22, 42, 0.90)'));
       cardGrad.addColorStop(1, 'rgba(10, 12, 24, 0.94)');
       ctx.fillStyle = cardGrad;
       ctx.fill();
-      ctx.strokeStyle = isLeader ? 'rgba(245, 158, 11, 0.72)' : 'rgba(148, 163, 184, 0.35)';
-      ctx.lineWidth = isLeader ? 2.5 : 1.5;
+      ctx.strokeStyle = hnPal ? `${hnPal.frameBorder[0]}b8` : (isLeader ? 'rgba(245, 158, 11, 0.72)' : 'rgba(148, 163, 184, 0.35)');
+      ctx.lineWidth = isLeader || isHn ? 2.2 : 1.5;
       ctx.stroke();
       ctx.restore();
 
@@ -386,31 +396,35 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
         color: '#fef08a',
       });
 
-      // Pet Splash Frame
+      // Pet Splash Frame (C1 Silky Velvet cho Hồn Nguyên)
       const artH = isLeader ? 256 : 316;
       const artY = CARD_Y + 58;
       const artX = cx + 22;
       const artW = CARD_W - 44;
 
-      ctx.save();
-      drawRoundRect(ctx, artX, artY, artW, artH, 16);
-      const artRad = ctx.createRadialGradient(
-        artX + artW / 2,
-        artY + artH / 2,
-        18,
-        artX + artW / 2,
-        artY + artH / 2,
-        artW * 0.56,
-      );
-      artRad.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
-      artRad.addColorStop(0.55, 'rgba(30, 41, 59, 0.55)');
-      artRad.addColorStop(1, 'rgba(8, 12, 24, 0.82)');
-      ctx.fillStyle = artRad;
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      ctx.restore();
+      if (hnPal) {
+        drawHonNguyenPetFrame(ctx, artX, artY, artW, artH, 16, hnPal, { allowShadowBlur: false });
+      } else {
+        ctx.save();
+        drawRoundRect(ctx, artX, artY, artW, artH, 16);
+        const artRad = ctx.createRadialGradient(
+          artX + artW / 2,
+          artY + artH / 2,
+          18,
+          artX + artW / 2,
+          artY + artH / 2,
+          artW * 0.56,
+        );
+        artRad.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+        artRad.addColorStop(0.55, 'rgba(30, 41, 59, 0.55)');
+        artRad.addColorStop(1, 'rgba(8, 12, 24, 0.82)');
+        ctx.fillStyle = artRad;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+      }
 
       if (petImg) {
         drawAspectFitImage(ctx, petImg, artX + 12, artY + 8, artW - 24, artH - 16);
@@ -426,8 +440,11 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
         color: gradeColor,
       });
 
-      if ((pet.is_hon_nguyen || pet.isHonNguyen || pet.hon_nguyen_at) && pet.pet_type) {
-        await drawHonNguyenPortraitCrest(ctx, pet.pet_type, artX + artW - 30, artY + 30, 22);
+      if (isHn && pet.pet_type) {
+        await drawHonNguyenPortraitCrest(ctx, pet.pet_type, artX + artW - 30, artY + 30, 22, {
+          pet: mergedPet,
+          palette: hnPal,
+        });
       }
 
       // Pet Name + Meta block
@@ -450,7 +467,7 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
         minFont: 11,
         weight: '600',
         align: 'center',
-        color: '#cbd5e1',
+        color: hnPal ? hnPal.labelColor : '#cbd5e1',
       });
 
       // 3 Pháp Bảo Row (3 side-by-side mini cards)
@@ -468,10 +485,12 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
         const gGrade = gear ? String(gear.enchant_grade || 'D').toUpperCase() : '';
         const gColor = gear ? (GRADE_COLORS[gGrade] || '#94a3b8') : 'rgba(100, 116, 139, 0.25)';
         const cuuCucStage = gear ? resolveCuuCucStage(gear) : 0;
-        const cuuCucStyle = cuuCucStage > 0 ? getCuuCucStageVisualStyle(cuuCucStage) : null;
+        let cuuCucStyle = cuuCucStage > 0 ? getCuuCucStageVisualStyle(cuuCucStage, gear || mergedPet) : null;
 
         if (cuuCucStage > 0) {
-          drawCuuCucSlotBox(ctx, gx, gearRowY, gearSlotW, gearSlotH, 12, cuuCucStage, {
+          cuuCucStyle = drawCuuCucSlotBox(ctx, gx, gearRowY, gearSlotW, gearSlotH, 12, cuuCucStage, {
+            item: gear,
+            pet: mergedPet,
             thumbX: gx + (gearSlotW - 58) / 2,
             thumbY: gearRowY + 24,
             thumbSize: 58,
@@ -514,7 +533,20 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
       const footerY = gearRowY + gearSlotH + 14;
       const footerH = CARD_Y + CARD_H - 14 - footerY;
       if (isLeader) {
-        drawPill(ctx, cx + 18, footerY, CARD_W - 36, footerH, 'rgba(24, 16, 44, 0.90)', 'rgba(245, 158, 11, 0.45)', 12);
+        const leaderDomCuu = Math.max(
+          resolveCuuCucStage(domainInfo),
+          resolveCuuCucStage(senseInfo),
+          resolveCuuCucStage(realmInfo),
+        );
+        const leaderDomStyle = leaderDomCuu > 0
+          ? drawCuuCucSlotBox(ctx, cx + 18, footerY, CARD_W - 36, footerH, 12, leaderDomCuu, {
+            item: domainInfo || senseInfo || realmInfo,
+            pet: mergedPet,
+          })
+          : null;
+        if (!leaderDomStyle) {
+          drawPill(ctx, cx + 18, footerY, CARD_W - 36, footerH, 'rgba(24, 16, 44, 0.90)', 'rgba(245, 158, 11, 0.45)', 12);
+        }
         const domEntries = [
           { label: 'Linh Vực', item: domainInfo, img: domImg },
           { label: 'Thần Thức', item: senseInfo, img: senseImg },
@@ -532,7 +564,7 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
           ctx.save();
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
-          ctx.fillStyle = '#fbbf24';
+          ctx.fillStyle = leaderDomStyle ? leaderDomStyle.labelColor : '#fbbf24';
           ctx.font = `700 11px ${FONT_FAMILY}`;
           ctx.fillText(de.label, dx + 52, footerY + footerH / 2 - 10);
           ctx.fillStyle = de.item ? '#e2e8f0' : '#64748b';

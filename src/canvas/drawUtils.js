@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { AVATAR_FRAME_BY_ID, ALL_EQUIP_EVOLUTIONS } from '../data/catalog.js';
+import { AVATAR_FRAME_BY_ID, ALL_EQUIP_EVOLUTIONS, PET_BY_TYPE } from '../data/catalog.js';
+import { normalizeElement10 } from '../services/battleEngine/elementalMatrix.js';
 import { getRuntimeConfig } from '../services/runtimeConfigService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -257,15 +258,17 @@ export function resolveEquipItemAsset(piece) {
     if (resolveAssetPath(`items/${stem}.webp`)) return `items/${stem}.webp`;
     return `items/${stem}.png`;
   }
-  const id = String(piece.item_id || piece.id || '').trim();
+  const id = String(piece.item_id || piece.domain_id || piece.sense_id || piece.realm_id || piece.entity_id || piece.id || '').trim();
   const isSig = Boolean(
     piece.is_signature
+    || piece.is_signature_domain
+    || piece.is_cuu_cuc_domain
     || piece.rarity_key === 'cuu_cuc'
     || piece.display_rarity_key === 'cuu_cuc'
-    || /^sig_(weapon|gem|soul)_/i.test(id),
+    || /^sig_(weapon|gem|soul|domain|sense|realm)_/i.test(id),
   );
   if (isSig && id) {
-    const rawStage = piece.signature_effective_stage ?? piece.signature_stage;
+    const rawStage = piece.signature_effective_stage ?? piece.signature_stage ?? piece.stage;
     let sigStage = Number(rawStage);
     if (!Number.isFinite(sigStage) || sigStage < 1) {
       const fileHint = String(piece.file || '');
@@ -278,8 +281,10 @@ export function resolveEquipItemAsset(piece) {
     const sigCandidates = [
       `items/signatures/${id}_s${sigStage}.webp`,
       `signature_relics/${id}_s${sigStage}.webp`,
+      `domains/${id}_s${sigStage}.webp`,
       `items/signatures/${id}_s1.webp`,
       `signature_relics/${id}_s1.webp`,
+      `domains/${id}_s1.webp`,
     ];
     for (const sc of sigCandidates) {
       if (resolveAssetPath(sc)) return sc;
@@ -2505,12 +2510,753 @@ export function drawElementalPetBorderFX(ctx, x, y, w, h, radius = 12, element =
   ctx.restore();
 }
 
+// ============================================================================
+// VER 3.1 — C1 SILKY VELVET HỒN NGUYÊN & CỨU CỰC PALETTE ENGINE + PHƯƠNG ÁN A HP
+// ============================================================================
+
+function hexToRgb(hex) {
+  const clean = String(hex || '#171320').trim().replace(/^#/, '');
+  const full = clean.length === 3
+    ? clean.split('').map((c) => c + c).join('')
+    : clean.slice(0, 6);
+  const n = parseInt(full, 16);
+  if (!Number.isFinite(n)) return { r: 23, g: 19, b: 32 };
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+function rgbaStr(rgb, a) {
+  return `rgba(${Math.round(rgb.r)},${Math.round(rgb.g)},${Math.round(rgb.b)},${Number(a).toFixed(4)})`;
+}
+
+function mixRgb(a, b, t) {
+  return {
+    r: a.r + (b.r - a.r) * t,
+    g: a.g + (b.g - a.g) * t,
+    b: a.b + (b.b - a.b) * t,
+  };
+}
+
+const CHAMPAGNE_PLATINUM_BASE = {
+  petBadgeBg: ['#1A1523', '#30253A', '#1E1820'],
+  petBadgeBorder: ['#C89D54', '#F8F2E4', '#B992D8'],
+  petBadgeText: '#FBF3DF',
+  frameBg: ['rgba(218,180,115,0.22)', 'rgba(130,96,168,0.18)', 'rgba(14,12,22,0.88)'],
+  frameBorder: ['#E8C988', '#F8F5EE', '#B58FD4'],
+  innerRim: 'rgba(248,242,228,0.46)',
+  halo: 'rgba(232,201,136,0.24)',
+  slotBg: ['#171320', '#271F30', '#12101A'],
+  slotBorder1: ['#A38148', '#D8B778', '#8B6FA8'],
+  slotBorder2: ['#C89D54', '#EFE5CE', '#B58FD4'],
+  slotBorder3: ['#FBF3DF', '#E8C988', '#C6A3E6'],
+  slotGlow: 'rgba(232,201,136,0.48)',
+  sparkleCore: '#FFFFFF',
+  sparkleRim: '#E8C988',
+  labelColor: '#F3DFB6',
+  accent: '#D8B778',
+  highlight: '#FBF3DF',
+  muted: '#E5DAF0',
+  battleSideBg: 'rgba(46,36,60,0.62)',
+  hpStops: ['#8B6B3E', '#C89D54', '#E8C988'],
+  hpBorder: 'rgba(232,201,136,0.58)',
+};
+
+const HON_NGUYEN_PALETTES = Object.freeze({
+  vampire: Object.freeze({
+    key: 'vampire',
+    name: 'C1 • Huyết Ngọc & Vàng Cổ (Vampire Set)',
+    petBadgeBg: ['#1E060B', '#4A0B17', '#24070D'],
+    petBadgeBorder: ['#B91C1C', '#F87171', '#E2B872'],
+    petBadgeText: '#FDE8D0',
+    frameBg: ['rgba(153,27,27,0.28)', 'rgba(69,10,18,0.34)', 'rgba(14,5,9,0.88)'],
+    frameBorder: ['#DC2626', '#E2B872', '#7F1D1D'],
+    innerRim: 'rgba(254,215,170,0.42)',
+    halo: 'rgba(220,38,38,0.26)',
+    slotBg: ['#1B060B', '#310912', '#140508'],
+    slotBorder1: ['#991B1B', '#DC2626', '#991B1B'],
+    slotBorder2: ['#B91C1C', '#E2B872', '#DC2626'],
+    slotBorder3: ['#EF4444', '#F3D299', '#B91C1C'],
+    slotGlow: 'rgba(220,38,38,0.55)',
+    sparkleCore: '#FEF3C7',
+    sparkleRim: '#EF4444',
+    labelColor: '#FCA5A5',
+    accent: '#DC2626',
+    highlight: '#F3D299',
+    muted: '#FECACA',
+    battleSideBg: 'rgba(85,12,24,0.62)',
+    hpStops: ['#7F1D1D', '#B91C1C', '#DC2626'],
+    hpBorder: 'rgba(226,184,114,0.52)',
+  }),
+  fuyumi: Object.freeze({
+    key: 'fuyumi',
+    name: 'C1 • Hồng Ngọc Đế Vương (Độc Bản Fuyumi)',
+    petBadgeBg: ['#23091B', '#4A1234', '#1D0A24'],
+    petBadgeBorder: ['#D9A657', '#F29BC0', '#FFF1C9'],
+    petBadgeText: '#FFF4D6',
+    frameBg: ['rgba(190,62,126,0.24)', 'rgba(92,28,74,0.28)', 'rgba(14,9,22,0.88)'],
+    frameBorder: ['#E8A85B', '#F29BC0', '#FFF3D1'],
+    innerRim: 'rgba(255,241,201,0.48)',
+    halo: 'rgba(232,168,91,0.24)',
+    slotBg: ['#1D0A1A', '#32112B', '#140818'],
+    slotBorder1: ['#A85A7A', '#D9A657', '#A85A7A'],
+    slotBorder2: ['#D982AA', '#F3D299', '#C06C94'],
+    slotBorder3: ['#FFF1C9', '#F29BC0', '#D9A657'],
+    slotGlow: 'rgba(232,168,91,0.52)',
+    sparkleCore: '#FFFBEB',
+    sparkleRim: '#F29BC0',
+    labelColor: '#FBCFE8',
+    accent: '#E8A85B',
+    highlight: '#FFF1C9',
+    muted: '#F5D0E6',
+    battleSideBg: 'rgba(72,18,52,0.60)',
+    hpStops: ['#9D2F67', '#C95B93', '#E8A85B'],
+    hpBorder: 'rgba(232,168,91,0.60)',
+  }),
+  angel_hon_don: Object.freeze({
+    key: 'angel_hon_don',
+    name: 'C1 • Bạch Kim Champagne (Angel Sơ Nguyên)',
+    ...CHAMPAGNE_PLATINUM_BASE,
+  }),
+  Kim: Object.freeze({
+    key: 'kim',
+    name: 'C1 • Hoàng Kim Cổ Điển (Hệ Kim)',
+    petBadgeBg: ['#1E160A', '#3B2A12', '#171108'],
+    petBadgeBorder: ['#C89A3D', '#FDE68A', '#E2B872'],
+    petBadgeText: '#FEF3C7',
+    frameBg: ['rgba(217,166,74,0.24)', 'rgba(92,62,20,0.28)', 'rgba(14,11,7,0.88)'],
+    frameBorder: ['#D9A64A', '#FEF3C7', '#9A6B22'],
+    innerRim: 'rgba(254,243,199,0.44)',
+    halo: 'rgba(217,166,74,0.24)',
+    slotBg: ['#191309', '#2E2210', '#120E07'],
+    slotBorder1: ['#8A5F1F', '#C89A3D', '#78501A'],
+    slotBorder2: ['#B8862D', '#F3D299', '#D9A64A'],
+    slotBorder3: ['#FEF3C7', '#E5B85C', '#B8862D'],
+    slotGlow: 'rgba(217,166,74,0.48)',
+    sparkleCore: '#FFFBEB',
+    sparkleRim: '#E5B85C',
+    labelColor: '#FDE68A',
+    accent: '#D9A64A',
+    highlight: '#FEF3C7',
+    muted: '#F5E4B8',
+    battleSideBg: 'rgba(66,46,16,0.62)',
+    hpStops: ['#8A5F1F', '#C89A3D', '#F3D299'],
+    hpBorder: 'rgba(232,193,120,0.56)',
+  }),
+  Moc: Object.freeze({
+    key: 'moc',
+    name: 'C1 • Ngọc Lục Bảo & Vàng Cổ (Hệ Mộc)',
+    petBadgeBg: ['#081C17', '#113A2E', '#0B1E19'],
+    petBadgeBorder: ['#10B981', '#A7F3D0', '#D4AF6A'],
+    petBadgeText: '#ECFDF5',
+    frameBg: ['rgba(16,185,129,0.22)', 'rgba(15,62,48,0.28)', 'rgba(8,16,14,0.88)'],
+    frameBorder: ['#34D399', '#D4AF6A', '#059669'],
+    innerRim: 'rgba(167,243,208,0.40)',
+    halo: 'rgba(52,211,153,0.22)',
+    slotBg: ['#091A15', '#112D25', '#071411'],
+    slotBorder1: ['#047857', '#34D399', '#065F46'],
+    slotBorder2: ['#10B981', '#D4AF6A', '#34D399'],
+    slotBorder3: ['#A7F3D0', '#E8C988', '#10B981'],
+    slotGlow: 'rgba(16,185,129,0.46)',
+    sparkleCore: '#ECFDF5',
+    sparkleRim: '#34D399',
+    labelColor: '#A7F3D0',
+    accent: '#10B981',
+    highlight: '#E8C988',
+    muted: '#D1FAE5',
+    battleSideBg: 'rgba(14,54,42,0.62)',
+    hpStops: ['#065F46', '#059669', '#34D399'],
+    hpBorder: 'rgba(52,211,153,0.55)',
+  }),
+  Thuy: Object.freeze({
+    key: 'thuy',
+    name: 'C1 • Lưu Ly Lam Ngọc & Bạch Ngân (Hệ Thủy)',
+    petBadgeBg: ['#081729', '#103052', '#0B1B2E'],
+    petBadgeBorder: ['#38BDF8', '#E0F2FE', '#93C5FD'],
+    petBadgeText: '#E0F2FE',
+    frameBg: ['rgba(56,189,248,0.22)', 'rgba(23,60,110,0.28)', 'rgba(8,14,26,0.88)'],
+    frameBorder: ['#60A5FA', '#E0F2FE', '#2563EB'],
+    innerRim: 'rgba(224,242,254,0.42)',
+    halo: 'rgba(56,189,248,0.22)',
+    slotBg: ['#091626', '#112640', '#07111E'],
+    slotBorder1: ['#1D4ED8', '#60A5FA', '#1E40AF'],
+    slotBorder2: ['#38BDF8', '#CBD5E1', '#60A5FA'],
+    slotBorder3: ['#E0F2FE', '#7DD3FC', '#C8D9F0'],
+    slotGlow: 'rgba(56,189,248,0.46)',
+    sparkleCore: '#F0F9FF',
+    sparkleRim: '#38BDF8',
+    labelColor: '#BAE6FD',
+    accent: '#38BDF8',
+    highlight: '#E0F2FE',
+    muted: '#DBEAFE',
+    battleSideBg: 'rgba(16,44,78,0.62)',
+    hpStops: ['#1E40AF', '#2563EB', '#38BDF8'],
+    hpBorder: 'rgba(96,165,250,0.55)',
+  }),
+  Hoa: Object.freeze({
+    key: 'hoa',
+    name: 'C1 • Chu Sa Hổ Phách (Hệ Hỏa)',
+    petBadgeBg: ['#230D06', '#4A1B0C', '#1A0A05'],
+    petBadgeBorder: ['#EA580C', '#FCD34D', '#FB923C'],
+    petBadgeText: '#FEF3C7',
+    frameBg: ['rgba(234,88,12,0.25)', 'rgba(104,32,12,0.30)', 'rgba(16,8,6,0.88)'],
+    frameBorder: ['#EA580C', '#FCD34D', '#9A3412'],
+    innerRim: 'rgba(253,211,77,0.42)',
+    halo: 'rgba(234,88,12,0.26)',
+    slotBg: ['#1E0B06', '#38150A', '#140805'],
+    slotBorder1: ['#9A3412', '#EA580C', '#7C2D12'],
+    slotBorder2: ['#C2410C', '#FCD34D', '#EA580C'],
+    slotBorder3: ['#FDE68A', '#FB923C', '#C2410C'],
+    slotGlow: 'rgba(234,88,12,0.50)',
+    sparkleCore: '#FFFBEB',
+    sparkleRim: '#FB923C',
+    labelColor: '#FDBA74',
+    accent: '#EA580C',
+    highlight: '#FCD34D',
+    muted: '#FED7AA',
+    battleSideBg: 'rgba(84,26,10,0.62)',
+    hpStops: ['#9A3412', '#EA580C', '#F59E0B'],
+    hpBorder: 'rgba(252,211,77,0.55)',
+  }),
+  Tho: Object.freeze({
+    key: 'tho',
+    name: 'C1 • Thổ Hoàng Cổ Ngọc (Hệ Thổ)',
+    petBadgeBg: ['#1E130A', '#3B2512', '#170F08'],
+    petBadgeBorder: ['#C28240', '#F5DEB3', '#A1622B'],
+    petBadgeText: '#F5DEB3',
+    frameBg: ['rgba(194,130,64,0.24)', 'rgba(84,52,24,0.30)', 'rgba(15,10,7,0.88)'],
+    frameBorder: ['#C28240', '#F5DEB3', '#784820'],
+    innerRim: 'rgba(245,222,179,0.42)',
+    halo: 'rgba(194,130,64,0.24)',
+    slotBg: ['#19110A', '#2F1F12', '#120C07'],
+    slotBorder1: ['#784820', '#C28240', '#693D1B'],
+    slotBorder2: ['#A1622B', '#F5DEB3', '#C28240'],
+    slotBorder3: ['#F5DEB3', '#DDA462', '#9A5D28'],
+    slotGlow: 'rgba(194,130,64,0.48)',
+    sparkleCore: '#FFFBEB',
+    sparkleRim: '#DDA462',
+    labelColor: '#F5DEB3',
+    accent: '#C28240',
+    highlight: '#F5DEB3',
+    muted: '#EBD3AE',
+    battleSideBg: 'rgba(68,42,18,0.62)',
+    hpStops: ['#784820', '#B37234', '#DDA462'],
+    hpBorder: 'rgba(245,222,179,0.52)',
+  }),
+  Loi: Object.freeze({
+    key: 'loi',
+    name: 'C1 • Tử Tinh Bạch Ngân (Hệ Lôi)',
+    petBadgeBg: ['#161026', '#2B1E4A', '#110C1E'],
+    petBadgeBorder: ['#A78BFA', '#E9D5FF', '#CBD5E1'],
+    petBadgeText: '#F3E8FF',
+    frameBg: ['rgba(167,139,250,0.22)', 'rgba(67,44,116,0.28)', 'rgba(11,9,22,0.88)'],
+    frameBorder: ['#A78BFA', '#E9D5FF', '#6D28D9'],
+    innerRim: 'rgba(233,213,255,0.42)',
+    halo: 'rgba(167,139,250,0.24)',
+    slotBg: ['#130E22', '#231A3D', '#0E0B1A'],
+    slotBorder1: ['#5B21B6', '#A78BFA', '#4C1D95'],
+    slotBorder2: ['#7C3AED', '#E9D5FF', '#A78BFA'],
+    slotBorder3: ['#E9D5FF', '#C4B5FD', '#7C3AED'],
+    slotGlow: 'rgba(167,139,250,0.48)',
+    sparkleCore: '#F5F3FF',
+    sparkleRim: '#A78BFA',
+    labelColor: '#DDD6FE',
+    accent: '#A78BFA',
+    highlight: '#E9D5FF',
+    muted: '#EDE9FE',
+    battleSideBg: 'rgba(46,30,86,0.62)',
+    hpStops: ['#5B21B6', '#7C3AED', '#A78BFA'],
+    hpBorder: 'rgba(233,213,255,0.54)',
+  }),
+  Quang: Object.freeze({
+    key: 'quang',
+    name: 'C1 • Tượng Nha Hoàng Kim (Hệ Quang)',
+    petBadgeBg: ['#1E1910', '#382E1C', '#17140D'],
+    petBadgeBorder: ['#E5C17B', '#FFFBEB', '#D8B165'],
+    petBadgeText: '#FFFBEB',
+    frameBg: ['rgba(229,193,123,0.24)', 'rgba(98,82,46,0.26)', 'rgba(15,13,9,0.88)'],
+    frameBorder: ['#E5C17B', '#FFFBEB', '#A88746'],
+    innerRim: 'rgba(255,251,235,0.48)',
+    halo: 'rgba(229,193,123,0.24)',
+    slotBg: ['#1A160E', '#2D2618', '#13110B'],
+    slotBorder1: ['#9B7C40', '#E5C17B', '#876B34'],
+    slotBorder2: ['#C8A45E', '#FFFBEB', '#E5C17B'],
+    slotBorder3: ['#FFFBEB', '#F3DC9B', '#C8A45E'],
+    slotGlow: 'rgba(229,193,123,0.48)',
+    sparkleCore: '#FFFFFF',
+    sparkleRim: '#E5C17B',
+    labelColor: '#FEF3C7',
+    accent: '#E5C17B',
+    highlight: '#FFFBEB',
+    muted: '#F7ECD1',
+    battleSideBg: 'rgba(66,54,30,0.62)',
+    hpStops: ['#9B7C40', '#CDA861', '#F3DC9B'],
+    hpBorder: 'rgba(255,251,235,0.56)',
+  }),
+  Am: Object.freeze({
+    key: 'am',
+    name: 'C1 • Hắc Diệu Tử Đàn (Hệ Ám)',
+    petBadgeBg: ['#150921', '#2B1242', '#10071A'],
+    petBadgeBorder: ['#9333EA', '#D8B4FE', '#7E22CE'],
+    petBadgeText: '#F3E8FF',
+    frameBg: ['rgba(147,51,234,0.22)', 'rgba(59,17,96,0.30)', 'rgba(11,6,18,0.88)'],
+    frameBorder: ['#9333EA', '#D8B4FE', '#581C87'],
+    innerRim: 'rgba(216,180,254,0.40)',
+    halo: 'rgba(147,51,234,0.26)',
+    slotBg: ['#12081C', '#241038', '#0D0614'],
+    slotBorder1: ['#581C87', '#9333EA', '#4C1D95'],
+    slotBorder2: ['#7E22CE', '#D8B4FE', '#9333EA'],
+    slotBorder3: ['#D8B4FE', '#B469F5', '#7E22CE'],
+    slotGlow: 'rgba(147,51,234,0.50)',
+    sparkleCore: '#FAF5FF',
+    sparkleRim: '#C084FC',
+    labelColor: '#E9D5FF',
+    accent: '#9333EA',
+    highlight: '#D8B4FE',
+    muted: '#E9D5FF',
+    battleSideBg: 'rgba(46,16,74,0.64)',
+    hpStops: ['#581C87', '#7E22CE', '#A855F7'],
+    hpBorder: 'rgba(216,180,254,0.52)',
+  }),
+  HuKhong: Object.freeze({
+    key: 'hu_khong',
+    name: 'C1 • Tinh Không Thanh Lam (Hệ Hư Không)',
+    petBadgeBg: ['#0E1028', '#1C204C', '#0B0D20'],
+    petBadgeBorder: ['#6366F1', '#C7D2FE', '#818CF8'],
+    petBadgeText: '#E0E7FF',
+    frameBg: ['rgba(99,102,241,0.22)', 'rgba(37,40,104,0.28)', 'rgba(9,10,24,0.88)'],
+    frameBorder: ['#6366F1', '#C7D2FE', '#4338CA'],
+    innerRim: 'rgba(199,210,254,0.42)',
+    halo: 'rgba(99,102,241,0.24)',
+    slotBg: ['#0C0E22', '#171B3E', '#090B1A'],
+    slotBorder1: ['#3730A3', '#6366F1', '#312E81'],
+    slotBorder2: ['#4F46E5', '#C7D2FE', '#818CF8'],
+    slotBorder3: ['#E0E7FF', '#818CF8', '#4F46E5'],
+    slotGlow: 'rgba(99,102,241,0.48)',
+    sparkleCore: '#EEF2FF',
+    sparkleRim: '#818CF8',
+    labelColor: '#C7D2FE',
+    accent: '#6366F1',
+    highlight: '#C7D2FE',
+    muted: '#E0E7FF',
+    battleSideBg: 'rgba(28,32,78,0.62)',
+    hpStops: ['#3730A3', '#4F46E5', '#818CF8'],
+    hpBorder: 'rgba(199,210,254,0.54)',
+  }),
+  HonDon: Object.freeze({
+    key: 'hon_don',
+    name: 'C1 • Bạch Kim Champagne (Hệ Hỗn Độn)',
+    ...CHAMPAGNE_PLATINUM_BASE,
+  }),
+});
+
+const VAMPIRE_SIG_DOMAIN_ID_RE = /^sig_(domain|sense|realm)_(nu_so|ba_tuoc|thanh_vuong|cong_chua|co_nuong|.*vampire)/i;
+
+function isResolvedHonNguyenPalette(obj) {
+  return Boolean(
+    obj
+    && typeof obj === 'object'
+    && Array.isArray(obj.slotBg)
+    && obj.slotBg.length === 3
+    && Array.isArray(obj.frameBorder)
+    && Array.isArray(obj.hpStops),
+  );
+}
+
+function hasExplicitPaletteIdentity(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  if (
+    obj.isVampire || obj.is_vampire || obj.is_v30_vampire || obj.is_vampire_domain
+    || obj.is_signature_domain || obj.is_cuu_cuc_domain
+    || obj.is_exclusive_fuyumi || obj.isFuyumi || obj.is_fuyumi
+    || obj.is_angel || obj.isAngel
+    || obj.element || obj.pet_element || obj.species_tag || obj.race
+    || obj.owner_pet_id || obj.signature_pet_type
+  ) {
+    return true;
+  }
+  const idStr = String(
+    obj.pet_type || obj.petType || obj.item_id || obj.domain_id || obj.sense_id || obj.realm_id || obj.entity_id || obj.id || '',
+  ).trim().toLowerCase();
+  if (!idStr) return false;
+  if (idStr.includes('_vampire') || idStr.includes('cuu_vi_hong_ho') || VAMPIRE_SIG_DOMAIN_ID_RE.test(idStr)) return true;
+  const sigOwner = idStr.replace(/^sig_(weapon|gem|soul|domain|sense|realm)_/i, '');
+  return Boolean(sigOwner && PET_BY_TYPE?.[sigOwner]);
+}
+
 /**
- * Xác định cấp tiến hóa của Pháp Bảo Cứu Cực (0 = không phải Cứu Cực; 1 | 2 | 3 = Dạng 1..3).
+ * Chuẩn hóa bảng màu C1 Silky Velvet cho Linh Thú Hồn Nguyên & Pháp Bảo/Huyết Vực Cứu Cực.
+ * Ưu tiên: Vampire (Huyết Ngọc & Vàng Cổ) → Fuyumi Rank 6 (Hồng Ngọc Đế Vương) → Angel Hỗn Độn (Bạch Kim Champagne)
+ * → 10 Hệ Nguyên Tố (Kim/Mộc/Thủy/Hỏa/Thổ/Lôi/Quang/Ám/Hư Không/Hỗn Độn) → fallback an toàn không bao giờ throw.
+ */
+export function resolveHonNguyenPalette(petOrItem) {
+  if (isResolvedHonNguyenPalette(petOrItem)) return petOrItem;
+  if (!petOrItem) return HON_NGUYEN_PALETTES.HonDon;
+
+  if (typeof petOrItem === 'string') {
+    const rawStr = petOrItem.trim();
+    if (!rawStr) return HON_NGUYEN_PALETTES.HonDon;
+    const low = rawStr.toLowerCase();
+    if (low.includes('_vampire') || low.includes('vampire') || VAMPIRE_SIG_DOMAIN_ID_RE.test(low)) {
+      return HON_NGUYEN_PALETTES.vampire;
+    }
+    if (low.includes('cuu_vi_hong_ho')) return HON_NGUYEN_PALETTES.fuyumi;
+    if (low.includes('hon_don_so_nguyen_angel')) return HON_NGUYEN_PALETTES.angel_hon_don;
+    const directPet = PET_BY_TYPE?.[low] || PET_BY_TYPE?.[low.replace(/^sig_(weapon|gem|soul|domain|sense|realm)_/i, '')];
+    if (directPet) return resolveHonNguyenPalette(directPet);
+    const el10 = normalizeElement10(rawStr);
+    return HON_NGUYEN_PALETTES[el10] || HON_NGUYEN_PALETTES.HonDon;
+  }
+
+  if (typeof petOrItem !== 'object') return HON_NGUYEN_PALETTES.HonDon;
+
+  const nestedPet = (petOrItem.pet && typeof petOrItem.pet === 'object') ? petOrItem.pet : null;
+  const rawIds = [
+    petOrItem.pet_type,
+    petOrItem.petType,
+    petOrItem.type,
+    petOrItem.owner_pet_id,
+    petOrItem.signature_pet_type,
+    petOrItem.item_id,
+    petOrItem.domain_id,
+    petOrItem.sense_id,
+    petOrItem.realm_id,
+    petOrItem.entity_id,
+    petOrItem.id,
+    nestedPet?.pet_type,
+    nestedPet?.petType,
+  ]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .map((v) => v.trim().toLowerCase());
+
+  // Tra cứu PET_BY_TYPE để lấy thông tin hệ/tộc chính xác nếu caller chỉ truyền pet_type hoặc sig_weapon_<pet>
+  let catalogPet = null;
+  for (const cand of rawIds) {
+    if (PET_BY_TYPE?.[cand]) {
+      catalogPet = PET_BY_TYPE[cand];
+      break;
+    }
+    const stripped = cand.replace(/^sig_(weapon|gem|soul|domain|sense|realm)_/i, '');
+    if (stripped && stripped !== cand && PET_BY_TYPE?.[stripped]) {
+      catalogPet = PET_BY_TYPE[stripped];
+      break;
+    }
+  }
+
+  const raceStr = [
+    petOrItem.race,
+    petOrItem.species_tag,
+    petOrItem.species_label,
+    nestedPet?.race,
+    nestedPet?.species_tag,
+    catalogPet?.species_tag,
+    catalogPet?.species_label,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  // 1. Tộc Vampire (Huyết Ngọc & Vàng Cổ)
+  const isVamp = Boolean(
+    petOrItem.isVampire
+    || petOrItem.is_vampire
+    || petOrItem.is_v30_vampire
+    || petOrItem.is_vampire_domain
+    || nestedPet?.isVampire
+    || nestedPet?.is_vampire
+    || catalogPet?.is_vampire
+    || raceStr.includes('vampire')
+    || raceStr.includes('huyết tộc')
+    || raceStr.includes('huyet toc')
+    || rawIds.some((id) => id.includes('_vampire') || VAMPIRE_SIG_DOMAIN_ID_RE.test(id))
+    || (
+      (petOrItem.is_signature_domain || petOrItem.is_cuu_cuc_domain)
+      && !rawIds.some((id) => id.includes('cuu_vi_hong_ho') || id.includes('_angel') || id.includes('_elf'))
+    ),
+  );
+  if (isVamp) return HON_NGUYEN_PALETTES.vampire;
+
+  // 2. Độc Bản Fuyumi Rank 6 (Hồng Ngọc Đế Vương)
+  const isFuyumi = Boolean(
+    petOrItem.is_exclusive_fuyumi
+    || petOrItem.isFuyumi
+    || petOrItem.is_fuyumi
+    || nestedPet?.is_exclusive_fuyumi
+    || catalogPet?.is_exclusive_fuyumi
+    || rawIds.some((id) => id.includes('cuu_vi_hong_ho')),
+  );
+  if (isFuyumi) return HON_NGUYEN_PALETTES.fuyumi;
+
+  // 3. Xác định Hệ Nguyên Tố (10 Hệ)
+  const rawElement = String(
+    petOrItem.pet_element
+    || petOrItem.element
+    || nestedPet?.element
+    || catalogPet?.element
+    || '',
+  ).trim();
+  const elem10 = rawElement ? normalizeElement10(rawElement) : null;
+
+  // 4. Angel Hỗn Độn (Bạch Kim Champagne)
+  const isAngel = Boolean(
+    petOrItem.is_angel
+    || petOrItem.isAngel
+    || nestedPet?.is_angel
+    || catalogPet?.is_angel
+    || raceStr.includes('angel')
+    || raceStr.includes('thiên thần')
+    || rawIds.some((id) => id.includes('_angel')),
+  );
+  if (rawIds.some((id) => id.includes('hon_don_so_nguyen_angel')) || (isAngel && elem10 === 'HonDon')) {
+    return HON_NGUYEN_PALETTES.angel_hon_don;
+  }
+
+  // 5. Fallback theo 10 Hệ Nguyên Tố (hoặc Champagne Platinum nếu không có hệ)
+  if (elem10 && HON_NGUYEN_PALETTES[elem10]) {
+    return HON_NGUYEN_PALETTES[elem10];
+  }
+  return HON_NGUYEN_PALETTES.HonDon;
+}
+
+/**
+ * Tô bề mặt Nhung Lụa 9 điểm Cosine (C1 Silky Velvet):
+ * - Nền 9-stop cosine-eased linear velvet (không rãnh giữa 0.5)
+ * - Ánh tụ 6-stop cosine radial đồng tông bên trái + metallic kiss góc trên phải (D3)
+ * - Lớp bóng satin mượt toàn chiều cao (0 mép cắt 45%, 0 vệt chéo trắng 0.46→0.54)
+ * - Vignette đáy nhẹ đảm bảo chữ tên trắng sắc nét tuyệt đối
+ */
+export function fillSilkyVelvetSurface(ctx, x, y, w, h, r, stage = 1, pal = null) {
+  if (!ctx || !(w > 0) || !(h > 0)) return;
+  const p = isResolvedHonNguyenPalette(pal) ? pal : resolveHonNguyenPalette(pal);
+  const s = Math.min(3, Math.max(1, Math.floor(Number(stage) || 1)));
+
+  const c0 = hexToRgb(p.slotBg[0]);
+  const c1 = hexToRgb(p.slotBg[1]);
+  const c2 = hexToRgb(p.slotBg[2]);
+  const accentRgb = hexToRgb(p.accent);
+  const hiRgb = hexToRgb(p.highlight);
+
+  const lift = s === 3 ? 0.16 : (s === 2 ? 0.08 : 0.0);
+  const peakMid = mixRgb(c1, accentRgb, lift);
+
+  // 1. Nền 9-điểm cosine-eased linear velvet
+  drawRoundRect(ctx, x, y, w, h, r);
+  const bg = ctx.createLinearGradient(x, y, x + w, y + h);
+  const stops = 8;
+  for (let i = 0; i <= stops; i += 1) {
+    const u = i / stops;
+    let rgb;
+    if (u <= 0.5) {
+      const k = 0.5 - 0.5 * Math.cos((u / 0.5) * Math.PI);
+      rgb = mixRgb(c0, peakMid, k);
+    } else {
+      const k = 0.5 - 0.5 * Math.cos(((u - 0.5) / 0.5) * Math.PI);
+      rgb = mixRgb(peakMid, c2, k);
+    }
+    bg.addColorStop(u, rgbaStr(rgb, 1));
+  }
+  ctx.fillStyle = bg;
+  ctx.fill();
+
+  // 2. Lớp nội bộ được clip gọn: ánh tụ đồng tông + metallic kiss + satin glaze toàn chiều cao
+  ctx.save();
+  drawRoundRect(ctx, x, y, w, h, r);
+  ctx.clip();
+
+  const bloomR = Math.max(w * 0.72, h * 1.45);
+  const bPeak = s === 3 ? 0.22 : (s === 2 ? 0.13 : 0.06);
+  const g1 = ctx.createRadialGradient(x + w * 0.22, y + h * 0.36, 0, x + w * 0.22, y + h * 0.36, bloomR);
+  [0, 0.2, 0.4, 0.6, 0.8, 1.0].forEach((t) => {
+    const ease = Math.pow(0.5 + 0.5 * Math.cos(t * Math.PI), 1.35);
+    g1.addColorStop(t, rgbaStr(accentRgb, bPeak * ease));
+  });
+  ctx.fillStyle = g1;
+  ctx.fillRect(x, y, w, h);
+
+  if (s === 3) {
+    const kissR = Math.max(w * 0.62, h * 1.35);
+    const g2 = ctx.createRadialGradient(x + w * 0.84, y + h * 0.18, 0, x + w * 0.84, y + h * 0.18, kissR);
+    [0, 0.22, 0.45, 0.68, 0.86, 1.0].forEach((t) => {
+      const ease = Math.pow(0.5 + 0.5 * Math.cos(t * Math.PI), 1.5);
+      g2.addColorStop(t, rgbaStr(hiRgb, 0.11 * ease));
+    });
+    ctx.fillStyle = g2;
+    ctx.fillRect(x, y, w, h);
+  }
+
+  if (s >= 2) {
+    const sheenPeak = s === 3 ? 0.085 : 0.048;
+    const sheen = ctx.createLinearGradient(x, y, x, y + h);
+    sheen.addColorStop(0.00, rgbaStr(hiRgb, sheenPeak));
+    sheen.addColorStop(0.16, rgbaStr(hiRgb, sheenPeak * 0.55));
+    sheen.addColorStop(0.38, rgbaStr(hiRgb, sheenPeak * 0.20));
+    sheen.addColorStop(0.65, rgbaStr(hiRgb, sheenPeak * 0.04));
+    sheen.addColorStop(1.00, rgbaStr(hiRgb, 0));
+    ctx.fillStyle = sheen;
+    ctx.fillRect(x, y, w, h);
+  }
+
+  const vig = ctx.createLinearGradient(x, y + h * 0.52, x, y + h);
+  vig.addColorStop(0.0, 'rgba(6,4,10,0)');
+  vig.addColorStop(0.55, 'rgba(6,4,10,0.16)');
+  vig.addColorStop(1.0, 'rgba(6,4,10,0.34)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(x, y + h * 0.52, w, h * 0.48);
+
+  ctx.restore();
+}
+
+/**
+ * Khung Linh Thú Hồn Nguyên chuẩn C1 Silky Velvet:
+ * Nền hào quang đồng tông + vòng thánh ấn tinh tế + viền kim loại 3 điểm + hairline bevel nội tuyến + L-bracket & đá quý 4 góc.
+ */
+export function drawHonNguyenPetFrame(ctx, x, y, w, h, r, pal = null, opts = {}) {
+  if (!ctx || !(w > 0) || !(h > 0)) return;
+  const p = isResolvedHonNguyenPalette(pal) ? pal : resolveHonNguyenPalette(pal);
+  const allowShadowBlur = opts.allowShadowBlur !== false;
+
+  ctx.save();
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  drawRoundRect(ctx, x, y, w, h, r);
+  const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(w, h) * 0.65);
+  bg.addColorStop(0, p.frameBg[0]);
+  bg.addColorStop(0.58, p.frameBg[1]);
+  bg.addColorStop(1, p.frameBg[2]);
+  ctx.fillStyle = bg;
+  ctx.fill();
+
+  // Vòng thánh ấn mảnh phía sau sprite
+  ctx.save();
+  drawRoundRect(ctx, x + 2, y + 2, Math.max(2, w - 4), Math.max(2, h - 4), Math.max(2, r - 2));
+  ctx.clip();
+  const minS = Math.min(w, h);
+  ctx.strokeStyle = p.innerRim;
+  ctx.globalAlpha = 0.35;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, minS * 0.42, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.arc(cx, cy, minS * 0.35, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Viền kim loại chuyển sắc chính
+  drawRoundRect(ctx, x, y, w, h, r);
+  const bGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+  bGrad.addColorStop(0, p.frameBorder[0]);
+  bGrad.addColorStop(0.5, p.frameBorder[1]);
+  bGrad.addColorStop(1, p.frameBorder[2]);
+  ctx.strokeStyle = bGrad;
+  ctx.lineWidth = Number(opts.lineWidth || 2.4);
+  if (allowShadowBlur) {
+    ctx.shadowColor = p.halo;
+    ctx.shadowBlur = 10;
+  }
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Dual-inset hairline bevel nội tuyến
+  if (w > 14 && h > 14) {
+    drawRoundRect(ctx, x + 3.5, y + 3.5, w - 7, h - 7, Math.max(2, r - 3));
+    ctx.strokeStyle = p.innerRim;
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+  }
+
+  // 4 góc L-bracket mảnh + kim cương nhỏ tinh xảo
+  const arm = Math.min(20, Math.max(10, Math.round(minS * 0.12)));
+  const gemR = Math.min(3.4, Math.max(2.2, minS * 0.022));
+  const corners = [
+    [x - 0.5, y - 0.5, 1, 1],
+    [x + w + 0.5, y - 0.5, -1, 1],
+    [x - 0.5, y + h + 0.5, 1, -1],
+    [x + w + 0.5, y + h + 0.5, -1, -1],
+  ];
+  ctx.strokeStyle = p.highlight;
+  ctx.lineWidth = 1.9;
+  ctx.lineCap = 'round';
+  for (const [px, py, dx, dy] of corners) {
+    ctx.beginPath();
+    ctx.moveTo(px + dx * arm, py);
+    ctx.lineTo(px + dx * 2, py);
+    ctx.lineTo(px, py + dy * 2);
+    ctx.lineTo(px, py + dy * arm);
+    ctx.stroke();
+
+    const gx = px + dx * 4.5;
+    const gy = py + dy * 4.5;
+    ctx.fillStyle = p.highlight;
+    ctx.beginPath();
+    ctx.moveTo(gx, gy - gemR);
+    ctx.lineTo(gx + gemR, gy);
+    ctx.lineTo(gx, gy + gemR);
+    ctx.lineTo(gx - gemR, gy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Thanh HP Phương Án A — Đồng bộ màu Set của Linh Thú Hồn Nguyên (mượt toàn chiều cao, không neon pink clash).
+ */
+export function drawSetMatchedHpBar(ctx, x, y, w, h, ratio, pal = null, opts = {}) {
+  if (!ctx || !(w > 0) || !(h > 0)) return;
+  const p = isResolvedHonNguyenPalette(pal) ? pal : resolveHonNguyenPalette(pal);
+  const hpRatio = Math.max(0, Math.min(1, Number(ratio) || 0));
+  const radius = typeof opts.radius === 'number' ? opts.radius : Math.min(8, Math.round(h / 3));
+
+  ctx.save();
+  drawRoundRect(ctx, x, y, w, h, radius);
+  ctx.fillStyle = 'rgba(15, 20, 34, 0.92)';
+  ctx.fill();
+  ctx.strokeStyle = p.hpBorder || p.innerRim;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  if (hpRatio > 0) {
+    const fillW = Math.min(w - 2, Math.max(Math.min(w - 2, 12), (w - 2) * hpRatio));
+    ctx.save();
+    drawRoundRect(ctx, x + 1, y + 1, fillW, h - 2, Math.max(2, radius - 1));
+    ctx.clip();
+
+    const hpg = ctx.createLinearGradient(x, y, x + w, y);
+    if (hpRatio <= 0.25) {
+      const dark = { r: 18, g: 8, b: 14 };
+      hpg.addColorStop(0, rgbaStr(mixRgb(hexToRgb(p.hpStops[0]), dark, 0.28), 1));
+      hpg.addColorStop(0.55, rgbaStr(mixRgb(hexToRgb(p.hpStops[1]), dark, 0.20), 1));
+      hpg.addColorStop(1, p.hpStops[1]);
+    } else {
+      hpg.addColorStop(0, p.hpStops[0]);
+      hpg.addColorStop(0.55, p.hpStops[1]);
+      hpg.addColorStop(1, p.hpStops[2]);
+    }
+    ctx.fillStyle = hpg;
+    ctx.fillRect(x + 1, y + 1, fillW, h - 2);
+
+    // Ánh bóng mịn toàn chiều cao thanh HP (không bậc cắt cứng 36%)
+    const hpSheen = ctx.createLinearGradient(x, y, x, y + h);
+    hpSheen.addColorStop(0, 'rgba(255,255,255,0.20)');
+    hpSheen.addColorStop(0.45, 'rgba(255,255,255,0.03)');
+    hpSheen.addColorStop(1, 'rgba(0,0,0,0.12)');
+    ctx.fillStyle = hpSheen;
+    ctx.fillRect(x + 1, y + 1, fillW, h - 2);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/**
+ * Xác định cấp tiến hóa của Pháp Bảo / Huyết Vực Cứu Cực (0 = không phải Cứu Cực; 1 | 2 | 3 = Dạng 1..3).
+ * Hỗ trợ đầy đủ cả Pháp Bảo (`sig_(weapon|gem|soul)_`) và Huyết Vực Vampire (`sig_(domain|sense|realm)_` / `is_signature_domain`).
  */
 export function resolveCuuCucStage(item) {
   if (!item || typeof item !== 'object') return 0;
-  const id = String(item.item_id || item.id || '').trim();
+  const id = String(
+    item.item_id || item.domain_id || item.sense_id || item.realm_id || item.entity_id || item.id || '',
+  ).trim();
   const dispKey = String(item.display_rarity_key || '').trim().toLowerCase();
   const rarKey = String(item.rarity_key || '').trim().toLowerCase();
   const rarNorm = String(item.rarity || '')
@@ -2520,14 +3266,16 @@ export function resolveCuuCucStage(item) {
 
   const isCuuCuc = Boolean(
     item.is_signature
+    || item.is_signature_domain
+    || item.is_cuu_cuc_domain
     || dispKey.startsWith('cuu_cuc')
     || rarKey.startsWith('cuu_cuc')
     || rarNorm.includes('cuu cuc')
-    || /^sig_(weapon|gem|soul)_/i.test(id),
+    || /^sig_(weapon|gem|soul|domain|sense|realm)_/i.test(id),
   );
   if (!isCuuCuc) return 0;
 
-  const explicitStage = Number(item.signature_effective_stage ?? item.signature_stage);
+  const explicitStage = Number(item.signature_effective_stage ?? item.signature_stage ?? item.stage);
   if (Number.isFinite(explicitStage) && explicitStage >= 1) {
     return Math.min(3, Math.max(1, Math.floor(explicitStage)));
   }
@@ -2540,213 +3288,106 @@ export function resolveCuuCucStage(item) {
 }
 
 /**
- * Bảng màu Gradient 3 cấp của Trấn Bảo Cứu Cực:
- * - Dạng 1: Xích Kim Hồng Mông (Đỏ Ruby Hoàng Gia → Vàng Kim Nóng Chảy)
- * - Dạng 2: Tử Kim Tinh Hà (Tím Hoàng Gia → Hồng Mẫu Đơn → Vàng Thái Dương)
- * - Dạng 3: Thái Sơ Lưu Ly Thần Quang (Tím Tinh Không → Hồng Đế Vương → Lam Lưu Ly → Vàng Bạch Kim + 3D Pop & Lấp Lánh)
+ * Bảng màu C1 Silky Velvet 3 cấp cho Trấn Bảo & Huyết Vực Cứu Cực (đồng bộ theo Set/Hệ — 0 cầu vồng neon cyan/pink).
  */
-export function getCuuCucStageVisualStyle(stage = 1) {
+export function getCuuCucStageVisualStyle(stage = 1, petOrItem = null) {
   const s = Math.min(3, Math.max(1, Math.floor(Number(stage) || 1)));
-  if (s === 3) {
-    return {
-      stage: 3,
-      key: 'cuu_cuc_s3',
-      label: 'CỨU CỰC CHUYÊN VŨ',
-      bgStops: [
-        [0, 'rgba(91, 33, 182, 0.78)'],
-        [0.36, 'rgba(219, 39, 119, 0.68)'],
-        [0.70, 'rgba(14, 116, 144, 0.64)'],
-        [1, 'rgba(180, 83, 9, 0.74)'],
-      ],
-      borderStops: [
-        [0, '#fef9c3'],
-        [0.33, '#67e8f9'],
-        [0.66, '#f472b6'],
-        [1, '#fde047'],
-      ],
-      bg1: 'rgba(91, 33, 182, 0.78)',
-      bg2: 'rgba(14, 116, 144, 0.66)',
-      borderGrad: ['#fef9c3', '#67e8f9'],
-      primary: '#fef08a',
-      secondary: '#67e8f9',
-      text: '#fef9c3',
-      glow: 'rgba(253, 224, 71, 0.96)',
-      blur: 14,
-      bgTint: 'rgba(190, 24, 93, 0.48)',
-      badgeBg: 'rgba(112, 26, 117, 0.95)',
-    };
-  }
-  if (s === 2) {
-    return {
-      stage: 2,
-      key: 'cuu_cuc_s2',
-      label: 'CỨU CỰC CHUYÊN VŨ',
-      bgStops: [
-        [0, 'rgba(109, 40, 217, 0.62)'],
-        [0.5, 'rgba(190, 24, 93, 0.56)'],
-        [1, 'rgba(180, 83, 9, 0.52)'],
-      ],
-      borderStops: [
-        [0, '#fef08a'],
-        [0.35, '#f472b6'],
-        [0.70, '#c084fc'],
-        [1, '#fbbf24'],
-      ],
-      bg1: 'rgba(109, 40, 217, 0.62)',
-      bg2: 'rgba(180, 83, 9, 0.52)',
-      borderGrad: ['#fef08a', '#f472b6'],
-      primary: '#f472b6',
-      secondary: '#fde047',
-      text: '#fef08a',
-      glow: 'rgba(244, 114, 182, 0.90)',
-      blur: 11,
-      bgTint: 'rgba(157, 23, 77, 0.45)',
-      badgeBg: 'rgba(134, 25, 143, 0.94)',
-    };
-  }
+  const pal = isResolvedHonNguyenPalette(petOrItem) ? petOrItem : resolveHonNguyenPalette(petOrItem);
+  const borderArr = s === 3 ? pal.slotBorder3 : (s === 2 ? pal.slotBorder2 : pal.slotBorder1);
   return {
-    stage: 1,
-    key: 'cuu_cuc_s1',
+    stage: s,
+    key: `cuu_cuc_s${s}`,
     label: 'CỨU CỰC CHUYÊN VŨ',
+    palette: pal,
     bgStops: [
-      [0, 'rgba(153, 27, 27, 0.60)'],
-      [0.55, 'rgba(180, 83, 9, 0.50)'],
-      [1, 'rgba(124, 45, 18, 0.56)'],
+      [0, pal.slotBg[0]],
+      [0.5, pal.slotBg[1]],
+      [1, pal.slotBg[2]],
     ],
     borderStops: [
-      [0, '#fde047'],
-      [0.5, '#fb7185'],
-      [1, '#f59e0b'],
+      [0, borderArr[0]],
+      [0.5, borderArr[1]],
+      [1, borderArr[2]],
     ],
-    bg1: 'rgba(153, 27, 27, 0.60)',
-    bg2: 'rgba(180, 83, 9, 0.52)',
-    borderGrad: ['#fde047', '#fb7185'],
-    primary: '#fbbf24',
-    secondary: '#fb7185',
-    text: '#fde68a',
-    glow: 'rgba(251, 191, 36, 0.82)',
-    blur: 9,
-    bgTint: 'rgba(180, 83, 9, 0.42)',
-    badgeBg: 'rgba(153, 27, 27, 0.93)',
+    bg1: pal.slotBg[1],
+    bg2: pal.slotBg[2],
+    borderGrad: [borderArr[0], borderArr[1]],
+    primary: s === 3 ? pal.highlight : (s === 2 ? borderArr[1] : pal.accent),
+    secondary: borderArr[2],
+    text: s === 3 ? pal.highlight : pal.labelColor,
+    glow: pal.slotGlow,
+    blur: s === 3 ? 7 : (s === 2 ? 4 : 2),
+    bgTint: pal.halo,
+    badgeBg: pal.petBadgeBg[1],
+    innerRim: pal.innerRim,
+    sparkleCore: pal.sparkleCore,
+    sparkleRim: pal.sparkleRim,
+    highlight: pal.highlight,
+    accent: pal.accent,
+    labelColor: pal.labelColor,
   };
 }
 
 /**
- * Vẽ khung ô Pháp Bảo Cứu Cực theo 3 cấp (Dạng 1 / Dạng 2 / Dạng 3 lấp lánh nổi 3D).
+ * Vẽ khung ô Pháp Bảo / Huyết Vực Cứu Cực chuẩn C1 Silky Velvet (Dạng 1 → Dạng 2 → Dạng 3).
+ * Dùng 9-stop cosine velvet fill + viền kim loại 5 điểm mượt + chạm góc D3 tinh tế.
  */
 export function drawCuuCucSlotBox(ctx, x, y, w, h, radius, stage = 1, opts = {}) {
-  const style = getCuuCucStageVisualStyle(stage);
+  const pal = isResolvedHonNguyenPalette(opts.palette)
+    ? opts.palette
+    : (opts.item && hasExplicitPaletteIdentity(opts.item)
+      ? resolveHonNguyenPalette(opts.item)
+      : resolveHonNguyenPalette(opts.pet || opts.item));
+  const style = getCuuCucStageVisualStyle(stage, pal);
   const s = style.stage;
-  const thumbX = typeof opts.thumbX === 'number' ? opts.thumbX : null;
-  const thumbY = typeof opts.thumbY === 'number' ? opts.thumbY : null;
-  const thumbSize = Number(opts.thumbSize || 0);
-  const textZoneHeight = Math.max(0, Number(opts.textZoneHeight ?? 20));
-  const safeSparkleMaxY = Math.max(y + 10, y + h - textZoneHeight - 4);
 
   ctx.save();
 
-  // 1. Nền Gradient đa điểm theo cấp Cứu Cực
-  drawRoundRect(ctx, x, y, w, h, radius);
-  const bg = ctx.createLinearGradient(x, y, x + w, y + h);
-  for (const [stop, color] of style.bgStops) {
-    bg.addColorStop(stop, color);
-  }
-  ctx.fillStyle = bg;
-  ctx.fill();
+  // 1. Nền Nhung Lụa 9 điểm Cosine C1 Silky Velvet
+  fillSilkyVelvetSurface(ctx, x, y, w, h, radius, s, pal);
 
-  // Clip bên trong khung cho các lớp ánh sáng 3D nổi
-  ctx.save();
-  drawRoundRect(ctx, x, y, w, h, radius);
-  ctx.clip();
-
-  if (s >= 2) {
-    // Ánh phản chiếu mặt kính mềm phần trên
-    const sheenH = h * (s === 3 ? 0.46 : 0.36);
-    const sheen = ctx.createLinearGradient(x, y, x, y + sheenH);
-    sheen.addColorStop(0, s === 3 ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.12)');
-    sheen.addColorStop(0.55, s === 3 ? 'rgba(254, 249, 195, 0.08)' : 'rgba(255, 255, 255, 0.03)');
-    sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = sheen;
-    ctx.fillRect(x, y, w, sheenH);
-  }
-
-  if (s === 3) {
-    // Dải lụa lưu ly xiên chéo tạo cảm giác đa sắc lấp lánh
-    const prism = ctx.createLinearGradient(x + w * 0.15, y, x + w * 0.85, y + h);
-    prism.addColorStop(0, 'rgba(103, 232, 249, 0)');
-    prism.addColorStop(0.45, 'rgba(254, 249, 195, 0.16)');
-    prism.addColorStop(0.55, 'rgba(103, 232, 249, 0.16)');
-    prism.addColorStop(1, 'rgba(244, 114, 182, 0)');
-    ctx.fillStyle = prism;
-    ctx.fillRect(x, y, w, h);
-
-    // Hào quang chiếu ngược sau thumbnail giúp món đồ nổi bật 3D hẳn lên trên nền
-    if (thumbSize > 0 && thumbX !== null && thumbY !== null) {
-      const tcx = thumbX + thumbSize / 2;
-      const tcy = thumbY + thumbSize / 2;
-      const haloR = Math.max(18, thumbSize * 0.98);
-      const halo = ctx.createRadialGradient(tcx, tcy, 2, tcx, tcy, haloR);
-      halo.addColorStop(0, 'rgba(254, 249, 195, 0.64)');
-      halo.addColorStop(0.48, 'rgba(103, 232, 249, 0.34)');
-      halo.addColorStop(0.78, 'rgba(244, 114, 182, 0.18)');
-      halo.addColorStop(1, 'rgba(244, 114, 182, 0)');
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(tcx, tcy, haloR, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Hạt bụi tinh tú phát sáng li ti (tránh vùng chữ tên bên dưới)
-    const motes = [
-      [x + w - 18, y + 10, 1.4, 'rgba(255, 255, 255, 0.88)'],
-      [x + w - 26, Math.min(safeSparkleMaxY - 4, y + 22), 1.2, 'rgba(103, 232, 249, 0.85)'],
-      [x + w * 0.56, y + 8, 1.1, 'rgba(254, 240, 138, 0.85)'],
-      [x + w - 11, Math.min(safeSparkleMaxY - 2, y + 32), 1.3, 'rgba(251, 207, 232, 0.85)'],
-    ];
-    for (const [mx, my, mr, mc] of motes) {
-      ctx.fillStyle = mc;
-      ctx.beginPath();
-      ctx.arc(mx, my, mr, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  ctx.restore();
-
-  // 2. Viền nội tuyến sang trọng (Dạng 2 & Dạng 3)
+  // 2. Viền nội tuyến hairline bevel (Dạng 2+)
   if (s >= 2 && w > 12 && h > 12) {
-    drawRoundRect(ctx, x + 1.5, y + 1.5, w - 3, h - 3, Math.max(2, radius - 1.5));
-    ctx.strokeStyle = s === 3 ? 'rgba(254, 249, 195, 0.54)' : 'rgba(254, 240, 138, 0.28)';
-    ctx.lineWidth = s === 3 ? 0.95 : 0.75;
+    drawRoundRect(ctx, x + 1.8, y + 1.8, w - 3.6, h - 3.6, Math.max(2, radius - 1.5));
+    ctx.strokeStyle = s === 3 ? pal.innerRim : 'rgba(255,255,255,0.13)';
+    ctx.lineWidth = s === 3 ? 0.85 : 0.65;
     ctx.stroke();
   }
 
-  // 3. Viền ngoài Gradient phát sáng
-  ctx.save();
+  // 3. Viền kim loại chuyển sắc 5 điểm mượt
+  const stops = s === 3 ? pal.slotBorder3 : (s === 2 ? pal.slotBorder2 : pal.slotBorder1);
+  const s0 = hexToRgb(stops[0]);
+  const s1 = hexToRgb(stops[1]);
+  const s2 = hexToRgb(stops[2]);
   drawRoundRect(ctx, x, y, w, h, radius);
-  ctx.shadowColor = style.glow;
-  ctx.shadowBlur = Math.min(style.blur, 10);
   const border = ctx.createLinearGradient(x, y, x + w, y + h);
-  for (const [stop, color] of style.borderStops) {
-    border.addColorStop(stop, color);
-  }
+  border.addColorStop(0.00, rgbaStr(s0, 1));
+  border.addColorStop(0.25, rgbaStr(mixRgb(s0, s1, 0.55), 1));
+  border.addColorStop(0.50, rgbaStr(s1, 1));
+  border.addColorStop(0.75, rgbaStr(mixRgb(s1, s2, 0.55), 1));
+  border.addColorStop(1.00, rgbaStr(s2, 1));
   ctx.strokeStyle = border;
-  ctx.lineWidth = s === 3 ? 1.85 : (s === 2 ? 1.5 : 1.35);
+  ctx.lineWidth = s === 3 ? 1.75 : (s === 2 ? 1.4 : 1.15);
+  ctx.shadowColor = pal.slotGlow;
+  ctx.shadowBlur = s === 3 ? 7 : (s === 2 ? 4 : 2);
   ctx.stroke();
-  ctx.restore();
+  ctx.shadowBlur = 0;
 
-  // 4. Các ngôi sao 4 cánh lấp lánh (giữ gọn trên vùng không đè chữ tên)
-  if (s === 2) {
-    drawStarSparkle(ctx, x + w - 9, y + 9, 3.2, '#fef08a', '#f472b6');
-    drawStarSparkle(ctx, x + 8, y + 8, 2.5, '#fbcfe8', '#c084fc');
-  } else if (s === 3) {
-    const midRightY = Math.min(safeSparkleMaxY, y + Math.round(h * 0.48));
-    drawStarSparkle(ctx, x + w - 8, y + 8, 4.6, '#ffffff', '#fde047');
-    drawStarSparkle(ctx, x + w - 18, Math.min(safeSparkleMaxY - 4, y + 17), 2.8, '#67e8f9', '#38bdf8');
-    drawStarSparkle(ctx, x + 7, y + 7, 3.6, '#fef9c3', '#f472b6');
-    drawStarSparkle(ctx, x + w - 8, midRightY, 3.4, '#fbcfe8', '#f472b6');
-    if (w >= 95) {
-      drawStarSparkle(ctx, x + Math.round(w * 0.54), y + 6, 3.0, '#ffffff', '#67e8f9');
+  // 4. Điểm nhấn chạm góc & sao tinh tế (không đè chữ, không rối mắt)
+  if (s === 3) {
+    const ca = Math.min(7, Math.max(4, Math.floor(Math.min(w, h) * 0.14)));
+    ctx.strokeStyle = pal.highlight;
+    ctx.lineWidth = 1.35;
+    for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) {
+      ctx.beginPath();
+      ctx.moveTo(px + dx * ca, py);
+      ctx.lineTo(px, py);
+      ctx.lineTo(px, py + dy * ca);
+      ctx.stroke();
     }
+    drawStarSparkle(ctx, x + w - 9, y + 9, 2.8, pal.sparkleCore, pal.sparkleRim);
+  } else if (s === 2) {
+    drawStarSparkle(ctx, x + w - 8, y + 8, 2.2, pal.sparkleCore, pal.sparkleRim);
   }
 
   ctx.restore();
@@ -2808,27 +3449,30 @@ export async function drawHonNguyenPortraitCrest(ctx, petType, cx, cy, radius = 
 
   const isSplashFallback = opts?.isFullSplashFallback ?? Boolean(resolved?.isFullSplashFallback);
   const innerR = Math.max(4, radius - Math.max(2.5, radius * 0.14));
+  const pal = isResolvedHonNguyenPalette(opts?.palette)
+    ? opts.palette
+    : resolveHonNguyenPalette(opts?.pet || { pet_type: clean });
 
   ctx.save();
 
-  // 1. Vầng hào quang Primordial Vàng Kim – Đỏ Thẫm
+  // 1. Vầng hào quang đồng tông C1
   const haloR = radius * 1.38;
   const halo = ctx.createRadialGradient(cx, cy, innerR * 0.5, cx, cy, haloR);
-  halo.addColorStop(0, 'rgba(251, 191, 36, 0.55)');
-  halo.addColorStop(0.55, 'rgba(244, 63, 94, 0.34)');
-  halo.addColorStop(1, 'rgba(244, 63, 94, 0)');
+  halo.addColorStop(0, pal.slotGlow);
+  halo.addColorStop(0.55, pal.halo);
+  halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = halo;
   ctx.beginPath();
   ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
   ctx.fill();
 
-  // 2. Nền tối obsidian viền đỏ thẫm
+  // 2. Nền tối nhung đồng tông C1
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   const baseBg = ctx.createRadialGradient(cx, cy - radius * 0.25, 2, cx, cy, radius);
-  baseBg.addColorStop(0, '#3b0724');
-  baseBg.addColorStop(0.7, '#18071c');
-  baseBg.addColorStop(1, '#09040f');
+  baseBg.addColorStop(0, pal.slotBg[1]);
+  baseBg.addColorStop(0.7, pal.slotBg[0]);
+  baseBg.addColorStop(1, pal.slotBg[2]);
   ctx.fillStyle = baseBg;
   ctx.fill();
 
@@ -2854,23 +3498,22 @@ export async function drawHonNguyenPortraitCrest(ctx, petType, cx, cy, radius = 
   }
   ctx.restore();
 
-  // 4. Vòng nội tuyến Crimson-Magenta
+  // 4. Vòng nội tuyến C1
   const innerRingGrad = ctx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
-  innerRingGrad.addColorStop(0, '#fb7185');
-  innerRingGrad.addColorStop(0.5, '#f43f5e');
-  innerRingGrad.addColorStop(1, '#ec4899');
+  innerRingGrad.addColorStop(0, pal.slotBorder2[0]);
+  innerRingGrad.addColorStop(0.5, pal.slotBorder2[1]);
+  innerRingGrad.addColorStop(1, pal.slotBorder2[2]);
   ctx.beginPath();
   ctx.arc(cx, cy, innerR + 0.6, 0, Math.PI * 2);
   ctx.strokeStyle = innerRingGrad;
   ctx.lineWidth = Math.max(1.1, radius * 0.065);
   ctx.stroke();
 
-  // 5. Vòng ngoại tuyến Gold–Crimson Primordial Double-Ring
+  // 5. Vòng ngoại tuyến C1 Sculpted Metallic Double-Ring
   const outerRingGrad = ctx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
-  outerRingGrad.addColorStop(0, '#fef08a');
-  outerRingGrad.addColorStop(0.32, '#f59e0b');
-  outerRingGrad.addColorStop(0.66, '#f43f5e');
-  outerRingGrad.addColorStop(1, '#fde047');
+  outerRingGrad.addColorStop(0, pal.frameBorder[0]);
+  outerRingGrad.addColorStop(0.5, pal.frameBorder[1]);
+  outerRingGrad.addColorStop(1, pal.frameBorder[2]);
   ctx.beginPath();
   ctx.arc(cx, cy, radius - 0.5, 0, Math.PI * 2);
   ctx.strokeStyle = outerRingGrad;
@@ -2880,7 +3523,7 @@ export async function drawHonNguyenPortraitCrest(ctx, petType, cx, cy, radius = 
   // 6. Điểm nhấn ánh kim & sao 4 cánh trên đỉnh huy chương
   ctx.beginPath();
   ctx.arc(cx, cy, radius - 0.5, -Math.PI * 0.80, -Math.PI * 0.20);
-  ctx.strokeStyle = 'rgba(255, 251, 235, 0.72)';
+  ctx.strokeStyle = pal.innerRim;
   ctx.lineWidth = Math.max(0.9, radius * 0.045);
   ctx.stroke();
 
@@ -2899,7 +3542,7 @@ export async function drawHonNguyenPortraitCrest(ctx, petType, cx, cy, radius = 
     else ctx.lineTo(px, py);
   }
   ctx.closePath();
-  ctx.fillStyle = '#fef08a';
+  ctx.fillStyle = pal.highlight;
   ctx.fill();
 
   const gemR = 2.3 * starScale;
@@ -2909,9 +3552,9 @@ export async function drawHonNguyenPortraitCrest(ctx, petType, cx, cy, radius = 
   ctx.lineTo(sx, sy + gemR);
   ctx.lineTo(sx - gemR, sy);
   ctx.closePath();
-  ctx.fillStyle = '#f43f5e';
+  ctx.fillStyle = pal.accent;
   ctx.fill();
-  ctx.strokeStyle = '#fffbeb';
+  ctx.strokeStyle = pal.sparkleCore;
   ctx.lineWidth = Math.max(0.6, 0.75 * starScale);
   ctx.stroke();
 

@@ -20,7 +20,10 @@ import {
   drawAntiAliasedAvatarWithBorder,
   preloadAvatarFrameOverlay,
   drawElementalPetBorderFX,
+  drawHonNguyenPetFrame,
   drawHonNguyenPortraitCrest,
+  drawSetMatchedHpBar,
+  resolveHonNguyenPalette,
   resolveCuuCucStage,
   getCuuCucStageVisualStyle,
   drawCuuCucSlotBox,
@@ -88,13 +91,25 @@ function truncateText(ctx, text, maxW) {
 }
 
 async function drawLeaderDomainCorner(ctx, domainInfo, x, y, w, h, accentColor, customLabel = 'LINH VỰC ĐỘI TRƯỞNG') {
+  const domCuuCucStage = domainInfo ? resolveCuuCucStage(domainInfo) : 0;
+  let domCuuStyle = null;
   ctx.save();
-  drawRoundRect(ctx, x, y, w, h, 14);
-  ctx.fillStyle = 'rgba(20, 14, 34, 0.88)';
-  ctx.fill();
-  ctx.strokeStyle = domainInfo ? accentColor : 'rgba(148, 163, 184, 0.25)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
+  if (domCuuCucStage > 0) {
+    domCuuStyle = drawCuuCucSlotBox(ctx, x, y, w, h, 14, domCuuCucStage, {
+      item: domainInfo,
+      thumbX: x + 10,
+      thumbY: y + 10,
+      thumbSize: 62,
+      textZoneHeight: 0,
+    });
+  } else {
+    drawRoundRect(ctx, x, y, w, h, 14);
+    ctx.fillStyle = 'rgba(20, 14, 34, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = domainInfo ? accentColor : 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
 
   if (!domainInfo) {
     ctx.fillStyle = '#94a3b8';
@@ -109,27 +124,41 @@ async function drawLeaderDomainCorner(ctx, domainInfo, x, y, w, h, accentColor, 
     return;
   }
 
-  const domImg = await safeLoadImage(`domains/${domainInfo.domain_id}.png`) || await safeLoadImage(`${domainInfo.domain_id}.png`);
+  const resolveTeamDomImg = async (piece, idField) => {
+    if (!piece) return null;
+    const domId = piece[idField] || piece.entity_id || piece.id || '';
+    const st = resolveCuuCucStage(piece);
+    const cands = [];
+    if (st > 0 && domId) cands.push(`domains/${domId}_s${st}.webp`, `domains/${domId}_s1.webp`);
+    if (piece.file) cands.push(String(piece.file).replace(/^\/?assets\//i, ''));
+    if (domId) cands.push(`domains/${domId}.webp`, `domains/${domId}.png`, `${domId}.png`);
+    for (const c of cands) {
+      const img = await safeLoadImage(c);
+      if (img) return img;
+    }
+    return null;
+  };
+  const domImg = await resolveTeamDomImg(domainInfo, 'domain_id');
   if (domImg) {
     drawClippedImage(ctx, domImg, x + 10, y + 10, 62, 12);
   }
 
   // 2 mini icon Thần Thức & Thần Cảnh ngay dưới/cạnh giống v1.3.1
-  if (domainInfo.sense?.sense_id) {
-    const sImg = await safeLoadImage(`domains/${domainInfo.sense.sense_id}.png`) || await safeLoadImage(`${domainInfo.sense.sense_id}.png`);
+  if (domainInfo.sense) {
+    const sImg = await resolveTeamDomImg(domainInfo.sense, 'sense_id');
     if (sImg) {
       drawClippedImage(ctx, sImg, x + w - 68, y + h - 34, 26, 6);
     }
   }
-  if (domainInfo.realm?.realm_id) {
-    const rImg = await safeLoadImage(`domains/${domainInfo.realm.realm_id}.png`) || await safeLoadImage(`${domainInfo.realm.realm_id}.png`);
+  if (domainInfo.realm) {
+    const rImg = await resolveTeamDomImg(domainInfo.realm, 'realm_id');
     if (rImg) {
       drawClippedImage(ctx, rImg, x + w - 36, y + h - 34, 26, 6);
     }
   }
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = accentColor;
+  ctx.fillStyle = domCuuStyle ? domCuuStyle.highlight : accentColor;
   ctx.font = `700 14px ${FONT_FAMILY}`;
   const energyTxt = domainInfo.indestructible ? '∞ Mạch' : `${domainInfo.finalEnergy}/${domainInfo.maxEnergy} Mạch`;
   const daoApTag = domainInfo.daoApUsed ? ' • ⚡ĐẠO ÁP' : '';
@@ -205,29 +234,35 @@ function drawPetEnchantBadge(ctx, grade, rightX, bottomY, size = 24) {
 async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
   const isKo = Number(unit.currentHp || 0) <= 0;
   const meta = getNormalizedUnitDisplay(unit);
+  const unitPetHint = { ...(unit.pet || {}), pet_type: meta.petType, element: meta.element, is_hon_nguyen: meta.isHonNguyen };
+  const hnPal = meta.isHonNguyen ? resolveHonNguyenPalette(unitPetHint) : null;
   const isDuo = h > 320;
   const spriteBox = isDuo ? 190 : 148;
 
   ctx.save();
   drawRoundRect(ctx, x, y, w, h, 18);
-  ctx.fillStyle = isKo ? 'rgba(22, 16, 30, 0.72)' : 'rgba(26, 19, 44, 0.90)';
+  ctx.fillStyle = isKo ? 'rgba(22, 16, 30, 0.72)' : (hnPal ? 'rgba(15, 12, 24, 0.92)' : 'rgba(26, 19, 44, 0.90)');
   ctx.fill();
-  ctx.strokeStyle = isKo ? 'rgba(244, 63, 94, 0.35)' : sideColor;
-  ctx.lineWidth = unit.isLeader ? 2.5 : 1.5;
+  ctx.strokeStyle = isKo ? 'rgba(244, 63, 94, 0.35)' : (hnPal ? hnPal.frameBorder[0] : sideColor);
+  ctx.lineWidth = unit.isLeader ? 2.5 : 1.6;
   ctx.stroke();
 
   // Pet sprite bên trái (contain để giữ nền trong suốt đẹp)
   const petImg = await loadPetSprite(meta.petType, meta.isEvolved, meta.isHonNguyen);
   const spX = x + 16;
   const spY = y + (h - spriteBox) / 2;
-  drawRoundRect(ctx, spX, spY, spriteBox, spriteBox, 16);
-  ctx.fillStyle = 'rgba(15, 11, 28, 0.9)';
-  ctx.fill();
-  if (meta.isEvolved || meta.isHonNguyen || meta.petType === 'cuu_vi_hong_ho') {
-    drawElementalPetBorderFX(ctx, spX, spY, spriteBox, spriteBox, 16, meta.element, {
-      allowShadowBlur: false,
-      lineWidth: 2.2,
-    });
+  if (hnPal) {
+    drawHonNguyenPetFrame(ctx, spX, spY, spriteBox, spriteBox, 16, hnPal, { allowShadowBlur: false });
+  } else {
+    drawRoundRect(ctx, spX, spY, spriteBox, spriteBox, 16);
+    ctx.fillStyle = 'rgba(15, 11, 28, 0.9)';
+    ctx.fill();
+    if (meta.isEvolved || meta.petType === 'cuu_vi_hong_ho') {
+      drawElementalPetBorderFX(ctx, spX, spY, spriteBox, spriteBox, 16, meta.element, {
+        allowShadowBlur: false,
+        lineWidth: 2.2,
+      });
+    }
   }
   if (petImg) {
     ctx.save();
@@ -243,7 +278,10 @@ async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
   drawPetEnchantBadge(ctx, meta.grade, spX + spriteBox, spY + spriteBox, isDuo ? 28 : 22);
   if (meta.isHonNguyen && meta.petType) {
     const crestR = isDuo ? 22 : 17;
-    await drawHonNguyenPortraitCrest(ctx, meta.petType, spX + crestR + 4, spY + spriteBox - crestR - 4, crestR);
+    await drawHonNguyenPortraitCrest(ctx, meta.petType, spX + crestR + 4, spY + spriteBox - crestR - 4, crestR, {
+      pet: unitPetHint,
+      palette: hnPal,
+    });
   }
 
   // Avatar khử răng cưa kèm Viền Avatar đồng bộ với /profile & /rank
@@ -289,25 +327,29 @@ async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
   }
 
   // Tên Pet + Hệ + Lv/Sao
-  ctx.fillStyle = '#f9a8d4';
+  ctx.fillStyle = hnPal ? hnPal.highlight : '#f9a8d4';
   ctx.font = `600 ${isDuo ? 20 : 18}px ${FONT_FAMILY}`;
   const petMeta = `${meta.petName}${meta.element ? ` • Hệ ${meta.element}` : ''} • Lv.${meta.level} • ${meta.star}★`;
   ctx.fillText(truncateText(ctx, petMeta, tw), tx, y + 66 + topPad);
 
-  // Thanh HP
+  // Thanh HP (Phương án A đồng bộ Set C1 cho Hồn Nguyên)
   const hpRatio = Math.max(0, Math.min(1, Number(unit.currentHp || 0) / Math.max(1, Number(unit.maxHp || 1))));
   const barY = y + (isDuo ? 136 : 80);
   const barH = isDuo ? 30 : 26;
-  drawRoundRect(ctx, tx, barY, tw, barH, barH / 2);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-  ctx.fill();
-  if (hpRatio > 0) {
-    drawRoundRect(ctx, tx, barY, Math.max(18, tw * hpRatio), barH, barH / 2);
-    const hpGrad = ctx.createLinearGradient(tx, barY, tx + tw, barY);
-    hpGrad.addColorStop(0, '#ec4899');
-    hpGrad.addColorStop(1, '#f43f5e');
-    ctx.fillStyle = hpGrad;
+  if (hnPal) {
+    drawSetMatchedHpBar(ctx, tx, barY, tw, barH, hpRatio, hnPal, { radius: barH / 2 });
+  } else {
+    drawRoundRect(ctx, tx, barY, tw, barH, barH / 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
     ctx.fill();
+    if (hpRatio > 0) {
+      drawRoundRect(ctx, tx, barY, Math.max(18, tw * hpRatio), barH, barH / 2);
+      const hpGrad = ctx.createLinearGradient(tx, barY, tx + tw, barY);
+      hpGrad.addColorStop(0, '#ec4899');
+      hpGrad.addColorStop(1, '#f43f5e');
+      ctx.fillStyle = hpGrad;
+      ctx.fill();
+    }
   }
   ctx.fillStyle = '#ffffff';
   ctx.font = `700 ${isDuo ? 16 : 15}px ${FONT_FAMILY}`;
@@ -336,6 +378,8 @@ async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
     const cuuCucStage = piece ? resolveCuuCucStage(piece) : 0;
     if (cuuCucStage > 0) {
       drawCuuCucSlotBox(ctx, ex, ey, eqSize, eqSize, 10, cuuCucStage, {
+        item: piece,
+        pet: unitPetHint,
         thumbX: ex + 4,
         thumbY: ey + 4,
         thumbSize: eqSize - 8,
@@ -383,11 +427,13 @@ async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
 async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
   const isKo = Number(unit.currentHp || 0) <= 0;
   const meta = getNormalizedUnitDisplay(unit);
+  const unitPetHint = { ...(unit.pet || {}), pet_type: meta.petType, element: meta.element, is_hon_nguyen: meta.isHonNguyen };
+  const hnPal = meta.isHonNguyen ? resolveHonNguyenPalette(unitPetHint) : null;
   ctx.save();
   drawRoundRect(ctx, x, y, w, h, 22);
-  ctx.fillStyle = isKo ? 'rgba(22, 16, 30, 0.78)' : 'rgba(26, 18, 46, 0.92)';
+  ctx.fillStyle = isKo ? 'rgba(22, 16, 30, 0.78)' : (hnPal ? 'rgba(15, 12, 24, 0.94)' : 'rgba(26, 18, 46, 0.92)');
   ctx.fill();
-  ctx.strokeStyle = isKo ? 'rgba(244, 63, 94, 0.45)' : sideColor;
+  ctx.strokeStyle = isKo ? 'rgba(244, 63, 94, 0.45)' : (hnPal ? hnPal.frameBorder[0] : sideColor);
   ctx.lineWidth = 3;
   ctx.stroke();
 
@@ -427,17 +473,24 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
   const imgSize = 310;
   const imgX = x + (w - imgSize) / 2;
   const imgY = y + 96;
-  drawRoundRect(ctx, imgX - 6, imgY - 6, imgSize + 12, imgSize + 12, 24);
-  ctx.fillStyle = 'rgba(12, 8, 22, 0.92)';
-  ctx.fill();
-  ctx.strokeStyle = sideColor;
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  if (meta.isEvolved || meta.isHonNguyen || meta.petType === 'cuu_vi_hong_ho') {
-    drawElementalPetBorderFX(ctx, imgX - 6, imgY - 6, imgSize + 12, imgSize + 12, 24, meta.element, {
+  if (hnPal) {
+    drawHonNguyenPetFrame(ctx, imgX - 6, imgY - 6, imgSize + 12, imgSize + 12, 24, hnPal, {
       allowShadowBlur: false,
-      lineWidth: 2.6,
+      lineWidth: 2.8,
     });
+  } else {
+    drawRoundRect(ctx, imgX - 6, imgY - 6, imgSize + 12, imgSize + 12, 24);
+    ctx.fillStyle = 'rgba(12, 8, 22, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = sideColor;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (meta.isEvolved || meta.petType === 'cuu_vi_hong_ho') {
+      drawElementalPetBorderFX(ctx, imgX - 6, imgY - 6, imgSize + 12, imgSize + 12, 24, meta.element, {
+        allowShadowBlur: false,
+        lineWidth: 2.6,
+      });
+    }
   }
 
   const petImg = await loadPetSprite(meta.petType, meta.isEvolved, meta.isHonNguyen);
@@ -454,16 +507,19 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
   }
   drawPetEnchantBadge(ctx, meta.grade, imgX + imgSize, imgY + imgSize, 32);
   if (meta.isHonNguyen && meta.petType) {
-    await drawHonNguyenPortraitCrest(ctx, meta.petType, imgX + 34, imgY + imgSize - 34, 28);
+    await drawHonNguyenPortraitCrest(ctx, meta.petType, imgX + 34, imgY + imgSize - 34, 28, {
+      pet: unitPetHint,
+      palette: hnPal,
+    });
   }
 
   // Tên Pet + Hệ/Lv/Sao + Chiến Lực
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#f9a8d4';
+  ctx.fillStyle = hnPal ? hnPal.highlight : '#f9a8d4';
   ctx.font = `800 32px ${FONT_FAMILY}`;
   ctx.fillText(truncateText(ctx, meta.petName, w - 48), x + w / 2, imgY + imgSize + 52);
 
-  ctx.fillStyle = '#fde68a';
+  ctx.fillStyle = hnPal ? hnPal.muted : '#fde68a';
   ctx.font = `700 22px ${FONT_FAMILY}`;
   ctx.fillText(
     `Hệ ${meta.element || 'Hỗn Độn'}  •  Lv.${meta.level} • ${meta.star}★  •  ⚡ ${meta.power.toLocaleString('vi-VN')} Lực`,
@@ -471,22 +527,26 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
     imgY + imgSize + 88,
   );
 
-  // Thanh HP cỡ lớn
+  // Thanh HP cỡ lớn (Phương án A đồng bộ Set C1 cho Hồn Nguyên)
   const barX = x + 38;
   const barW = w - 76;
   const barY = imgY + imgSize + 110;
   const barH = 38;
   const hpRatio = Math.max(0, Math.min(1, Number(unit.currentHp || 0) / Math.max(1, Number(unit.maxHp || 1))));
-  drawRoundRect(ctx, barX, barY, barW, barH, 19);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
-  ctx.fill();
-  if (hpRatio > 0) {
-    drawRoundRect(ctx, barX, barY, Math.max(24, barW * hpRatio), barH, 19);
-    const g = ctx.createLinearGradient(barX, barY, barX + barW, barY);
-    g.addColorStop(0, '#ec4899');
-    g.addColorStop(1, '#f43f5e');
-    ctx.fillStyle = g;
+  if (hnPal) {
+    drawSetMatchedHpBar(ctx, barX, barY, barW, barH, hpRatio, hnPal, { radius: 19 });
+  } else {
+    drawRoundRect(ctx, barX, barY, barW, barH, 19);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
     ctx.fill();
+    if (hpRatio > 0) {
+      drawRoundRect(ctx, barX, barY, Math.max(24, barW * hpRatio), barH, 19);
+      const g = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+      g.addColorStop(0, '#ec4899');
+      g.addColorStop(1, '#f43f5e');
+      ctx.fillStyle = g;
+      ctx.fill();
+    }
   }
   ctx.fillStyle = '#ffffff';
   ctx.font = `700 20px ${FONT_FAMILY}`;
@@ -518,13 +578,15 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
     const piece = eqPieces[idx];
     const cx = rowX + idx * (cardW + gap);
     const cuuCucStage = piece ? resolveCuuCucStage(piece) : 0;
-    const cuuCucStyle = cuuCucStage > 0 ? getCuuCucStageVisualStyle(cuuCucStage) : null;
+    let cuuCucStyle = cuuCucStage > 0 ? getCuuCucStageVisualStyle(cuuCucStage, piece || unitPetHint) : null;
     const icoSize = 68;
     const icoX = cx + 12;
     const icoY = rowY + (cardH - icoSize) / 2;
 
     if (cuuCucStage > 0) {
-      drawCuuCucSlotBox(ctx, cx, rowY, cardW, cardH, 14, cuuCucStage, {
+      cuuCucStyle = drawCuuCucSlotBox(ctx, cx, rowY, cardW, cardH, 14, cuuCucStage, {
+        item: piece,
+        pet: unitPetHint,
         thumbX: icoX,
         thumbY: icoY,
         thumbSize: icoSize,
