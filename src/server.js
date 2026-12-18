@@ -6579,6 +6579,7 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
     const sepayQr = await runScript('migrate_sepay_qr.mjs');
     const v30Economy = await runScript('migrate_v3_0_economy_modes.mjs');
     const v30VampireDomains = await runScript('migrate_v3_0_vampire_domains.mjs');
+    const v31Santhu = await runScript('migrate_v3_1_santhu_and_decay.mjs');
     const triggers = await runScript('migrate_v2_2_sync_triggers.mjs');
     return res.status(200).json({
       ok: true,
@@ -6590,6 +6591,7 @@ app.post('/api/admin/migrate-local-db', async (req, res) => {
       migrateSepayQr: sepayQr.stdout,
       migrateV30Economy: v30Economy.stdout,
       migrateV30VampireDomains: v30VampireDomains.stdout,
+      migrateV31Santhu: v31Santhu.stdout,
       syncTriggers: triggers.stdout,
     });
   } catch (err) {

@@ -20,6 +20,120 @@ export const NGU_HANH_CYCLE = {
 };
 
 /**
+ * Ver 3.1: Danh sách 10 hệ nguyên tố chuẩn tách riêng Hư Không (HuKhong) và Hỗn Độn (HonDon).
+ * Giữ nguyên tuyệt đối hàm legacy 9-way `normalizeElement()` bên dưới cho battle engine hiện tại.
+ */
+export const ELEMENTS_10 = Object.freeze([
+  'Kim',
+  'Moc',
+  'Tho',
+  'Thuy',
+  'Hoa',
+  'Loi',
+  'Am',
+  'Quang',
+  'HuKhong',
+  'HonDon',
+]);
+
+/**
+ * Chuẩn hóa tên hệ nguyên tố sang 10 khóa chuẩn (tách riêng 'HuKhong' và 'HonDon').
+ * Luôn kiểm tra Hư Không (void / hu khong / hu_khong) TRƯỚC Hỗn Độn (chaos / hon don / hon_don).
+ * @param {string} elemStr
+ * @returns {'Kim'|'Moc'|'Tho'|'Thuy'|'Hoa'|'Loi'|'Am'|'Quang'|'HuKhong'|'HonDon'}
+ */
+export function normalizeElement10(elemStr) {
+  if (!elemStr) return 'Kim';
+  const raw = String(elemStr).toLowerCase().trim();
+  const folded = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .trim();
+
+  if (
+    raw.includes('hư không') ||
+    folded.includes('hu khong') ||
+    folded.includes('hukhong') ||
+    folded.includes('hu_khong') ||
+    folded.includes('khong gian') ||
+    folded.includes('void')
+  ) {
+    return 'HuKhong';
+  }
+  if (
+    raw.includes('hỗn độn') ||
+    folded.includes('hon don') ||
+    folded.includes('hondon') ||
+    folded.includes('hon_don') ||
+    folded.includes('chaos')
+  ) {
+    return 'HonDon';
+  }
+  if (
+    raw.includes('lôi') ||
+    folded.includes('loi') ||
+    folded.includes('thunder') ||
+    folded.includes('lightning') ||
+    raw.includes('điện') ||
+    folded.includes('dien')
+  ) {
+    return 'Loi';
+  }
+  if (
+    folded.includes('quang') ||
+    folded.includes('light') ||
+    raw.includes('thánh') ||
+    folded.includes('thanh')
+  ) {
+    return 'Quang';
+  }
+  if (raw.includes('hỏa') || folded.includes('hoa') || folded.includes('fire')) {
+    return 'Hoa';
+  }
+  if (
+    raw.includes('thủy') ||
+    folded.includes('thuy') ||
+    raw.includes('băng') ||
+    folded.includes('bang') ||
+    folded.includes('water') ||
+    folded.includes('ice')
+  ) {
+    return 'Thuy';
+  }
+  if (
+    raw.includes('thổ') ||
+    folded.includes('tho') ||
+    folded.includes('earth') ||
+    folded.includes('nham')
+  ) {
+    return 'Tho';
+  }
+  if (
+    raw.includes('mộc') ||
+    folded.includes('moc') ||
+    folded.includes('wood') ||
+    folded.includes('phong')
+  ) {
+    return 'Moc';
+  }
+  if (
+    raw.includes('ám') ||
+    folded === 'am' ||
+    /(?:^|[\s_-])am(?:$|[\s_-])/.test(folded) ||
+    folded.includes('dark') ||
+    folded.includes('minh') ||
+    folded.includes('shadow')
+  ) {
+    return 'Am';
+  }
+  if (folded.includes('kim') || folded.includes('metal')) {
+    return 'Kim';
+  }
+  return 'Kim';
+}
+
+/**
  * Chuẩn hóa tên hệ nguyên tố từ chuỗi tiếng Việt hoặc tiếng Anh
  * @param {string} elemStr
  * @returns {string} Chuẩn hóa: 'Kim' | 'Moc' | 'Tho' | 'Thuy' | 'Hoa' | 'Loi' | 'Am' | 'Quang' | 'HonDon'
@@ -122,4 +236,14 @@ export function getElementalAdvantage(attackerElem, defenderElem) {
   }
 
   return { multiplier: 1.0, elementAdvantage: null, isTrueDamage: false, defenderDamageReduction, defPiercePct };
+}
+
+/**
+ * Helper gọn trả về trực tiếp hệ số sát thương tương khắc nguyên tố.
+ * @param {string} attackerElem
+ * @param {string} defenderElem
+ * @returns {number}
+ */
+export function getElementalMultiplier(attackerElem, defenderElem) {
+  return getElementalAdvantage(attackerElem, defenderElem).multiplier;
 }
