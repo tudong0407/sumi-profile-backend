@@ -23,7 +23,7 @@ import { buildItemsGuidePartB } from './wiki_v2_3b/items_crafted_currencies.mjs'
 
 export const WIKI_METADATA = Object.freeze({
   version: LATEST_VERSION,
-  updated_at: '2026-12-17',
+  updated_at: '2026-12-18',
   title: `SuMi Codex & Wiki Portal Ver ${LATEST_VERSION}`,
 });
 
@@ -365,7 +365,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
         badge: 'Pháp Bảo',
         summary: '601 Pháp Bảo (394 Pháp Bảo chuẩn + 207 Chuyên Vũ Cứu Cực 3 Dạng R1–R5) & 15 Huyết Vực Cứu Cực, 144 Pháp Bảo Chân Thần (gồm 34 Chiến Hồn Chân Thần), Trấn Angel 1.14x & Set 2/3, cường hóa D -> S.',
         steps: [
-          { label: 'Đài Quay Trấn — Bể Tổng Roll Toàn Bộ (/quaytran — 881 Món Công Khai)', detail: 'Bể tổng hợp nhất 219 Trấn & Huyết Vực Cứu Cực (73 Pet Hồn Nguyên • 0.0065% cố định, Pity 9.580) cùng trọn bộ 391 Pháp Bảo (50%) + 271 Lãnh Địa gồm đủ 60 Lãnh Địa Ver 3.0 (50%). Vé Cầu Trấn giá 200 LT/Vé • 1.800 LT/10x • 3.000 LT/15 Vé hoặc 3 TT = 15 Vé (/autoroll loai:signature phí 10%, 0% nếu dùng Vé). Thức Tỉnh Dạng 2 tốn 80 TT + 80.000 LT (Chân Thần+), Dạng 3 tốn 160 TT + 180.000 LT (Hồn Nguyên); bảo toàn 100% khi /explorer.' },
+          { label: 'Đài Quay Trấn — Bể Tổng Roll Toàn Bộ PA B2 (/quaytran — 881 Món Công Khai)', detail: 'Bể tổng hợp nhất 219 Trấn & Huyết Vực Cứu Cực (73 Pet Hồn Nguyên • 0.0065% cố định, Pity 9.580) cùng trọn bộ 391 Pháp Bảo (50%) + 271 Lãnh Địa gồm đủ 60 Lãnh Địa Ver 3.0 (50%). Biểu giá PA B2 Ver 3.1: 225 LT/Vé • 2.000 LT/10x (9 Vé) • 3.375 LT/15 Vé (giới hạn mua Vé bằng LT tối đa 15 Vé/ngày) hoặc 3 TT = 15 Vé không giới hạn ngày (/autoroll loai:signature phí +10% = 2.200 LT/10x, 0% nếu dùng Vé). Thức Tỉnh Dạng 2 tốn 80 TT + 80.000 LT (Chân Thần+), Dạng 3 tốn 160 TT + 180.000 LT (Hồn Nguyên); bảo toàn 100% khi /explorer.' },
           { label: 'Đặc Quyền Trấn Thiên Thần (Angel) & Luật 6-Cứu-Cực Vampire', detail: 'Trang bị Cứu Cực của 10 Thiên Thần khi lắp cho BẤT KỲ Pet khác chủ vẫn nhận 1.14x Chỉ Số Dạng 1 (nhân Tinh Luyện R1–R5) + 100% HAX Dạng 1; mặc 2 hoặc 3 món Angel kích hoạt Set Thiên Sứ Vạn Tương (+8% SPD & +6% Toàn Chỉ Số). 5 Huyết Tộc Vampire sở hữu 15 Huyết Vực Cứu Cực (100% Set Huyết Vực) và hưởng 70% sức mạnh khi đeo kèm 3 Pháp Bảo Cứu Cực khác chủ.' },
           { label: '3 Ô Trang Bị & Nhãn Bộ 1/2/3', detail: 'Mỗi Linh Thú mang tối đa 1 Vũ Khí, 1 Bảo Ngọc và 1 Chiến Hồn; lắp nhanh qua /equip hoặc /inv với nhãn (Đang trang bị: Bộ X) đồng bộ xuyên suốt /inv, /phapbao, /linhthu, /linhvuc & /equip.' },
           { label: 'Cường Hóa Bậc D -> S (/enchant) & /dismantle', detail: 'Áp dụng bậc cường hóa D -> C -> B -> A -> S cho Linh Thú, Pháp Bảo và Huyết Vực Cứu Cực; dùng /dismantle hoặc /autosell để thu hồi LT từ đồ dư.' },
@@ -513,6 +513,19 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
           { label: 'Hậu Cần 3 Khoang, Radar 120–144 Ô (DM 2 Phút) & Linh Chu', detail: 'Hành quân quản lý 3 khoang Lương Thực / Nước Sạch / Đặc Sản; Quan Đạo giảm 35% thời gian, Linh Chu tăng x2 tốc & x5 tải trên Sông/Biển. Tháp Canh quét 120–144 ô và gửi cảnh báo DM mỗi 2 phút.' },
           { label: '5 Pet Sinh Tử Thật vs Mê Cung Slime (Vòng Tay Hồi Sinh)', detail: 'Từ Chặng 3 điều tối đa 5 Pet (200–800 quân). Nếu tử trận ngoài bản đồ, Pet bị xóa khỏi user_pets Discord nhưng bảo toàn 100% Trấn Cứu Cực và hoàn 100% Ví Bé LT. Khi vào Mê Cung Slime (Chặng 2+), Vòng Tay Hồi Sinh bảo hộ 0% chết thật (Rương 7 ngày).' },
           { label: '22->44 Đặc Sản, Nạp 1 Chiều (10k LT->2k TL) & Cầu Đổi LT', detail: 'Tinh chế 22 thô thành 44 đặc sản (1.4x–1.7x). Hỗ trợ nạp 1 chiều 10.000 LT = 2.000 TL (trần 2.000 TL/ngày, 10.000 TL/tuần; khóa nội bộ, ưu tiên tiêu trước). Tri Linh Sạch rút sang LT theo trần tuần (60k–225k LT, Sàn Vận Hành 70%).' },
+        ],
+      },
+      {
+        id: 'santhu-v31',
+        title: 'Săn Thú 24/7 (/santhu), Đồ Giám Ma Thú & Chuyển Đổi Lệnh Tier-1 (Ver 3.1)',
+        badge: 'Ver 3.1',
+        summary: 'Chế độ Active Pet PvE 24/7 với 10 Khu Nguyên Tố x 3 Tầng (100/130/150 LT), Soft-Decay 100/60/30/15% (0% Role %LT), Đồ Giám Ma Thú (+1%..+15% PvE), Alpha Đột Kích chống macro, Lò Hồn Tinh, PA B2 /quaytran & Bảng Chuyển Đổi 7 Nhóm Lệnh Tier-1 (71/100 ON).',
+        image_url: safeR2('assets/badges/su_realm_star.webp') || safeR2('assets/maps/explorer_world_map_v14.webp'),
+        steps: [
+          { label: '10 Khu Nguyên Tố x 3 Tầng & Soft-Decay 100/60/30/15%', detail: 'Tách riêng 10 hệ (Hư Không độc lập Hỗn Độn), Địa Mạch xoay mỗi 4 giờ thưởng +25% Ma Hồn Tinh. Tầng 1/2/3 trả 100/130/150 LT gốc nhân Soft-Decay (trận 1..20: 100%, 21..50: 60%, 51..100: 30%, 101+: 15% sàn vĩnh viễn; 0% buff Role %LT, reset 00:00 UTC+7).' },
+          { label: 'Đồ Giám Ma Thú (+1%..+15% PvE), Alpha Đột Kích & Bond', detail: 'Đồ Giám Ma Thú tích điểm săn mở thưởng +1%..+15% hiệu suất PvE + Danh Hiệu (0% PvP). Mỗi 12–15 trận (6–8 trận với Hương Dụ 1.500 LT) gặp Alpha Đột Kích (Phá Chiêu / Phản Kích / Né Tránh nhận 1.5x LT + 2x MHT + 3 Thiện Cảm; trần Bond +25/ngày hoặc +40/ngày với Hương Dụ).' },
+          { label: 'Lò Hồn Tinh, Hương Dụ & Lệnh Truy Nã', detail: 'Lò Hồn Tinh đổi Ma Hồn Tinh lấy Thẻ Reset Tháp (3/tuần), Linh Nguyên thường (1/tuần), Vé Cầu Trấn (5/tuần) và khóa cứng không đổi linh_nguyen_hon_nguyen. Hương Dụ giá 1.500 LT (20 trận); Lệnh Truy Nã giá 3.500 / 7.500 LT (tối đa 3/ngày).' },
+          { label: 'Bảng Chuyển Đổi 7 Nhóm Lệnh Tier-1 (Ver 3.1 — 71/100 ON)', detail: 'Gộp 7 nhóm gọn sạch: /giveaway_list + /giveaway_check + /giveaway_end + /giveaway_cancel + /reroll -> /giveaway (giữ /giveaway_create); /queue + /sound -> /music (giữ /play); /sticky-set + /sticky-off -> /sticky; /autofarm -> nút trong /farm; /autosell -> nút trong /roll; /rank -> thẻ trong /profile (giữ 2000x410); /doiqua -> Tab Phế Tu Vi trong /exchange.' },
         ],
       },
     ],

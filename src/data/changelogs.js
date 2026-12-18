@@ -5,10 +5,75 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '3.0';
+export const LATEST_VERSION = '3.1';
 export const CURRENT_UPDATE_VERSION = LATEST_VERSION;
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Đại Cập Nhật Ver 3.1 — « Hồn Nguyên Viên Mãn, Màu C1 & Khởi Nguyên Săn Thú »:
+ */
+export const V31_CHANGELOG = {
+  version: '3.1',
+  title: 'ĐẠI CẬP NHẬT v3.1 — « HỒN NGUYÊN VIÊN MÃN, MÀU C1 SILKY VELVET & KHỞI NGUYÊN /SANTHU »',
+  released_at: '2026-12-18',
+  color: '#a855f7',
+  is_big_update: true,
+  ack_reward_lt: 3000,
+  ack_reward_summary: '+3.000 LT',
+  summary:
+    'Ver 3.1 ra mắt chế độ Săn Thú 24/7 (/santhu — 10 Khu Nguyên Tố x 3 Tầng 100/130/150 LT, Đồ Giám Ma Thú +1%..+15% PvE, Alpha Đột Kích chống macro, Lò Hồn Tinh, Soft-Decay 100/60/30/15%), biểu giá /quaytran PA B2 (225 / 2.000 / 3.375 LT, Auto 2.200 LT, khóa mua LT 15 Vé/ngày), nâng cấp màu C1 Silky Velvet + thanh HP /battle Phương án A trên 7 bộ Canvas & Huyết Vực Vampire, hoàn thiện 33 Ảnh Nền HN (74/74) + Backfill và dọn lệnh Tier-1 (71/100 ON)!',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/3 — Chế Độ Săn Thú 24/7 (/santhu), Đồ Giám Ma Thú, Alpha Đột Kích & Lò Hồn Tinh',
+      sections: [
+        {
+          heading: `${em('su_crossed_swords', em('su_sparkle'))} 1. Chế Độ Pet PvE 24/7 — /santhu, Soft-Decay & Đồ Giám Ma Thú`,
+          bullets: [
+            '**`10` Khu Nguyên Tố × `3` Tầng (`100 / 130 / 150 LT` nền) & Địa Mạch `4h`:** Tách riêng `10` hệ (`Hư Không` độc lập `Hỗn Độn`), xoay vòng Địa Mạch mỗi `4` giờ cộng **`+25% Ma Hồn Tinh`**.\n\u00A0\u00A0↳ **Đường Cong Soft-Decay `4` Bậc (`0%` Role `%LT`, reset `00:00 UTC+7`):** Trận `1..20` nhận **`100%`**, `21..50` nhận **`60%`**, `51..100` nhận **`30%`**, và `101+` giữ sàn vĩnh viễn **`15%`** *(không bao giờ khóa cứng lượt ngày)*.',
+            '**Đồ Giám Ma Thú (`+1% → +15%` hiệu suất PvE, `0%` PvP) & Alpha Đột Kích:** Tích điểm theo từng khu mở mốc hiệu suất PvE + Danh Hiệu độc quyền; mỗi `12–15` trận *(`6–8` khi đốt **Hương Dụ `1.500 LT`**)* xuất hiện **Alpha Đột Kích** (`Phá Chiêu / Phản Kích / Né Tránh` thưởng `1.5× LT + 2× Ma Hồn Tinh + 3 Thiện Cảm`, trần Thiện Cảm `+25/ngày` hoặc `+40/ngày` khi có Hương Dụ).',
+            '**Lò Hồn Tinh & Lệnh Truy Nã (`3.500 / 7.500 LT`, `<= 3/ngày`):** Đổi **Ma Hồn Tinh** lấy Thẻ Reset Tháp (`3/tuần`), Linh Nguyên thường (`1/tuần`) & Vé Cầu Trấn (`5/tuần`) *(khóa cứng **không** đổi `linh_nguyen_hon_nguyen`)*.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/3 — /quaytran PA B2 (225 / 2.000 / 3.375 LT), Màu C1 Silky Velvet & 33 Nền HN (74/74)',
+      sections: [
+        {
+          heading: `${em('ve_cau_tran', em('su_gacha_dice'))} 2. Biểu Giá /quaytran PA B2 & Hạn Mức 15 Vé/Ngày Bằng LT`,
+          bullets: [
+            '**Biểu Giá PA B2 Tròn Số:** **`1` Vé = `225 LT`** • **`10×` (`9` Vé) = `2.000 LT`** • **Gói `15` Vé = `3.375 LT`** • **Auto-Roll `10×` (`+10%` LT) = `2.200 LT`** *(`0%` phụ phí khi tiêu Vé Cầu Trấn có sẵn)*.\n\u00A0\u00A0↳ **Hạn Mức Mua Vé Bằng LT:** Khóa trần nguyên tử **`15 Vé/ngày`** (reset `00:00 UTC+7`); quy đổi từ Tinh Thạch **`3 TT = 15 Vé`** giữ nguyên **không giới hạn ngày**.',
+          ],
+        },
+        {
+          heading: `${em('su_realm_star', em('su_sparkle'))} 3. Bảng Màu C1 Silky Velvet, Thanh HP Phương Án A & 33 Nền Hồn Nguyên (74/74)`,
+          bullets: [
+            '**C1 Silky Velvet & Thanh HP `/battle` Phương án A (`7` Bộ Canvas):** Thay toàn bộ viền/nền Hồn Nguyên & Cứu Cực bằng lớp nhung mượt cosine 9 điểm theo đúng Set *(Vampire Đỏ Huyết Ngọc, Thiên Thần Champagne, Fuyumi Hoàng Kim Hồng, Elf Lục Bảo & đủ 10 Hệ)*, vá khung Cứu Cực cho `3` **Huyết Vực Vampire** trên `/profile`, và đồng bộ thanh HP `/battle` theo **Phương án A**.',
+            '**Hoàn Thiện `33` Ảnh Nền Hồn Nguyên (`41 → 74/74`) & Backfill Chủ Nhân:** Bổ sung trọn bộ `33` Ảnh Nền Hồn Nguyên cho `13` Pet v2.7 + `15` Gen-2 + `5` Vampire kèm công cụ **Backfill tự động** *(chỉ cấp cho Pet `is_hon_nguyen = true`, `quantity = 1`, `0` hoàn LT/TT)* & `14` Emoji `/santhu`.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 3,
+      subtitle: 'Trang 3/3 — Dọn Lệnh BotGhost Tier-1 (71/100 ON) & Bản Đồ Chuyển Đổi 7 Nhóm Lệnh',
+      sections: [
+        {
+          heading: `${em('su_wiki_scroll', em('su_sparkle'))} 4. Dọn Lệnh Tier-1 (-8 OFF, -11 Gộp + /santhu = 71/100 ON)`,
+          bullets: [
+            '**Bản Đồ Chuyển Đổi `7` Nhóm Lệnh Gộp (nhanh, gọn, không mất tính năng):**\n\u00A0\u00A0↳ `/giveaway_list` + `/giveaway_check` + `/giveaway_end` + `/giveaway_cancel` + `/reroll` → **`/giveaway`** *(giữ nguyên `/giveaway_create`)*',
+            '**Âm Nhạc & Tin Ghim:** `/queue` + `/sound` → **`/music`** *(giữ nguyên `/play`)* • `/sticky-set` + `/sticky-off` → **`/sticky`**.',
+            '**Sinh Hoạt, Hồ Sơ & Kinh Tế:** `/autofarm` → nút trong **`/farm`** • `/autosell` → nút trong **`/roll`** • `/rank` → chế độ xem Thẻ Cấp Độ (`2000×410`) trong **`/profile`** • `/doiqua` → Tab *Phế Tu Vi* trong **`/exchange`**.',
+            '**Gỡ Hẳn `8` Lệnh OFF Cũ & Bảo Toàn `9` Lệnh Trọng Yếu:** Xóa `/blackjack`, `/crash`, `/slots`, `/divorce`, `/exp`, `/thaplinhhuong`, `/dothach`, `/pet_role`; giữ nguyên 100% `/qr`, `/lendon`, `/delticket`, `/ticket`, `/getorder`, `/banggia`, `/dongphu`, `/play`, `/giveaway_create` → tổng roster gọn sạch **`71/100`** ON.',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Siêu Đại Cập Nhật Ver 3.0 — « Kỷ Nguyên Tiến Hóa Toàn Diện, 90 Bảo Vật Mới, 34 Chiến Hồn Chân Thần & Kinh Tế Đầu Tư Tiên Giới »:
@@ -1170,6 +1235,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V31_CHANGELOG,
   V30_CHANGELOG,
   V28_CHANGELOG,
   V27_CHANGELOG,

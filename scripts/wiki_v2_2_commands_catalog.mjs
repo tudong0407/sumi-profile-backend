@@ -2357,21 +2357,21 @@ export function buildCommandsCatalog() {
       name: '/quaytran',
       group: 'Linh Thú & Trang Bị',
       usage: '/quaytran',
-      description: 'Đài Quay Trấn — Bể Tổng Roll Toàn Bộ Ver 3.0 (881 món công khai): gồm 219 Trấn & Huyết Vực Cứu Cực cho 73 Pet Hồn Nguyên (45 Kemonomimi, 13 Tinh Linh Elf, 10 Thiên Thần Angel & 5 Huyết Tộc Vampire) cùng trọn bộ 391 Pháp Bảo (50%) + 271 Lãnh Địa gồm đủ 60 Lãnh Địa Ver 3.0 (50%) ở các bậc Phàm -> Thần Thoại Độc Nhất. Hỗ trợ chọn Pet Tâm Nguyện, đổi Vé Cầu Trấn (3 TT = 15 Vé, 200 LT/Vé, 1.800 LT/10x, 3.000 LT/15 Vé), quay 0.0065% (Hard Pity 9.580), tự Tinh Luyện R1–R5 (4:1:0) và Thức Tỉnh Trấn Dạng 2 (80 TT + 80.000 LT) / Dạng 3 (160 TT + 180.000 LT).',
+      description: 'Đài Quay Trấn — Bể Tổng Roll Toàn Bộ Ver 3.1 PA B2 (881 món công khai): gồm 219 Trấn & Huyết Vực Cứu Cực cho 73 Pet Hồn Nguyên (45 Kemonomimi, 13 Tinh Linh Elf, 10 Thiên Thần Angel & 5 Huyết Tộc Vampire) cùng trọn bộ 391 Pháp Bảo (50%) + 271 Lãnh Địa gồm đủ 60 Lãnh Địa Ver 3.0 (50%) ở các bậc Phàm -> Thần Thoại Độc Nhất. Hỗ trợ chọn Pet Tâm Nguyện, đổi Vé Cầu Trấn PA B2 (3 TT = 15 Vé không giới hạn ngày, hoặc 225 LT/Vé • 2.000 LT/10x • 3.375 LT/15 Vé với trần mua LT 15 Vé/ngày), quay 0.0065% (Hard Pity 9.580), tự Tinh Luyện R1–R5 (4:1:0) và Thức Tỉnh Trấn Dạng 2 (80 TT + 80.000 LT) / Dạng 3 (160 TT + 180.000 LT).',
       guide: '/guides/#tienhoa',
       kpi: {
         cooldown: 'Không khóa (khóa toàn cục theo User Mutex chống gửi trùng)',
-        daily_limit: 'Không giới hạn lượt quay (tự dừng & hoàn trả khi Pet Tâm Nguyện đạt 3/3 R5 MAX)',
-        cost_tax: '1x: 1 Vé (200 LT) • 10x: 9 Vé (1.800 LT) • 15 Vé: 3.000 LT hoặc 3 TT • Thức Tỉnh Dạng 2: 80 TT + 80.000 LT • Dạng 3: 160 TT + 180.000 LT',
-        requirement: 'Đã xác nhận /updates v3.0 và chọn 1 trong 73 Pet Tâm Nguyện công khai',
+        daily_limit: 'Mua Vé bằng LT tối đa 15 Vé/ngày (reset UTC+7); đổi TT -> Vé và số lượt quay không giới hạn ngày',
+        cost_tax: 'PA B2 — 1x: 1 Vé (225 LT) • 10x: 9 Vé (2.000 LT; Auto +10% = 2.200 LT) • 15 Vé: 3.375 LT hoặc 3 TT • Thức Tỉnh Dạng 2: 80 TT + 80.000 LT • Dạng 3: 160 TT + 180.000 LT',
+        requirement: 'Đã xác nhận /updates v3.1 và chọn 1 trong 73 Pet Tâm Nguyện công khai',
       },
       params: [],
       components: [
         'Chọn Pet Tâm Nguyện (Modal nhập mã Pet công khai)',
-        'Quay 1x (1 Vé / 200 LT)',
-        'Quay 10x (9 Vé / 1.800 LT)',
-        'Đổi 3 TT -> 15 Vé',
-        'Mua 15 Vé (3.000 LT)',
+        'Quay 1x (1 Vé / 225 LT)',
+        'Quay 10x (9 Vé / 2.000 LT)',
+        'Đổi 3 TT -> 15 Vé (Không giới hạn ngày)',
+        'Mua 15 Vé (3.375 LT • Tối đa 15 Vé/ngày)',
         'Thức Tỉnh Trấn Dạng 2/3 (Modal nhập item_id)',
         'Làm Mới Đài',
       ],
@@ -2392,8 +2392,45 @@ export function buildCommandsCatalog() {
       related: ['autoroll', 'tienhoa', 'inv', 'info', 'phaptuong'],
       quick_steps: [
         'Gõ /quaytran rồi bấm Chọn Pet Tâm Nguyện (1 trong 73 Pet Hồn Nguyên công khai).',
-        'Đổi 3 TT lấy 15 Vé, mua Vé (200/1.800/3.000 LT) hoặc dùng /autoroll loai:signature để quay Bể Tổng Roll (Cứu Cực + Pháp Bảo + Lãnh Địa).',
+        'Đổi 3 TT lấy 15 Vé (không giới hạn ngày), mua Vé PA B2 (225/2.000/3.375 LT, tối đa 15 Vé/ngày) hoặc dùng /autoroll loai:signature (+10% = 2.200 LT/10x) để quay Bể Tổng Roll.',
         'Mở Thức Tỉnh Trấn / Huyết Vực Dạng 2 (80 TT + 80.000 LT), Dạng 3 (160 TT + 180.000 LT).',
+      ],
+    },
+    {
+      id: 'santhu',
+      name: '/santhu',
+      group: 'Chiến Đấu & Chinh Đồ',
+      usage: '/santhu',
+      description: 'Chế độ Săn Thú Active Pet PvE 24/7 (Ver 3.1): 10 Khu Nguyên Tố tách riêng Hư Không & Hỗn Độn x 3 Tầng (100/130/150 LT gốc), Địa Mạch xoay 4h (+25% Ma Hồn Tinh), Soft-Decay 100/60/30/15% sàn vĩnh viễn (0% Role %LT), Đồ Giám Ma Thú (+1%..+15% PvE), Alpha Đột Kích chống macro, Lò Hồn Tinh, Hương Dụ (1.500 LT) và Lệnh Truy Nã (3.500/7.500 LT).',
+      guide: '/guides/#santhu-v31',
+      kpi: {
+        cooldown: 'Không khóa cứng ngày (Soft-Decay 100/60/30/15% sàn vĩnh viễn; chống macro mềm +8s nếu trượt 3 lần)',
+        daily_limit: 'Không khóa lượt ngày • Bond tối đa +25/ngày (+40/ngày có Hương Dụ) • Truy Nã <= 3/ngày',
+        cost_tax: 'Săn thường: Miễn phí • Hương Dụ: 1.500 LT/20 trận • Truy Nã: 3.500 / 7.500 LT',
+        requirement: 'Mọi Tu Sĩ Lv.1+ đã xác nhận /updates v3.1',
+      },
+      params: [],
+      components: [
+        'Săn Ngay (Nút săn nhanh theo Khu & Tầng đã chọn)',
+        'Đồ Giám Ma Thú (+1%..+15% hiệu suất PvE & Danh Hiệu)',
+        'Hương Dụ (1.500 LT / 20 trận, rút Alpha 6–8 trận & trần Bond +40/ngày)',
+        'Truy Nã (3.500 / 7.500 LT, tối đa 3/ngày)',
+        'Menu Chọn 10 Khu Nguyên Tố / 3 Tầng Khó / Phản Ứng Alpha / Lò Hồn Tinh',
+      ],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['public.user_active_pve_daily', 'public.santhu_codex_progress', 'public.santhu_user_state', 'public.users'],
+        ram_cache: 'Embed-first (<1.2s, R2 thumbnail CDN) • Atomic RPC rpc_consume_active_pve_fight',
+      },
+      pitfalls: [
+        'Đường cong Soft-Decay 100/60/30/15% áp dụng 0% buff Role %LT trên cả 4 tầng và reset vào 00:00 UTC+7.',
+        'Lò Hồn Tinh giới hạn tuần (3 Reset Tháp, 1 Linh Nguyên thường, 5 Vé Cầu Trấn) và KHÓA CỨNG không đổi linh_nguyen_hon_nguyen.',
+      ],
+      related: ['battle', 'nhiemvu', 'pet', 'quaytran'],
+      quick_steps: [
+        'Gõ /santhu để mở Bảng Săn Thú 24/7 và xem Khu Địa Mạch 4h (+25% Ma Hồn Tinh).',
+        'Chọn 1 trong 10 Khu Nguyên Tố + Tầng 1/2/3 rồi bấm Săn Ngay để cày LT, Ma Hồn Tinh, Thiện Cảm và điểm Đồ Giám.',
+        'Khi gặp Alpha Đột Kích, chọn đúng Phá Chiêu / Phản Kích / Né Tránh để nhận 1.5x LT + 2x Ma Hồn Tinh, sau đó đổi quà tại Lò Hồn Tinh.',
       ],
     },
     {
@@ -2779,7 +2816,7 @@ export function buildCommandsCatalog() {
   ];
 
   return {
-    version: '3.0',
+    version: '3.1',
     total: commands.length,
     commands,
   };

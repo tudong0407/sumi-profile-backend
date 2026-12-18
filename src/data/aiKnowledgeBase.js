@@ -1,6 +1,6 @@
 /**
  * src/data/aiKnowledgeBase.js
- * Mini-RAG Knowledge Base (Ver 3.0) & Cold/Slay Curated Custom Emotes
+ * Mini-RAG Knowledge Base (Ver 3.1) & Cold/Slay Curated Custom Emotes
  * cho hệ thống Nhiễm Nhiễm — AI Mention.
  */
 
@@ -79,10 +79,10 @@ export const COLD_SLAY_EMOTES = Object.freeze([
 
 export const AI_KNOWLEDGE_SLICES = Object.freeze({
   core: [
-    '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /rank, /exp, /doiqua, /top, /info, /frames, /wiki, /updates, /chinhdo):',
-    '• 7 Đại Cảnh Giới Lv.1→100 mở 1→5 Slot Role; EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135/5p; /doiqua 1.000 EXP=100 LT.',
-    '• 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò Đan #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds. Mở mode v3.0: /truytinh & /batdiep Lv.1, /thuongdoan Lv.45, /tulong Lv.75.',
-    '• Wiki https://wiki.thodong.com/ (/meta/) & Vạn Giới https://realm.thodong.com. Ver 3.0: 294 Pet (5 Vampire + 15 Gen-2), 601 Pháp Bảo/219 Cứu Cực, 289 Lãnh Địa, 34 Chiến Hồn Chân Thần, Tiền Đồn 3.0B; Quà /updates v3.0: +50.000 LT + 5 Thẻ Tháp Đơn + 5 Tháp 3 + 1 Tournament. Fuyumi giữ Độc Bản Cửu Vĩ Hồng Hồ.',
+    '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /top, /info, /frames, /wiki, /updates, /chinhdo, /santhu):',
+    '• 7 Đại Cảnh Giới Lv.1→100 mở 1→5 Slot Role; EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135/5p; Phế Tu Vi 1.000 EXP=100 LT (gộp vào /exchange) & Thẻ Cấp Độ /rank (gộp vào /profile).',
+    '• 8 mốc Level Roles: Lv.5 Ảnh, Lv.10 Stream, Lv.20 Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External. Mode: /santhu, /truytinh, /batdiep (Lv.1), /thuongdoan (Lv.45), /tulong (Lv.75).',
+    '• Wiki https://wiki.thodong.com/ (/meta/) & https://realm.thodong.com. Ver 3.1: /santhu 24/7, PA B2 /quaytran, 74/74 Nền HN, C1 Silky Velvet & dọn lệnh Tier-1 (71/100 ON). Fuyumi giữ Độc Bản Cửu Vĩ Hồng Hồ.',
   ].join('\n'),
 
   v30_economy_meta: [
@@ -152,10 +152,17 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   ].join('\n'),
 
   signature_phap_tuong: [
-    '[ĐÀI QUAY TRẤN BỂ TỔNG ROLL R1–R5, HUYẾT VỰC VAMPIRE & PHÁP TƯỚNG THÁI SƠ] (/quaytran, /phaptuong, /autoroll):',
-    '• /quaytran v3.0 là Bể Tổng Roll (881 món công khai): 219 Cứu Cực (73 Pet HN gồm 5 Vampire + 15 Huyết Vực; 0.0065% miễn Luck, Hard Pity 9.580, 4:1:0 R1–R5) + 50% Pháp Bảo (391) + 50% Lãnh Địa (271: Linh Vực/Thần Thức/Thần Cảnh gồm 60 món v3.0). 3 TT=15 Vé, 200 LT/Vé, 10x=9 Vé/1.800 LT; /autoroll loai:signature (+10% LT, 0% nếu dùng Vé).',
-    '• Luật 6-Cứu-Cực Vampire: 100% Huyết Vực Cứu Cực (Khắc Ấn D–S) + 70% Pháp Bảo Cứu Cực (0% Set PB). Thiên Thần khác chủ 1.14x & Set 2/3. Dạng 2 (80 TT+80k LT) & Dạng 3 (160 TT+180k LT).',
-    '• /phaptuong: 30 nhánh (100%→200%), Thái Sơ 3/3 (300%→400% MAX); 7 bậc Linh Nguyên chốt UTC+7, ghép 5:1/25:1 (khóa HN); bảo vệ phôi Pet sở hữu Trấn/Huyết Vực Cứu Cực.',
+    '[ĐÀI QUAY TRẤN PA B2 R1–R5, HUYẾT VỰC VAMPIRE & PHÁP TƯỚNG] (/quaytran, /phaptuong, /autoroll):',
+    '• /quaytran Bể Tổng Roll (881 món): 219 Cứu Cực (73 Pet HN gồm 5 Vampire + 15 Huyết Vực; 0.0065% miễn Luck, Hard Pity 9.580, 4:1:0 R1–R5) + 50% Pháp Bảo (391) + 50% Lãnh Địa (271). Giá PA B2: 3 TT=15 Vé (không giới hạn ngày), 225 LT/Vé, 10x=9 Vé/2.000 LT, Gói 15 Vé=3.375 LT (mua LT tối đa 15 Vé/ngày); /autoroll loai:signature (+10% LT=2.200 LT, 0% nếu dùng Vé).',
+    '• Luật 6-Cứu-Cực Vampire: 100% Huyết Vực + 70% Pháp Bảo Cứu Cực (0% Set PB). Thiên Thần khác chủ 1.14x & Set 2/3. Dạng 2 (80 TT+80k LT) & Dạng 3 (160 TT+180k LT).',
+    '• /phaptuong: 30 nhánh (100%→200%), Thái Sơ 3/3 (300%→400%); 7 bậc Linh Nguyên (khóa ghép HN).',
+  ].join('\n'),
+
+  v31_santhu_pab2: [
+    '[VER 3.1: /SANTHU 24/7, SOFT-DECAY, C1 SILKY VELVET & LỆNH GỘP TIER-1]:',
+    '• /santhu 24/7: 10 Khu Nguyên Tố (tách Hư Không & Hỗn Độn) × 3 Tầng (100/130/150 LT nền), Địa Mạch 4h (+25% Ma Hồn Tinh). Soft-Decay 100/60/30/15% sàn vĩnh viễn (trận 1..20/21..50/51..100/101+, 0% Role %LT, reset UTC+7).',
+    '• Đồ Giám Ma Thú (+1%→+15% PvE, 0% PvP), Alpha Đột Kích mỗi 12–15 trận (Phá Chiêu/Phản Kích/Né Tránh: 1.5x LT + 2x MHT; Hương Dụ 1.500 LT rút còn 6–8 trận & trần Bond +25→+40/ngày), Lò Hồn Tinh (cấm Linh Nguyên HN), Truy Nã 3.500/7.500 LT (<=3/d).',
+    '• Màu C1 Silky Velvet + HP /battle Phương án A + 74/74 Nền HN. Lệnh Tier-1 (71/100): /giveaway, /music, /sticky, /farm (autofarm), /roll (autosell), /profile (rank), /exchange (doiqua); giữ /qr, /play, /giveaway_create.',
   ].join('\n'),
 
   dongphu_thutrieu: [
@@ -532,6 +539,33 @@ export const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'qua 3.0', w: 7 },
     { kw: 'gen-2', w: 6 },
     { kw: 'gen 2', w: 6 },
+  ],
+  v31_santhu_pab2: [
+    { kw: '3.1', w: 8 },
+    { kw: 'v3.1', w: 9 },
+    { kw: 'ver 3.1', w: 9 },
+    { kw: 'santhu', w: 9 },
+    { kw: 'san thu', w: 9 },
+    { kw: 'ma hon tinh', w: 8 },
+    { kw: 'do giam ma thu', w: 8 },
+    { kw: 'alpha dot kich', w: 8 },
+    { kw: 'pha chieu', w: 6 },
+    { kw: 'lo hon tinh', w: 8 },
+    { kw: 'huong du', w: 7 },
+    { kw: 'truy na', w: 7 },
+    { kw: 'soft decay', w: 7 },
+    { kw: 'soft-decay', w: 7 },
+    { kw: 'pa b2', w: 8 },
+    { kw: '225 lt', w: 7 },
+    { kw: '2000 lt', w: 6 },
+    { kw: '3375 lt', w: 7 },
+    { kw: '15 ve/ngay', w: 8 },
+    { kw: 'silky velvet', w: 7 },
+    { kw: 'phuong an a', w: 6 },
+    { kw: 'tier 1', w: 6 },
+    { kw: 'tier-1', w: 6 },
+    { kw: 'gop lenh', w: 7 },
+    { kw: 'nen hon nguyen', w: 6 },
   ],
   v28_van_gioi_chinh_do: [
     { kw: 'van gioi chinh do', w: 8 },
