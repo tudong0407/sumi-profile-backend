@@ -7,7 +7,11 @@
 
 import { supabase as _supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
-import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import {
+  adjustUserLinhThachAtomic,
+  adjustInventoryQtyAtomic,
+  adjustUserSignatureTicketsAtomic,
+} from '../utils/atomicLedger.js';
 import { V19_CDN_BASE } from '../data/v19DungeonCatalog.js';
 let supabase = _supabase;
 import { LATEST_VERSION, getChangelogPayload, getUpdateAckReward, getUpdateAckBundle } from '../data/changelogs.js';
@@ -71,8 +75,91 @@ export const V30_UPDATE_GIFT_BUNDLE = Object.freeze({
   summary: '+50.000 LT + 5× Thẻ Reset Tháp Đơn + 5× Thẻ Reset Tháp 3 + 1× Thẻ Reset Tournament',
 });
 
+export const V31_UPDATE_GIFT_BUNDLE = Object.freeze({
+  linh_thach: 30000,
+  locked_pet_wallet_lt: 30000,
+  realm_starter_tl: 0,
+  signature_tickets: 15,
+  santhu_ma_hon_tinh: 30,
+  santhu_lure_count: 2,
+  santhu_lure_charges: 40,
+  red_gold_crystals: 0,
+  farm_essence: 0,
+  items: Object.freeze([
+    Object.freeze({
+      item_id: 'potion_luck_supreme',
+      item_category: 'consumable',
+      quantity: 1,
+      ignore_cap: true,
+      label: 'Hồng Mông Khí Vận Dịch',
+    }),
+    Object.freeze({
+      item_id: 'tower_reset_card',
+      item_category: 'consumable',
+      quantity: 3,
+      ignore_cap: true,
+      label: 'Thẻ Tẩy Tủy Tháp Thí Luyện',
+    }),
+    Object.freeze({
+      item_id: 'team_tower_reset_card',
+      item_category: 'consumable',
+      quantity: 3,
+      ignore_cap: true,
+      label: 'Thẻ Tẩy Tủy Tam Thú',
+    }),
+    Object.freeze({
+      item_id: 'dungeon_reset_card',
+      item_category: 'consumable',
+      quantity: 1,
+      ignore_cap: true,
+      label: 'Thẻ Reset Bí Cảnh',
+    }),
+    Object.freeze({
+      item_id: 'tournament_reset_card',
+      item_category: 'consumable',
+      quantity: 1,
+      ignore_cap: true,
+      label: 'Thẻ Chiêu Chiến Vạn Giới',
+    }),
+    Object.freeze({
+      item_id: 'wish_silk_ribbon',
+      item_category: 'consumable',
+      quantity: 2,
+      ignore_cap: true,
+      label: 'Dải Lụa Cầu Phúc Miễn Phí',
+    }),
+    Object.freeze({
+      item_id: 'frost_crystal',
+      item_category: 'avatar_frame',
+      quantity: 1,
+      ignore_cap: true,
+      label: 'Khung Hàn Băng Lưu Ly',
+    }),
+  ]),
+  summary:
+    '+30.000 LT + 30.000 LT Ví Pet Khóa + 15× Vé Cầu Trận + 2× Hương Dụ (40 lượt) + 30× Ma Hồn Tinh + 1× Hồng Mông Khí Vận Dịch + 3× Tháp Đơn + 3× Tháp 3 + 1× Bí Cảnh + 1× Tournament + 2× Dải Lụa Cầu Phúc + Khung Hàn Băng Lưu Ly',
+});
+
 export function resolveUpdateAckBundle(version = LATEST_VERSION) {
   const cleanVer = String(version || LATEST_VERSION).trim().replace(/^v/i, '');
+  if (cleanVer === '3.1') {
+    const fromLog = getUpdateAckBundle(cleanVer);
+    const ids = new Set((Array.isArray(fromLog?.items) ? fromLog.items : []).map((it) => it?.item_id));
+    if (
+      Number(fromLog?.linh_thach || 0) === 30000
+      && Number(fromLog?.locked_pet_wallet_lt || 0) === 30000
+      && Number(fromLog?.signature_tickets || 0) === 15
+      && Number(fromLog?.santhu_ma_hon_tinh || 0) === 30
+      && Number(fromLog?.santhu_lure_charges || 0) === 40
+      && ids.has('frost_crystal')
+    ) {
+      return fromLog;
+    }
+    return {
+      ...V31_UPDATE_GIFT_BUNDLE,
+      items: V31_UPDATE_GIFT_BUNDLE.items.map((it) => ({ ...it })),
+    };
+  }
   if (cleanVer === '3.0') {
     const fromLog = getUpdateAckBundle(cleanVer);
     const ids = new Set((Array.isArray(fromLog?.items) ? fromLog.items : []).map((it) => it?.item_id));
@@ -363,14 +450,171 @@ export async function checkUpdateGate(userId, options = {}) {
   }
 }
 
-async function grantInventoryItemIgnoreCap(userId, itemId, itemCategory, deltaQty) {
+async function grantInventoryItemIgnoreCap(userId, itemId, itemCategory, deltaQty, nowIso = new Date().toISOString()) {
   const addQty = Math.max(0, Math.floor(Number(deltaQty || 0)));
-  if (!supabase || addQty <= 0) return addQty;
-  const invRes = await adjustInventoryQtyAtomic(userId, itemId, itemCategory || 'consumable', addQty, null, { client: supabase });
+  if (!supabase || addQty <= 0) {
+    return { item_id: itemId, item_category: itemCategory || 'consumable', quantity: addQty, totalNow: addQty, invCredited: false, frameNewlyInserted: false, alreadyOwnedFrame: false };
+  }
+  const cat = itemCategory || 'consumable';
+  let frameNewlyInserted = false;
+  let alreadyOwnedFrame = false;
+
+  if (cat === 'avatar_frame') {
+    const { data: existingFrame, error: readFrameErr } = await supabase
+      .from('user_frames')
+      .select('frame_id, purchased_at')
+      .eq('user_id', userId)
+      .eq('frame_id', itemId)
+      .maybeSingle();
+    if (readFrameErr) {
+      throw new Error(`Update ack user_frames read failed (${itemId}): ${readFrameErr.message}`);
+    }
+    if (!existingFrame) {
+      const { error: upsertFrameErr } = await supabase
+        .from('user_frames')
+        .upsert(
+          { user_id: userId, frame_id: itemId, purchased_at: nowIso },
+          { onConflict: 'user_id,frame_id' },
+        );
+      if (upsertFrameErr) {
+        throw new Error(`Update ack user_frames upsert failed (${itemId}): ${upsertFrameErr.message}`);
+      }
+      frameNewlyInserted = true;
+    } else {
+      // Preserve pre-existing frame row & original purchased_at (never clobber or delete on rollback)
+      alreadyOwnedFrame = true;
+    }
+    return {
+      item_id: itemId,
+      item_category: cat,
+      quantity: alreadyOwnedFrame ? 0 : 1,
+      totalNow: 1,
+      invCredited: false,
+      frameNewlyInserted,
+      alreadyOwnedFrame,
+    };
+  }
+
+  const invRes = await adjustInventoryQtyAtomic(userId, itemId, cat, addQty, null, { client: supabase });
   if (!invRes.ok) {
     throw new Error(`Update ack inventory failed (${itemId}): ${invRes.error || 'UNKNOWN'}`);
   }
-  return invRes.newQty;
+  return {
+    item_id: itemId,
+    item_category: cat,
+    quantity: addQty,
+    totalNow: invRes.newQty,
+    invCredited: true,
+    frameNewlyInserted: false,
+    alreadyOwnedFrame: false,
+  };
+}
+
+async function grantSanthuRewardsAtomic(userId, addMht, addLureCharges, nowIso = new Date().toISOString()) {
+  const mhtDelta = Math.max(0, Math.floor(Number(addMht || 0)));
+  const lureDelta = Math.max(0, Math.floor(Number(addLureCharges || 0)));
+  if (!supabase || (mhtDelta <= 0 && lureDelta <= 0)) {
+    return { applied: false, inserted: false, mhtDelta: 0, lureDelta: 0, totalMht: 0, totalLureCharges: 0 };
+  }
+  const MAX_ATTEMPTS = 8;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const { data: existing, error: readErr } = await supabase
+      .from('santhu_user_state')
+      .select('ma_hon_tinh, lure_charges')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (readErr) {
+      throw new Error(`Update ack santhu_user_state read failed: ${readErr.message}`);
+    }
+    if (!existing) {
+      const { error: insErr } = await supabase
+        .from('santhu_user_state')
+        .insert({
+          user_id: userId,
+          ma_hon_tinh: mhtDelta,
+          lure_charges: lureDelta,
+          updated_at: nowIso,
+        });
+      if (!insErr) {
+        return {
+          applied: true,
+          inserted: true,
+          mhtDelta,
+          lureDelta,
+          totalMht: mhtDelta,
+          totalLureCharges: lureDelta,
+        };
+      }
+      if (insErr.code === '23505' || /duplicate/i.test(insErr.message || '')) continue;
+      throw new Error(`Update ack santhu_user_state insert failed: ${insErr.message}`);
+    }
+    const curMht = Math.max(0, Math.floor(Number(existing.ma_hon_tinh || 0)));
+    const curLure = Math.max(0, Math.floor(Number(existing.lure_charges || 0)));
+    const nextMht = curMht + mhtDelta;
+    const nextLure = curLure + lureDelta;
+    const { data: updated, error: updErr } = await supabase
+      .from('santhu_user_state')
+      .update({ ma_hon_tinh: nextMht, lure_charges: nextLure, updated_at: nowIso })
+      .eq('user_id', userId)
+      .eq('ma_hon_tinh', curMht)
+      .eq('lure_charges', curLure)
+      .select('ma_hon_tinh, lure_charges')
+      .maybeSingle();
+    if (updErr) {
+      throw new Error(`Update ack santhu_user_state update failed: ${updErr.message}`);
+    }
+    const updRow = Array.isArray(updated) ? updated[0] : updated;
+    if (updRow) {
+      return {
+        applied: true,
+        inserted: false,
+        mhtDelta,
+        lureDelta,
+        totalMht: Number(updRow.ma_hon_tinh ?? nextMht),
+        totalLureCharges: Number(updRow.lure_charges ?? nextLure),
+      };
+    }
+  }
+  throw new Error('Update ack santhu_user_state CAS conflict exhausted retries');
+}
+
+async function rollbackSanthuRewardsAtomic(userId, santhuRec) {
+  if (!supabase || !santhuRec?.applied) return { ok: true };
+  try {
+    if (santhuRec.inserted) {
+      const { error } = await supabase.from('santhu_user_state').delete().eq('user_id', userId);
+      if (error) return { ok: false, error: error.message };
+      return { ok: true };
+    }
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const { data: existing, error: readErr } = await supabase
+        .from('santhu_user_state')
+        .select('ma_hon_tinh, lure_charges')
+        .eq('user_id', userId)
+        .maybeSingle();
+      if (readErr) return { ok: false, error: readErr.message };
+      if (!existing) return { ok: true };
+      const curMht = Math.max(0, Math.floor(Number(existing.ma_hon_tinh || 0)));
+      const curLure = Math.max(0, Math.floor(Number(existing.lure_charges || 0)));
+      const { data: updated, error: updErr } = await supabase
+        .from('santhu_user_state')
+        .update({
+          ma_hon_tinh: Math.max(0, curMht - santhuRec.mhtDelta),
+          lure_charges: Math.max(0, curLure - santhuRec.lureDelta),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('user_id', userId)
+        .eq('ma_hon_tinh', curMht)
+        .eq('lure_charges', curLure)
+        .select('ma_hon_tinh')
+        .maybeSingle();
+      if (updErr) return { ok: false, error: updErr.message };
+      if (updated) return { ok: true };
+    }
+    return { ok: false, error: 'SANTHU_ROLLBACK_CAS_CONFLICT' };
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err) };
+  }
 }
 
 async function maybeGrantV28RealmStarterTl(cleanId, targetVersion, now, options = {}) {
@@ -421,6 +665,10 @@ export async function acknowledgeUpdate(userId, options = {}) {
     const bundle = resolveUpdateAckBundle(targetVersion);
     const rawRewardLt = Number(bundle.linh_thach || 0);
     const rawRewardLockedWalletLt = Number(bundle.locked_pet_wallet_lt || 0);
+    const rawRewardTickets = Math.max(0, Math.floor(Number(bundle.signature_tickets || 0)));
+    const rawRewardSanthuMht = Math.max(0, Math.floor(Number(bundle.santhu_ma_hon_tinh || 0)));
+    const rawRewardSanthuLureCount = Math.max(0, Math.floor(Number(bundle.santhu_lure_count || 0)));
+    const rawRewardSanthuLureCharges = Math.max(0, Math.floor(Number(bundle.santhu_lure_charges || 0)));
     const rawRewardTt = Number(bundle.red_gold_crystals || 0);
     const rawRewardEssence = Number(bundle.farm_essence || 0);
     const rawRewardItems = bundle.items || [];
@@ -452,6 +700,9 @@ export async function acknowledgeUpdate(userId, options = {}) {
             needs_update_ack: 'false',
             granted_lt: 0,
             granted_locked_pet_wallet_lt: 0,
+            granted_signature_tickets: 0,
+            granted_santhu_ma_hon_tinh: 0,
+            granted_santhu_lure_charges: 0,
             granted_tt: 0,
             granted_farm_essence: 0,
             granted_items: [],
@@ -464,6 +715,9 @@ export async function acknowledgeUpdate(userId, options = {}) {
         const eligibility = checkUpdateGiftEligibility(cleanId, mUser, now);
         const rewardLt = eligibility.eligible ? rawRewardLt : 0;
         const rewardLockedWalletLt = eligibility.eligible ? rawRewardLockedWalletLt : 0;
+        const rewardTickets = eligibility.eligible ? rawRewardTickets : 0;
+        const rewardSanthuMht = eligibility.eligible ? rawRewardSanthuMht : 0;
+        const rewardSanthuLureCharges = eligibility.eligible ? rawRewardSanthuLureCharges : 0;
         const rewardTt = eligibility.eligible ? rawRewardTt : 0;
         const rewardEssence = eligibility.eligible ? rawRewardEssence : 0;
         const rewardItems = eligibility.eligible ? rawRewardItems : [];
@@ -476,13 +730,20 @@ export async function acknowledgeUpdate(userId, options = {}) {
         }
         mUser.last_seen_update_version = targetVersion;
         mUser.linh_thach += rewardLt;
+        mUser.signature_tickets = Number(mUser.signature_tickets || 0) + rewardTickets;
+        mUser.santhu_ma_hon_tinh = Number(mUser.santhu_ma_hon_tinh || 0) + rewardSanthuMht;
+        mUser.santhu_lure_charges = Number(mUser.santhu_lure_charges || 0) + rewardSanthuLureCharges;
         mUser.red_gold_crystals += rewardTt;
         mUser.farm_essence += rewardEssence;
         const mInv = memUpdateInventory.get(cleanId) || {};
         const grantedItems = [];
         for (const it of rewardItems) {
-          mInv[it.item_id] = Number(mInv[it.item_id] || 0) + Number(it.quantity || 1);
-          grantedItems.push({ item_id: it.item_id, quantity: it.quantity, ignore_cap: Boolean(it.ignore_cap), total_now: mInv[it.item_id], label: it.label });
+          if (it.item_category === 'avatar_frame') {
+            grantedItems.push({ item_id: it.item_id, item_category: 'avatar_frame', quantity: it.quantity, ignore_cap: true, total_now: 1, label: it.label });
+          } else {
+            mInv[it.item_id] = Number(mInv[it.item_id] || 0) + Number(it.quantity || 1);
+            grantedItems.push({ item_id: it.item_id, item_category: it.item_category || 'consumable', quantity: it.quantity, ignore_cap: Boolean(it.ignore_cap), total_now: mInv[it.item_id], label: it.label });
+          }
         }
         memUpdateInventory.set(cleanId, mInv);
         setAckCache(cleanId, targetVersion);
@@ -504,6 +765,9 @@ export async function acknowledgeUpdate(userId, options = {}) {
           gift_ineligible_reasons: eligibility.reasons,
           granted_lt: rewardLt,
           granted_locked_pet_wallet_lt: rewardLockedWalletLt,
+          granted_signature_tickets: rewardTickets,
+          granted_santhu_ma_hon_tinh: rewardSanthuMht,
+          granted_santhu_lure_charges: rewardSanthuLureCharges,
           granted_realm_starter_tl: grantedRealmStarterTl,
           granted_tt: rewardTt,
           granted_farm_essence: rewardEssence,
@@ -588,6 +852,10 @@ export async function acknowledgeUpdate(userId, options = {}) {
     const eligibility = checkUpdateGiftEligibility(cleanId, userForEligibility, now);
     const rewardLt = eligibility.eligible ? rawRewardLt : 0;
     const rewardLockedWalletLt = eligibility.eligible ? rawRewardLockedWalletLt : 0;
+    const rewardTickets = eligibility.eligible ? rawRewardTickets : 0;
+    const rewardSanthuMht = eligibility.eligible ? rawRewardSanthuMht : 0;
+    const rewardSanthuLureCount = eligibility.eligible ? rawRewardSanthuLureCount : 0;
+    const rewardSanthuLureCharges = eligibility.eligible ? rawRewardSanthuLureCharges : 0;
     const rewardTt = eligibility.eligible ? rawRewardTt : 0;
     const rewardEssence = eligibility.eligible ? rawRewardEssence : 0;
     const rewardItems = eligibility.eligible ? rawRewardItems : [];
@@ -649,43 +917,135 @@ export async function acknowledgeUpdate(userId, options = {}) {
     };
 
     let finalBal = Number(updatedRow.linh_thach ?? currentBal);
+    let ltCredited = false;
     if (rewardLt > 0) {
       const ltRes = await adjustUserLinhThachAtomic(cleanId, rewardLt, { client: supabase });
       if (!ltRes.ok) {
         await revertCas();
         throw new Error(`Update ack LT credit failed: ${ltRes.error || 'UNKNOWN'}`);
       }
+      ltCredited = true;
       finalBal = Number(ltRes.newBalance ?? (currentBal + rewardLt));
     }
 
-    // Cấp locked_pet_wallet_lt & vật phẩm quà tặng SAU khi CAS last_seen_update_version thành công (tránh double-grant race)
-    if (rewardLockedWalletLt > 0) {
-      const lockRes = await grantLockedPetWalletLt(cleanId, rewardLockedWalletLt);
-      if (!lockRes?.success) {
-        if (rewardLt > 0) {
-          await adjustUserLinhThachAtomic(cleanId, -rewardLt, { client: supabase }).catch(() => {});
-        }
-        await revertCas();
-        throw new Error(`Grant locked_pet_wallet_lt failed after CAS: ${lockRes?.error || 'UNKNOWN'}`);
-      }
-    }
+    const grantedRecords = [];
+    let ticketsCredited = false;
+    let finalTickets = 0;
+    let santhuRec = { applied: false, inserted: false, mhtDelta: 0, lureDelta: 0, totalMht: 0, totalLureCharges: 0 };
 
-    // Cấp vật phẩm quà tặng — BỎ QUA GIỚI HẠN TRẦN (ví dụ +5 Thẻ Reset Tháp Đơn, +5 Thẻ Reset Tháp 3, +1 Thẻ Tournament đẩy thẳng vào túi!)
+    const compensateAndMaybeRevertCas = async (reason, extraFailures = []) => {
+      const rollbackFailures = [...extraFailures];
+      if (santhuRec.applied) {
+        const srRb = await rollbackSanthuRewardsAtomic(cleanId, santhuRec);
+        if (!srRb.ok) rollbackFailures.push({ step: 'santhu_user_state', error: srRb.error });
+      }
+      if (ticketsCredited && rewardTickets > 0) {
+        const tkRb = await adjustUserSignatureTicketsAtomic(cleanId, -rewardTickets, { client: supabase }).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+        if (!tkRb?.ok) rollbackFailures.push({ step: 'signature_tickets', error: tkRb?.error || 'FAILED' });
+      }
+      for (let i = grantedRecords.length - 1; i >= 0; i -= 1) {
+        const rec = grantedRecords[i];
+        if (rec.frameNewlyInserted) {
+          const { error: dfErr } = await supabase.from('user_frames').delete().eq('user_id', cleanId).eq('frame_id', rec.item_id);
+          if (dfErr) rollbackFailures.push({ step: 'user_frames_delete', item_id: rec.item_id, error: dfErr.message });
+        }
+        if (rec.invCredited && rec.quantity > 0) {
+          const invRb = await adjustInventoryQtyAtomic(cleanId, rec.item_id, rec.item_category || 'consumable', -Math.abs(rec.quantity), null, { client: supabase }).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+          if (!invRb?.ok) rollbackFailures.push({ step: 'user_inventory_debit', item_id: rec.item_id, error: invRb?.error || 'FAILED' });
+        }
+      }
+      if (ltCredited && rewardLt > 0) {
+        const ltRb = await adjustUserLinhThachAtomic(cleanId, -rewardLt, { client: supabase }).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+        if (!ltRb?.ok) rollbackFailures.push({ step: 'linh_thach_debit', error: ltRb?.error || 'FAILED' });
+      }
+      if (rollbackFailures.length === 0) {
+        await revertCas();
+      } else {
+        setAckCache(cleanId, targetVersion);
+        console.error('[UpdateGate][CRITICAL_RECONCILIATION_REQUIRED]', { userId: cleanId, targetVersion, reason, rollbackFailures });
+      }
+    };
+
+    // Cấp vật phẩm quà tặng — BỎ QUA GIỚI HẠN TRẦN (user_frames giữ nguyên purchased_at nếu đã có)
     const grantedItems = [];
     try {
       for (const it of rewardItems) {
-        const nextQty = await grantInventoryItemIgnoreCap(cleanId, it.item_id, it.item_category || 'consumable', it.quantity);
-        grantedItems.push({ item_id: it.item_id, item_category: it.item_category || 'consumable', quantity: it.quantity, total_now: nextQty, label: it.label });
+        const rec = await grantInventoryItemIgnoreCap(cleanId, it.item_id, it.item_category || 'consumable', it.quantity, nowIso);
+        grantedRecords.push(rec);
+        grantedItems.push({
+          item_id: it.item_id,
+          item_category: rec.item_category,
+          quantity: rec.quantity,
+          total_now: rec.totalNow,
+          label: it.label,
+          already_owned: Boolean(rec.alreadyOwnedFrame),
+        });
+      }
+      if (rewardTickets > 0) {
+        const tktRes = await adjustUserSignatureTicketsAtomic(cleanId, rewardTickets, { client: supabase });
+        if (!tktRes?.ok) {
+          throw new Error(`Update ack signature_tickets credit failed: ${tktRes?.error || 'UNKNOWN'}`);
+        }
+        ticketsCredited = true;
+        finalTickets = Number(tktRes.newBalance ?? rewardTickets);
+      }
+      if (rewardSanthuMht > 0 || rewardSanthuLureCharges > 0) {
+        santhuRec = await grantSanthuRewardsAtomic(cleanId, rewardSanthuMht, rewardSanthuLureCharges, nowIso);
       }
     } catch (itemGrantErr) {
-      for (const gi of grantedItems) {
-        await adjustInventoryQtyAtomic(cleanId, gi.item_id, gi.item_category || 'consumable', -Math.abs(Number(gi.quantity || 0)), null, { client: supabase }).catch(() => {});
-      }
-      if (rewardLt > 0) {
-        await adjustUserLinhThachAtomic(cleanId, -rewardLt, { client: supabase }).catch(() => {});
-      }
-      await revertCas();
+      await compensateAndMaybeRevertCas(itemGrantErr?.message || String(itemGrantErr));
       throw itemGrantErr;
+    }
+
+    // Cấp locked_pet_wallet_lt SAU khi CAS & vật phẩm thành công (xác minh & rollback chống double-claim!)
+    if (rewardLockedWalletLt > 0) {
+      let prevLockedWalletLt = null;
+      try {
+        const { data: preQp } = await supabase
+          .from('user_quanli_profiles')
+          .select('locked_pet_wallet_lt')
+          .eq('user_id', cleanId)
+          .maybeSingle();
+        if (preQp && preQp.locked_pet_wallet_lt !== undefined && preQp.locked_pet_wallet_lt !== null) {
+          prevLockedWalletLt = Math.max(0, Math.floor(Number(preQp.locked_pet_wallet_lt || 0)));
+        }
+      } catch {
+        prevLockedWalletLt = null;
+      }
+      let lockRes = null;
+      let lockErr = null;
+      try {
+        lockRes = await grantLockedPetWalletLt(cleanId, rewardLockedWalletLt);
+      } catch (err) {
+        lockErr = err;
+      }
+      if (lockErr || !lockRes?.success) {
+        const lockedRbFailures = [];
+        try {
+          const { data: postQp, error: postQpErr } = await supabase
+            .from('user_quanli_profiles')
+            .select('locked_pet_wallet_lt')
+            .eq('user_id', cleanId)
+            .maybeSingle();
+          if (postQpErr && lockErr) {
+            lockedRbFailures.push({ step: 'locked_pet_wallet_lt_verify', error: postQpErr.message });
+          } else if (postQp && postQp.locked_pet_wallet_lt !== null && postQp.locked_pet_wallet_lt !== undefined) {
+            const curLocked = Math.max(0, Math.floor(Number(postQp.locked_pet_wallet_lt || 0)));
+            if (curLocked > (prevLockedWalletLt ?? 0)) {
+              const { error: rbErr } = await supabase
+                .from('user_quanli_profiles')
+                .update({ locked_pet_wallet_lt: Math.max(0, curLocked - rewardLockedWalletLt), updated_at: new Date().toISOString() })
+                .eq('user_id', cleanId)
+                .eq('locked_pet_wallet_lt', curLocked);
+              if (rbErr) lockedRbFailures.push({ step: 'locked_pet_wallet_lt_debit', error: rbErr.message });
+            }
+          }
+        } catch (ex) {
+          if (lockErr) lockedRbFailures.push({ step: 'locked_pet_wallet_lt_verify', error: ex?.message || String(ex) });
+        }
+        await compensateAndMaybeRevertCas(`Grant locked_pet_wallet_lt failed: ${lockErr?.message || lockRes?.error || 'UNKNOWN'}`, lockedRbFailures);
+        throw new Error(`Grant locked_pet_wallet_lt failed after CAS: ${lockErr?.message || lockRes?.error || 'UNKNOWN'}`);
+      }
     }
     setAckCache(cleanId, targetVersion);
     if (grantedItems.length > 0) {
@@ -727,11 +1087,18 @@ export async function acknowledgeUpdate(userId, options = {}) {
 
     const rewardLines = [
       ...(rewardLt > 0 ? [`• **+${rewardLt.toLocaleString('vi-VN')}** ${lt} Linh Thạch *(Ví: **${finalBal.toLocaleString('vi-VN')} LT**)*`] : []),
-      ...(rewardLockedWalletLt > 0 ? [`• **+${rewardLockedWalletLt.toLocaleString('vi-VN')}** ${em('pet_wallet_pouch', lt)} **Quỹ Ví Tiêu Vặt Pet (Khóa V2.0)**`] : []),
+      ...(rewardLockedWalletLt > 0 ? [`• **+${rewardLockedWalletLt.toLocaleString('vi-VN')}** ${em('pet_wallet_pouch', lt)} **Quỹ Ví Tiêu Vặt Pet (Khóa)**`] : []),
+      ...(rewardTickets > 0 ? [`• **+${rewardTickets}** ${em('ve_cau_tran', em('su_gacha_dice'))} **Vé Cầu Trận** *(Hiện có: **${finalTickets}**)*`] : []),
+      ...(rewardSanthuLureCharges > 0 ? [`• **+${rewardSanthuLureCount || Math.floor(rewardSanthuLureCharges / 20)}×** ${em('santhu_lure', em('su_sparkle'))} **Hương Dụ Thú Linh** *(+${rewardSanthuLureCharges} lượt • tổng **${santhuRec.totalLureCharges}** lượt)*`] : []),
+      ...(rewardSanthuMht > 0 ? [`• **+${rewardSanthuMht}** ${em('ma_hon_tinh', em('evo_crystal'))} **Ma Hồn Tinh** *(Kho `/santhu`: **${santhuRec.totalMht}**)*`] : []),
       ...(starterLine ? [starterLine] : []),
       ...(rewardTt > 0 ? [`• **+${rewardTt}** ${em('red_gold_crystal', em('su_sparkle'))} Xích Kim Tinh Thạch (TT) *(Hiện có: **${finalTt} TT**)*`] : []),
       ...(rewardEssence > 0 ? [`• **+${rewardEssence.toLocaleString('vi-VN')}** ${farmEmoji('farm_essence') || em('su_sprout')} Linh Quả *(Hiện có: **${finalEss.toLocaleString('vi-VN')}**)*`] : []),
-      ...grantedItems.map((gi) => `• **+${gi.quantity}** ${em(gi.item_id, em('su_sparkle'))} **${gi.label || gi.item_id}** *(Hiện có trong túi: **${gi.total_now}** — quà không giới hạn trần)*`),
+      ...grantedItems.map((gi) => (
+        gi.already_owned
+          ? `• ${em(gi.item_id, em('su_sparkle'))} **${gi.label || gi.item_id}** *(đã sở hữu từ trước — giữ nguyên)*`
+          : `• **+${gi.quantity}** ${em(gi.item_id, em('su_sparkle'))} **${gi.label || gi.item_id}** *(Hiện có trong túi: **${gi.total_now}** — quà không giới hạn trần)*`
+      )),
     ];
 
     return {
@@ -743,15 +1110,19 @@ export async function acknowledgeUpdate(userId, options = {}) {
       gift_ineligible_reasons: [],
       granted_lt: rewardLt,
       granted_locked_pet_wallet_lt: rewardLockedWalletLt,
+      granted_signature_tickets: rewardTickets,
+      granted_santhu_ma_hon_tinh: rewardSanthuMht,
+      granted_santhu_lure_charges: rewardSanthuLureCharges,
       granted_realm_starter_tl: grantedRealmStarterTl,
       granted_tt: rewardTt,
       granted_farm_essence: rewardEssence,
       granted_items: grantedItems,
       already_acknowledged: false,
       linh_thach: finalBal,
+      signature_tickets: finalTickets,
       red_gold_crystals: finalTt,
       farm_essence: finalEss,
-      message: `${em('su_sparkle')} **Xác nhận cập nhật v${targetVersion} thành công & nhận trọn gói quà mở bản!**\n${rewardLines.join('\n')}\nToàn bộ lệnh tu luyện đã sẵn sàng — chúc đạo hữu tu luyện vui vẻ!`,
+      message: `${em('su_sparkle')} **Xác nhận cập nhật v${targetVersion} thành công & nhận trọn gói quà Noel!**\n${rewardLines.join('\n')}\nToàn bộ lệnh tu luyện đã sẵn sàng — chúc đạo hữu Giáng Sinh an lành!`,
     };
   });
 }

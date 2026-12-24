@@ -110,7 +110,8 @@ test('buildSanthuV31Command builds <= 68 element BotGhost V8 graph with 15m shie
   assert.ok(expiredNode, 'Missing 15m shield node err_expired_15m_msg');
 
   const editNodes = cmd.elements.filter((e) => e && !e.source && e.data?.data?.target?.editId === 'st_msg_0');
-  assert.ok(editNodes.length >= 7, 'Expected editId targets on interactive handlers');
+  // 6 interactive editId handlers (read-only st_btn_codex is ephemeral so Ver 4.0 Ack Gate fits <= 68/68 elements)
+  assert.ok(editNodes.length >= 6, 'Expected editId targets on interactive handlers');
   for (const en of editNodes) {
     assert.equal(en.data.data.success_handles, true);
     const hasErrEdge = cmd.elements.some(

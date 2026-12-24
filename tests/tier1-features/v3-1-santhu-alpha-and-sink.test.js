@@ -335,7 +335,11 @@ test('Alpha triggers every 12-15 hunts normally and 6-8 hunts with Hương Dụ,
     }
     assert.equal(triggerCount, 1);
     assert.ok(triggeredAt >= 12 && triggeredAt <= 15, `Expected trigger in 12..15, got ${triggeredAt}`);
-    assert.ok(alphaEvent && alphaEvent.requiredAction);
+    assert.ok(alphaEvent && alphaEvent.omenText);
+    assert.equal(alphaEvent.requiredAction, undefined, 'requiredAction must NOT leak on wire payload');
+
+    const storedAlpha = JSON.parse(mock._tables.santhuState.get('u_alpha_1').alpha_pending_counter);
+    assert.ok(storedAlpha.action, 'Expected alpha action persisted server-side');
 
     // While Alpha is pending, regular hunt must block cleanly with 409 ALPHA_PENDING
     const blocked = await runSanthuHunt('u_alpha_1', { zoneKey: 'Kim', tier: 1 }, { nowMs: nowMs + 60000 });
@@ -345,7 +349,7 @@ test('Alpha triggers every 12-15 hunts normally and 6-8 hunts with Hương Dụ,
 
     // Correct human counter (>= 1200ms) awards 1.5x LT (100 * 1.5 = 150) + 2x MHT + 3 Bond
     const resolved = await resolveAlphaAmbush('u_alpha_1', {
-      action: alphaEvent.requiredAction,
+      action: storedAlpha.action,
       responseMs: 2400,
     }, { nowMs: nowMs + 65000 });
     assert.equal(resolved.ok, true);
@@ -915,8 +919,9 @@ test('M3 regression: 20th-charge Hương Dụ-triggered Alpha preserves 40/day B
     assert.equal(mock._tables.santhuState.get('u_m3_lure').lure_charges, 0);
 
     // Resolving that lure-triggered Alpha MUST still honor the 40/day Bond cap (+3 -> 40/40)
+    const m3StoredAlpha = JSON.parse(mock._tables.santhuState.get('u_m3_lure').alpha_pending_counter);
     const alphaRes = await resolveAlphaAmbush('u_m3_lure', {
-      action: huntRes.alphaEvent.requiredAction,
+      action: m3StoredAlpha.action,
       responseMs: 2500,
     }, { nowMs: nowMs + 3000 });
     assert.equal(alphaRes.ok, true);

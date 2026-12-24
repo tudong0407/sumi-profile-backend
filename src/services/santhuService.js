@@ -43,6 +43,12 @@ import {
   consumeActivePveFightAtomic,
   getActivePveDailyCount,
 } from './activePveDecayService.js';
+
+// Ver 3.3 Linh Khí Luân Chuyển expands freshCap beyond 20; Ver 3.1 uses fixed base 20.
+function computeDailyFreshFightCap() {
+  return { freshCap: 20, bonusCap: 0, distinctCount: 0, unlocked: false };
+}
+import { computeBondTierState } from '../data/v18PetBondCatalog.js';
 import {
   SANTHU_MODE_KEY,
   SANTHU_ZONES,
@@ -163,32 +169,64 @@ function resolveAlphaActionId(raw) {
 }
 
 function parseAlphaPendingCounter(raw) {
-  if (raw === undefined || raw === null) return { action: null, lureActive: false };
+  if (raw === undefined || raw === null) {
+    return { action: null, lureActive: false, decayMult: null, veinActive: null };
+  }
   if (typeof raw === 'object' && !Array.isArray(raw)) {
     const action = resolveAlphaActionId(raw.action ?? raw.counter ?? raw.id);
-    return { action, lureActive: Boolean(raw.lure_active ?? raw.lureActive) };
+    const rawDecay = raw.decay_mult ?? raw.decayMult;
+    const dm = rawDecay !== undefined && rawDecay !== null ? Number(rawDecay) : NaN;
+    const va = raw.vein_active ?? raw.veinActive;
+    return {
+      action,
+      lureActive: Boolean(raw.lure_active ?? raw.lureActive),
+      decayMult: Number.isFinite(dm) && dm > 0 ? dm : null,
+      veinActive: typeof va === 'boolean' ? va : null,
+    };
   }
   const s = String(raw).trim();
-  if (!s) return { action: null, lureActive: false };
+  if (!s) return { action: null, lureActive: false, decayMult: null, veinActive: null };
   if (s.startsWith('{')) {
     try {
       const parsed = JSON.parse(s);
       const action = resolveAlphaActionId(parsed?.action ?? parsed?.counter ?? parsed?.id);
-      return { action, lureActive: Boolean(parsed?.lure_active ?? parsed?.lureActive) };
+      const rawDecay = parsed?.decay_mult ?? parsed?.decayMult;
+      const dm = rawDecay !== undefined && rawDecay !== null ? Number(rawDecay) : NaN;
+      const va = parsed?.vein_active ?? parsed?.veinActive;
+      return {
+        action,
+        lureActive: Boolean(parsed?.lure_active ?? parsed?.lureActive),
+        decayMult: Number.isFinite(dm) && dm > 0 ? dm : null,
+        veinActive: typeof va === 'boolean' ? va : null,
+      };
     } catch {
-      return { action: null, lureActive: false };
+      return { action: null, lureActive: false, decayMult: null, veinActive: null };
     }
   }
   if (s.endsWith('|lure')) {
     const base = s.slice(0, -5);
-    return { action: resolveAlphaActionId(base) || base, lureActive: true };
+    return { action: resolveAlphaActionId(base) || base, lureActive: true, decayMult: null, veinActive: null };
   }
-  return { action: resolveAlphaActionId(s) || s, lureActive: false };
+  return { action: resolveAlphaActionId(s) || s, lureActive: false, decayMult: null, veinActive: null };
 }
 
-function serializeAlphaPendingCounter(actionId, lureActive = false) {
+function serializeAlphaPendingCounter(actionId, lureActive = false, meta = null) {
   const clean = resolveAlphaActionId(actionId);
   if (!clean) return null;
+  if (meta && (meta.decayMult !== undefined || meta.veinActive !== undefined)) {
+    const payload = {
+      action: clean,
+      lure_active: Boolean(lureActive),
+    };
+    const dm = Number(meta.decayMult);
+    if (meta.decayMult !== null && meta.decayMult !== undefined && Number.isFinite(dm) && dm > 0) {
+      payload.decay_mult = dm;
+    }
+    if (typeof meta.veinActive === 'boolean') {
+      payload.vein_active = meta.veinActive;
+    }
+    return JSON.stringify(payload);
+  }
   return lureActive ? `${clean}|lure` : clean;
 }
 
@@ -387,7 +425,10 @@ function normalizeSanthuState(row, userId, nowMs, rng = Math.random, runtimeCfg 
   if (rawPending !== undefined && rawPending !== null) {
     if (typeof rawPending === 'object' && !Array.isArray(rawPending)) {
       const parsed = parseAlphaPendingCounter(rawPending);
-      normalizedPendingCounter = serializeAlphaPendingCounter(parsed.action, parsed.lureActive);
+      normalizedPendingCounter = serializeAlphaPendingCounter(parsed.action, parsed.lureActive, {
+        decayMult: parsed.decayMult,
+        veinActive: parsed.veinActive,
+      });
     } else {
       const str = String(rawPending).trim();
       normalizedPendingCounter = str || null;
@@ -476,16 +517,21 @@ async function fetchUserAndActivePetForSanthu(db, userId) {
     .eq('user_id', userId)
     .maybeSingle();
 
-  if (uErr || !user) return { user: null, pet: null, error: uErr || null };
+  if (uErr || !user) return { user: null, pet: null, allPets: [], error: uErr || null };
 
   const { data: pets } = await db
     .from('user_pets')
     .select('*')
     .eq('user_id', userId);
 
-  const list = Array.isArray(pets) ? pets : [];
+  const list = (Array.isArray(pets) ? pets : []).filter((p) => p && Number(p.quantity ?? 1) > 0);
   const activePet = list.find((p) => p && p.is_active) || list[0] || null;
-  return { user, pet: activePet, error: null };
+  return { user, pet: activePet, allPets: list, error: null };
+}
+
+async function loadSanthuAssistBonusesSafe() {
+  // Ver 3.3 Linh Khí Luân Chuyển assist slots are not active yet in Ver 3.1.
+  return { materialDropPct: 0, ltPct: 0, codexPct: 0, damagePct: 0 };
 }
 
 async function loadSanthuStateWithMeta(db, userId, nowMs, rng = Math.random, runtimeCfg = null) {
@@ -768,7 +814,7 @@ export async function getSanthuHub(userId, opts = {}) {
   const rng = resolveRng(opts);
   const runtimeCfg = readRuntimeSanthuCfg();
 
-  const { user, pet } = await fetchUserAndActivePetForSanthu(db, cleanId);
+  const { user, pet, allPets } = await fetchUserAndActivePetForSanthu(db, cleanId);
   if (!user) {
     return buildSanthuResponse({
       success: false,
@@ -780,16 +826,21 @@ export async function getSanthuHub(userId, opts = {}) {
     });
   }
 
-  const [state, codexRows, fightsToday] = await Promise.all([
+  const [state, codexRows, fightsToday, assistBonuses] = await Promise.all([
     loadSanthuState(db, cleanId, nowMs, rng, runtimeCfg),
     loadCodexRows(db, cleanId),
     getActivePveDailyCount(cleanId, SANTHU_MODE_KEY, { nowMs, supabase: db }),
+    loadSanthuAssistBonusesSafe(db, cleanId, user, pet, allPets),
   ]);
+
+  const rotationCap = computeDailyFreshFightCap(allPets);
+  const decayCfgWithCap = { ...runtimeCfg, freshCap: rotationCap.freshCap };
+  const assistMaterialDropPct = Math.min(0.12, Math.max(0, Number(assistBonuses?.materialDropPct || 0)));
 
   const veinInfo = getVeinWindowInfo(nowMs);
   const veinBonusPct = resolveVeinBonusPct(runtimeCfg);
   const codex = summarizeCodexRows(codexRows);
-  const nextDecay = computeDecayMultiplier(fightsToday + 1, runtimeCfg);
+  const nextDecay = computeDecayMultiplier(fightsToday + 1, decayCfgWithCap);
   const selectedZone = SANTHU_ZONES[state.selected_zone] || veinInfo.zone;
   const selectedTier = SANTHU_TIERS[state.selected_tier] || SANTHU_TIERS[1];
   const petElemLabel = resolvePetElementLabel(pet);
@@ -803,7 +854,8 @@ export async function getSanthuHub(userId, opts = {}) {
     `• **Địa Mạch 4 Giờ (+${veinBonusPct}% Ma Hồn Tinh):** ${elementEmoji(veinInfo.zone.elementLabel, '*')} **${veinInfo.zone.name}** *(đổi sau ${formatDurationShortVi(veinInfo.remainingMs)})*`,
     `• **Khu Vực Đang Chọn:** ${elementEmoji(selectedZone.elementLabel, '*')} **${selectedZone.name}** • **${selectedTier.name}**`,
     `\u00A0\u00A0↳ Tương khắc Pet chính (${pet ? `${petEmoji(pet.pet_type, '*')} ${pet.pet_name}` : 'Chưa chọn Pet'} • Hệ ${petElemLabel}): **${matchup.label}**`,
-    `• **Soft-Decay Hôm Nay:** Trận #${fightsToday + 1} -> **${Math.round(nextDecay.mult * 100)}% LT** *(Tầng ${nextDecay.tier} • 0% Role %LT • sàn 15% vĩnh viễn)*`,
+    `• **Soft-Decay Hôm Nay:** Trận #${fightsToday + 1} -> **${Math.round(nextDecay.mult * 100)}% LT** *(Tầng ${nextDecay.tier} • Trần tươi mới Luân Chuyển: **${rotationCap.freshCap}/${rotationCap.maxFreshCap}** trận • 0% Role %LT • sàn 15%)*`,
+    ...(assistMaterialDropPct > 0 ? [`• **Ô Trợ Chiến Thuần Linh Thú:** **+${(assistMaterialDropPct * 100).toFixed(1)}% Ma Hồn Tinh** *(tối đa 12% • 0% LT thô • 0% PvP)*`] : []),
     `• **Kho Ma Hồn Tinh:** ${santhuEm('ma_hon_tinh', '*')} **${state.ma_hon_tinh.toLocaleString('en-US')} MHT** • Linh Thạch: **${Number(user.linh_thach || 0).toLocaleString('en-US')} LT**`,
     `• **Thiện Cảm Săn Thú Hôm Nay:** **${state.bond_pts_today}/${bondDailyCap}** điểm • Truy Nã: **${state.bounties_today}/${SANTHU_ITEMS.santhu_bounty.dailyMax}** lệnh`,
     `• **Đồ Giám Ma Thú:** Cấp **${codex.level}/${codex.maxLevel}** (+**${codex.pveEfficiencyBonusPct}%** hiệu suất PvE • **0%** PvP • ${codex.discoveredSpeciesCount}/${codex.totalPureSpecies} loài)`,
@@ -839,6 +891,13 @@ export async function getSanthuHub(userId, opts = {}) {
         selectedZone: selectedZone.key,
         selectedTier: selectedTier.tier,
         fightsToday,
+        freshCap: rotationCap.freshCap,
+        rotation: {
+          ...rotationCap,
+          fightsToday,
+          remainingFreshFights: Math.max(0, rotationCap.freshCap - fightsToday),
+        },
+        assistMaterialDropPct,
         nextDecay,
         maHonTinh: state.ma_hon_tinh,
         linhThach: Number(user.linh_thach || 0),
@@ -905,7 +964,7 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
     const rng = resolveRng(opts);
     const runtimeCfg = readRuntimeSanthuCfg();
 
-    const { user, pet } = await fetchUserAndActivePetForSanthu(db, cleanId);
+    const { user, pet, allPets } = await fetchUserAndActivePetForSanthu(db, cleanId);
     if (!user) {
       return buildSanthuResponse({
         success: false,
@@ -926,13 +985,34 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
         color: '#f59e0b',
       });
     }
-    if (String(pet.status || '').toLowerCase() === 'injured') {
+    const petStatus = String(pet.status || '').toLowerCase();
+    if (Number(pet.quantity ?? 1) <= 0 || petStatus === 'dead') {
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: 'NO_ACTIVE_PET',
+        title: `${uiEm('ui_warn', '[!]')} LINH THÚ KHÔNG SẴN SÀNG`,
+        description: '• Linh Thú chính không còn khả dụng, hãy đổi Linh Thú khác để tiếp tục săn.',
+        color: '#f59e0b',
+      });
+    }
+    if (petStatus === 'injured') {
       return buildSanthuResponse({
         success: false,
         status: 400,
         error: 'PET_INJURED',
         title: `${uiEm('ui_warn', '[!]')} LINH THÚ ĐANG TRỌNG THƯƠNG`,
         description: '• Linh Thú chính đang trọng thương, hãy hồi phục hoặc đổi Linh Thú khác để tiếp tục săn.',
+        color: '#f59e0b',
+      });
+    }
+    if (petStatus === 'exploring') {
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: 'PET_EXPLORING',
+        title: `${uiEm('ui_warn', '[!]')} LINH THÚ ĐANG ĐI KHÁM PHÁ`,
+        description: '• Linh Thú chính đang làm nhiệm vụ Khám Phá (`/explorer`) — hãy chờ hoàn tất hoặc đổi Linh Thú khác để đi săn.',
         color: '#f59e0b',
       });
     }
@@ -1010,35 +1090,39 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
     const veinInfo = getVeinWindowInfo(nowMs);
     const isActiveVein = veinInfo.zoneKey === zone.key;
     const veinBonusPct = resolveVeinBonusPct(runtimeCfg);
+    const rotationCap = computeDailyFreshFightCap(allPets);
+    const decayCfgWithCap = { ...runtimeCfg, freshCap: rotationCap.freshCap };
 
-    // Atomic Soft-Decay counter increment (Review Focus #1 safe!)
-    const decay = await consumeActivePveFightAtomic(cleanId, SANTHU_MODE_KEY, {
-      nowMs,
-      supabase: db,
-      cfg: runtimeCfg,
-    });
-
-    // Load current Đồ Giám bonus before hunt
-    const codexRows = await loadCodexRows(db, cleanId);
+    // Read current daily fight count before state CAS so 409 CAS conflict NEVER burns a fresh fight slot!
+    const [fightsTodayBefore, codexRows, assistBonuses] = await Promise.all([
+      getActivePveDailyCount(cleanId, SANTHU_MODE_KEY, { nowMs, supabase: db }),
+      loadCodexRows(db, cleanId),
+      loadSanthuAssistBonusesSafe(db, cleanId, user, pet, allPets),
+    ]);
+    const previewFightIndex = Math.max(1, Number(fightsTodayBefore || 0) + 1);
+    const previewDecay = computeDecayMultiplier(previewFightIndex, decayCfgWithCap);
     const codexBefore = summarizeCodexRows(codexRows);
+    const assistMaterialDropPct = Math.min(0.12, Math.max(0, Number(assistBonuses?.materialDropPct || 0)));
 
     // Pick wild Thuần Linh Thú from this zone's pool
     const enemyMob = pickMobFromZone(zone, rng);
     const petElemLabel = resolvePetElementLabel(pet);
     const matchup = describeElementMatchup(petElemLabel, zone.elementLabel);
 
-    // Payout calculation: exact 100/130/150 LT x Soft-Decay (0% external Role %LT!)
+    // Payout preview (finalized against atomic fightIndex immediately after state CAS succeeds)
     const baseLt = resolveTierBaseLt(tierNum, runtimeCfg);
-    const ltEarned = applySoftDecayLt(baseLt, decay.fightIndex, {
+    let ltEarned = applySoftDecayLt(baseLt, previewFightIndex, {
       externalRoleLtPct: opts.externalRoleLtPct || 0,
       cfg: runtimeCfg,
+      freshCap: rotationCap.freshCap,
     });
 
-    // Ma Hồn Tinh calculation: baseMht x (+25% if active 4h Địa Mạch) x (1 + Đồ Giám PvE % / 100)
+    // Ma Hồn Tinh calculation: baseMht x (+25% if active 4h Địa Mạch) x (1 + Đồ Giám PvE % / 100) x (1 + Assist materialDropPct <= 12%)
     const baseMht = tierDef.baseMht;
     const veinMult = isActiveVein ? (1 + veinBonusPct / 100) : 1;
     const codexMult = 1 + (codexBefore.pveEfficiencyBonusPct / 100);
-    const mhtEarned = Math.max(1, Math.round(baseMht * veinMult * codexMult));
+    const assistMatMult = 1 + assistMaterialDropPct;
+    const mhtEarned = Math.max(1, Math.round(baseMht * veinMult * codexMult * assistMatMult));
 
     // Hương Dụ active state & Bond +1 gain (+25/day normal, +40/day with Hương Dụ)
     const usedLure = state.lure_charges > 0;
@@ -1099,17 +1183,20 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       const actIdx = Math.floor(Math.min(0.999999, Math.max(0, Number(rng()) || 0)) * SANTHU_ALPHA_ACTION_LIST.length);
       const chosenAction = SANTHU_ALPHA_ACTION_LIST[actIdx] || SANTHU_ALPHA_ACTION_LIST[0];
       const boss = zone.alphaBoss;
-      // Preserve usedLure flag so a 20th-charge lure-triggered Alpha keeps the 40/day Bond cap
-      alphaPendingCounter = serializeAlphaPendingCounter(chosenAction.id, usedLure);
+      // Preserve usedLure flag + lock spawn-time decay_mult & vein_active so midnight/vein delay cannot inflate Alpha rewards!
+      alphaPendingCounter = serializeAlphaPendingCounter(chosenAction.id, usedLure, {
+        decayMult: previewDecay.mult,
+        veinActive: isActiveVein,
+      });
       alphaPendingZone = zone.key;
       alphaPendingTier = tierNum;
       alphaPendingBossId = boss.id;
       alphaIssuedAtMs = nowMs;
       huntsSinceAlpha = 0;
       nextAlphaThreshold = rollAlphaThreshold(nextLureCharges > 0, rng, runtimeCfg);
+      // Strictly omit requiredAction from wire payload (zero answer leak!)
       alphaEvent = {
         boss,
-        requiredAction: chosenAction.id,
         omenText: chosenAction.omenText,
         issuedAtMs: nowMs,
         lureActive: usedLure,
@@ -1140,12 +1227,25 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       lifetime_mht: state.lifetime_mht + totalMhtGain,
     };
 
-    // Commit state via strict cross-node optimistic CAS BEFORE settling LT/Bond/Codex
+    // Commit state via strict cross-node optimistic CAS BEFORE incrementing daily fight counter & settling LT/Bond/Codex
     const casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
     if (!casRes.ok || casRes.conflict) {
       return buildSanthuConcurrentConflictResponse();
     }
     const committedUpdatedAt = casRes.payload?.updated_at ?? null;
+
+    // Atomic Soft-Decay counter increment AFTER state CAS wins (409 conflicts burn 0 fresh fights!)
+    const decay = await consumeActivePveFightAtomic(cleanId, SANTHU_MODE_KEY, {
+      nowMs,
+      supabase: db,
+      cfg: runtimeCfg,
+      freshCap: rotationCap.freshCap,
+    });
+    ltEarned = applySoftDecayLt(baseLt, decay.fightIndex, {
+      externalRoleLtPct: opts.externalRoleLtPct || 0,
+      cfg: runtimeCfg,
+      freshCap: rotationCap.freshCap,
+    });
 
     // Settle LT atomically (rollback state safely if LT adjustment deterministically fails)
     const prevLtBalance = Number(user.linh_thach || 0);
@@ -1209,7 +1309,7 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
       description: descLines.join('\n'),
       color: alphaTriggered ? '#dc2626' : zone.color,
       thumbnailUrl: enemyThumb,
-      componentsMeta: buildHubComponentsMeta(nextState, veinInfo, decay.fightIndex, computeDecayMultiplier(decay.fightIndex + 1, runtimeCfg)),
+      componentsMeta: buildHubComponentsMeta(nextState, veinInfo, decay.fightIndex, computeDecayMultiplier(decay.fightIndex + 1, decayCfgWithCap)),
       extra: {
         enemy: enemyMob,
         zone: { key: zone.key, name: zone.name, element: zone.elementLabel },
@@ -1220,6 +1320,7 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
         bountyCompleted: bountyStep.completedNow,
         rewards: {
           fightIndex: decay.fightIndex,
+          freshCap: rotationCap.freshCap,
           decayTier: decay.tier,
           decayMult: decay.mult,
           dateKey: decay.dateKey,
@@ -1230,6 +1331,7 @@ export async function runSanthuHunt(userId, params = {}, opts = {}) {
           isActiveVein,
           veinBonusPct: isActiveVein ? veinBonusPct : 0,
           codexPveBonusPct: codexBefore.pveEfficiencyBonusPct,
+          assistMaterialDropPct,
           pvpBonusPct: 0,
           mhtEarned,
           bountyBonusMht: bonusBountyMht,
@@ -1293,7 +1395,7 @@ export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, op
     const rng = resolveRng(opts);
     const runtimeCfg = readRuntimeSanthuCfg();
 
-    const { user, pet } = await fetchUserAndActivePetForSanthu(db, cleanId);
+    const { user, pet, allPets } = await fetchUserAndActivePetForSanthu(db, cleanId);
     if (!user) {
       return buildSanthuResponse({
         success: false,
@@ -1320,7 +1422,12 @@ export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, op
     const pendingZone = SANTHU_ZONES[state.alpha_pending_zone] || SANTHU_ZONES[state.selected_zone];
     const pendingTier = SANTHU_TIERS[state.alpha_pending_tier] || SANTHU_TIERS[1];
     const boss = SANTHU_ALPHA_BOSSES[state.alpha_pending_boss_id] || pendingZone.alphaBoss;
-    const { action: expectedAction, lureActive: alphaLureActive } = parseAlphaPendingCounter(state.alpha_pending_counter);
+    const {
+      action: expectedAction,
+      lureActive: alphaLureActive,
+      decayMult: spawnDecayMult,
+      veinActive: spawnVeinActive,
+    } = parseAlphaPendingCounter(state.alpha_pending_counter);
     if (!expectedAction) {
       return buildSanthuResponse({
         success: false,
@@ -1446,20 +1553,29 @@ export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, op
     }
 
     // 3. Victory! Correct counter at human speed -> 1.5x LT burst + 2x MHT + +3 Bond + Codex Alpha Kill
-    const fightsToday = Math.max(1, await getActivePveDailyCount(cleanId, SANTHU_MODE_KEY, { nowMs, supabase: db }));
+    const [fightsToday, codexRows, assistBonuses] = await Promise.all([
+      getActivePveDailyCount(cleanId, SANTHU_MODE_KEY, { nowMs, supabase: db }).then((n) => Math.max(1, n)),
+      loadCodexRows(db, cleanId),
+      loadSanthuAssistBonusesSafe(db, cleanId, user, pet, allPets),
+    ]);
     const veinInfo = getVeinWindowInfo(nowMs);
-    const isActiveVein = veinInfo.zoneKey === pendingZone.key;
+    const isActiveVein = spawnVeinActive !== null ? spawnVeinActive : (veinInfo.zoneKey === pendingZone.key);
     const veinBonusPct = resolveVeinBonusPct(runtimeCfg);
-    const codexRows = await loadCodexRows(db, cleanId);
     const codexBefore = summarizeCodexRows(codexRows);
+    const rotationCap = computeDailyFreshFightCap(allPets);
+    const decayCfgWithCap = { ...runtimeCfg, freshCap: rotationCap.freshCap };
+    const assistMaterialDropPct = Math.min(0.12, Math.max(0, Number(assistBonuses?.materialDropPct || 0)));
 
     const baseLt = resolveTierBaseLt(pendingTier.tier, runtimeCfg);
-    const decayedNormalLt = applySoftDecayLt(baseLt, fightsToday, { cfg: runtimeCfg });
+    const decayedNormalLt = spawnDecayMult !== null
+      ? Math.max(1, Math.round(baseLt * spawnDecayMult))
+      : applySoftDecayLt(baseLt, fightsToday, { cfg: runtimeCfg, freshCap: rotationCap.freshCap });
     const ltEarned = Math.max(1, Math.round(decayedNormalLt * SANTHU_ALPHA_CONFIG.ltBurstMult));
 
     const veinMult = isActiveVein ? (1 + veinBonusPct / 100) : 1;
     const codexMult = 1 + (codexBefore.pveEfficiencyBonusPct / 100);
-    const mhtEarned = Math.max(2, Math.round(pendingTier.baseMht * veinMult * codexMult * SANTHU_ALPHA_CONFIG.mhtMult));
+    const assistMatMult = 1 + assistMaterialDropPct;
+    const mhtEarned = Math.max(2, Math.round(pendingTier.baseMht * veinMult * codexMult * assistMatMult * SANTHU_ALPHA_CONFIG.mhtMult));
 
     // Bond +3 capped by daily limit (+25/day normal, +40/day with Hương Dụ or lure-triggered Alpha)
     const bondDailyCap = (state.lure_charges > 0 || alphaLureActive)
@@ -1563,10 +1679,13 @@ export async function resolveAlphaAmbush(userId, { action, responseMs } = {}, op
         `\u00A0\u00A0↳ Ma Hồn Tinh: ${santhuEm('ma_hon_tinh', '*')} **+${mhtEarned} MHT** *(Tổng kho: ${nextState.ma_hon_tinh.toLocaleString('en-US')} MHT)*`,
         `\u00A0\u00A0↳ Thiện Cảm Linh Thú: **+${bondGained}** *(Hôm nay: ${nextBondPtsToday}/${bondDailyCap})*`,
         `\u00A0\u00A0↳ Đồ Giám Ma Thú: **+${codexGainTotal} điểm** *(+1 Alpha Kill)*`,
+        ...(bountyStep.completedNow
+          ? [`• **Hoàn Thành Truy Nã:** ${santhuEm('santhu_bounty', '*')} Nhận thưởng **+${bonusBountyMht} MHT** & **+${bonusBountyCodex} điểm Đồ Giám**!`]
+          : []),
       ].join('\n'),
       color: '#10b981',
       thumbnailUrl: boss.thumbnailUrl,
-      componentsMeta: buildHubComponentsMeta(nextState, veinInfo, fightsToday, computeDecayMultiplier(fightsToday + 1, runtimeCfg)),
+      componentsMeta: buildHubComponentsMeta(nextState, veinInfo, fightsToday, computeDecayMultiplier(fightsToday + 1, decayCfgWithCap)),
       extra: {
         alphaResult: {
           victory: true,
@@ -1747,16 +1866,23 @@ export async function craftSoulFurnace(userId, { recipeId, qty = 1 } = {}, opts 
     }
 
     if (!grantRes?.ok) {
-      // Rollback state safely on grant failure (e.g. MAX_STACK_EXCEEDED)
-      await restoreSanthuStateSafe(db, cleanId, { isNew, prevRow, committedUpdatedAt }, 'craftSoulFurnace:grant_failed');
+      const ambiguousGrantErr = isAmbiguousNetworkError(grantRes?.error);
+      if (!ambiguousGrantErr) {
+        // Rollback state safely ONLY on deterministic pre-commit grant failure (e.g. MAX_STACK_EXCEEDED)
+        await restoreSanthuStateSafe(db, cleanId, { isNew, prevRow, committedUpdatedAt }, 'craftSoulFurnace:grant_failed');
+      } else {
+        console.error('[SanThu] Skipping blind furnace rollback on ambiguous network error:', cleanId, grantRes?.error);
+      }
       return buildSanthuResponse({
         success: false,
-        status: 400,
+        status: ambiguousGrantErr ? 500 : 400,
         error: grantRes?.error || 'FURNACE_GRANT_FAILED',
         title: `${uiEm('ui_warn', '[!]')} KHÔNG THỂ NHẬN VẬT PHẨM LÒ HỒN TINH`,
         description: grantRes?.error === 'MAX_STACK_EXCEEDED'
           ? `• Túi đã đầy giới hạn trữ **${recipe.name}** (tối đa ${recipe.maxStack}). Ma Hồn Tinh đã được giữ nguyên.`
-          : '• Không thể trao vật phẩm lúc này — Ma Hồn Tinh đã được hoàn lại nguyên vẹn.',
+          : (ambiguousGrantErr
+            ? '• Giao dịch Lò Hồn Tinh gặp gián đoạn mạng; vui lòng kiểm tra túi đồ trước khi thử lại.'
+            : '• Không thể trao vật phẩm lúc này — Ma Hồn Tinh đã được hoàn lại nguyên vẹn.'),
         color: '#ef4444',
       });
     }
@@ -1863,6 +1989,19 @@ export async function buySanthuLure(userId, { zoneKey } = {}, opts = {}) {
       });
     }
 
+    // Debit LT atomically FIRST before writing state so concurrent state updates can NEVER yield free Lure!
+    const debit = await adjustUserLinhThachAtomic(cleanId, -lureCfg.costLt, { client: db });
+    if (!debit.ok) {
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: debit.error || 'INSUFFICIENT_LT',
+        title: `${uiEm('ui_warn', '[!]')} KHÔNG ĐỦ LINH THẠCH MUA HƯƠNG DỤ`,
+        description: `• Cần **${lureCfg.costLt.toLocaleString('en-US')} LT** để đốt **${lureCfg.name}** (${lureCfg.charges} trận).`,
+        color: '#f59e0b',
+      });
+    }
+
     const nextCharges = state.lure_charges + lureCfg.charges;
     const rolledLureThreshold = rollAlphaThreshold(true, rng, runtimeCfg);
     const nextState = {
@@ -1873,26 +2012,18 @@ export async function buySanthuLure(userId, { zoneKey } = {}, opts = {}) {
       next_alpha_threshold: Math.min(state.next_alpha_threshold, rolledLureThreshold),
     };
 
-    const casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
-    if (!casRes.ok || casRes.conflict) {
-      return buildSanthuConcurrentConflictResponse();
-    }
-    const committedUpdatedAt = casRes.payload?.updated_at ?? null;
-
-    const debit = await adjustUserLinhThachAtomic(cleanId, -lureCfg.costLt, { client: db });
-    if (!debit.ok) {
-      const canRestore = await shouldRestoreSanthuAfterPayoutFailure(db, cleanId, prevLtBalance, -lureCfg.costLt, debit);
-      if (canRestore) {
-        await restoreSanthuStateSafe(db, cleanId, { isNew, prevRow, committedUpdatedAt }, 'buySanthuLure:lt_debit_failed');
+    let casRes;
+    try {
+      casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
+    } catch (saveErr) {
+      if (!isAmbiguousNetworkError(saveErr)) {
+        await adjustUserLinhThachAtomic(cleanId, lureCfg.costLt, { client: db }).catch(() => {});
       }
-      return buildSanthuResponse({
-        success: false,
-        status: 400,
-        error: debit.error || 'INSUFFICIENT_LT',
-        title: `${uiEm('ui_warn', '[!]')} KHÔNG ĐỦ LINH THẠCH MUA HƯƠNG DỤ`,
-        description: `• Cần **${lureCfg.costLt.toLocaleString('en-US')} LT** để đốt **${lureCfg.name}** (${lureCfg.charges} trận).`,
-        color: '#f59e0b',
-      });
+      throw saveErr;
+    }
+    if (!casRes.ok || casRes.conflict) {
+      await adjustUserLinhThachAtomic(cleanId, lureCfg.costLt, { client: db }).catch(() => {});
+      return buildSanthuConcurrentConflictResponse();
     }
 
     const zone = SANTHU_ZONES[targetZoneKey];
@@ -2014,6 +2145,19 @@ export async function acceptSanthuBounty(userId, { tier = 'normal' } = {}, opts 
       });
     }
 
+    // Debit LT atomically FIRST before writing state so concurrent state updates can NEVER yield free Elite Bounty!
+    const debit = await adjustUserLinhThachAtomic(cleanId, -tierDef.costLt, { client: db });
+    if (!debit.ok) {
+      return buildSanthuResponse({
+        success: false,
+        status: 400,
+        error: debit.error || 'INSUFFICIENT_LT',
+        title: `${uiEm('ui_warn', '[!]')} KHÔNG ĐỦ LINH THẠCH NHẬN TRUY NÃ`,
+        description: `• Cần **${tierDef.costLt.toLocaleString('en-US')} LT** để nhận **${tierDef.name}**.`,
+        color: '#f59e0b',
+      });
+    }
+
     const activeBounty = {
       tier: tierDef.id,
       name: tierDef.name,
@@ -2034,27 +2178,18 @@ export async function acceptSanthuBounty(userId, { tier = 'normal' } = {}, opts 
       active_bounty: activeBounty,
     };
 
-    // Claim daily bounty slot & active_bounty via strict CAS BEFORE debiting LT
-    const casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
-    if (!casRes.ok || casRes.conflict) {
-      return buildSanthuConcurrentConflictResponse();
-    }
-    const committedUpdatedAt = casRes.payload?.updated_at ?? null;
-
-    const debit = await adjustUserLinhThachAtomic(cleanId, -tierDef.costLt, { client: db });
-    if (!debit.ok) {
-      const canRestore = await shouldRestoreSanthuAfterPayoutFailure(db, cleanId, prevLtBalance, -tierDef.costLt, debit);
-      if (canRestore) {
-        await restoreSanthuStateSafe(db, cleanId, { isNew, prevRow, committedUpdatedAt }, 'acceptSanthuBounty:lt_debit_failed');
+    let casRes;
+    try {
+      casRes = await saveSanthuState(db, nextState, nowMs, { isNew, prevUpdatedAt });
+    } catch (saveErr) {
+      if (!isAmbiguousNetworkError(saveErr)) {
+        await adjustUserLinhThachAtomic(cleanId, tierDef.costLt, { client: db }).catch(() => {});
       }
-      return buildSanthuResponse({
-        success: false,
-        status: 400,
-        error: debit.error || 'INSUFFICIENT_LT',
-        title: `${uiEm('ui_warn', '[!]')} KHÔNG ĐỦ LINH THẠCH NHẬN TRUY NÃ`,
-        description: `• Cần **${tierDef.costLt.toLocaleString('en-US')} LT** để nhận **${tierDef.name}**.`,
-        color: '#f59e0b',
-      });
+      throw saveErr;
+    }
+    if (!casRes.ok || casRes.conflict) {
+      await adjustUserLinhThachAtomic(cleanId, tierDef.costLt, { client: db }).catch(() => {});
+      return buildSanthuConcurrentConflictResponse();
     }
 
     const bountyZoneThumb = SANTHU_ZONES[state.selected_zone]?.thumbnailUrl || null;

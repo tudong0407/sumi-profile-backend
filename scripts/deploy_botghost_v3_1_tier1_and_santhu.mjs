@@ -46,6 +46,7 @@ import {
 } from '../src/data/santhuCatalog.js';
 import {
   GraphBuilder,
+  attachUpdateAckBranch,
   validateGraph,
   validateRegexSafety,
 } from './ga_builder_lib.mjs';
@@ -392,6 +393,29 @@ export function buildSanthuV31Command() {
   );
   gb.link('root', hubApi);
 
+  // First-Command Update Ack Gate (`needs_update_ack == true` -> `/api/update/ack?bg=1`)
+  const ackNoBranch = attachUpdateAckBranch(gb, 'st_ack', hubApi, 'st_hub_res', {
+    ephemeral: false,
+    ackUrl: `${BACKEND_BASE}/api/update/ack?bg=1`,
+    who_can_press: 'user',
+    who_can_press_message: AUTHOR_ONLY_MSG,
+    x: 0,
+    y: 340,
+  });
+
+  for (const node of gb.nodes) {
+    if (node.id === 'st_ack_gate_msg' && node.data?.data?.message?.embeds?.[0]) {
+      node.data.data.message.embeds[0].thumbnail = { url: '{st_hub_res.response.thumbnail_url}' };
+    }
+    if (node.id === 'st_ack_gate_btn' && node.data?.data) {
+      node.data.data.label = 'Đã đọc Cập Nhật Ver 3.1 & Nhận Quà Noel!';
+    }
+    if (node.id === 'st_ack_gate_done_msg' && node.data?.data?.message?.embeds?.[0]) {
+      node.data.data.message.embeds[0].title = 'ĐÃ XÁC NHẬN CẬP NHẬT SUMI VER 3.1';
+      node.data.data.message.embeds[0].thumbnail = { url: '{st_ack_ack_res.response.thumbnail_url}' };
+    }
+  }
+
   const mainMsg = embedMsg(
     gb,
     'st_msg_0',
@@ -404,9 +428,9 @@ export function buildSanthuV31Command() {
       actionId: 'st_msg_0',
       messageType: 'advanced',
     },
-    { x: 0, y: 360 },
+    { x: 300, y: 540 },
   );
-  gb.link(hubApi, mainMsg);
+  gb.link(ackNoBranch, mainMsg);
 
   const attachBtnBranch = ({
     btnId,
@@ -422,6 +446,8 @@ export function buildSanthuV31Command() {
     url,
     rawBody = '',
     color = '#6366f1',
+    useEdit = true,
+    ephemeral = false,
     x = 0,
   }) => {
     const btn = gb.advBtn(btnId, mainMsg, btnCfg(label, style, row, weight, emojiKey), { x, y: 580 });
@@ -435,7 +461,8 @@ export function buildSanthuV31Command() {
         color,
         thumbnailUrl: `{${resVar}.response.thumbnail_url}`,
         footer: `{${resVar}.response.footer}`,
-        editId: mainMsg,
+        editId: useEdit ? mainMsg : null,
+        ephemeral: !useEdit || ephemeral,
         messageType: 'basic',
       },
       { x, y: 900 },
@@ -443,7 +470,7 @@ export function buildSanthuV31Command() {
     gb.chain([btn, api, msg]);
   };
 
-  // Row 1 (3 quick action buttons): Săn Ngay, Đồ Giám Ma Thú, Hương Dụ
+  // Row 1 (3 quick action buttons): Săn Ngay, Đồ Giám Ma Thú (read-only ephemeral), Hương Dụ
   attachBtnBranch({
     btnId: 'st_btn_hunt',
     apiId: 'st_api_hunt',
@@ -474,6 +501,8 @@ export function buildSanthuV31Command() {
     method: 'GET',
     url: `${BACKEND_BASE}/api/v31/santhu/codex/{user_id}?bg=1`,
     color: '#8b5cf6',
+    useEdit: false,
+    ephemeral: true,
     x: -600,
   });
 

@@ -121,11 +121,21 @@ export function planHnBackgroundBackfill(userPetsRows = [], existingInventoryRow
   let skippedDuplicatePet = 0;
   let skippedUnknownCatalog = 0;
   let skippedOutsideFilter = 0;
+  let skippedZeroQty = 0;
 
   for (const pet of userPetsRows || []) {
     totalPetsScanned += 1;
     if (!pet || pet.is_hon_nguyen !== true) {
       skippedNonHn += 1;
+      continue;
+    }
+
+    if (pet.quantity !== undefined && pet.quantity !== null && Number(pet.quantity) <= 0) {
+      skippedZeroQty += 1;
+      continue;
+    }
+    if (String(pet.status || '').trim().toLowerCase() === 'dead') {
+      skippedZeroQty += 1;
       continue;
     }
 
@@ -177,6 +187,7 @@ export function planHnBackgroundBackfill(userPetsRows = [], existingInventoryRow
     skippedDuplicatePet,
     skippedUnknownCatalog,
     skippedOutsideFilter,
+    skippedZeroQty,
     ltRefundTotal: 0,
     ttRefundTotal: 0,
     summary: {
@@ -190,15 +201,38 @@ export function planHnBackgroundBackfill(userPetsRows = [], existingInventoryRow
   };
 }
 
+const BACKFILL_PAGE_SIZE = 1000;
+
 async function fetchAllHonNguyenPets(db) {
-  const { data, error } = await db
-    .from('user_pets')
-    .select('user_id, pet_type, is_evolved, is_hon_nguyen')
-    .eq('is_hon_nguyen', true);
-  if (error) {
-    throw new Error(`Failed to fetch user_pets: ${error.message}`);
+  const allRows = [];
+  let offset = 0;
+  while (true) {
+    let q = db
+      .from('user_pets')
+      .select('pet_id, user_id, pet_type, is_evolved, is_hon_nguyen, quantity, status')
+      .eq('is_hon_nguyen', true);
+    if (typeof q.gt === 'function') {
+      q = q.gt('quantity', 0);
+    }
+    if (typeof q.order === 'function') {
+      q = q.order('pet_id', { ascending: true });
+    }
+    const canRange = typeof q.range === 'function';
+    if (canRange) {
+      q = q.range(offset, offset + BACKFILL_PAGE_SIZE - 1);
+    }
+    const { data, error } = await q;
+    if (error) {
+      throw new Error(`Failed to fetch user_pets: ${error.message}`);
+    }
+    const batch = Array.isArray(data) ? data : [];
+    allRows.push(...batch);
+    if (!canRange || batch.length < BACKFILL_PAGE_SIZE) {
+      break;
+    }
+    offset += BACKFILL_PAGE_SIZE;
   }
-  return Array.isArray(data) ? data : [];
+  return allRows;
 }
 
 async function fetchExistingBgInventory(db, userIds) {
@@ -207,15 +241,33 @@ async function fetchExistingBgInventory(db, userIds) {
   const CHUNK_SIZE = 200;
   for (let i = 0; i < userIds.length; i += CHUNK_SIZE) {
     const chunk = userIds.slice(i, i + CHUNK_SIZE);
-    const { data, error } = await db
-      .from('user_inventory')
-      .select('user_id, item_id, item_category, quantity')
-      .in('user_id', chunk);
-    if (error) {
-      throw new Error(`Failed to fetch user_inventory: ${error.message}`);
-    }
-    if (Array.isArray(data)) {
-      allRows.push(...data);
+    let offset = 0;
+    while (true) {
+      let q = db
+        .from('user_inventory')
+        .select('user_id, item_id, item_category, quantity')
+        .in('user_id', chunk)
+        .eq('item_category', 'background');
+      if (typeof q.gt === 'function') {
+        q = q.gt('quantity', 0);
+      }
+      if (typeof q.order === 'function') {
+        q = q.order('user_id', { ascending: true }).order('item_id', { ascending: true });
+      }
+      const canRange = typeof q.range === 'function';
+      if (canRange) {
+        q = q.range(offset, offset + BACKFILL_PAGE_SIZE - 1);
+      }
+      const { data, error } = await q;
+      if (error) {
+        throw new Error(`Failed to fetch user_inventory: ${error.message}`);
+      }
+      const batch = Array.isArray(data) ? data : [];
+      allRows.push(...batch);
+      if (!canRange || batch.length < BACKFILL_PAGE_SIZE) {
+        break;
+      }
+      offset += BACKFILL_PAGE_SIZE;
     }
   }
   return allRows;

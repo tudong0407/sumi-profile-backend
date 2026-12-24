@@ -906,25 +906,46 @@ async function consumeSignatureLtTicketDailyAtomic(cleanId, vnDate, qty, cap) {
 }
 
 async function rollbackSignatureLtTicketDaily(cleanId, vnDate, qty) {
-  try {
-    const { data: existing } = await supabase
-      .from('signature_lt_ticket_daily')
-      .select('bought_today')
-      .eq('user_id', cleanId)
-      .eq('vn_date', vnDate)
-      .maybeSingle();
-    if (!existing) return;
-    const cur = Math.max(0, Math.floor(Number(existing.bought_today || 0)));
-    const nextVal = Math.max(0, cur - qty);
-    await supabase
-      .from('signature_lt_ticket_daily')
-      .update({ bought_today: nextVal, updated_at: new Date().toISOString() })
-      .eq('user_id', cleanId)
-      .eq('vn_date', vnDate)
-      .eq('bought_today', cur);
-  } catch (err) {
-    console.error('[SignatureRelicService] Daily LT ticket cap rollback failed:', err?.message || err);
+  const safeQty = Math.max(0, Math.floor(Number(qty) || 0));
+  if (!safeQty) return { ok: true };
+  const MAX_ATTEMPTS = 8;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    try {
+      const { data: existing, error: readErr } = await supabase
+        .from('signature_lt_ticket_daily')
+        .select('bought_today')
+        .eq('user_id', cleanId)
+        .eq('vn_date', vnDate)
+        .maybeSingle();
+      if (readErr) {
+        console.error('[SignatureRelicService] Daily LT ticket cap rollback read failed:', readErr.message || readErr);
+        continue;
+      }
+      if (!existing) return { ok: true };
+      const cur = Math.max(0, Math.floor(Number(existing.bought_today || 0)));
+      const nextVal = Math.max(0, cur - safeQty);
+      const { data: updated, error: updErr } = await supabase
+        .from('signature_lt_ticket_daily')
+        .update({ bought_today: nextVal, updated_at: new Date().toISOString() })
+        .eq('user_id', cleanId)
+        .eq('vn_date', vnDate)
+        .eq('bought_today', cur)
+        .select('bought_today')
+        .maybeSingle();
+      if (updErr) {
+        console.error('[SignatureRelicService] Daily LT ticket cap rollback update failed:', updErr.message || updErr);
+        continue;
+      }
+      const updRow = Array.isArray(updated) ? updated[0] : updated;
+      if (updRow) {
+        return { ok: true, boughtToday: Number(updRow.bought_today ?? nextVal) };
+      }
+    } catch (err) {
+      console.error('[SignatureRelicService] Daily LT ticket cap rollback failed:', err?.message || err);
+    }
   }
+  console.error('[SignatureRelicService] Daily LT ticket cap rollback exhausted retries:', { cleanId, vnDate, safeQty });
+  return { ok: false };
 }
 
 export async function buySignatureTickets(userId, payload = {}) {
@@ -1022,9 +1043,9 @@ export async function buySignatureTickets(userId, payload = {}) {
       return { success: false, status: 400, error: 'INVALID_TICKET_COUNT', message: 'Số lượng Vé mua bằng LT phải là số nguyên dương.' };
     }
 
-    const ltCost = ticketsGain === SIGNATURE_TICKETS_PER_TT_BUNDLE
-      ? pricing.lt15BundleCost
-      : ticketsGain * pricing.ltPerTicket;
+    const fullBundles = Math.floor(ticketsGain / SIGNATURE_TICKETS_PER_TT_BUNDLE);
+    const remTickets = ticketsGain % SIGNATURE_TICKETS_PER_TT_BUNDLE;
+    const ltCost = (fullBundles * pricing.lt15BundleCost) + (remTickets * pricing.ltPerTicket);
     const curLt = Number(user.linh_thach || 0);
 
     // Pre-check LT before reserving daily cap so insufficient LT never burns daily quota

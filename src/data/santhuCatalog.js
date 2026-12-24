@@ -29,6 +29,41 @@ export const SANTHU_EXTERNAL_ROLE_LT_FACTOR = 0;
 export const SANTHU_VEIN_ROTATION_MS = 4 * 60 * 60 * 1000;
 export const SANTHU_VEIN_MHT_BONUS_PCT = 25;
 
+export const V31_SANTHU_EMOJI_KEYS = Object.freeze([
+  'alpha_kim',
+  'alpha_moc',
+  'alpha_tho',
+  'alpha_thuy',
+  'alpha_hoa',
+  'alpha_loi',
+  'alpha_am',
+  'alpha_quang',
+  'alpha_hu_khong',
+  'alpha_hon_don',
+  'ma_hon_tinh',
+  'santhu_lure',
+  'santhu_bounty',
+  'santhu_omen',
+]);
+
+// Safe custom-emoji fallbacks until Batch 01 Ver 3.1 Santhu PNGs are uploaded to Vault (0% Unicode Windows pictographs)
+export const V31_SANTHU_PLACEHOLDER_EMOJI_FALLBACKS = Object.freeze({
+  alpha_kim: 'su_el_kim',
+  alpha_moc: 'su_el_moc',
+  alpha_tho: 'su_el_tho',
+  alpha_thuy: 'su_el_thuy',
+  alpha_hoa: 'su_el_hoa',
+  alpha_loi: 'su_el_loi',
+  alpha_am: 'su_el_am',
+  alpha_quang: 'su_el_quang',
+  alpha_hu_khong: 'su_realm_star',
+  alpha_hon_don: 'su_el_hondon',
+  ma_hon_tinh: 'evo_crystal',
+  santhu_lure: 'su_sparkle',
+  santhu_bounty: 'su_crossed_swords',
+  santhu_omen: 'ui_warn',
+});
+
 // Build exact set of 74 Hồn Nguyên pet_types so Pure Pet pool = exact 220 Thuần Linh Thú
 function buildHonNguyenPetTypeSet() {
   const set = new Set();
@@ -208,7 +243,7 @@ export const SANTHU_ALPHA_BOSSES = Object.freeze(
         name: spec.alphaName,
         title: spec.alphaTitle,
         emojiKey: spec.alphaId,
-        thumbnailUrl: publicAssetUrl(`assets/emojis/santhu_${spec.alphaId}.png`),
+        thumbnailUrl: publicAssetUrl(`assets/items/${spec.alphaId}.webp`),
       }),
     ]),
   ),
@@ -243,7 +278,7 @@ export const SANTHU_ZONES = Object.freeze(
           mobCount: pool.length,
           thumbnailUrl: representativePet
             ? publicAssetUrl(representativePet.image_file)
-            : publicAssetUrl('assets/emojis/santhu_ma_hon_tinh.png'),
+            : publicAssetUrl('assets/items/ma_hon_tinh.webp'),
         }),
       ];
     }),
